@@ -40,6 +40,10 @@ public:
     void useIncomingDetection(const QByteArray &ourUserHash, bool requireObfuscation);
 
     void connectTo(quint32 ed2kIp, quint16 port);
+    // [iss-14] tests: a connection to any 127.x.y.z goes to 127.0.0.1 on the wire (same port); the peer keeps the
+    // address it was asked for. Tests that need many peer addresses (the callback budgets count per address) run
+    // where only 127.0.0.1 is on the loopback interface (macOS) too. Never set by the program.
+    static void foldLoopbackForTests(bool on);
     void connectToHost(const QString &host, quint16 port);
 
     // control packets go out before queued data packets

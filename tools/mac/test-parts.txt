@@ -57,6 +57,7 @@ engine_engine_torrent	1	58
 engine_crash_throughput	1	56
 overlay_tst_overlay_transfer	1	43
 engine_crash_lie_ed2k	1	42
+core_memory_watch	1	42
 engine_engine_verify_net	1	40
 ui_tst_set2	1	40
 engine_crash_cut_whole	1	36
@@ -104,6 +105,8 @@ core_database	1	0
 core_mac_core	1	0
 core_chat	1	0
 # ---- part 2: about 18 min
+# [iss-14] ed2k_publish: 610 s measured on Linux at -j2 (no Mac run yet); the planner moves it after a run
+ed2k_publish	2	610
 soulseek_engine	2	296	pin
 netpolicy_settings_bt	2	176
 engine_crash_kill_ed2k	2	147
@@ -167,6 +170,8 @@ core_legacy_names	2	0
 ui_tst_update_bridge	2	0
 core_upload_rows	2	0
 # ---- part 3: about 18 min
+# [iss-14] ed2k_netguard: Linux only (LD_PRELOAD), a note on the Mac
+ed2k_netguard	3	0
 kad_unit	3	195
 i2p_bt	3	179
 engine_engine_seedpause	3	144

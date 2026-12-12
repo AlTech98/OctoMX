@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // [iss-11] the memory line in the log, the state file written every minute and when heavy work starts,
 // and what the problem report shows of it after an unexpected stop.
+#include <QtCore/QElapsedTimer>
 #include <QtTest/QtTest>
 #include <QtTest/QSignalSpy>
 
@@ -157,9 +158,50 @@ private slots:
         w.line();                                  // goes on (reads what it can)
         w.writeRecord(QStringLiteral("no files"));
         for (int fd : fds) ::close(fd);
+#ifdef Q_OS_DARWIN
+        // [iss-14] macOS takes the waiting connection off the queue before it looks for a descriptor and, finding
+        // none, closes it (xnu accept_nocancel: "Drop the socket"): it is lost there. The listener is taken up
+        // again: a new connection is accepted
+        QTcpSocket again;
+        again.connectToHost(QHostAddress::LocalHost, srv.serverPort());
         QTRY_COMPARE_WITH_TIMEOUT(accepted, 1, 10000);   // taken up again
+#else
+        QTRY_COMPARE_WITH_TIMEOUT(accepted, 1, 10000);   // taken up again, the waiting connection with it
+#endif
         QVERIFY(setrlimit(RLIMIT_NOFILE, &old) == 0);
 #endif
+    }
+
+    // [iss-14] any other accept error (macOS: ECONNABORTED, a connection reset before it was taken) pauses the
+    // listener too (Qt); it is taken up again at once, not after the 5 s of a descriptor shortage, and the log
+    // does not blame the open files. The error is made as Qt makes it: pauseAccepting, then acceptError.
+    void otherAcceptErrorResumesAtOnce()
+    {
+        QTcpServer srv;
+        QVERIFY(srv.listen(QHostAddress::LocalHost));
+        QStringList said;
+        netpolicy::keepAccepting(&srv, QStringLiteral("test listener"), [&](const QString &t) { said << t; });
+        int accepted = 0;
+        connect(&srv, &QTcpServer::newConnection, this, [&] { while (QTcpSocket *s = srv.nextPendingConnection()) { ++accepted; s->deleteLater(); } });
+        srv.pauseAccepting();
+        emit srv.acceptError(QAbstractSocket::NetworkError);
+        QCOMPARE(said.size(), 1);
+        QVERIFY2(said.first().startsWith(QStringLiteral("test listener: an incoming connection could not be taken: ")), qPrintable(said.first()));
+        QVERIFY(!said.first().contains(QStringLiteral("open files")));
+        QTcpSocket client;   // waits in the queue while the listener is paused
+        client.connectToHost(QHostAddress::LocalHost, srv.serverPort());
+        QVERIFY(client.waitForConnected(5000));
+        QElapsedTimer t;
+        t.start();
+        QTRY_COMPARE_WITH_TIMEOUT(accepted, 1, 2000);   // the 5 s pause would miss this
+        QVERIFY2(t.elapsed() < 2000, qPrintable(QString::number(t.elapsed())));
+        // a second error within the minute is not said again, and resumes again
+        srv.pauseAccepting();
+        emit srv.acceptError(QAbstractSocket::NetworkError);
+        QCOMPARE(said.size(), 1);
+        QTcpSocket second;
+        second.connectToHost(QHostAddress::LocalHost, srv.serverPort());
+        QTRY_COMPARE_WITH_TIMEOUT(accepted, 2, 2000);
     }
 
     // the line names the largest tables first, with counts and estimates

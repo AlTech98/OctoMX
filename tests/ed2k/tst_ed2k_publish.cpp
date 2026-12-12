@@ -7,6 +7,7 @@
 //  * of two servers tried side by side, the one with more users is kept even when a small one answers
 //    the login first (eMule's automatic search asks the server only when it is a big one).
 #include "ed2k_core.h"
+#include "ed2k_connection.h"
 #include "mx/net_policy.h"
 #include "ed2k_opcodes.h"
 #include "ed2k_plugin_impl.h"
@@ -247,7 +248,11 @@ QList<mx::SharedFile> makeFiles(int n)
 class TstEd2kPublish : public QObject {
     Q_OBJECT
 private slots:
-    void init() { ServerManager::s_offerEveryMs = 2000; }   // the pace is checked in offersAMinuteApart
+    void init()
+    {
+        ServerManager::s_offerEveryMs = 2000;           // the pace is checked in offersAMinuteApart
+        Ed2kConnection::foldLoopbackForTests(true);     // [iss-14] callback targets 127.x.y.z reach 127.0.0.1 (macOS)
+    }
     void offersAMinuteApart();             // [iss-11] L2
     void lowIdOffersEveryFile();
     void newServerFlagsCompleteId();
@@ -261,6 +266,7 @@ private slots:
     void serverCallbackReachesDownloader_data();   // [iss-11] H1
     void serverCallbackReachesDownloader();
     void connectionTableUnderLoad();       // [iss-11] H1 the measurement
+    void silentPeersLeaveTheTable();       // [iss-14] the connect timeout counts the line too
     void callbackFlood_data();             // [iss-11] N1
     void callbackFlood();
     void callbackRoomPerKind_data();       // [iss-11] N1-a
@@ -614,30 +620,35 @@ void TstEd2kPublish::serverCallbackReachesDownloader()
 // traffic), and the table never passes the limit.
 void TstEd2kPublish::connectionTableUnderLoad()
 {
-    QTcpServer peers;   // every 127.0.1.x address, one port
-    QVERIFY(peers.listen(QHostAddress::AnyIPv4));
+    // [iss-14] 120 peers, each its own port on 127.0.0.1 (macOS has no other loopback address)
+    std::vector<std::unique_ptr<QTcpServer>> peers;
     QList<QTcpSocket *> held;
-    connect(&peers, &QTcpServer::newConnection, this, [&] {
-        while (QTcpSocket *s = peers.nextPendingConnection()) {
-            held << s;
-            auto buf = std::make_shared<QByteArray>();
-            connect(s, &QTcpSocket::readyRead, s, [s, buf] {
-                *buf += s->readAll();
-                while (buf->size() >= 6) {
-                    quint32 len = 0;
-                    for (int i = 0; i < 4; ++i) len |= quint32(quint8(buf->at(1 + i))) << (8 * i);
-                    if (buf->size() < 5 + int(len)) break;
-                    const quint8 op = quint8(buf->at(5));
-                    buf->remove(0, 5 + int(len));
-                    if (op == OP_HELLO) {
-                        Writer h;
-                        h.hash16(QByteArray(16, '\x22')).u32(ipFromString(QStringLiteral("127.0.0.1"))).u16(s->localPort()).u32(0).u32(0).u16(0);
-                        s->write(packet(OP_HELLOANSWER, h.data()));
+    for (int p = 0; p < 120; ++p) {
+        peers.push_back(std::make_unique<QTcpServer>());
+        QTcpServer *ps = peers.back().get();
+        QVERIFY(ps->listen(QHostAddress::LocalHost));
+        connect(ps, &QTcpServer::newConnection, this, [&held, ps] {
+            while (QTcpSocket *s = ps->nextPendingConnection()) {
+                held << s;
+                auto buf = std::make_shared<QByteArray>();
+                connect(s, &QTcpSocket::readyRead, s, [s, buf] {
+                    *buf += s->readAll();
+                    while (buf->size() >= 6) {
+                        quint32 len = 0;
+                        for (int i = 0; i < 4; ++i) len |= quint32(quint8(buf->at(1 + i))) << (8 * i);
+                        if (buf->size() < 5 + int(len)) break;
+                        const quint8 op = quint8(buf->at(5));
+                        buf->remove(0, 5 + int(len));
+                        if (op == OP_HELLO) {
+                            Writer h;
+                            h.hash16(QByteArray(16, '\x22')).u32(ipFromString(QStringLiteral("127.0.0.1"))).u16(s->localPort()).u32(0).u32(0).u16(0);
+                            s->write(packet(OP_HELLOANSWER, h.data()));
+                        }
                     }
-                }
-            });
-        }
-    });
+                });
+            }
+        });
+    }
     FakeServer srv;
     QVERIFY(srv.listen());
     Instance x;
@@ -649,8 +660,8 @@ void TstEd2kPublish::connectionTableUnderLoad()
     QVERIFY(waitFor([&] { return x.core->tcpPort() != 0 && srv.logins >= 1; }, 10000));
     for (int i = 0; i < 120; ++i) {
         PeerDescriptor d;
-        d.ip = ipFromString(QStringLiteral("127.0.1.%1").arg(i + 1));
-        d.port = peers.serverPort();
+        d.ip = ipFromString(QStringLiteral("127.0.0.1"));
+        d.port = peers[size_t(i)]->serverPort();
         x.core->connectPeer(d);
     }
     QList<QTcpSocket *> downloaders;
@@ -691,6 +702,45 @@ void TstEd2kPublish::connectionTableUnderLoad()
     // 45 s ("no requests") and their connections 45 s later
     QVERIFY2(end.all < 10, qPrintable(x.core->tableText()));
     qDeleteAll(downloaders);
+}
+
+// [iss-14] peers that never answer leave the table within twice the connect timeout, also those that waited in the
+// line behind the attempts open at once (ed2k/maxHalfOpen): the line counts. The target is a
+// listener on 127.0.0.1 whose backlog is full and that never accepts: the connects get no answer (Linux and macOS
+// drop the SYN; Windows refuses at once, which ends them too).
+void TstEd2kPublish::silentPeersLeaveTheTable()
+{
+    QTcpServer silent;
+    silent.setListenBacklogSize(1);
+    QVERIFY(silent.listen(QHostAddress::LocalHost));
+    silent.pauseAccepting();
+    std::vector<std::unique_ptr<QTcpSocket>> fill;   // fill the backlog until a connect is not answered
+    for (int i = 0; i < 16; ++i) {
+        fill.push_back(std::make_unique<QTcpSocket>());
+        fill.back()->connectToHost(QHostAddress::LocalHost, silent.serverPort());
+        if (!fill.back()->waitForConnected(500)) break;
+    }
+    FakeServer srv;
+    QVERIFY(srv.listen());
+    Instance x;
+    x.settings.setValue(QStringLiteral("connection/connectTimeoutSec"), 6);
+    x.settings.setValue(QStringLiteral("ed2k/maxHalfOpen"), 2);
+    x.start({serverAt(srv.port(), QStringLiteral("only"), 1000)});
+    QVERIFY(waitFor([&] { return x.core->tcpPort() != 0 && srv.logins >= 1; }, 10000));
+    const Ed2kCore::TableCounts before = x.core->tableCounts();
+    QElapsedTimer clock;
+    clock.start();
+    for (int i = 0; i < 12; ++i) {
+        PeerDescriptor d;
+        d.ip = ipFromString(QStringLiteral("127.0.0.1"));
+        d.port = silent.serverPort();
+        QVERIFY(x.core->connectPeer(d));
+    }
+    QCOMPARE(x.core->tableCounts().connecting, before.connecting + 12);   // 2 trying, 10 in the line
+    // without the line in the timeout: 2 every 6 to 8 s, 36 s or more for all 12
+    QVERIFY2(waitFor([&] { return x.core->tableCounts().connecting == before.connecting; }, 25000), qPrintable(x.core->tableText()));
+    qInfo("all 12 gone after %lld ms", clock.elapsed());
+    QVERIFY2(clock.elapsed() < 2 * 6000 + 2000 + 5000, qPrintable(QString::number(clock.elapsed())));   // twice the timeout, the tick, slack
 }
 
 // [iss-11] N1 (the review's probe3 serverCallbackFlood): callbacks asked by others, the server's (OP_CALLBACKREQUESTED)

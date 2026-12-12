@@ -456,6 +456,7 @@ PeerConnection *Ed2kCore::connectPeer(const PeerDescriptor &d, bool allowObf)
     pc->setProperty("mxPort", d.port);
     pc->setProperty("mxHash", d.userHash);
     pc->setProperty("mxCrypt", d.cryptOptions);
+    pc->setProperty("mxAskedMs", nowMs());   // [iss-14] the connect timeout counts from here, the line included
     adoptPeer(pc);
     m_pendingConnects.append(pc);
     QMetaObject::invokeMethod(this, [this] { startPendingConnects(); }, Qt::QueuedConnection);
@@ -596,18 +597,36 @@ void Ed2kCore::flushDropLines(bool all)
     }
 }
 
+// [iss-14] a connection asked for waits in this line while ed2k/maxHalfOpen attempts are open (they all sit in the
+// table as "connecting"); the line had no timeout. Now a request has at most twice the connect timeout
+// (connection/connectTimeoutSec, 25 s; eMule's CONNECTION_TIMEOUT is 40 s and eMule has no line), the line
+// included: the attempt itself gets the connect timeout, or what is left of the two if that is less; one with
+// less than kMinAttemptMs left is dropped without trying. So a peer that never answers leaves the table within
+// twice the connect timeout (and the 2 s tick of the connection) on every platform, however many wait behind
+// silent ones, and an attempt that waited a little still gets its full time when slots free up.
 void Ed2kCore::startPendingConnects()
 {
     const int maxHalfOpen = qBound(1, m_cfg.i(QStringLiteral("ed2k/maxHalfOpen"), 8), 100);
     const int maxPer5s = qBound(1, m_cfg.i(QStringLiteral("ed2k/maxConnectsPer5s"), 20), 200);
+    const qint64 now = nowMs();
+    const qint64 timeout = peerConnectTimeoutMs();
+    const qint64 total = 2 * timeout;
+    const qint64 minAttempt = qMin(kMinAttemptMs, timeout / 2);
+    QList<QPointer<PeerConnection>> late;
+    for (const auto &p : std::as_const(m_pendingConnects))
+        if (p && now - p->property("mxAskedMs").toLongLong() > total - minAttempt) late << p;
+    for (const QPointer<PeerConnection> &p : std::as_const(late)) {
+        m_pendingConnects.removeAll(p);
+        if (p) p->close(QStringLiteral("connect timeout: waited %1 s for one of the %2 connection attempts at once").arg((now - p->property("mxAskedMs").toLongLong()) / 1000).arg(maxHalfOpen));
+    }
     int halfOpen = 0;
     for (const auto &p : m_peers)
         if (p && p->outgoing() && p->started() && !p->handshakeDone() && p->isOpen()) ++halfOpen;
-    const qint64 now = nowMs();
     if (now - m_lastHalfOpenWindowMs > 5000) { m_lastHalfOpenWindowMs = now; m_connectsInWindow = 0; }
     while (!m_pendingConnects.isEmpty() && halfOpen < maxHalfOpen && m_connectsInWindow < maxPer5s) {
         QPointer<PeerConnection> pc = m_pendingConnects.takeFirst();
         if (!pc) continue;
+        if (pc->conn()) pc->conn()->setConnectTimeoutMs(qBound(minAttempt, total - (now - pc->property("mxAskedMs").toLongLong()), timeout));
         PeerDescriptor d;
         d.ip = pc->property("mxIp").toUInt();
         d.port = quint16(pc->property("mxPort").toUInt());

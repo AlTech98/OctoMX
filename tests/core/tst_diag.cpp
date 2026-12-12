@@ -855,7 +855,8 @@ void TstDiag::unicastFromTheGatewaysAdapterOnly_data()
     QTest::addColumn<QStringList>("adapters");   // addresses; names "a0", "a1", ...
     QTest::addColumn<QString>("gateway");
     QTest::addColumn<int>("perRound");          // unicast searches per round
-    QTest::newRow("several-adapters") << QStringList{QStringLiteral("127.0.0.2"), QStringLiteral("127.0.0.1"), QStringLiteral("127.0.0.3")}
+    // [iss-14] 127.0.0.2 as main's searchAnswerOnSecondAdapter: the macOS workflow adds it to lo0 in every part
+    QTest::newRow("several-adapters") << QStringList{QStringLiteral("127.0.0.2"), QStringLiteral("127.0.0.1")}
                                       << QStringLiteral("127.0.0.1") << 6;
     QTest::newRow("public-gateway") << QStringList{QStringLiteral("127.0.0.1")} << QStringLiteral("203.0.113.1") << 0;
     QTest::newRow("bound-to-another-adapter") << QStringList{QStringLiteral("127.0.0.2")} << QStringLiteral("127.0.0.1") << 0;

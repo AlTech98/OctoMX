@@ -567,13 +567,16 @@ QString adapterCoverageText()
 void keepAccepting(QTcpServer *server, const QString &what, const std::function<void(const QString &)> &log)
 {
     auto lastSaid = std::make_shared<qint64>(-1);
-    QObject::connect(server, &QTcpServer::acceptError, server, [server, what, log, lastSaid](QAbstractSocket::SocketError) {
+    QObject::connect(server, &QTcpServer::acceptError, server, [server, what, log, lastSaid](QAbstractSocket::SocketError e) {
+        const bool resources = e == QAbstractSocket::SocketResourceError;   // EMFILE, ENFILE, ENOBUFS, ENOMEM
         const qint64 now = QDateTime::currentMSecsSinceEpoch();
         if (log && (*lastSaid < 0 || now - *lastSaid >= 60000)) {
             *lastSaid = now;
-            log(QStringLiteral("%1: incoming connections paused for 5 s: %2 (too many open files?)").arg(what, server->errorString()));
+            log(resources ? QStringLiteral("%1: incoming connections paused for 5 s: %2 (too many open files?)").arg(what, server->errorString())
+                          : QStringLiteral("%1: an incoming connection could not be taken: %2; going on").arg(what, server->errorString()));
         }
-        QTimer::singleShot(5000, server, [server] { if (server->isListening()) server->resumeAccepting(); });
+        // [iss-14] not at once: an error that repeats must not spin
+        QTimer::singleShot(resources ? 5000 : 100, server, [server] { if (server->isListening()) server->resumeAccepting(); });
     });
 }
 

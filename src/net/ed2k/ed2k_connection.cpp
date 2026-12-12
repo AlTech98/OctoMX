@@ -75,6 +75,12 @@ void Ed2kConnection::useIncomingDetection(const QByteArray &ourHash, bool requir
     m_crypt.startIncoming(ourHash, require, 128);
 }
 
+namespace {
+bool g_foldLoopback = false;   // [iss-14] tests only, set before any connection
+}
+
+void Ed2kConnection::foldLoopbackForTests(bool on) { g_foldLoopback = on; }
+
 void Ed2kConnection::connectTo(quint32 ip, quint16 port)
 {
     m_state = Connecting;
@@ -87,7 +93,8 @@ void Ed2kConnection::connectTo(quint32 ip, quint16 port)
         finish(QStringLiteral("not connected: not this computer (MX_LOOPBACK_ONLY)"));
         return;
     }
-    m_sock->connectToHost(QHostAddress(ipToHostOrder(ip)), port);
+    const QHostAddress to(ipToHostOrder(ip));
+    m_sock->connectToHost(g_foldLoopback && to.isLoopback() ? QHostAddress(QHostAddress::LocalHost) : to, port);
 }
 
 void Ed2kConnection::connectToHost(const QString &host, quint16 port)

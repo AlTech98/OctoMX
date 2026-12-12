@@ -169,9 +169,13 @@ private:
 QString proxyCoverageText();
 QString adapterCoverageText();
 
-// [iss-11] #37 a listener that runs out of descriptors (EMFILE: the open file limit) is paused by Qt for good:
-// no incoming connection would ever be taken again. This takes it up again after 5 s and tells the log
-// why, at most once a minute per listener.
+// [iss-11] #37 a listener whose accept() fails for any reason but "try again" is paused by Qt for good: no
+// incoming connection would ever be taken again. This takes it up again and tells the log why, at most once a
+// minute per listener: after 5 s when it ran out of descriptors (EMFILE: the open file limit; the connection
+// that waited stays queued on Linux, macOS drops it), [iss-14] after 100 ms for any other error (macOS and the
+// BSDs return ECONNABORTED for a connection reset before it was taken: only that one is lost).
+// Qt's socket notifiers are level-triggered (poll in the Unix dispatcher, select behind CFSocket in the Cocoa
+// one), so a connection already waiting is seen as soon as the listener is taken up again.
 void keepAccepting(QTcpServer *server, const QString &what, const std::function<void(const QString &)> &log);
 
 // [iss-11] Tests reach only this computer: with MX_LOOPBACK_ONLY=1 in the environment (every ctest test has

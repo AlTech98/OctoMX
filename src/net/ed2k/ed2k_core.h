@@ -166,6 +166,7 @@ public:
     // with the number dropped. *why (if given) says why it was not made.
     enum class Asker { Server, Direct, Buddy, Own };
     static constexpr int kPriorityOverCap = 40, kPriorityHalfOpen = 20;
+    static constexpr qint64 kMinAttemptMs = 3000;   // [iss-14] the least time a connection leaving the line gets
     PeerConnection *connectPeerNow(const PeerDescriptor &d, Asker who, const char *what, QString *why = nullptr);
     int callbackConnectsStarted(Asker who) const { return m_askerStarted.value(int(who)); }   // tests
     int callbackConnectsHalfOpen(Asker who) const;                                              // tests
