@@ -43,6 +43,8 @@ private slots:
     void searchExpression_data();
     void searchExpression();
     void searchEncoding();
+    void fileLinkWithPercentNames_data();   // [iss-13]
+    void fileLinkWithPercentNames();
     void searchResults();
     void bigUInt();
     void cryptVectors();
@@ -274,6 +276,34 @@ void TstEd2k::searchExpression()
     if (tree.isEmpty()) { QVERIFY(!n); QVERIFY(!err.isEmpty()); return; }
     QVERIFY2(n, qPrintable(err));
     QCOMPARE(searchNodeToString(n), tree);
+}
+
+// [iss-13] the copied ed2k link of a name that holds what QString::arg reads as a place ("%1", or "<" ">" "/" "#"
+// percent-encoded to %3C %3E %2F %23): the name, the size and the hash each in their own field (in 5.15 a chain of
+// .arg() calls put the size or the hash inside the name)
+void TstEd2k::fileLinkWithPercentNames_data()
+{
+    QTest::addColumn<QString>("name");
+    QTest::addColumn<QString>("encoded");
+    QTest::newRow("plain") << QStringLiteral("big_buck_bunny_1080p.mov") << QStringLiteral("big_buck_bunny_1080p.mov");
+    QTest::newRow("angle brackets") << QStringLiteral("a<b>c.avi") << QStringLiteral("a%3Cb%3Ec.avi");
+    QTest::newRow("slash and hash") << QStringLiteral("dir/file #1.avi") << QStringLiteral("dir%2Ffile %231.avi");
+    QTest::newRow("percent 41") << QStringLiteral("x%41y.avi") << QStringLiteral("x%2541y.avi");
+    QTest::newRow("percent") << QStringLiteral("100%.avi") << QStringLiteral("100%25.avi");
+    QTest::newRow("percent 1") << QStringLiteral("Report %1 final.iso") << QStringLiteral("Report %251 final.iso");
+    QTest::newRow("percent 2") << QStringLiteral("a %2 b.iso") << QStringLiteral("a %252 b.iso");
+    QTest::newRow("double percent") << QStringLiteral("100%% done.iso") << QStringLiteral("100%25%25 done.iso");
+    QTest::newRow("percent L1") << QStringLiteral("%L1 x.iso") << QStringLiteral("%25L1 x.iso");
+    QTest::newRow("quotes") << QStringLiteral("\"q\".avi") << QStringLiteral("%22q%22.avi");
+}
+
+void TstEd2k::fileLinkWithPercentNames()
+{
+    QFETCH(QString, name);
+    QFETCH(QString, encoded);
+    const QByteArray hash = QByteArray::fromHex("0123456789abcdef0123456789abcdef");
+    QCOMPARE(formatEd2kFileLink(name, 928670754, hash),
+             QStringLiteral("ed2k://|file|") + encoded + QStringLiteral("|928670754|0123456789ABCDEF0123456789ABCDEF|/"));
 }
 
 void TstEd2k::searchEncoding()

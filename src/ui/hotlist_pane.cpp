@@ -58,6 +58,7 @@ HotlistPane::HotlistPane(mx::Core *core, MainWindow *mw, QWidget *parent) : QWid
                            "Add To Hotlist. You then see here when they are online and can message or browse them."),
                         m_list->viewport());
     m_hint->setObjectName(QStringLiteral("hotlistHint"));
+    m_hint->setTextFormat(Qt::PlainText);   // [iss-13] measured (heightForWidth) before it is polished
     m_hint->setWordWrap(true);
     m_hint->setAlignment(Qt::AlignTop | Qt::AlignLeft);
     m_hint->setFont(normalFont());

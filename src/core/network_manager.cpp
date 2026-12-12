@@ -110,7 +110,7 @@ NetworkManager::~NetworkManager()
 QString NetworkManager::generateScreenName()
 {
     auto *rng = QRandomGenerator::global();
-    return QStringLiteral("Guest%1_%2").arg(rng->bounded(100, 1000)).arg(rng->bounded(10000, 100000));
+    return QStringLiteral("Guest%1_%2").arg(QString::number(rng->bounded(100, 1000)), QString::number(rng->bounded(10000, 100000)));
 }
 
 QString NetworkManager::sanitizeScreenName(const QString &name)

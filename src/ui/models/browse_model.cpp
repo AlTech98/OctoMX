@@ -6,6 +6,7 @@
 #include "ui/kit/colors.h"
 #include "ui/kit/format.h"
 #include "ui/kit/icons.h"
+#include "ui/kit/plain_text.h"
 #include "ui/models/roles.h"
 #include "ui/models/search_model.h"
 
@@ -254,7 +255,7 @@ QVariant BrowseModel::data(const QModelIndex &idx, int role) const
     case Qt::TextAlignmentRole:
         return int((col == File ? Qt::AlignLeft : Qt::AlignRight) | Qt::AlignVCenter);
     case Qt::ToolTipRole:
-        return col == File ? e.path : QVariant();
+        return col == File ? QVariant(mx::ui::oneLine(e.path)) : QVariant();   // [iss-13] one line
     case SortRole:
         switch (col) {
         case File: return (m_fullPaths ? e.path : fileNameOf(e.path)).toLower();

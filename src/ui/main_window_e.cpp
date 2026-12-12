@@ -53,6 +53,7 @@
 #include "mx/log_text.h"
 #include "mx/services.h"
 #include "ui/kit/list_view.h"
+#include "ui/kit/plain_text.h"
 #include "ui/kit/scale.h"
 #include "ui/kit/widgets.h"
 #include "ui/main_window.h"
@@ -128,8 +129,8 @@ void watch(MainWindow *mw, int seconds, const QString &file, const QString &stop
             for (const QModelIndex &i : pl->selectionModel()->selectedRows(0))
                 sel << rowText(pl, i);
             appendLine(file, QStringLiteral("context %1 at %2 %3 row=%4 current=%5 selected=%6")
-                                 .arg(pl->objectName()).arg(g.x()).arg(g.y()).arg(rowText(pl, vi), rowText(pl, pl->currentIndex()),
-                                                                                  sel.join(QLatin1Char('|'))));
+                                 .arg(pl->objectName(), QString::number(g.x()), QString::number(g.y()), rowText(pl, vi),
+                                      rowText(pl, pl->currentIndex()), sel.join(QLatin1Char('|'))));
         });
     }
     QObject::connect(QGuiApplication::clipboard(), &QClipboard::dataChanged, presses, [file] {
@@ -150,7 +151,7 @@ void watch(MainWindow *mw, int seconds, const QString &file, const QString &stop
                     if (a->isSeparator() || !a->isVisible())
                         continue;
                     const QPoint c = m->mapToGlobal(m->actionGeometry(a).center());
-                    entries << QStringLiteral("%1@%2,%3").arg(a->text().remove(QLatin1Char('&'))).arg(c.x()).arg(c.y());
+                    entries << QStringLiteral("%1@%2,%3").arg(a->text().remove(QLatin1Char('&')), QString::number(c.x()), QString::number(c.y()));
                 }
                 appendLine(file, QStringLiteral("menu %1 %2").arg(m->objectName(), entries.join(QLatin1Char(';'))));
             }
@@ -376,9 +377,9 @@ bool uieVerbs(MainWindow *mw, const QString &verb, const QString &rest, const QS
                     QStringList lines;
                     if (!wl->fitText(&f, &pitch, &lines))
                         what = QStringLiteral("wrapped text does not fit %1 px height (%2 lines at %3 px): last line '%4'")
-                                   .arg(wl->height()).arg(lines.size()).arg(pitch).arg(lines.value(int(lines.size()) - 1));
+                                   .arg(QString::number(wl->height()), QString::number(lines.size()), QString::number(pitch), lines.value(int(lines.size()) - 1));
                 } else if (auto *lb = qobject_cast<QLabel *>(w)) {
-                    if (!lb->wordWrap() && lb->textFormat() != Qt::RichText && !Qt::mightBeRichText(lb->text())) {
+                    if (!lb->wordWrap() && !showsRichText(lb)) {
                         text = lb->text();
                         need = fm.horizontalAdvance(text) + 2 * lb->margin();
                     }
@@ -396,14 +397,15 @@ bool uieVerbs(MainWindow *mw, const QString &verb, const QString &rest, const QS
                            (pb->icon().isNull() ? 0 : pb->iconSize().width() + S(4)) + (pb->menu() ? S(12) : 0);
                 }
                 if (what.isEmpty() && need > 0 && !text.isEmpty() && !text.contains(QLatin1Char('\n')) && need > w->width())
-                    what = QStringLiteral("'%1' needs %2 px, has %3").arg(text).arg(need).arg(w->width());
+                    what = QStringLiteral("'%1' needs %2 px, has %3").arg(text, QString::number(need), QString::number(w->width()));
                 QWidget *p = w->parentWidget();
                 if (what.isEmpty() && p && p != top->parentWidget() && !qobject_cast<QAbstractScrollArea *>(p) &&
                     !qobject_cast<QAbstractScrollArea *>(p->parentWidget()) && p->objectName() != QLatin1String("qt_scrollarea_viewport") &&
                     !p->rect().contains(w->geometry()) && !w->isWindow())
                     what = QStringLiteral("outside its parent %1 (%2,%3 %4x%5 in %6x%7)")
-                               .arg(p->objectName().isEmpty() ? QString::fromLatin1(p->metaObject()->className()) : p->objectName())
-                               .arg(w->x()).arg(w->y()).arg(w->width()).arg(w->height()).arg(p->width()).arg(p->height());
+                               .arg(p->objectName().isEmpty() ? QString::fromLatin1(p->metaObject()->className()) : p->objectName(),
+                                    QString::number(w->x()), QString::number(w->y()), QString::number(w->width()), QString::number(w->height()),
+                                    QString::number(p->width()), QString::number(p->height()));
                 if (!what.isEmpty()) {
                     ++n;
                     qInfo("clipped [%s] %s: %s", qPrintable(top->objectName()), qPrintable(name), qPrintable(what));

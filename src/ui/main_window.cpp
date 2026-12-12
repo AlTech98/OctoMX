@@ -41,6 +41,7 @@
 #include "ui/kit/format.h"
 #include "ui/kit/icons.h"
 #include "ui/kit/list_view.h"
+#include "ui/kit/plain_text.h"
 #include "ui/kit/scale.h"
 #include "ui/kit/session.h"
 #include "ui/kit/theme.h"
@@ -230,7 +231,7 @@ MainWindow::MainWindow(mx::Core *core, QWidget *parent) : QWidget(parent), m_cor
         if (!m_pinging.remove(u.key()))
             return;   // somebody else's ping
         const QString who = u.name.isEmpty() ? u.id : u.name;
-        showNotice(ms >= 0 ? tr("Ping reply from %1: %2 ms").arg(who).arg(ms) : tr("No ping reply from %1").arg(who));
+        showNotice(ms >= 0 ? tr("Ping reply from %1: %2 ms").arg(who, QString::number(ms)) : tr("No ping reply from %1").arg(who));
     });
     connect(core->transfers(), &TransferService::transferChanged, this, [this](const TransferInfo &t) {
         if (t.isUpload)
@@ -853,7 +854,7 @@ void MainWindow::notifyDownloadDone(const TransferInfo &t)
     if (TrayController *tray = TrayController::of(this))
         if (QSystemTrayIcon *icon = tray->trayIcon())
             if (icon->isVisible() && QSystemTrayIcon::supportsMessages())
-                icon->showMessage(tr("Download complete"), t.name, appIcon(), 6000);
+                trayNotice(icon, tr("Download complete"), t.name, appIcon(), 6000);   // [iss-13] plain
 }
 
 std::function<void(const QString &)> MainWindow::s_notifyHook;
@@ -899,7 +900,7 @@ void MainWindow::notifyHotlistOnline(const QString &name)
     if (TrayController *tray = TrayController::of(this))
         if (QSystemTrayIcon *icon = tray->trayIcon())
             if (icon->isVisible() && QSystemTrayIcon::supportsMessages())
-                icon->showMessage(tr("Hotlist"), tr("%1 is online").arg(name), appIcon(), 6000);
+                trayNotice(icon, tr("Hotlist"), tr("%1 is online").arg(name), appIcon(), 6000);
 }
 
 void MainWindow::addLinks(const QStringList &uris, const QString &saveDir, int i2pMode)

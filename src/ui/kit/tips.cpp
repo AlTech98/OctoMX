@@ -1,12 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ui/kit/tips.h"
 
+#include "ui/kit/list_view.h"
+#include "ui/kit/plain_text.h"
 #include "ui/kit/scale.h"
 
 #include <QtCore/QCoreApplication>
+#include <QtWidgets/QAbstractItemView>
+#include <QtWidgets/QApplication>
+#include <QtWidgets/QHeaderView>
 #include <QtGui/QHelpEvent>
 #include <QtGui/QMouseEvent>
-#include <QtGui/QTextDocument>
 #include <QtWidgets/QToolTip>
 #include <QtWidgets/QWidget>
 #include <QtGui/QAction>
@@ -174,17 +178,63 @@ void explainMenu(QMenu *menu, const QHash<QString, QString> &extra)
         } else {
             if (a->statusTip().isEmpty())
                 a->setStatusTip(a->toolTip());
-            if (!Qt::mightBeRichText(a->toolTip()))
-                a->setToolTip(wrapped(a->toolTip()));
+            a->setToolTip(wrapped(a->toolTip()));
         }
         if (a->menu())
             explainMenu(a->menu(), extra);
     }
 }
 
+QString bounded(const QString &text)
+{
+    // [iss-13] a tip is a few lines, whatever the text: cut after kTipMaxChars characters ...
+    QString t = text;
+    if (t.size() > kTipMaxChars) {
+        t.truncate(kTipMaxChars);
+        if (t.back().isHighSurrogate())
+            t.chop(1);
+        t += QLatin1String("...");
+    }
+    // ... and break every line wider than about 80 characters, at a space when there is one, else inside the word
+    const QFontMetrics fm(QToolTip::font());
+    const int maxW = qMax(S(80), kTipLineChars * fm.horizontalAdvance(QLatin1Char('x')));
+    QStringList out;
+    for (QString rest : t.split(QLatin1Char('\n'))) {
+        if (out.size() > kTipMaxLines)
+            break;
+        while (rest.size() > 1 && fm.horizontalAdvance(rest) > maxW && out.size() <= kTipMaxLines) {
+            qsizetype n = 1;   // the longest start that fits (at least one character)
+            while (n < rest.size() && fm.horizontalAdvance(rest.left(n + 1)) <= maxW)
+                ++n;
+            if (n < rest.size() && rest.at(n).isLowSurrogate() && n > 1)
+                --n;
+            // at the last space (dropped) or after the last '/' or '\\' of a path, else inside the word
+            const qsizetype sp = rest.lastIndexOf(QLatin1Char(' '), n);
+            const qsizetype sl = qMax(rest.lastIndexOf(QLatin1Char('/'), n - 1), rest.lastIndexOf(QLatin1Char('\\'), n - 1));
+            if (sl > 0 && sl >= sp) {
+                out << rest.left(sl + 1);
+                rest = rest.mid(sl + 1);
+            } else if (sp > 0) {
+                out << rest.left(sp);
+                rest = rest.mid(sp + 1);
+            } else {
+                out << rest.left(n);
+                rest = rest.mid(n);
+            }
+        }
+        out << rest;
+    }
+    // ... and at most kTipMaxLines lines (a name of many line breaks is not a tip as high as the screen)
+    if (out.size() > kTipMaxLines) {
+        out.resize(kTipMaxLines);
+        out.last() += QLatin1String("...");
+    }
+    return out.join(QLatin1Char('\n'));
+}
+
 QString wrapped(const QString &text, int designWidth)
 {
-    if (text.isEmpty() || Qt::mightBeRichText(text))
+    if (text.isEmpty())
         return text;
     const QFontMetrics fm(QToolTip::font());
     const int maxW = S(designWidth);
@@ -202,10 +252,36 @@ QString wrapped(const QString &text, int designWidth)
         }
         out << line;
     }
-    return out.join(QLatin1Char('\n'));
+    return bounded(out.join(QLatin1Char('\n')));
 }
 
 namespace {
+// The tip of an item of a Qt item view or header (MxListView shows its own through show()); false: Qt's handling
+bool itemTip(QWidget *viewport, QHelpEvent *he)
+{
+    auto *view = qobject_cast<QAbstractItemView *>(viewport->parentWidget());
+    if (!view || view->viewport() != viewport || qobject_cast<MxListView *>(view) || !view->model())
+        return false;
+    QString tip;
+    QRect rect;
+    if (auto *hv = qobject_cast<QHeaderView *>(view)) {
+        const int section = hv->logicalIndexAt(he->pos());
+        if (section < 0)
+            return false;
+        tip = view->model()->headerData(section, hv->orientation(), Qt::ToolTipRole).toString();
+    } else {
+        const QModelIndex idx = view->indexAt(he->pos());
+        if (!idx.isValid())
+            return false;
+        tip = idx.data(Qt::ToolTipRole).toString();
+        rect = view->visualRect(idx);
+    }
+    if (tip.isEmpty())
+        return false;
+    show(he->globalPos(), tip, viewport, rect);
+    return true;
+}
+
 class ToolTipWrapper : public QObject {
 public:
     using QObject::QObject;
@@ -216,24 +292,32 @@ protected:
         if (e->type() != QEvent::ToolTip || !o->isWidgetType())
             return false;
         auto *w = static_cast<QWidget *>(o);
-        const QString tip = w->toolTip();
-        if (tip.isEmpty() || Qt::mightBeRichText(tip))
-            return false;   // the widget's own handling (lists show cell texts, rich text wraps itself)
         auto *he = static_cast<QHelpEvent *>(e);
+        const QString tip = w->toolTip();
+        if (tip.isEmpty())
+            return itemTip(w, he);   // [iss-13] Qt's item views and headers: the tip of the item, bounded
         // below the widget: Qt puts the tip 16 px under the given point, so aim at the bottom edge
         const QPoint at(he->globalPos().x(), w->mapToGlobal(QPoint(0, w->height())).y() - 14);
-        QToolTip::showText(at, wrapped(tip), w, w->rect());
+        show(at, wrapped(tip), w, w->rect());
         return true;
     }
 };
 } // namespace
 
+void show(const QPoint &globalPos, const QString &text, QWidget *w, const QRect &rect)
+{
+    // [iss-13] plain text: the program's rule makes Qt's tip label plain before it gets the text (installed here too,
+    // for a program that has not installed the classic look yet)
+    installPlainTextRule(qApp);
+    QToolTip::showText(globalPos, bounded(text), w, rect);
+}
+
 void installToolTipWrapper(QObject *app)
 {
-    static QObject *installed = nullptr;
-    if (!app || installed == app)
+    // once per application object (the filter is its child)
+    if (!app || app->property("mxToolTipWrapper").toBool())
         return;
-    installed = app;
+    app->setProperty("mxToolTipWrapper", true);
     app->installEventFilter(new ToolTipWrapper(app));
 }
 

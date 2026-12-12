@@ -21,6 +21,7 @@
 #include "ui/dialogs/chat_warning_dialog.h"
 #include "ui/dialogs/user_windows.h"
 #include "ui/kit/selection_menu.h"
+#include "ui/kit/plain_text.h"
 #include "ui/kit/tips.h"
 #include "ui/kit/colors.h"
 #include "ui/kit/draw.h"
@@ -270,12 +271,12 @@ void ChannelListView::showFavoritesMenu()
     if (!favs.isEmpty()) {
         menu->addSeparator();
         for (const QString &f : favs)
-            menu->addAction(f, this, [this, f] { emit joinRequested(f); });
+            menu->addAction(literalMenuText(f), this, [this, f] { emit joinRequested(f); });   // [iss-13] '&' is a character
     }
     menu->addSeparator();
     QMenu *rm = menu->addMenu(tr("Remove"));
     for (const QString &f : favs)
-        rm->addAction(f, this, [this, f] { m_core->chat()->setFavouriteRoom(f, false); });
+        rm->addAction(literalMenuText(f), this, [this, f] { m_core->chat()->setFavouriteRoom(f, false); });
     rm->setEnabled(!favs.isEmpty());
     tips::explainMenu(menu);   // [ui-g] tool tips + status bar text of the entries
     menu->popup(m_favs->mapToGlobal(QPoint(0, m_favs->height())));

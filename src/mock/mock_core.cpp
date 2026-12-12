@@ -576,7 +576,7 @@ public:
                 continue;
             if (h.files.isEmpty()) {
                 for (int k = 0; k < 5; ++k)
-                    h.files << BundleFile{QStringLiteral("%1/part%2.bin").arg(h.fileName).arg(k + 1), h.size / 5, k};
+                    h.files << BundleFile{QStringLiteral("%1/part%2.bin").arg(h.fileName, QString::number(k + 1)), h.size / 5, k};
                 h.files << BundleFile{QStringLiteral(".pad/12345"), 12345, 5};   // hidden by the UI
             }
             const SearchHit copy = h;

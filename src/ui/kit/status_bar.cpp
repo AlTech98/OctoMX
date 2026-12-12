@@ -4,12 +4,12 @@
 #include <QtGui/QHelpEvent>
 #include <QtGui/QPainter>
 #include <QtWidgets/QSizeGrip>
-#include <QtWidgets/QToolTip>
 
 #include "ui/kit/colors.h"
 #include "ui/kit/draw.h"
 #include "ui/kit/scale.h"
 #include "ui/kit/theme.h"
+#include "ui/kit/tips.h"
 
 namespace mx::ui {
 
@@ -133,12 +133,12 @@ bool StatusBar::event(QEvent *e)
         QString text;
         const QRect r = summaryRect(&text);
         if (r.contains(h->pos()) && !m_summaryTip.isEmpty()) {
-            QToolTip::showText(h->globalPos(), m_summaryTip, this, r);
+            tips::show(h->globalPos(), m_summaryTip, this, r);
             return true;
         }
         const QString tip = fieldTipAt(h->pos());   // [iss-2]
         if (!tip.isEmpty()) {
-            QToolTip::showText(h->globalPos(), tip, this);
+            tips::show(h->globalPos(), tip, this);
             return true;
         }
     }

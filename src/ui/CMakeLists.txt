@@ -20,6 +20,15 @@ target_link_libraries(mxui PUBLIC mxapi Qt6::Core Qt6::Gui Qt6::Widgets)
 if(WIN32)
     target_link_libraries(mxui PUBLIC winmm shlwapi ole32)   # [ui-h] + AssocQueryString (File Launching verbs); [iss-7] ole32: QueryCurrentDefault
 endif()
+if(UNIX AND NOT APPLE)
+    # [iss-13] tray notices: does the notification daemon read the body as markup (kit/plain_text.cpp)? QtGui
+    # links QtDBus on Linux already: no new library in the package
+    find_package(Qt6 QUIET COMPONENTS DBus)
+    if(TARGET Qt6::DBus)
+        target_link_libraries(mxui PUBLIC Qt6::DBus)
+        target_compile_definitions(mxui PRIVATE MX_HAVE_DBUS)
+    endif()
+endif()
 if(APPLE)
     # [mac-1] Launch Services (os_integration_mac.cpp)
     target_link_libraries(mxui PUBLIC "-framework CoreServices" "-framework CoreFoundation")

@@ -263,9 +263,10 @@ QString identityOf(const QString &path)
     if (!ok)
         return QStringLiteral("-");
     return QStringLiteral("%1.%2.%3.%4.%5.%6.%7")
-        .arg(i.dwVolumeSerialNumber).arg(i.nFileIndexHigh).arg(i.nFileIndexLow).arg(i.nFileSizeHigh).arg(i.nFileSizeLow)
-        .arg((quint64(i.ftLastWriteTime.dwHighDateTime) << 32) | i.ftLastWriteTime.dwLowDateTime)
-        .arg((quint64(i.ftCreationTime.dwHighDateTime) << 32) | i.ftCreationTime.dwLowDateTime);
+        .arg(QString::number(i.dwVolumeSerialNumber), QString::number(i.nFileIndexHigh), QString::number(i.nFileIndexLow),
+             QString::number(i.nFileSizeHigh), QString::number(i.nFileSizeLow),
+             QString::number((quint64(i.ftLastWriteTime.dwHighDateTime) << 32) | i.ftLastWriteTime.dwLowDateTime),
+             QString::number((quint64(i.ftCreationTime.dwHighDateTime) << 32) | i.ftCreationTime.dwLowDateTime));
 #else
     struct stat st;
     if (::lstat(QFile::encodeName(path).constData(), &st) != 0)
@@ -277,8 +278,9 @@ QString identityOf(const QString &path)
     const qint64 mns = qint64(st.st_mtim.tv_sec) * 1000000000 + st.st_mtim.tv_nsec;
     const qint64 cns = qint64(st.st_ctim.tv_sec) * 1000000000 + st.st_ctim.tv_nsec;
 #endif
-    return QStringLiteral("%1.%2.%3.%4.%5.%6").arg(quint64(st.st_dev)).arg(quint64(st.st_ino)).arg(qint64(st.st_size))
-        .arg(mns).arg(cns).arg(int(st.st_mode));
+    return QStringLiteral("%1.%2.%3.%4.%5.%6").arg(QString::number(quint64(st.st_dev)), QString::number(quint64(st.st_ino)),
+                                                             QString::number(qint64(st.st_size)), QString::number(mns), QString::number(cns),
+                                                             QString::number(int(st.st_mode)));
 #endif
 }
 
@@ -981,7 +983,7 @@ QString Manager::installTarget(const ThemeData &t, ThemePtr *replaces) const
     // of another own id, the first free "-2", "-3" ...: only a theme of the same own id is replaced
     const QString base = installedIdFor(t.id);
     for (int n = 1; n < 1000; ++n) {
-        const QString candidate = n == 1 ? base : QStringLiteral("%1-%2").arg(base.left(55)).arg(n);
+        const QString candidate = n == 1 ? base : QStringLiteral("%1-%2").arg(base.left(55), QString::number(n));
         if (isReservedId(candidate))
             continue;
         const QString file = QDir(themesDir()).filePath(candidate + QLatin1Char('.') + QLatin1String(kExtension));

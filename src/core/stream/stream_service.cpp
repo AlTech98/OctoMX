@@ -560,8 +560,8 @@ void StreamService::housekeeping()
             s->fileCompared = true;
             if (d->streamFileName() != s->name || span.second - span.first != s->size)
                 qCWarning(lcCore).noquote() << QStringLiteral("stream %1: file %2 of the torrent is '%3' (%4 bytes); the search result "
-                                                              "listed '%5' (%6 bytes) there").arg(s->id).arg(s->file)
-                                                   .arg(userText(d->streamFileName())).arg(span.second - span.first).arg(userText(s->name)).arg(s->size);
+                                                              "listed '%5' (%6 bytes) there").arg(s->id, QString::number(s->file),
+                                                   userText(d->streamFileName()), QString::number(span.second - span.first), userText(s->name), QString::number(s->size));
         }
         for (StreamReader *r : std::as_const(s->readers)) {
             if (r->m_waitSinceMs >= 0) { waiting = true; waitAt = r->m_pos; }

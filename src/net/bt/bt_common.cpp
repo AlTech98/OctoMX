@@ -221,8 +221,8 @@ QString hexId(const lt::info_hash_t &ih)
 QString endpointString(const QString &host, int port)
 {
     if (host.contains(QLatin1Char(':')))
-        return QStringLiteral("[%1]:%2").arg(host).arg(port);
-    return QStringLiteral("%1:%2").arg(host).arg(port);
+        return QStringLiteral("[%1]:%2").arg(host, QString::number(port));
+    return QStringLiteral("%1:%2").arg(host, QString::number(port));
 }
 
 bool parseHostPort(const QString &in, QString *host, int *port, int defaultPort)
@@ -315,7 +315,7 @@ lt::settings_pack makeSettingsPack(const Config &c, bool online, int port, const
                 parts << QStringLiteral("[::]:%1").arg(port);
         } else {
             for (const QString &a : c.bindAddresses)
-                parts << QStringLiteral("%1:%2").arg(a.contains(QLatin1Char(':')) ? QStringLiteral("[%1]").arg(a) : a).arg(port);
+                parts << QStringLiteral("%1:%2").arg(a.contains(QLatin1Char(':')) ? QStringLiteral("[%1]").arg(a) : a, QString::number(port));
         }
         ifaces = parts.join(QLatin1Char(','));
     }
@@ -345,7 +345,7 @@ lt::settings_pack makeSettingsPack(const Config &c, bool online, int port, const
         // proxy only routers given by address (the DHT finds the rest through its saved nodes)
         if (proxied && QHostAddress(h).isNull())
             continue;
-        nodes << QStringLiteral("%1:%2").arg(h).arg(pt);
+        nodes << QStringLiteral("%1:%2").arg(h, QString::number(pt));
     }
     p.set_str(sp::dht_bootstrap_nodes, nodes.join(QLatin1Char(',')).toStdString());
     p.set_bool(sp::enable_incoming_utp, c.utp && c.proxyType != QLatin1String("http"));

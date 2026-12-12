@@ -61,7 +61,7 @@ int g_colorSeq = 0;
 ColorButton *colorAt(PageKit &k, const QString &label, QLatin1StringView key, Span s, int n)
 {
     ColorButton *b = k.color(label, QString(key), s.x, rowY(n), s.w, 17);
-    b->setObjectName(QStringLiteral("color_%1_%2").arg(k.page->property("mxPageId").toString().section(QLatin1Char('/'), -1)).arg(g_colorSeq++));
+    b->setObjectName(QStringLiteral("color_%1_%2").arg(k.page->property("mxPageId").toString().section(QLatin1Char('/'), -1), QString::number(g_colorSeq++)));
     // [ui-g] what the colour is for, and what a click does
     b->setToolTip(QObject::tr("%1. Click to choose another colour; it is used at once in every window.").arg(settingLabel(QString(key))));
     return b;

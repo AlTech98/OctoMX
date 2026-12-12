@@ -332,7 +332,7 @@ void SoulseekPlugin::retryLater(const QString &why, int baseMs)
     qint64 ms = qMin<qint64>(kMaxRetryMs, qint64(base) << qMin(m_failures, 8));
     ms += QRandomGenerator::global()->bounded(int(ms / 5) + 1);   // not everybody at once after a server restart
     ++m_failures;
-    log(QStringLiteral("not connected: %1, trying again in %2 seconds").arg(why).arg((ms + 999) / 1000));
+    log(QStringLiteral("not connected: %1, trying again in %2 seconds").arg(why, QString::number((ms + 999) / 1000)));
     logout(WaitingRetry, QStringLiteral("Trying again soon: %1").arg(why));
     if (m_started) m_retry.start(int(ms));
 }

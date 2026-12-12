@@ -38,6 +38,7 @@
 #include "ui/kit/colors.h"
 #include "ui/kit/theme_manager.h"
 #include "ui/kit/icons.h"
+#include "ui/kit/plain_text.h"
 #include "ui/kit/session.h"
 #include "ui/kit/scale.h"
 #include "ui/kit/theme.h"
@@ -324,7 +325,7 @@ void realPortTest(mx::Settings *s, int port, bool udp, bool mapPorts, QObject *c
         const QString name = r.friendlyName.isEmpty() ? r.address : QStringLiteral("%1 (%2)").arg(r.friendlyName, r.address);
         if (m.result == mx::PortMapping::Mapped)
             checkOnline(m.externalPort == m.internalPort ? QObject::tr("The router %1 forwards it.").arg(name)
-                                                         : QObject::tr("The router %1 forwards it as external port %2.").arg(name).arg(m.externalPort));
+                                                         : QObject::tr("The router %1 forwards it as external port %2.").arg(name, QString::number(m.externalPort)));
         else
             checkOnline(QObject::tr("The router did not forward it (%1).").arg(m.error));
     });
@@ -437,6 +438,7 @@ int main(int argc, char **argv)
         return rc;
     mx::ui::preApplicationSetup();
     QApplication app(argc, argv);
+    mx::ui::installPlainTextRule(&app);   // [iss-13] before any window or box: text from outside is never interpreted
     QCoreApplication::setApplicationName(QStringLiteral(MX_APP_NAME));
     QCoreApplication::setApplicationVersion(QStringLiteral(MX_VERSION_STRING));
     QGuiApplication::setApplicationDisplayName(QString());

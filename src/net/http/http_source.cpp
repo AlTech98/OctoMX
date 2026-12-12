@@ -172,7 +172,7 @@ void HttpRangeSource::onProbeDone(const ProbeOutcome &o)
         ++m_probeAttempts;
         ++m_retries;
         if (m_probeAttempts > m_cfg.maxRetries) {
-            failSource(QStringLiteral("%1 (after %2 attempts)").arg(r.error).arg(m_probeAttempts));
+            failSource(QStringLiteral("%1 (after %2 attempts)").arg(r.error, QString::number(m_probeAttempts)));
             return;
         }
         const int delay = qMin(60000, m_cfg.retryBaseMs << qMin(10, m_probeAttempts - 1));
@@ -611,7 +611,7 @@ void HttpRangeSource::onReplyDone(Req *q)
     }
     const QString why = err != QNetworkReply::NoError
         ? describeError(r)
-        : QStringLiteral("Connection closed early (%1 of %2 bytes)").arg(q->delivered).arg(q->length);
+        : QStringLiteral("Connection closed early (%1 of %2 bytes)").arg(QString::number(q->delivered), QString::number(q->length));
     retryReq(q, why);
 }
 
@@ -647,7 +647,7 @@ void HttpRangeSource::retryReq(Req *q, const QString &why, bool countAttempt)
     }
     if (q->attempts > m_cfg.maxRetries) {
         ++m_failStreak;
-        const QString err = QStringLiteral("%1 (gave up after %2 attempts)").arg(why).arg(q->attempts);
+        const QString err = QStringLiteral("%1 (gave up after %2 attempts)").arg(why, QString::number(q->attempts));
         if (m_failStreak >= 3) { failSource(err); return; }
         failReq(q, err);
         return;

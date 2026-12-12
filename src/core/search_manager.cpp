@@ -452,11 +452,13 @@ void SearchManager::finish(quint32 id)
     if (!s->cuts.isEmpty()) {   // [iss-2]
         QStringList cut;
         for (const SearchCut &c : std::as_const(s->cuts))
-            cut << QStringLiteral("%1(%2%3)").arg(c.source).arg(c.reason == SearchCut::SourceTotal ? QStringLiteral("total ")
-                                                              : c.reason == SearchCut::OurLimit ? QStringLiteral("limit ")
-                                                                                                 : QStringLiteral("full page"))
-                                          .arg(c.reason == SearchCut::SourceTotal ? (c.total >= 0 ? QString::number(c.total) : QStringLiteral("?"))
-                                               : c.reason == SearchCut::OurLimit ? QString::number(c.limit) : QString());
+            cut << QStringLiteral("%1(%2%3)").arg(c.source,
+                                                  c.reason == SearchCut::SourceTotal ? QStringLiteral("total ")
+                                                  : c.reason == SearchCut::OurLimit  ? QStringLiteral("limit ")
+                                                                                     : QStringLiteral("full page"),
+                                                  c.reason == SearchCut::SourceTotal ? (c.total >= 0 ? QString::number(c.total) : QStringLiteral("?"))
+                                                  : c.reason == SearchCut::OurLimit  ? QString::number(c.limit)
+                                                                                     : QString());
         qCInfo(lcSearch).noquote() << "search" << id << "more exist at:" << cut.join(QLatin1Char(' '));
     }
     if (s->hashMode) stopHashLookups(s);

@@ -12,6 +12,7 @@
 
 #include "mx/services.h"
 #include "mx/settings_keys.h"
+#include "ui/kit/plain_text.h"
 #include "ui/kit/selection_menu.h"
 #include "ui/kit/format.h"
 #include "ui/kit/icons.h"
@@ -58,7 +59,7 @@ QString BrowseWindow::windowTitleFor(const UserRef &u)
 {
     const QString name = u.name.isEmpty() ? u.id : u.name;
     const QString net = netName(u.net);
-    return tr("%1 on %2").arg(name, net);
+    return literalTitle(tr("%1 on %2").arg(name, net));   // [iss-13] a "[*]" in a name stays
 }
 
 SearchHit BrowseWindow::hitFor(const UserRef &u, const BrowseEntry &e)
@@ -301,10 +302,10 @@ void BrowseWindow::updateStatus()
     if (!m_failure.isEmpty())
         s = tr("Unable to browse> %1").arg(m_failure);
     else if (m_request)
-        s = m_model->entryCount() ? tr("Downloading list> %1 files (%2) so far").arg(m_model->entryCount()).arg(amount)
+        s = m_model->entryCount() ? tr("Downloading list> %1 files (%2) so far").arg(QString::number(m_model->entryCount()), amount)
                                   : tr("Downloading list...");
     else
-        s = tr("Finished downloading list> %1 files (%2) total").arg(m_model->entryCount()).arg(amount);
+        s = tr("Finished downloading list> %1 files (%2) total").arg(QString::number(m_model->entryCount()), amount);
     m_status->setFields({s});
 }
 

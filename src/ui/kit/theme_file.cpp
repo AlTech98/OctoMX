@@ -383,7 +383,7 @@ private:
             const Kind k = kindOf(d.filePath(e));
             if (k == Kind::Folder) {
                 if (depth + 1 > limits::kPathDepth) {
-                    *error = tr("%1: it lies more than %2 folders deep").arg(quote(r, 60)).arg(limits::kPathDepth);
+                    *error = tr("%1: it lies more than %2 folders deep").arg(quote(r, 60), QString::number(limits::kPathDepth));
                     return false;
                 }
                 if (!walk(r, depth + 1, names, count, error))
@@ -440,7 +440,7 @@ private:
         if (it != m_images.constEnd()) {
             if (it->width() > maxSide || it->height() > maxSide)
                 return fail(tr("%1 (%2): the picture is %3 x %4 pixels, more than %5 x %5")
-                                .arg(key, quote(path, 60)).arg(it->width()).arg(it->height()).arg(maxSide));
+                                .arg(key, quote(path, 60), QString::number(it->width()), QString::number(it->height()), QString::number(maxSide)));
             *out = *it;
             return true;
         }
@@ -505,7 +505,7 @@ bool Parser::theme(const QMap<QString, QString> &s)
         return fail(tr("[theme] format must be a whole number from 1"));
     if (format > kFormat)
         return fail(tr("it was made for a newer OctoMX (theme format %1; this OctoMX reads format %2 and older). "
-                       "Update OctoMX to use it.").arg(format).arg(kFormat));
+                       "Update OctoMX to use it.").arg(QString::number(format), QString::number(kFormat)));
     m_t->format = format;
     m_t->name = s.value(QStringLiteral("name")).simplified();
     if (m_t->name.isEmpty())
@@ -596,7 +596,7 @@ bool Parser::shape(const QMap<QString, QString> &s)
         bool ok = false;
         const int n = v.toInt(&ok);
         if (!ok || n < lo || n > hi)
-            return fail(tr("[shape] %1 must be a whole number from %2 to %3").arg(QLatin1String(key)).arg(lo).arg(hi));
+            return fail(tr("[shape] %1 must be a whole number from %2 to %3").arg(QLatin1String(key), QString::number(lo), QString::number(hi)));
         *out = n;
         return true;
     };
@@ -1005,7 +1005,7 @@ bool indexZip(const QByteArray &zip, QList<ZipEntry> *out, QString *error)
             return false;
         }
         if (usize > limits::kRatioFrom && qint64(usize) > qint64(csize) * limits::kRatio) {
-            *error = tr("%1 is packed more than %2 times smaller than it is, as an archive bomb is").arg(quote(name, 60)).arg(limits::kRatio);
+            *error = tr("%1 is packed more than %2 times smaller than it is, as an archive bomb is").arg(quote(name, 60), QString::number(limits::kRatio));
             return false;
         }
         total += usize;
@@ -1229,7 +1229,7 @@ bool walkPng(const QByteArray &d, int maxSide, PngWalk *w, QString *error)
                 return false;
             }
             if (wd > quint32(maxSide) || ht > quint32(maxSide)) {
-                *error = tr("the picture is %1 x %2 pixels, more than %3 x %3").arg(wd).arg(ht).arg(maxSide);
+                *error = tr("the picture is %1 x %2 pixels, more than %3 x %3").arg(QString::number(wd), QString::number(ht), QString::number(maxSide));
                 return false;
             }
             w->width = int(wd);
@@ -1960,7 +1960,7 @@ QStringList contrastProblems(const ThemeData &t)
     auto pair = [&](const QString &what, const QColor &fg, const QColor &bg) {
         const double c = Colors::contrast(fg, bg);
         if (c < limits::kContrastFloor)
-            out << QStringLiteral("%1: %2").arg(what).arg(c, 0, 'f', 1);
+            out << QStringLiteral("%1: %2").arg(what, QString::number(c, 'f', 1));
     };
     auto list = [&](const char *what, QLatin1StringView key) {
         pair(tr(what), t.color(QString(key)), t.color(QString(ListBackground)));

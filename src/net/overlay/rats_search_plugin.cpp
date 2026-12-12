@@ -346,10 +346,10 @@ QList<ServerEntry> RatsSearchPlugin::servers() const
         if (it != m_peers.constEnd()) {
             if (it->files >= 0) e.files = it->files;   // [core-5] files, not torrents
             e.description = QStringLiteral("%1 torrents, %2 files, %3%4")
-                                .arg(it->torrents >= 0 ? shortCount(it->torrents) : QStringLiteral("?"))
-                                .arg(it->files >= 0 ? shortCount(it->files) : QStringLiteral("?"))
-                                .arg(p.inbound ? QStringLiteral("in") : QStringLiteral("out"))
-                                .arg(p.transport.isEmpty() ? QString() : QStringLiteral("/") + p.transport);
+                                .arg(it->torrents >= 0 ? shortCount(it->torrents) : QStringLiteral("?"),
+                                     it->files >= 0 ? shortCount(it->files) : QStringLiteral("?"),
+                                     p.inbound ? QStringLiteral("in") : QStringLiteral("out"),
+                                     p.transport.isEmpty() ? QString() : QStringLiteral("/") + p.transport);
         }
         out << e;
     }

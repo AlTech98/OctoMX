@@ -9,6 +9,7 @@
 #include <QtWidgets/QAbstractButton>
 #include <QtWidgets/QColorDialog>
 #include <QtWidgets/QComboBox>
+#include <QtWidgets/QDialogButtonBox>
 #include <QtWidgets/QDoubleSpinBox>
 #include <QtWidgets/QFileDialog>
 #include <QtWidgets/QFontDialog>
@@ -16,6 +17,7 @@
 #include <QtWidgets/QInputDialog>
 #include <QtWidgets/QLineEdit>
 #include <QtWidgets/QMessageBox>
+#include <QtWidgets/QPushButton>
 #include <QtWidgets/QRadioButton>
 #include <QtWidgets/QSpinBox>
 #include <QtWidgets/QStyleOptionButton>
@@ -107,11 +109,38 @@ void SettingsBinder::setAskHook(const AskHook &h)
     askHook() = h;
 }
 
+namespace {
+// [iss-13] the one message box of the program: as QMessageBox::question / warning build it (the same buttons, the
+// same default), with its text plain by its own setting too (the plain-text rule makes it plain anyway)
+int plainMessageBox(QWidget *parent, QMessageBox::Icon icon, const QString &title, const QString &text, QMessageBox::StandardButtons buttons,
+                    QMessageBox::StandardButton defaultButton)
+{
+    QMessageBox box(icon, title, QString(), QMessageBox::NoButton, parent);
+    box.setTextFormat(Qt::PlainText);
+    box.setText(text);
+    auto *bb = box.findChild<QDialogButtonBox *>();
+    for (uint mask = QMessageBox::FirstButton; mask <= QMessageBox::LastButton; mask <<= 1) {
+        const uint sb = uint(buttons) & mask;
+        if (!sb)
+            continue;
+        QPushButton *b = box.addButton(QMessageBox::StandardButton(sb));
+        if (box.defaultButton())
+            continue;
+        if ((defaultButton == QMessageBox::NoButton && bb && bb->buttonRole(b) == QDialogButtonBox::AcceptRole) ||
+            (defaultButton != QMessageBox::NoButton && sb == uint(defaultButton)))
+            box.setDefaultButton(b);
+    }
+    if (box.exec() == -1)
+        return QMessageBox::Cancel;
+    return box.standardButton(box.clickedButton());
+}
+} // namespace
+
 int SettingsBinder::ask(QWidget *parent, const QString &title, const QString &text, int buttons, int defaultButton)
 {
     if (askHook())
         return askHook()(parent, title, text, buttons, defaultButton);
-    return QMessageBox::question(parent, title, text, QMessageBox::StandardButtons(buttons), QMessageBox::StandardButton(defaultButton));
+    return plainMessageBox(parent, QMessageBox::Question, title, text, QMessageBox::StandardButtons(buttons), QMessageBox::StandardButton(defaultButton));
 }
 
 void SettingsBinder::message(QWidget *parent, const QString &title, const QString &text)
@@ -120,7 +149,7 @@ void SettingsBinder::message(QWidget *parent, const QString &title, const QStrin
         messageHook()(parent, title, text);
         return;
     }
-    QMessageBox::warning(parent, title, text);
+    plainMessageBox(parent, QMessageBox::Warning, title, text, QMessageBox::Ok, QMessageBox::NoButton);
 }
 
 QString SettingsBinder::listToText(const QStringList &l)

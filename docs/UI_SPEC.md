@@ -277,6 +277,67 @@ All have transparent background.
 
 ---------------------------------------------------------------------------------------------------
 
+### 1.10 Text from outside is shown as it is [iss-13]
+
+File names, paths, nicknames, room names and topics, chat lines, server, tracker and router texts come from
+other people and are shown exactly as their characters, everywhere: never as rich text (no picture, link,
+table or font size from a name), never as a resource to load, never as an accelerator.
+* Every label, message box and tool tip is plain text (an application-wide rule, `ui/kit/plain_text.h`):
+  Qt's guess (`Qt::AutoText`) never runs on a text. An ordinary text looks as before; a name that looks like
+  HTML shows its `<` and `>`.
+* Tool tips: one function, `mx::ui::tips::show()`, also for the items of Qt's lists and headers (the tip of
+  an item comes from the model; a delegate's own `helpEvent()` is never called, and src/ui has none). A line
+  of a tip is at most about 80 characters wide (wrapped at a space or after a folder's `/` or `\`, or inside a
+  word longer than that); a tip shows at most 2,000 characters and at most 25 lines, then `...`. A file name
+  of up to about 80 characters shows on one line as before.
+* A name in a tool tip is on one line: a line break, a tab or another control character in it is a space
+  (`oneLine()`: file names and paths of search results, transfers, shared files and browsed users, user
+  labels, peer clients, room topics, and the full text of an elided cell). The lists themselves draw a name
+  on one line: there a line break is not drawn at all, a tab is a wide gap, another control character a box.
+* A server's own words in its row and in the network's status line (an eD2k server's refusal, "Refused the
+  login: \"...\"") are plain and on one line: a control character in them is a space, and the server and
+  network rows of the Networks page are drawn on one line.
+* OctoMX's own markup is built from fixed pieces (`mx::ui::RichText`: text, bold, italic, a sized span, a
+  line break, a link to an https address or an action word, the whole target matched) and shown in a
+  `mx::ui::RichLabel`, whose text can only come from a `RichText` (QLabel's `setText()`, `setNum()` and
+  `setTextFormat()` are deleted there: a later outside text does not compile), and in the Setup Wizard's
+  page titles. Users: the update box's "Open Download Page" link and the wizard titles. Every text in it is
+  escaped; it cannot name a picture, a style sheet or any other resource.
+* The chat rooms and server messages (`ChatOutput`) hold plain text only (links are made by OctoMX); the view
+  loads no resource and draws no picture, even for markup put into its document past the program.
+* A menu entry or a tab named by outside text (favourite rooms, shared folders, room and search tabs) shows a
+  `&` as a `&` and has no accelerator (`literalMenuText()`, the tab strip). A `[*]` in a nickname or a server
+  name stays in a window title (`literalTitle()`).
+* Tray notices: plain title and body. On Linux with a session bus Qt may send a notice to the desktop's
+  notification service, which reads the body as markup when it has the `body-markup` capability. OctoMX asks
+  the service without waiting, when the tray icon is made and again each time the service gets another owner
+  (one question per owner, never one per notice), and sends the body as it is only when the current owner
+  has answered without `body-markup`; until then, and when it does not answer at all, the body is escaped (a
+  notice never waits). Without a session bus (Qt's own balloon), on Windows and on macOS it goes as it is.
+  Cost: on a Linux desktop without a StatusNotifier host, where Qt shows its own balloon, a body with `<`,
+  `>` or `&` shows the escaped form (`&amp;`) unless the notification service said that it reads no markup.
+* Themes (theme-1): every text of a theme (name, author, description, version, notes, the file names inside
+  its archive and the error reasons that quote them or the theme's own words) is first cleaned by
+  `themes::plainText()` (line breaks and other white space become one space; control and format characters,
+  direction overrides and isolates, invisible fillers and piles of combining marks go; right-to-left text is
+  isolated; cut to a length) and then shown the program's one plain way: a `QLabel` (plain by the rule), a
+  message box of `SettingsBinder::message()` / `ask()` (plain by its own setting too), `literalMenuText()` in
+  the Theme submenus of the tray and of the Settings button, the status bar notice. A theme text never goes
+  into a tool tip or a tray notice. Network names keep `oneLine()`: unlike a theme's text, a name is also the
+  file that is saved and the cell of the list next to it, so its characters (a joiner inside an emoji, a mark,
+  its full length) stay as they are and only what breaks the line goes.
+* The source check in `tests/ui/tst_iss13.cpp` refuses new places in src/ui and src/app that would interpret
+  outside text; it reads the source without comments, but a `//` or `/*` inside a string or character
+  literal (also a raw string) is not a comment. A label's format may only be set to `Qt::PlainText`, spelled
+  so on the same line (a variable, a cast, a macro or a call split over two lines is refused), and the
+  reviewer's evasions of round 2 are part of its self-test.
+* Not covered:
+  * a label measured with `heightForWidth()` before it was ever polished parses its text once (the program
+    does that only for its own texts; the source check lists the places);
+  * the source check reads one line at a time: a call split over two lines (other than a format setter), a
+    macro defined outside src/ui and src/app, a `QTextEdit` reached through `auto` from a factory in another
+    folder, and a cast of a `RichLabel` to `QLabel` followed by `setText()` are not seen by it.
+
 ## 2. Colour table (default "dark background / light text" scheme)
 
 Sampled from native-pixel PNG/GIF screenshots (exact palette values, no anti-aliasing in these

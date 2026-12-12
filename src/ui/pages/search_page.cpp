@@ -28,6 +28,7 @@
 #include "ui/dialogs/save_folder.h"
 #include "ui/dialogs/simple_dialogs.h"
 #include "ui/dialogs/file_download_dialog.h"
+#include "ui/kit/plain_text.h"
 #include "ui/kit/selection_menu.h"
 #include "ui/kit/tips.h"
 #include "ui/kit/colors.h"
@@ -624,7 +625,7 @@ void SearchTab::showHistoryMenu()
     menu->setAttribute(Qt::WA_DeleteOnClose);
     const QStringList hist = m_core->search()->history();
     for (const QString &h : hist.mid(0, 20)) {
-        QAction *a = menu->addAction(QString(h).replace(QLatin1Char('&'), QStringLiteral("&&")));
+        QAction *a = menu->addAction(literalMenuText(h));
         connect(a, &QAction::triggered, this, [this, h] {
             m_edit1->setText(h);
             m_edit2->clear();
@@ -852,7 +853,7 @@ QString SearchTab::hashQueryFor(const QString &t1, const QString &t2)
                 size = p.mid(1).toLongLong();
         // an eD2k hash with its size becomes an ed2k:// link, so the size is known before any source answers
         if (size > 0 && h.size() == 32 && QByteArray::fromHex(h.toLatin1()).size() == 16)
-            return QStringLiteral("ed2k://|file|%1|%2|%3|/").arg(t1.isEmpty() ? QStringLiteral("file") : t1).arg(size).arg(h);
+            return QStringLiteral("ed2k://|file|%1|%2|%3|/").arg(t1.isEmpty() ? QStringLiteral("file") : t1, QString::number(size), h);
         return h;
     }
     if (looksLikeHashOrLink(t2))

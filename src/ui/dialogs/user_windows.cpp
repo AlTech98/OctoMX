@@ -13,6 +13,7 @@
 
 #include "mx/services.h"
 #include "mx/settings_keys.h"
+#include "ui/kit/plain_text.h"
 #include "ui/kit/selection_menu.h"
 #include "ui/kit/colors.h"
 #include "ui/kit/draw.h"
@@ -166,7 +167,7 @@ WhoisWindow::WhoisWindow(mx::Core *core, MainWindow *mw, const UserRef &user, QW
     setAttribute(Qt::WA_DeleteOnClose);
     setAutoFillBackground(true);
     setWindowIcon(appIcon());
-    setWindowTitle(tr("Whois: %1").arg(displayName(user)));
+    setWindowTitle(literalTitle(tr("Whois: %1").arg(displayName(user))));
     setMinimumSize(SS(260, 160));
     m_view = new WhoisView(this);
     m_browse = new PushButton(tr("Browse"), this);
@@ -229,7 +230,7 @@ void WhoisWindow::closeEvent(QCloseEvent *e)
 
 QString PrivateMessageWindow::windowTitleFor(const UserRef &u)
 {
-    return tr("%1 - Private Message").arg(displayName(u));
+    return literalTitle(tr("%1 - Private Message").arg(displayName(u)));   // [iss-13] a "[*]" in a name stays
 }
 
 PrivateMessageWindow::PrivateMessageWindow(mx::Core *core, MainWindow *mw, const UserRef &user, QWidget *parent)

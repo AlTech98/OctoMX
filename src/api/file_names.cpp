@@ -182,7 +182,8 @@ QString freeName(const QString &dir, const QString &name, const QStringList &tak
     };
     if (free(name)) return name;
     for (int i = 2; i < 10000; ++i) {
-        const QString n = ext.isEmpty() ? QStringLiteral("%1 (%2)").arg(base).arg(i) : QStringLiteral("%1 (%2).%3").arg(base).arg(i).arg(ext);
+        const QString n = ext.isEmpty() ? QStringLiteral("%1 (%2)").arg(base, QString::number(i))
+                                       : QStringLiteral("%1 (%2).%3").arg(base, QString::number(i), ext);
         if (free(n)) return n;
     }
     return name;

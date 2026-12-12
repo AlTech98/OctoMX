@@ -394,7 +394,7 @@ void Ed2kRangeSource::peerPacket(PeerConnection *pc, const Packet &p)
             if (verifyHashset(m_hashes.ed2k, m_size, parts)) {
                 m_core->learnHashset(m_hashes.ed2k, parts);
             } else {
-                m_core->log(QStringLiteral("bad hashset from %1 (%2 hashes), ignored").arg(userText(pc->describe())).arg(n));
+                m_core->log(QStringLiteral("bad hashset from %1 (%2 hashes), ignored").arg(userText(pc->describe()), QString::number(n)));
             }
             if (m_phase == PHashset) sendStartUpload();
             return;

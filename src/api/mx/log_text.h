@@ -27,6 +27,8 @@
 #include <string>
 
 #include <QtCore/QByteArray>
+#include <QtCore/QList>
+#include <QtCore/QPair>
 #include <QtCore/QString>
 #include <QtCore/QStringList>
 
@@ -52,7 +54,9 @@ QString userValuesIn(const QString &text, const QStringList &values);
 QString userPathsIn(const QString &text);
 
 // A sentence of the program that holds values of the user or of others, and that is shown and logged: built once
-// from one format, shown() has the values as they are, logged() has them marked.
+// from one format, shown() has the values as they are, logged() has them marked. [iss-13] Each call fills the lowest
+// %n of the program's own text only: a "%1" inside a value put in before (a server name, an adapter name, a path) is
+// never filled by a later call, unlike a chain of QString::arg.
 //
 //     const Sentence s = Sentence(QStringLiteral("Waiting for the network adapter \"%1\"")).user(bind);
 //     status.text = s.shown();  qCInfo(lcNet).noquote() << s.logged();
@@ -60,19 +64,26 @@ class Sentence
 {
 public:
     Sentence() = default;
-    explicit Sentence(const QString &format) : m_shown(format), m_logged(format) {}
+    explicit Sentence(const QString &format) : m_shown{format, {}}, m_logged{format, {}} {}
     Sentence &arg(const QString &programText);   // the lowest %n, the same in both
     Sentence &arg(qint64 n);
     Sentence &user(const QString &value);        // the lowest %n: as it is in shown(), marked in logged()
     Sentence &both(const QString &shown, const QString &logged);   // the lowest %n: a text and its form for the log
     Sentence &operator+=(const Sentence &other);
     Sentence &operator+=(const QString &programText);
-    const QString &shown() const { return m_shown; }
-    const QString &logged() const { return m_logged; }
-    bool isEmpty() const { return m_shown.isEmpty(); }
+    const QString &shown() const { return m_shown.text; }
+    const QString &logged() const { return m_logged.text; }
+    bool isEmpty() const { return m_shown.text.isEmpty(); }
 
 private:
-    QString m_shown, m_logged;
+    // a text and the ranges of it that are values (never searched for a %n again)
+    struct Filled {
+        QString text;
+        QList<QPair<qsizetype, qsizetype>> values;   // start, length
+        void fill(const QString &value, const QString *localized = nullptr);
+        void append(const Filled &other);
+    };
+    Filled m_shown, m_logged;
 };
 
 // [iss-10] The places where text leaves the program (the API's answers, the settings file, the chat sent, the

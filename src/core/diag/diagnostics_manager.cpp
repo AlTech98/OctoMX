@@ -651,17 +651,17 @@ DiagGroup DiagnosticsManager::generalGroup(const QList<NetFacts> &nets) const
                     nowUp > 0 && nowUp < 8 ? QStringLiteral("An upload limit this low also slows BitTorrent downloads (peers give back to those who give).") : QString());
     if (m_settings->b(keys::bandwidth::ScheduleEnabled))
         g.items << item(QStringLiteral("general.limit.schedule"), QStringLiteral("Bandwidth schedule"), DiagLevel::Ok,
-                        QStringLiteral("%1 to %2: %3 / %4 KB/s").arg(m_settings->s(keys::bandwidth::ScheduleStart), m_settings->s(keys::bandwidth::ScheduleEnd))
-                            .arg(m_settings->i(keys::bandwidth::ScheduleDownKBs)).arg(m_settings->i(keys::bandwidth::ScheduleUpKBs)),
+                        QStringLiteral("%1 to %2: %3 / %4 KB/s").arg(m_settings->s(keys::bandwidth::ScheduleStart), m_settings->s(keys::bandwidth::ScheduleEnd),
+                                 QString::number(m_settings->i(keys::bandwidth::ScheduleDownKBs)), QString::number(m_settings->i(keys::bandwidth::ScheduleUpKBs))),
                         QStringLiteral("down / up, 0 = unlimited"));
     g.items << item(QStringLiteral("general.slots"), QStringLiteral("Download slots"), DiagLevel::Ok,
-                    QStringLiteral("%1 active of %2, torrents %3 at once").arg(m_engine ? m_engine->activeDownloadCount() : 0)
-                        .arg(m_settings->i(keys::transfers::MaxDownloads)).arg(m_settings->i(keys::bt::MaxActiveDownloads)),
+                    QStringLiteral("%1 active of %2, torrents %3 at once").arg(QString::number(m_engine ? m_engine->activeDownloadCount() : 0),
+                             QString::number(m_settings->i(keys::transfers::MaxDownloads)), QString::number(m_settings->i(keys::bt::MaxActiveDownloads))),
                     QStringLiteral("sources per download %1").arg(m_settings->i(keys::transfers::MaxSourcesPerDownload)),
                     QStringLiteral("More torrents than \"Active torrent downloads\" wait as \"Queued by BitTorrent\" until one finishes or is paused."));
     g.items << item(QStringLiteral("general.connections"), QStringLiteral("Connection limits"), DiagLevel::Ok,
-                    QStringLiteral("BitTorrent %1 (%2 per torrent), eD2k %3").arg(m_settings->i(keys::bt::MaxConnections))
-                        .arg(m_settings->i(keys::bt::MaxConnectionsPerTorrent)).arg(m_settings->i(keys::ed2k::MaxConnections)));
+                    QStringLiteral("BitTorrent %1 (%2 per torrent), eD2k %3").arg(QString::number(m_settings->i(keys::bt::MaxConnections)),
+                             QString::number(m_settings->i(keys::bt::MaxConnectionsPerTorrent)), QString::number(m_settings->i(keys::ed2k::MaxConnections))));
     // firewall
 #ifdef Q_OS_WIN
     if (m_firewallRunning && !m_firewall.checked)
@@ -800,7 +800,7 @@ DiagGroup DiagnosticsManager::networkGroup(const NetFacts &n) const
                 const Reach r = t.r.ok ? Reach::Yes : Reach::No;
                 if (tcp == Reach::Unknown || r == Reach::Yes || (r == Reach::No && tcp == Reach::No)) {
                     tcp = r;
-                    tcpEv = QStringLiteral("%1 says port %2 is %3 (%4)").arg(t.what).arg(b.port).arg(t.r.ok ? QStringLiteral("open") : QStringLiteral("closed"), ago(t.when));
+                    tcpEv = QStringLiteral("%1 says port %2 is %3 (%4)").arg(t.what, QString::number(b.port), t.r.ok ? QStringLiteral("open") : QStringLiteral("closed"), ago(t.when));
                     if (r == Reach::No) {
                         const diag::RouterInfo ri = m_mapper->router();
                         for (const PortMapping &pm : m_mapper->mappings())
@@ -1219,8 +1219,7 @@ void DiagnosticsManager::checkPortsOnline()
         QTimer::singleShot(delay, this, [this, tmpl, port, service, left] {
             diag::publicPortCheck(this, m_nam, tmpl, port, 15000, [this, port, service, left](const CheckResult &r) {
                 m_portChecks.insert(port, Timed{r, QDateTime::currentDateTime(), service});
-                qCInfo(lcDiag).noquote() << QStringLiteral("port check by %1: TCP %2 %3").arg(userText(service)).arg(port)
-                                                .arg(r.answered ? (r.ok ? QStringLiteral("open") : QStringLiteral("closed")) : QStringLiteral("no verdict (%1)").arg(r.error));
+                qCInfo(lcDiag).noquote() << QStringLiteral("port check by %1: TCP %2 %3").arg(userText(service), QString::number(port), r.answered ? (r.ok ? QStringLiteral("open") : QStringLiteral("closed")) : QStringLiteral("no verdict (%1)").arg(r.error));
                 if (--*left == 0) m_portCheckRunning = false;
                 scheduleReportChanged();
             });
@@ -1321,7 +1320,7 @@ void DiagnosticsManager::testStep()
                     if (!diag::parseUdpTracker(u, &h, &port) || n >= 3) continue;
                     ++n;
                     ++m_pending;
-                    const QString what = QStringLiteral("%1:%2").arg(h).arg(port);
+                    const QString what = QStringLiteral("%1:%2").arg(h, QString::number(port));
                     diag::udpTrackerHandshake(this, h, port, 8000, [this, what](const CheckResult &r) {
                         m_udpTrackers << Timed{r, QDateTime::currentDateTime(), what};
                         --m_pending;
@@ -1334,7 +1333,7 @@ void DiagnosticsManager::testStep()
                     if (!diag::parseHostPortText(s, &h, &port, 6881) || n >= 2) continue;
                     ++n;
                     ++m_pending;
-                    const QString what = QStringLiteral("%1:%2").arg(h).arg(port);
+                    const QString what = QStringLiteral("%1:%2").arg(h, QString::number(port));
                     diag::dhtPing(this, h, port, 8000, [this, what](const CheckResult &r) {
                         m_dhtPings << Timed{r, QDateTime::currentDateTime(), what};
                         --m_pending;

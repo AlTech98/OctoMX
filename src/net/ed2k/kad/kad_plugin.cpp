@@ -324,10 +324,10 @@ mx::PluginDiagnostics KadPlugin::diagnostics() const
                             m_node->firewalled() ? QStringLiteral("firewalled users need one to be reached") : QStringLiteral("not needed"), QString()};
     // [iss-11] how far publishing is, and what runs: for a firewalled user everything hangs on the buddy
     d.items << mx::DiagItem{QStringLiteral("kad.publish"), QStringLiteral("Published"), mx::DiagLevel::Ok,
-                            QStringLiteral("%1 of %2 files, %3 of %4 keywords").arg(m_node->publishedFileCount()).arg(m_node->sharedFileCount())
-                                .arg(m_node->storedKeywordCount()).arg(m_node->publishedKeywordCount()),
-                            QStringLiteral("lookups: %1; buddy searches %2, offers %3").arg(m_node->lookupSummary())
-                                .arg(m_node->counters().buddyRequests).arg(m_node->counters().buddyOffers),
+                            QStringLiteral("%1 of %2 files, %3 of %4 keywords").arg(QString::number(m_node->publishedFileCount()), QString::number(m_node->sharedFileCount()),
+                                     QString::number(m_node->storedKeywordCount()), QString::number(m_node->publishedKeywordCount())),
+                            QStringLiteral("lookups: %1; buddy searches %2, offers %3").arg(m_node->lookupSummary(), QString::number(m_node->counters().buddyRequests),
+                                     QString::number(m_node->counters().buddyOffers)),
                             QStringLiteral("Files and keywords a Kad node stored for this session. Firewalled, nothing is published while there is no buddy.")};
     {   // [enc-1] Kad 2 packet obfuscation (contacts of version 6 and later; always on, as in eMule)
         const KadCounters &k = m_node->counters();
@@ -430,12 +430,12 @@ QList<mx::ServerEntry> KadPlugin::servers() const
         for (const Contact *c : contacts) {
             mx::ServerEntry e;
             e.net = mx::Net::Kad;
-            e.address = QStringLiteral("%1:%2").arg(kadIpToString(c->ip)).arg(c->udpPort);
+            e.address = QStringLiteral("%1:%2").arg(kadIpToString(c->ip), QString::number(c->udpPort));
             e.id = e.address;
             e.name = QStringLiteral("Kad %1").arg(c->id.toHex().left(8));
             e.state = c->type <= 2 ? mx::ConnState::Connected : (c->type == 4 ? mx::ConnState::Error : mx::ConnState::Connecting);
-            e.description = QStringLiteral("Kad v%1, type %2%3, TCP %4").arg(c->version).arg(c->type)
-                                .arg(c->ipVerified ? QStringLiteral(", verified") : QString()).arg(c->tcpPort);
+            e.description = QStringLiteral("Kad v%1, type %2%3, TCP %4").arg(QString::number(c->version), QString::number(c->type),
+                                     c->ipVerified ? QStringLiteral(", verified") : QString(), QString::number(c->tcpPort));
             out << e;
         }
     }
@@ -460,7 +460,7 @@ void KadPlugin::addServer(const QString &address, const QString &name)
     QString host;
     quint16 port = 0;
     if (!parseHostPortStr(address.trimmed(), &host, &port)) return;
-    const QString key = QStringLiteral("%1:%2").arg(host).arg(port);
+    const QString key = QStringLiteral("%1:%2").arg(host, QString::number(port));
     QStringList list = bootstrapSetting();
     if (!list.contains(key) && m_core->cfg().s) {
         list << key;

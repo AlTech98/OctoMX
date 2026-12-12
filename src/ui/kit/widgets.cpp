@@ -448,6 +448,7 @@ ThinButton *TabStrip::setLeadingButton(IconId icon, const QString &text)
 int TabStrip::addTab(const QString &text, bool withIcon, IconId icon)
 {
     ThinButton *b = withIcon ? new ThinButton(icon, text, this) : new ThinButton(text, this);
+    b->setShortcut(QKeySequence());   // [iss-13] a tab named by outside text (a room, a search): '&' is no accelerator
     b->setCentered(!withIcon);
     b->setCheckable(false);
     b->show();
@@ -479,8 +480,10 @@ void TabStrip::removeTab(int index)
 
 void TabStrip::setTabText(int index, const QString &text)
 {
-    if (ThinButton *b = m_tabs.value(index))
+    if (ThinButton *b = m_tabs.value(index)) {
         b->setText(text);
+        b->setShortcut(QKeySequence());
+    }
 }
 
 QString TabStrip::tabText(int index) const

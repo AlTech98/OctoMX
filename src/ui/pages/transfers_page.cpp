@@ -628,8 +628,8 @@ QString TransfersPage::filterNote(const MxListView *list, bool uploads) const
 {
     if (!list || list->filterText().isEmpty())
         return QString();
-    return uploads ? tr("%1 of %2 uploads shown").arg(list->filterMatches()).arg(list->filterTotal())
-                   : tr("%1 of %2 downloads shown").arg(list->filterMatches()).arg(list->filterTotal());
+    return uploads ? tr("%1 of %2 uploads shown").arg(QString::number(list->filterMatches()), QString::number(list->filterTotal()))
+                   : tr("%1 of %2 downloads shown").arg(QString::number(list->filterMatches()), QString::number(list->filterTotal()));
 }
 
 QModelIndexList TransfersPage::shownSelection(const MxListView *list)

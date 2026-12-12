@@ -6,6 +6,7 @@
 
 #include <QtCore/QCoreApplication>
 #include <QtCore/QDir>
+#include <QtCore/QLocale>
 #include <QtCore/QUrl>
 
 namespace mx {
@@ -136,45 +137,90 @@ QString userPathsIn(const QString &text)
     return userValuesIn(text, v);
 }
 
+// [iss-13] as QString::arg (every "%n" / "%Ln" with the lowest n, n of one or two digits), but only in the program's own
+// text: the values put in before are skipped
+void Sentence::Filled::fill(const QString &value, const QString *localized)
+{
+    struct Place { qsizetype at, len; bool l; };
+    QList<Place> places;
+    int lowest = 100;
+    qsizetype v = 0;   // the next value range at or after i
+    for (qsizetype i = 0; i < text.size(); ++i) {
+        while (v < values.size() && values[v].first + values[v].second <= i) ++v;
+        if (v < values.size() && i >= values[v].first) {
+            i = values[v].first + values[v].second - 1;
+            continue;
+        }
+        if (text.at(i) != QLatin1Char('%')) continue;
+        qsizetype j = i + 1;
+        const bool l = j < text.size() && text.at(j) == QLatin1Char('L');
+        if (l) ++j;
+        if (j >= text.size() || !text.at(j).isDigit() || text.at(j).digitValue() < 0) continue;
+        int n = text.at(j).digitValue();
+        ++j;
+        if (j < text.size() && text.at(j).isDigit() && text.at(j).digitValue() >= 0) n = n * 10 + text.at(j++).digitValue();
+        if (n < lowest) { lowest = n; places.clear(); }
+        if (n == lowest) places.append({i, j - i, l});
+    }
+    // from the end, so that the earlier positions stay valid
+    for (qsizetype k = places.size() - 1; k >= 0; --k) {
+        const Place &p = places[k];
+        const QString &put = p.l && localized ? *localized : value;
+        text.replace(p.at, p.len, put);
+        const qsizetype shift = put.size() - p.len;
+        for (auto &r : values) if (r.first > p.at) r.first += shift;
+        values.append({p.at, put.size()});
+    }
+    std::sort(values.begin(), values.end());
+}
+
+void Sentence::Filled::append(const Filled &other)
+{
+    const qsizetype base = text.size();
+    text += other.text;
+    for (const auto &r : other.values) values.append({base + r.first, r.second});
+}
+
 Sentence &Sentence::arg(const QString &programText)
 {
-    m_shown = m_shown.arg(programText);
-    m_logged = m_logged.arg(programText);
+    m_shown.fill(programText);
+    m_logged.fill(programText);
     return *this;
 }
 
 Sentence &Sentence::arg(qint64 n)
 {
-    m_shown = m_shown.arg(n);
-    m_logged = m_logged.arg(n);
+    const QString plain = QString::number(n), localized = QLocale().toString(n);
+    m_shown.fill(plain, &localized);
+    m_logged.fill(plain, &localized);
     return *this;
 }
 
 Sentence &Sentence::user(const QString &value)
 {
-    m_shown = m_shown.arg(value);
-    m_logged = m_logged.arg(userText(value));
+    m_shown.fill(value);
+    m_logged.fill(userText(value));
     return *this;
 }
 
 Sentence &Sentence::both(const QString &shown, const QString &logged)
 {
-    m_shown = m_shown.arg(shown);
-    m_logged = m_logged.arg(logged);
+    m_shown.fill(shown);
+    m_logged.fill(logged);
     return *this;
 }
 
 Sentence &Sentence::operator+=(const Sentence &other)
 {
-    m_shown += other.m_shown;
-    m_logged += other.m_logged;
+    m_shown.append(other.m_shown);
+    m_logged.append(other.m_logged);
     return *this;
 }
 
 Sentence &Sentence::operator+=(const QString &programText)
 {
-    m_shown += programText;
-    m_logged += programText;
+    m_shown.text += programText;
+    m_logged.text += programText;
     return *this;
 }
 

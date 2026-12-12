@@ -11,7 +11,7 @@ namespace mx::ed2k {
 
 QString ServerInfo::address() const
 {
-    if (ip == 0 && !dynHost.isEmpty()) return QStringLiteral("%1:%2").arg(dynHost).arg(port);
+    if (ip == 0 && !dynHost.isEmpty()) return QStringLiteral("%1:%2").arg(dynHost, QString::number(port));
     return QStringLiteral("%1:%2").arg(ipToString(ip)).arg(port);
 }
 

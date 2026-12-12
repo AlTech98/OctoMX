@@ -393,8 +393,7 @@ void GnutellaPlugin::onQuery(UltrapeerConnection *c, const Message &m)
     QueryMsg q;
     if (!parseQuery(m.payload, &q)) return;
     if (m_stats.queriesSeen <= 30)
-        log(QStringLiteral("query routed to us by %1 (hops %2): \"%3\"%4").arg(userText(c->id())).arg(m.hops).arg(userText(q.effectiveText().left(60)))
-                .arg(q.sha1s.isEmpty() ? QString() : QStringLiteral(" + ") + sha1Urn(q.sha1s.first())));
+        log(QStringLiteral("query routed to us by %1 (hops %2): \"%3\"%4").arg(userText(c->id()), QString::number(m.hops), userText(q.effectiveText().left(60)), q.sha1s.isEmpty() ? QString() : QStringLiteral(" + ") + sha1Urn(q.sha1s.first())));
     if (q.firewalled() && firewalled()) return;          // neither side could connect
     QList<int> matches;
     for (const QByteArray &sha1 : q.sha1s) {
@@ -478,8 +477,7 @@ void GnutellaPlugin::onPush(UltrapeerConnection *c, const Message &m)
     mx::SharedFile f;
     QString name = QStringLiteral("browse");
     if (sharedByIndex(p.index, &f)) name = f.name;
-    log(QStringLiteral("PUSH from %1 for index %2: connecting back%3").arg(userText(target.toString())).arg(p.index)
-            .arg(p.tls && tlsMode() != TlsMode::Off ? QStringLiteral(" with TLS") : QString()));
+    log(QStringLiteral("PUSH from %1 for index %2: connecting back%3").arg(userText(target.toString()), QString::number(p.index), p.tls && tlsMode() != TlsMode::Off ? QStringLiteral(" with TLS") : QString()));
     QTcpSocket *s = newSocket(p.tls, this);   // [enc-1]
     ++m_pushConnecting;
     const QByteArray giv = "GIV " + QByteArray::number(p.index) + ':' + guidHex(m_guid).toLatin1() + '/' + name.toUtf8() + "\n\n";

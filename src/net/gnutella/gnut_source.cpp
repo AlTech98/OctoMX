@@ -520,7 +520,7 @@ void GnutSource::deliverBody()
             if (semi > 0) { bool o = false; const QByteArray r = mx::hash::fromBase32(m_thexUri.mid(semi + 1), &o); if (o && r.size() == 24) expected = r; }
         }
         if (parseThex(m_thexBuf, m_size, expected, &t, &err)) {
-            m_host->sourceLog(QStringLiteral("THEX from %1: depth %2, %3 nodes of %4 bytes").arg(userText(m_desc.addr.toString())).arg(t.depth).arg(t.deepest.size()).arg(t.unitSize));
+            m_host->sourceLog(QStringLiteral("THEX from %1: depth %2, %3 nodes of %4 bytes").arg(userText(m_desc.addr.toString()), QString::number(t.depth), QString::number(t.deepest.size()), QString::number(t.unitSize)));
             m_host->thexLearned(m_downloadId, t);
         } else {
             m_host->sourceLog(QStringLiteral("THEX from %1 rejected: %2").arg(userText(m_desc.addr.toString()), err));

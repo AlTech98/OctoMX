@@ -523,7 +523,7 @@ void OverlayPlugin::start()
     dialBootstrap();
     qCInfo(lcOverlay) << "overlay node" << m_node->nodeId().left(8) << "user" << userText(m_displayName) << "port"
                       << m_node->listenPort();
-    Q_EMIT logMessage(QStringLiteral("OctoMX overlay: %1 listening on port %2").arg(userText(m_displayName)).arg(m_node->listenPort()));
+    Q_EMIT logMessage(QStringLiteral("OctoMX overlay: %1 listening on port %2").arg(userText(m_displayName), QString::number(m_node->listenPort())));
     updateStatus(true);
 }
 
@@ -1611,8 +1611,8 @@ void OverlayPlugin::tick()
     if (m_tickCount % 240 == 0 && m_running && m_node && m_node->peerCount() == 0 && !hiddenMode())
         qCInfo(lcOverlay).noquote() << QStringLiteral("no other OctoMX user after %1 s: listen port %2, DHT port %3, %4 DHT nodes, "
                                                       "%5 peer address(es) known from before")
-                                           .arg(m_startedAt.elapsed() / 1000).arg(m_node->listenPort()).arg(m_node->dhtPort())
-                                           .arg(m_node->dhtNodes()).arg(m_node->knownPeerAddresses(1000).size());
+                                           .arg(QString::number(m_startedAt.elapsed() / 1000), QString::number(m_node->listenPort()), QString::number(m_node->dhtPort()),
+                                                QString::number(m_node->dhtNodes()), QString::number(m_node->knownPeerAddresses(1000).size()));
     if (m_tickCount % 1200 == 0) {   // ~5 min
         saveHashLinks();
         m_peerGate.prune();

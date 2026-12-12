@@ -20,6 +20,8 @@
 #include "mx/file_names.h"
 #include "mx/log_text.h"
 #include "mx/services.h"
+#include "ui/dialogs/settings_binding.h"
+#include "ui/kit/plain_text.h"
 #include "ui/kit/scale.h"
 #include "ui/kit/selection_menu.h"
 #include "ui/kit/widgets.h"
@@ -205,7 +207,7 @@ void message(QWidget *parent, const QString &title, const QString &text)
         qInfo("rename: %s: %s", qPrintable(title), qPrintable(userText(text)));   // a test reads it: the text marked as a whole
         return;
     }
-    QMessageBox::warning(parent, title, text);
+    SettingsBinder::message(parent, title, text);   // [iss-13] the plain box (the text quotes names)
 }
 
 bool askTaken(QWidget *parent, const QString &name, const QString &free)
@@ -216,7 +218,8 @@ bool askTaken(QWidget *parent, const QString &name, const QString &free)
                     RenameDialog::tr("A file or folder named \"%1\" is there already, and it is never overwritten.\n\nUse the name \"%2\" instead?")
                         .arg(name, free),
                     QMessageBox::Yes | QMessageBox::No, parent);
-    box.button(QMessageBox::Yes)->setText(RenameDialog::tr("Use \"%1\"").arg(free));
+    box.setTextFormat(Qt::PlainText);   // [iss-13] names as written
+    box.button(QMessageBox::Yes)->setText(RenameDialog::tr("Use \"%1\"").arg(literalMenuText(free)));   // [iss-13] "&" is no accelerator
     box.button(QMessageBox::Yes)->setToolTip(RenameDialog::tr("Rename it to the free name"));
     box.button(QMessageBox::No)->setText(RenameDialog::tr("Another Name..."));
     box.button(QMessageBox::No)->setToolTip(RenameDialog::tr("Back to the name, to type another one"));

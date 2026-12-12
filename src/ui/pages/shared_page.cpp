@@ -23,6 +23,7 @@
 #include "ui/dialogs/remove_dialogs.h"
 #include "ui/dialogs/share_dialogs.h"
 #include "ui/kit/selection_menu.h"
+#include "ui/kit/plain_text.h"
 #include "ui/kit/tips.h"
 #include "ui/kit/format.h"
 #include "ui/kit/list_view.h"
@@ -239,7 +240,7 @@ QStringList SharedPage::statusFields() const
     if (!m_scan.isEmpty())
         f << m_scan;
     else if (n > 0 && m_model->hashedCount() < n)
-        f << tr("%1 of %2 files hashed").arg(m_model->hashedCount()).arg(n);
+        f << tr("%1 of %2 files hashed").arg(QString::number(m_model->hashedCount()), QString::number(n));
     return f;
 }
 
@@ -275,7 +276,7 @@ void SharedPage::showUnshareMenu()
         QString label = shared::displayDir(key);
         if (!f.recursive)
             label += tr("  (no sub folders)");
-        menu->addAction(label, this, [this, key] { unshareFolderKey(key); });
+        menu->addAction(literalMenuText(label), this, [this, key] { unshareFolderKey(key); });
     }
     if (folders.isEmpty())
         menu->addAction(tr("(no shared folders)"))->setEnabled(false);

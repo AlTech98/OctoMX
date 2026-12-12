@@ -4,6 +4,7 @@
 #include "mx/services.h"
 #include "ui/kit/colors.h"
 #include "ui/kit/format.h"
+#include "ui/kit/plain_text.h"
 #include "ui/models/roles.h"
 
 namespace mx::ui {
@@ -193,7 +194,7 @@ QVariant ServerModel::data(const QModelIndex &i, int role) const
         const NetworkStatus &s = m_nets[i.row()];
         const bool enabled = s.state != ConnState::Disabled;
         switch (role) {
-        case Qt::DisplayRole: return networkRowText(s, enabled);
+        case Qt::DisplayRole: return oneLine(networkRowText(s, enabled));   // [iss-13] one line
         case Qt::ForegroundRole: return stateColor(s.state);
         case IdRole: return netName(s.net);
         case KindRole: return 0;
@@ -204,7 +205,7 @@ QVariant ServerModel::data(const QModelIndex &i, int role) const
     switch (role) {
     case Qt::DisplayRole: {
         const QString name = e.name.isEmpty() ? netName(e.net) : e.name;
-        return QStringLiteral("[%1]  %2  %3").arg(name, e.address, serverStatusText(e));
+        return oneLine(QStringLiteral("[%1]  %2  %3").arg(name, e.address, serverStatusText(e)));   // [iss-13] a server's words: one line
     }
     case Qt::ForegroundRole: return stateColor(e.state);
     case IdRole: return e.id;

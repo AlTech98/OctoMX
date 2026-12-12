@@ -19,6 +19,7 @@
 #include "mx/services.h"
 #include "ui/kit/format.h"
 #include "ui/kit/free_space.h"
+#include "ui/kit/plain_text.h"
 #include "ui/kit/scale.h"
 #include "ui/kit/tips.h"
 
@@ -71,7 +72,7 @@ QMenu *addMenu(QMenu *menu, const QString &title, const QString &toolTip, QWidge
     sub->menuAction()->setToolTip(tips::wrapped(toolTip));
     sub->menuAction()->setStatusTip(toolTip);
     for (const QString &folder : recent(s)) {
-        QAction *a = sub->addAction(shortPath(folder, sub->font()).replace(QLatin1Char('&'), QLatin1String("&&")), parent,
+        QAction *a = sub->addAction(literalMenuText(shortPath(folder, sub->font())), parent,
                                     [chosen, folder] { chosen(folder); });
         a->setToolTip(QObject::tr("Save it in %1").arg(QDir::toNativeSeparators(folder)));
     }

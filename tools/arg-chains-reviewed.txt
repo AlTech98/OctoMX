@@ -1,0 +1,258 @@
+# [iss-13] Reviewed QString::arg chains (tools/check-arg-chains.py): "<file>|<first .arg() value>". Each value here
+# can never hold outside text: a number in a variable (a count, a port, a size, a state), OctoMX's own words (a
+# network name, a protocol, a mode), an address formatted from numbers, Qt's own error text, or an argument of the
+# test script driver. A chain whose value can hold outside text (a file name, a nickname, a host name, a server's
+# reply) is not listed: it is written as one .arg(a, b) call. Reviewed in iss-13 round 2 (260 values then).
+src/api/background.cpp|cls
+src/api/bind_relay.cpp|ipv6 ? QLatin1Char('6') : QLatin1Char('4')
+src/api/durable_file.cpp|r.first
+src/api/durable_file.cpp|r.second
+src/api/problem_report.cpp|kind
+src/api/problem_report.cpp|s.peers
+src/api/settings_schema.cpp|s.at(1)
+src/api/settings_schema.cpp|s.at(2)
+src/api/update_install.cpp|QLatin1String(kPackageBaseName)
+src/api/update_install.cpp|lineNo
+src/api/update_install.cpp|method
+src/api/update_install.cpp|v[0]
+src/api/update_install.cpp|v[1]
+src/app/app_log.cpp|QDateTime::currentDateTime().toString(QStringLiteral("yyyy-MM-dd HH:mm:ss.zzz"))
+src/app/app_log.cpp|QLatin1Char(k)
+src/app/main.cpp|mx::ui::iconName(id)
+src/app/main.cpp|present
+src/core/diag/diag_rules.cpp|c.activeDownloads
+src/core/diag/diag_rules.cpp|countNoun(f.sourcesKnown, QStringLiteral("source"))
+src/core/diag/diag_rules.cpp|countNoun(known, QStringLiteral("peer"))
+src/core/diag/diag_rules.cpp|f.sourcesQueued
+src/core/diag/diag_rules.cpp|failed
+src/core/diag/diag_rules.cpp|hs
+src/core/diag/diag_rules.cpp|known
+src/core/diag/diag_rules.cpp|t.connectAttempts
+src/core/diag/diag_rules.cpp|t.connectedNow
+src/core/diag/diag_rules.cpp|trackers
+src/core/diag/diagnostics_manager.cpp|b.proto
+src/core/diag/diagnostics_manager.cpp|c.activeDownloads
+src/core/diag/diagnostics_manager.cpp|countNoun(t.seedsConnected, QStringLiteral("seed"))
+src/core/diag/diagnostics_manager.cpp|f.active
+src/core/diag/diagnostics_manager.cpp|f.activeSec
+src/core/diag/diagnostics_manager.cpp|f.id
+src/core/diag/diagnostics_manager.cpp|f.paused
+src/core/diag/diagnostics_manager.cpp|f.sourcesKnown
+src/core/diag/diagnostics_manager.cpp|f.sourcesOpen
+src/core/diag/diagnostics_manager.cpp|f.sourcesQueued
+src/core/diag/diagnostics_manager.cpp|f.sourcesTransferring
+src/core/diag/diagnostics_manager.cpp|good
+src/core/diag/diagnostics_manager.cpp|it.value()
+src/core/diag/diagnostics_manager.cpp|m.method
+src/core/diag/diagnostics_manager.cpp|m.proto
+src/core/diag/diagnostics_manager.cpp|m_firewall.allowRules
+src/core/diag/diagnostics_manager.cpp|netName(Net(it.key()))
+src/core/diag/diagnostics_manager.cpp|t.chokingUs
+src/core/diag/diagnostics_manager.cpp|t.connectAttempts
+src/core/diag/diagnostics_manager.cpp|t.connectedNow
+src/core/diag/diagnostics_manager.cpp|t.dhtEnabled
+src/core/diag/diagnostics_manager.cpp|t.dhtLookups
+src/core/diag/diagnostics_manager.cpp|t.dhtNodes
+src/core/diag/diagnostics_manager.cpp|t.failedBanned
+src/core/diag/diagnostics_manager.cpp|t.failedHandshake
+src/core/diag/diagnostics_manager.cpp|t.failedOther
+src/core/diag/diagnostics_manager.cpp|t.failedRefused
+src/core/diag/diagnostics_manager.cpp|t.failedTimeout
+src/core/diag/diagnostics_manager.cpp|t.knownPeers
+src/core/diag/diagnostics_manager.cpp|t.paused
+src/core/diag/diagnostics_manager.cpp|t.queued
+src/core/diag/diagnostics_manager.cpp|t.valid
+src/core/diag/diagnostics_manager.cpp|x.proto
+src/core/diag/port_mapper.cpp|e.m.proto
+src/core/diag/port_mapper.cpp|removed
+src/core/diag/port_mapper.cpp|sent
+src/core/diag/port_mapper.cpp|status
+src/core/diag/port_mapper.cpp|x.m.proto
+src/core/engine/download.cpp|byState.value(QLatin1String(k))
+src/core/engine/download.cpp|conn
+src/core/engine/download.cpp|connected
+src/core/engine/download.cpp|it.value()
+src/core/engine/download.cpp|m_rec.id
+src/core/engine/download.cpp|netName(Net(it.key()))
+src/core/engine/download.cpp|netShortName(Net(it.key()))
+src/core/engine/download.cpp|openSources()
+src/core/engine/download.cpp|rank
+src/core/engine/download.cpp|reported
+src/core/engine/download.cpp|sn.peers
+src/core/engine/download.cpp|sn.peers == 1 ? "" : "s"
+src/core/engine/download.cpp|total
+src/core/engine/download.cpp|waiting
+src/core/engine/download.cpp|waiting == 1 ? "" : "s"
+src/core/engine/download.cpp|working
+src/core/engine/engine.cpp|QCoreApplication::applicationPid()
+src/core/library.cpp|countNoun(fileCount(), QStringLiteral("file"))
+src/core/library.cpp|m_hashDone
+src/core/library.cpp|m_hashTotal
+src/core/library.cpp|qMin(m_hashDone + 1, m_hashTotal)
+src/core/network_manager.cpp|primary
+src/core/network_manager.cpp|s.networksEnabled
+src/core/network_manager.cpp|s.networksOnline
+src/core/network_manager.cpp|s.ownSearchesPerMinute
+src/core/network_manager.cpp|s.primary
+src/core/network_manager.cpp|s.searchesPerMinute
+src/core/network_manager.cpp|s.sources
+src/core/network_manager.cpp|s.usersOnline
+src/core/search_hygiene.cpp|h.bitrateKbps
+src/core/search_hygiene.cpp|seeds
+src/core/search_manager.cpp|netName(it.key()->net())
+src/core/search_manager.cpp|netName(p->net())
+src/core/search_merge.cpp|h.size
+src/core/server_list.cpp|(ip >> 16) & 0xFF
+src/core/server_list.cpp|ip & 0xFF
+src/core/stream/http_server.cpp|a.toString()
+src/core/stream/http_server.cpp|p
+src/hash/links.cpp|so.at(i)
+src/mock/mock_core.cpp|(ip >> 8) & 0xff
+src/mock/mock_core.cpp|ip & 0xff
+src/mock/mock_core.cpp|ip >> 24
+src/mock/mock_core.cpp|m_tick
+src/mock/mock_data.cpp|QString::fromLatin1(stems[rng.bounded(n)])
+src/mock/mock_data.cpp|disc
+src/mock/mock_data.cpp|rng.bounded(10, 999)
+src/mock/mock_data.cpp|sep
+src/mock/mock_data.cpp|t.id
+src/net/bt/bt_worker.cpp|encPeers
+src/net/bt/bt_worker.cpp|fromDht
+src/net/bt/bt_worker.cpp|fromLsd
+src/net/bt/bt_worker.cpp|fromPex
+src/net/bt/bt_worker.cpp|fromTracker
+src/net/bt/bt_worker.cpp|m.proto
+src/net/bt/bt_worker.cpp|m_libDone
+src/net/bt/bt_worker.cpp|qs(la->address.to_string())
+src/net/bt/bt_worker.cpp|qs(lf->address.to_string())
+src/net/bt/bt_worker.cpp|static_cast<int>(pa->mapping)
+src/net/ed2k/ed2k_connection.cpp|ipToString(m_peerIpCached)
+src/net/ed2k/ed2k_core.cpp|ipToString(p.ip)
+src/net/ed2k/ed2k_core.cpp|m_listening ? QString() : QStringLiteral(" (not listening)")
+src/net/ed2k/ed2k_core.cpp|up
+src/net/ed2k/ed2k_core.cpp|want
+src/net/ed2k/ed2k_io.cpp|(ip >> 16) & 0xFF
+src/net/ed2k/ed2k_io.cpp|(ip >> 8) & 0xFF
+src/net/ed2k/ed2k_io.cpp|ip & 0xFF
+src/net/ed2k/ed2k_peer.cpp|ipToString(ip())
+src/net/ed2k/ed2k_peer.cpp|maj
+src/net/ed2k/ed2k_peer.cpp|min
+src/net/ed2k/ed2k_plugin.cpp|mode
+src/net/ed2k/ed2k_plugin.cpp|obf
+src/net/ed2k/ed2k_search.cpp|ipToString(e.clientId)
+src/net/ed2k/ed2k_servermet.cpp|(t.num >> 16) & 0xFFFF
+src/net/ed2k/ed2k_servermet.cpp|ipToString(ip)
+src/net/ed2k/ed2k_servermet.cpp|ipToString(s.ip)
+src/net/ed2k/ed2k_source.cpp|b.start
+src/net/ed2k/ed2k_source.cpp|ipToString(m_peer.ip)
+src/net/ed2k/ed2k_source.cpp|rc
+src/net/ed2k/ed2k_upload.cpp|c.key.left(12)
+src/net/ed2k/ed2k_upload.cpp|ipToString(c.ip)
+src/net/ed2k/ed2k_upload.cpp|rank
+src/net/ed2k/ed2k_util.cpp|ipToString(d.buddyIp)
+src/net/ed2k/ed2k_util.cpp|ipToString(d.ip)
+src/net/ed2k/ed2k_util.cpp|ipToString(d.serverIp)
+src/net/ed2k/ed2k_util.cpp|ipToString(ip)
+src/net/ed2k/ed2k_util.cpp|ipToString(serverIp)
+src/net/ed2k/ed2k_util.cpp|lowId
+src/net/ed2k/kad/kad_node.cpp|m_id.toHex()
+src/net/ed2k/kad/kad_node.cpp|mx::countNoun(contacts(), QStringLiteral("contact"))
+src/net/ed2k/kad/kad_plugin.cpp|f.tcpAnswers
+src/net/ed2k/kad/kad_plugin.cpp|f.udpFinished
+src/net/ed2k/kad/kad_plugin.cpp|k.obfuscatedIn
+src/net/ed2k/kad/kad_plugin.cpp|k.obfuscatedOut
+src/net/ed2k/kad/kad_wire.cpp|(ip >> 16) & 0xFF
+src/net/ed2k/kad/kad_wire.cpp|(ip >> 8) & 0xFF
+src/net/ed2k/kad/kad_wire.cpp|ip >> 24
+src/net/gnutella/gnut_browse.cpp|h.code
+src/net/gnutella/gnut_connection.cpp|code
+src/net/gnutella/gnut_http.cpp|s.first
+src/net/gnutella/gnut_message.cpp|len
+src/net/gnutella/gnut_net.cpp|code
+src/net/gnutella/gnut_net.cpp|hosts
+src/net/gnutella/gnut_net.cpp|m_answeredSinceLog
+src/net/gnutella/gnut_net.cpp|m_answeredSinceLog == 1 ? "y" : "ies"
+src/net/gnutella/gnut_net.cpp|m_hitsSinceLog
+src/net/gnutella/gnut_net.cpp|m_hitsSinceLog == 1 ? "" : "s"
+src/net/gnutella/gnut_net.cpp|tls
+src/net/gnutella/gnut_net.cpp|ts.outOk
+src/net/gnutella/gnut_plugin.cpp|h.successes
+src/net/gnutella/gnut_qrp.cpp|seqNo
+src/net/gnutella/gnut_search.cpp|f.queries
+src/net/gnutella/gnut_search.cpp|it.key()
+src/net/gnutella/gnut_source.cpp|code
+src/net/gnutella/gnut_source.cpp|m_bodyGot
+src/net/gnutella/gnut_source.cpp|m_desc.index
+src/net/gnutella/gnut_source.cpp|off
+src/net/gnutella/gnut_source.cpp|q.position
+src/net/gnutella/gnut_source.cpp|qMax(0, m_queue.position)
+src/net/gnutella/gnut_source.cpp|total
+src/net/gnutella/gnut_upload.cpp|code
+src/net/gnutella/gnut_upload.cpp|first
+src/net/gnutella/gnut_upload.cpp|q.id
+src/net/gnutella/gnut_upload.cpp|q.length
+src/net/gnutella/gnut_upload.cpp|q.limit
+src/net/gnutella/gnut_upload.cpp|q.pollMin
+src/net/gnutella/gnut_upload.cpp|q.position
+src/net/gnutella/gnut_util.cpp|(ip >> 16) & 0xff
+src/net/gnutella/gnut_util.cpp|(ip >> 8) & 0xff
+src/net/gnutella/gnut_util.cpp|ip >> 24
+src/net/http/http_jobs.cpp|cl
+src/net/http/http_source.cpp|QLatin1String(kHttpErrorNoRanges)
+src/net/http/http_source.cpp|cr.first
+src/net/http/http_source.cpp|cr.last
+src/net/http/http_source.cpp|length
+src/net/http/http_source.cpp|m_probeAttempts
+src/net/http/http_source.cpp|offset
+src/net/http/http_source.cpp|pos
+src/net/http/http_source.cpp|sz
+src/net/http/http_util.cpp|st
+src/net/overlay/overlay_plugin.cpp|ha.toString()
+src/net/overlay/rats_search_plugin.cpp|m_shortLinks
+src/net/overlay/rats_search_plugin.cpp|minutes
+src/net/overlay/rats_search_plugin.cpp|nodes
+src/net/overlay/rats_search_plugin.cpp|sec
+src/net/soulseek/slsk_proto.cpp|(ip >> 16) & 255
+src/net/soulseek/slsk_proto.cpp|(ip >> 8) & 255
+src/net/soulseek/slsk_proto.cpp|ip >> 24
+src/net/web/provider_def.cpp|pe.offset
+src/net/web/response_parser.cpp|pe.errorString()
+src/net/web/web_plugin.cpp|https
+src/net/web/web_plugin.cpp|ok
+src/ui/dialogs/settings_binding.cpp|chosen.family()
+src/ui/dialogs/settings_binding.cpp|chosen.pointSize()
+src/ui/dialogs/settings_stream.cpp|st.addresses.join(QStringLiteral(", "))
+src/ui/dialogs/trackers_dialog.cpp|k.second
+src/ui/kit/file_types.cpp|opButton(f.bitrateOp).toLower()
+src/ui/kit/format.cpp|h
+src/ui/kit/format.cpp|m
+src/ui/main_window.cpp|sum.networksOnline
+src/ui/main_window.cpp|sum.primary
+src/ui/main_window.cpp|sum.secondary
+src/ui/main_window_c.cpp|col
+src/ui/main_window_d.cpp|args.value(0)
+src/ui/main_window_d.cpp|col
+src/ui/main_window_e.cpp|want
+src/ui/models/chat_models.cpp|r.users
+src/ui/models/search_model.cpp|availFast
+src/ui/models/search_model.cpp|fast
+src/ui/models/search_model.cpp|qMax(0, s.seeds)
+src/ui/models/search_model.cpp|queueOf(s)
+src/ui/models/search_model.cpp|queues.value(0)
+src/ui/models/search_model.cpp|s.freeSlots
+src/ui/models/search_model.cpp|seeds
+src/ui/os_integration.h|assocName(a)
+src/ui/pages/networks_page.cpp|sum.searchesPerMinute
+src/ui/pages/search_page.cpp|c.total
+src/ui/pages/search_page.cpp|shown
+src/ui/pages/shared_delete.cpp|p.files
+src/ui/pages/shared_page.cpp|done
+src/ui/pages/shared_page.cpp|total
+src/ui/pages/transfers_page.cpp|QString::fromLatin1(t.hashes.ed2k.toHex())
+src/ui/script_driver.cpp|args.value(1)
+src/ui/script_driver.cpp|m_pos
+src/ui/script_driver.cpp|pos
+src/ui/update_ui.cpp|QLocale().toString(9216)
+src/ui/update_ui.cpp|QLocale().toString(done / 1024)
+src/ui/update_ui.cpp|pid
+src/ui/update_ui.cpp|t.elapsed()

@@ -177,7 +177,7 @@ void I2pNode::update()
     if (!m_running) return;
     // [iss-10] issue #38: other tunnel settings open the session again with them
     const QString at = m_i2p && m_i2p->ready()
-                           ? QStringLiteral("%1:%2 %3").arg(m_i2p->samHost()).arg(m_i2p->samPort()).arg(QString::fromLatin1(m_i2p->tunnels().samOptions()))
+                           ? QStringLiteral("%1:%2 %3").arg(m_i2p->samHost(), QString::number(m_i2p->samPort()), QString::fromLatin1(m_i2p->tunnels().samOptions()))
                            : QString();
     if (at == m_at) return;
     m_at = at;

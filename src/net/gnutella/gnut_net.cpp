@@ -240,7 +240,7 @@ void GnutellaPlugin::sendQrp(UltrapeerConnection *c, bool force)
     c->qrpSentDigest = m_qrpDigest;
     c->qrpAcked = true;
     ++m_stats.qrpSent;
-    log(QStringLiteral("QRP table sent to %1: %2 slots, %3 filled, %4 messages").arg(userText(c->id())).arg(m_qrp.nslots()).arg(m_qrp.filled()).arg(msgs.size()));
+    log(QStringLiteral("QRP table sent to %1: %2 slots, %3 filled, %4 messages").arg(userText(c->id()), QString::number(m_qrp.nslots()), QString::number(m_qrp.filled()), QString::number(msgs.size())));
 }
 
 void GnutellaPlugin::onMessage(UltrapeerConnection *c, const Message &m)
@@ -276,7 +276,7 @@ void GnutellaPlugin::onMessage(UltrapeerConnection *c, const Message &m)
         quint16 code = 0;
         QString reason;
         parseBye(m.payload, &code, &reason);
-        log(QStringLiteral("BYE from %1: %2 %3").arg(userText(c->id())).arg(code).arg(userText(reason.left(100))));
+        log(QStringLiteral("BYE from %1: %2 %3").arg(userText(c->id()), QString::number(code), userText(reason.left(100))));
         c->close(QStringLiteral("BYE %1 %2").arg(code).arg(reason.left(60)));
         return;
     }
@@ -609,7 +609,7 @@ void GnutellaPlugin::onUdpReadyRead()
                 ++m_stats.uhcReplies;
                 for (CacheEntry &c : m_hosts.uhcs())
                     if (c.url == uhc) { c.successes++; c.failures = 0; c.lastSuccess = nowSecs(); }
-                log(QStringLiteral("UDP host cache %1: %2 hosts (%3 new)").arg(userText(uhc)).arg(p.ipp.size()).arg(added));
+                log(QStringLiteral("UDP host cache %1: %2 hosts (%3 new)").arg(userText(uhc), QString::number(p.ipp.size()), QString::number(added)));
                 if (added) QTimer::singleShot(0, this, &GnutellaPlugin::maintain);
             }
         } else if (m.type == MsgPing) {

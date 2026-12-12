@@ -11,6 +11,7 @@
 //   MX_LOG_ARGS_WRITE=<file>   writes what is neither marked nor listed, in the form of log_arguments.txt, to review
 #include <QtCore/QDirIterator>
 #include <QtCore/QFile>
+#include <QtCore/QLocale>
 #include <QtCore/QRegularExpression>
 #include <QtTest/QtTest>
 
@@ -451,6 +452,21 @@ void TstLogPrivacy::valuesInSentences()
     // whole words only, a piece marked before stays as it is
     QCOMPARE(mx::userValuesIn(QString::fromUtf8("on onto «on» on"), {QStringLiteral("on")}), QString::fromUtf8("«on» onto «on» «on»"));
     QCOMPARE(mx::userValuesIn(QStringLiteral("text"), {QString(), QStringLiteral("x")}), QStringLiteral("text"));
+    // [iss-13] a value holding "%1", "%2" or "%L3" is never filled by a later value (QString::arg chains did that:
+    // "could not connect to Zorblat %2" got the reason inside the server's name)
+    const mx::Sentence n = mx::Sentence(QStringLiteral("could not connect to %1: %2")).user(QStringLiteral("Zorblat %2 <b>%1</b>"))
+                               .both(QStringLiteral("refused the login: \"%1 full\""), QStringLiteral("refused (logged)"));
+    QCOMPARE(n.shown(), QStringLiteral("could not connect to Zorblat %2 <b>%1</b>: refused the login: \"%1 full\""));
+    QCOMPARE(n.logged(), QString::fromUtf8("could not connect to «Zorblat %2 <b>%1</b>»: refused (logged)"));
+    const mx::Sentence p = mx::Sentence(QStringLiteral("Off: the proxy is not reached through the adapter \"%1\" (%2)")).user(QStringLiteral("eth%2 %L3"))
+                               .arg(QStringLiteral("no route"));
+    QCOMPARE(p.shown(), QStringLiteral("Off: the proxy is not reached through the adapter \"eth%2 %L3\" (no route)"));
+    // the order of the program's own places as QString::arg: the lowest first, every one of that number, %L as a number
+    QCOMPARE(mx::Sentence(QStringLiteral("%2 %1 %1 %L3 %10")).arg(QStringLiteral("a%1")).arg(QStringLiteral("b")).arg(1234567).arg(QStringLiteral("t")).shown(),
+             QStringLiteral("b a%1 a%1 ") + QLocale().toString(1234567) + QStringLiteral(" t"));
+    mx::Sentence j = mx::Sentence(QStringLiteral("'%1' starts again from zero")).user(QStringLiteral("x%1.iso"));
+    j += mx::Sentence(QStringLiteral(" Could not be removed: %1 (%2).")).user(QStringLiteral("/srv/%2")).arg(QStringLiteral("busy"));
+    QCOMPARE(j.shown(), QStringLiteral("'x%1.iso' starts again from zero Could not be removed: /srv/%2 (busy)."));
 }
 
 // [iss-10] the kinds of line a problem report has (issue #37): searches, Kad, Gnutella, the web indexes, the

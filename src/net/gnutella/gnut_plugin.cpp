@@ -397,10 +397,10 @@ QList<mx::ServerEntry> GnutellaPlugin::servers() const
         e.state = c->state() == UltrapeerConnection::Connected ? mx::ConnState::Connected : mx::ConnState::Connecting;
         e.pingMs = c->pingMs();
         if (c->state() == UltrapeerConnection::Connected)
-            e.description = QStringLiteral("Ultrapeer, connected %1 min%2%3%4").arg(c->connectedMs() / 60000)
-                                .arg(c->encrypted() ? QStringLiteral(", TLS") : QString())   // [enc-1]
-                                .arg(c->compressedIn() ? QStringLiteral(", deflate") : QString())
-                                .arg(c->qrpAcked ? QStringLiteral(", QRP sent") : QString());
+            e.description = QStringLiteral("Ultrapeer, connected %1 min%2%3%4").arg(QString::number(c->connectedMs() / 60000),
+                                     c->encrypted() ? QStringLiteral(", TLS") : QString(),   // [enc-1]
+                                     c->compressedIn() ? QStringLiteral(", deflate") : QString(),
+                                     c->qrpAcked ? QStringLiteral(", QRP sent") : QString());
         else e.description = QStringLiteral("Connecting...");
         const HostEntry *he = m_hosts.find(c->address());
         e.isStatic = he && he->isStatic;
@@ -551,14 +551,12 @@ QStringList GnutellaPlugin::connectionLines() const
     for (UltrapeerConnection *c : m_conns) {
         if (c->state() != UltrapeerConnection::Connected) continue;
         l << QStringLiteral("%1 %2 [%10, handshake %3 ms, in:%4 out:%5, %6 msgs in, ping %7 ms%8%9]")
-                 .arg(c->id(), c->vendor())
-                 .arg(c->handshakeMs())
-                 .arg(c->compressedIn() ? "deflate" : "plain", c->compressedOut() ? "deflate" : "plain")
-                 .arg(c->messagesIn())
-                 .arg(c->pingMs())
-                 .arg(c->qrpAcked ? QStringLiteral(", QRP sent") : QString(),
-                      c->pushProxyAddr.isValid() ? QStringLiteral(", push proxy") : QString())
-                 .arg(c->encrypted() ? QStringLiteral("TLS ") + c->tlsInfo() : QStringLiteral("plain"));
+                 .arg(c->id(), c->vendor(), QString::number(c->handshakeMs()),
+                      c->compressedIn() ? QStringLiteral("deflate") : QStringLiteral("plain"),
+                      c->compressedOut() ? QStringLiteral("deflate") : QStringLiteral("plain"), QString::number(c->messagesIn()),
+                      QString::number(c->pingMs()), c->qrpAcked ? QStringLiteral(", QRP sent") : QString(),
+                      c->pushProxyAddr.isValid() ? QStringLiteral(", push proxy") : QString(),
+                      c->encrypted() ? QStringLiteral("TLS ") + c->tlsInfo() : QStringLiteral("plain"));
     }
     return l;
 }

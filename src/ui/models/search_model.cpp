@@ -8,6 +8,7 @@
 #include "mx/settings_keys.h"
 #include "ui/kit/colors.h"
 #include "ui/kit/format.h"
+#include "ui/kit/plain_text.h"
 
 namespace mx::ui {
 
@@ -496,7 +497,7 @@ static QString probableNote(const SearchHit &h)
         QStringList mn;
         for (Net n : m.networks)
             mn << netName(n);
-        lines << QObject::tr("Also found elsewhere (same name and size): %1 (%2)").arg(m.path, mn.join(QStringLiteral(", ")));
+        lines << QObject::tr("Also found elsewhere (same name and size): %1 (%2)").arg(mx::ui::oneLine(m.path), mn.join(QStringLiteral(", ")));
     }
     return lines.join(QLatin1Char('\n'));
 }
@@ -586,7 +587,7 @@ static QVariant commonFileData(const SearchHit &h, int col, int role, bool fullP
         }
     case Qt::ToolTipRole:
         if (col == File)
-            return h.path.isEmpty() ? h.fileName : h.path;
+            return mx::ui::oneLine(h.path.isEmpty() ? h.fileName : h.path);   // [iss-13] a name: one line
         if (col == Size)
             return h.size > 0 ? fmt::exactBytes(h.size) : QObject::tr("Size not known yet");
         return {};
@@ -859,7 +860,7 @@ QVariant SearchModel::sourceData(const SearchHit &h, const SearchSource &s, int 
         }
     case Qt::ToolTipRole:
         if (col == User || col == Network)
-            return QStringLiteral("%1 (%2)").arg(userLabel(s), netName(s.net));
+            return QStringLiteral("%1 (%2)").arg(mx::ui::oneLine(userLabel(s)), netName(s.net));
         return {};
     case IdRole:
         return h.key;

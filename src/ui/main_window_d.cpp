@@ -101,7 +101,7 @@ bool uidVerbs(MainWindow *mw, const QString &verb, const QString &rest, const QS
         } else if (verb == QLatin1String("expect-sort")) {
             const Qt::SortOrder o = args.value(2) == QLatin1String("desc") ? Qt::DescendingOrder : Qt::AscendingOrder;
             if (h->sortIndicatorSection() != col || h->sortIndicatorOrder() != o)
-                *error = QStringLiteral("sorted by %1 (%2)").arg(h->sortIndicatorSection()).arg(int(h->sortIndicatorOrder()));
+                *error = QStringLiteral("sorted by %1 (%2)").arg(QString::number(h->sortIndicatorSection()), QString::number(int(h->sortIndicatorOrder())));
         } else if (verb == QLatin1String("move-column")) {
             h->moveSection(h->visualIndex(col), args.value(2).toInt());
         } else if (h->visualIndex(col) != args.value(2).toInt()) {

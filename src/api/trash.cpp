@@ -52,7 +52,7 @@ QString freeName(const QDir &dir, const QString &name)
     const QString base = fi.completeBaseName().isEmpty() ? name : fi.completeBaseName();
     const QString ext = fi.completeBaseName().isEmpty() || fi.suffix().isEmpty() ? QString() : QLatin1Char('.') + fi.suffix();
     for (int n = 1; n < 100000; ++n) {
-        const QString c = QStringLiteral("%1 (%2)%3").arg(base).arg(n).arg(ext);
+        const QString c = QStringLiteral("%1 (%2)%3").arg(base, QString::number(n), ext);
         if (!QFileInfo::exists(dir.filePath(c)) && !QFileInfo(dir.filePath(c)).isSymLink())
             return c;
     }

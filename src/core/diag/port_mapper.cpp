@@ -1266,7 +1266,7 @@ void PortMapper::checkSpecific(const QString &key, const QString &addError)
                      ++e.conflicts;
                      e.tryExternal = 20000 + int(QRandomGenerator::global()->bounded(40000));
                      qCInfo(lcDiag).noquote() << QStringLiteral("port mapping: external %1 %2 belongs to %3, trying external port %4")
-                                                     .arg(e.m.proto).arg(ext).arg(userText(client)).arg(e.tryExternal);
+                                                     .arg(e.m.proto, QString::number(ext), userText(client), QString::number(e.tryExternal));
                      addUpnp(key);
                      return;
                  }

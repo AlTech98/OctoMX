@@ -15,6 +15,7 @@
 #include "ui/kit/format.h"
 #include "ui/kit/theme.h"
 #include "ui/kit/scale.h"
+#include "ui/kit/tips.h"
 #include "ui/kit/widgets.h"
 #include "ui/speed_limits.h"
 
@@ -444,7 +445,7 @@ bool BandwidthGraph::event(QEvent *e)
                 for (int s = bw::SeriesCount - 1; s >= 0; --s)
                     if (pt.v[s] > 0)
                         lines << QStringLiteral("%1: %2").arg(bw::seriesLabel(s), fmt::exactSizes() ? fmt::number(pt.v[s]) : fmt::rate(pt.v[s]));
-                QToolTip::showText(he->globalPos(), lines.join(QLatin1Char('\n')), this);
+                tips::show(he->globalPos(), lines.join(QLatin1Char('\n')), this);
                 return true;
             }
         }

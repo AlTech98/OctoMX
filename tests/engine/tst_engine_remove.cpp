@@ -71,6 +71,8 @@ private slots:
     void folderTorrentDelete();
     void preexistingTorrentFileKept();
     void deleteForGoodOnlyWhenAllowed();
+    void trashNamesWithPercent_data();   // [iss-13]
+    void trashNamesWithPercent();
 };
 
 void TstEngineRemove::initTestCase()
@@ -481,6 +483,42 @@ void TstEngineRemove::deleteForGoodOnlyWhenAllowed()
     QVERIFY(!QFileInfo::exists(path2));
     QVERIFY(!QFileInfo::exists(seamFiles() + QStringLiteral("/fg2.bin")));
     qunsetenv("MX_TRASH");
+}
+
+// [iss-13] the free name in the trash when the name is taken there: "name (1).ext" also when the name holds what
+// QString::arg reads as a place (in 5.15 "Report %1 final" became "Report 1 final (%2)" and "a %2 b" lost the ".iso")
+void TstEngineRemove::trashNamesWithPercent_data()
+{
+    QTest::addColumn<QString>("name");
+    QTest::addColumn<QString>("expected");
+    QTest::newRow("plain") << QStringLiteral("ubuntu-24.04.iso") << QStringLiteral("ubuntu-24.04 (1).iso");
+    QTest::newRow("percent 1") << QStringLiteral("Report %1 final.iso") << QStringLiteral("Report %1 final (1).iso");
+    QTest::newRow("percent 2") << QStringLiteral("a %2 b.iso") << QStringLiteral("a %2 b (1).iso");
+    QTest::newRow("double percent") << QStringLiteral("100%% done.iso") << QStringLiteral("100%% done (1).iso");
+    QTest::newRow("percent L1") << QStringLiteral("%L1 x.iso") << QStringLiteral("%L1 x (1).iso");
+    QTest::newRow("percent") << QStringLiteral("50% off.iso") << QStringLiteral("50% off (1).iso");
+    QTest::newRow("percent 41") << QStringLiteral("x%41y.avi") << QStringLiteral("x%41y (1).avi");
+}
+
+void TstEngineRemove::trashNamesWithPercent()
+{
+    QFETCH(QString, name);
+    QFETCH(QString, expected);
+    const QString dir = testRoot() + QStringLiteral("/rm-trash-names");
+    QDir(dir).removeRecursively();
+    QFile::remove(QDir(seamFiles()).filePath(name));
+    QFile::remove(QDir(seamFiles()).filePath(expected));
+    writeFile(dir + QStringLiteral("/a/") + name, "first");
+    writeFile(dir + QStringLiteral("/b/") + name, "second");
+    QString where1, where2, err;
+    QVERIFY2(trash::moveToTrash(dir + QStringLiteral("/a/") + name, &where1, &err), qPrintable(err));
+    QVERIFY2(trash::moveToTrash(dir + QStringLiteral("/b/") + name, &where2, &err), qPrintable(err));
+    QCOMPARE(QFileInfo(where1).fileName(), name);
+    QCOMPARE(QFileInfo(where2).fileName(), expected);
+    QVERIFY(QFileInfo::exists(QDir(trash::seamDir()).filePath(QStringLiteral("info/") + expected + QStringLiteral(".trashinfo"))));
+    QFile f(where2);
+    QVERIFY(f.open(QIODevice::ReadOnly));
+    QCOMPARE(f.readAll(), QByteArray("second"));
 }
 
 QTEST_GUILESS_MAIN(TstEngineRemove)

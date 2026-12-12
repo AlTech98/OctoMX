@@ -482,8 +482,9 @@ QString Ed2kCore::tableText() const
 {
     const TableCounts t = tableCounts();
     return QStringLiteral("%1 of %2: %3 connecting, %4 in the hello, %5 with a source, %6 uploading, %7 other; %8 of them callbacks")
-        .arg(t.all).arg(qBound(10, m_cfg.i(QStringLiteral("ed2k/maxConnections"), 100), 2000)).arg(t.connecting).arg(t.hello)
-        .arg(t.download).arg(t.upload).arg(t.other).arg(t.priority);
+        .arg(QString::number(t.all), QString::number(qBound(10, m_cfg.i(QStringLiteral("ed2k/maxConnections"), 100), 2000)),
+             QString::number(t.connecting), QString::number(t.hello), QString::number(t.download), QString::number(t.upload),
+             QString::number(t.other), QString::number(t.priority));
 }
 
 PeerConnection *Ed2kCore::connectPeerNow(const PeerDescriptor &d, Asker who, const char *what, QString *why)
@@ -511,7 +512,7 @@ PeerConnection *Ed2kCore::connectPeerNow(const PeerDescriptor &d, Asker who, con
             if (why) *why = QStringLiteral("a connection to that address is already being made");
             if (who != Asker::Own)
                 logDropped(who, QStringLiteral("%1 to %2:%3 dropped: a connection to that address is already being made")
-                                    .arg(QString::fromLatin1(what), userText(ipToString(d.ip))).arg(d.port));
+                                    .arg(QString::fromLatin1(what), userText(ipToString(d.ip)), QString::number(d.port)));
             return nullptr;
         }
     }
@@ -520,12 +521,13 @@ PeerConnection *Ed2kCore::connectPeerNow(const PeerDescriptor &d, Asker who, con
     QString no;
     if (!m_running) no = QStringLiteral("eD2k is stopped");
     else if (int(m_peers.size()) >= maxConn + (asked ? kPriorityOverCap / 2 : kPriorityOverCap))   // half kept for ours
-        no = QStringLiteral("%1 connections open, the limit is %2 plus %3 for these").arg(m_peers.size()).arg(maxConn).arg(asked ? kPriorityOverCap / 2 : kPriorityOverCap);
+        no = QStringLiteral("%1 connections open, the limit is %2 plus %3 for these").arg(QString::number(m_peers.size()), QString::number(maxConn),
+                                                                                         QString::number(asked ? kPriorityOverCap / 2 : kPriorityOverCap));
     // [iss-11] N1-a of the room over the limit for the callbacks asked by others, each kind holds at most half: open
     // server callbacks can never keep the direct ones out, nor the other way round
     else if (asked && int(m_peers.size()) >= maxConn && openMine >= kPriorityOverCap / 4)
         no = QStringLiteral("%1 connections open, the limit is %2, and %3 of these are open already (at most %4 over the limit)")
-                 .arg(m_peers.size()).arg(maxConn).arg(openMine).arg(kPriorityOverCap / 4);
+                 .arg(QString::number(m_peers.size()), QString::number(maxConn), QString::number(openMine), QString::number(kPriorityOverCap / 4));
     else if (mine5s >= kOwn[int(who)].per5s) no = QStringLiteral("%1 of these started in the last 5 s").arg(mine5s);
     else if (asked && group5s >= 20) no = QStringLiteral("%1 callbacks asked by others started in the last 5 s").arg(group5s);
     else if (halfOpenMine >= kOwn[int(who)].halfOpen) no = QStringLiteral("%1 of these are still being made").arg(halfOpenMine);
@@ -533,7 +535,7 @@ PeerConnection *Ed2kCore::connectPeerNow(const PeerDescriptor &d, Asker who, con
     if (!no.isEmpty()) {
         if (why) *why = no;
         if (who != Asker::Own)
-            logDropped(who, QStringLiteral("%1 to %2:%3 dropped: %4").arg(QString::fromLatin1(what), userText(ipToString(d.ip))).arg(d.port).arg(no));
+            logDropped(who, QStringLiteral("%1 to %2:%3 dropped: %4").arg(QString::fromLatin1(what), userText(ipToString(d.ip)), QString::number(d.port), no));
         return nullptr;
     }
     auto *conn = new Ed2kConnection();
@@ -551,7 +553,7 @@ PeerConnection *Ed2kCore::connectPeerNow(const PeerDescriptor &d, Asker who, con
     ++m_askerStarted[int(who)];
     adoptPeer(pc);
     pc->startOutgoing(d, true);   // at once: not behind the source connects, not counted in their limits
-    if (who != Asker::Own) log(QStringLiteral("%1: connecting to %2:%3").arg(QString::fromLatin1(what), userText(ipToString(d.ip))).arg(d.port));
+    if (who != Asker::Own) log(QStringLiteral("%1: connecting to %2:%3").arg(QString::fromLatin1(what), userText(ipToString(d.ip)), QString::number(d.port)));
     return pc;
 }
 
@@ -591,7 +593,7 @@ void Ed2kCore::flushDropLines(bool all)
             QTimer::singleShot(int(10000 - (now - l.since)), Qt::PreciseTimer, this, [this] { flushDropLines(false); });
             continue;
         }
-        log(QStringLiteral("%1 more like it in the last 10 s; the last: %2").arg(l.more).arg(l.last));
+        log(QStringLiteral("%1 more like it in the last 10 s; the last: %2").arg(QString::number(l.more), l.last));
         l.more = 0;
         l.since = -1;
     }
@@ -899,7 +901,7 @@ void Ed2kCore::learnHashset(const QByteArray &fileHash, const QList<QByteArray> 
         if (d->partHashes.isEmpty()) d->partHashes = parts;
         if (d->hashsetKnown) continue;
         d->hashsetKnown = true;
-        log(QStringLiteral("hashset for %1 verified (%2 part hashes)").arg(d->name.isEmpty() ? toHex(fileHash) : userText(d->name)).arg(parts.size()));
+        log(QStringLiteral("hashset for %1 verified (%2 part hashes)").arg(d->name.isEmpty() ? toHex(fileHash) : userText(d->name), QString::number(parts.size())));
         emit hashSetLearned(d->id, QStringLiteral("ed2k-parts"), PARTSIZE, parts);
     }
 }

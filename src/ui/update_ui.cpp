@@ -35,6 +35,7 @@
 #include "mx/types.h"
 #include "mx/update_download.h"
 #include "ui/kit/icons.h"
+#include "ui/kit/plain_text.h"
 #include "ui/kit/scale.h"
 #include "ui/kit/widgets.h"
 #include "ui/main_window.h"
@@ -723,9 +724,8 @@ void UpdateController::showBox(const Offer &o, const std::function<void(int)> &a
     text->setMaximumWidth(S(420));
     col->addWidget(text);
     if (o.kind == Kind::Ask) {
-        auto *link = new QLabel(QStringLiteral("<a href=\"page\">%1</a>").arg(tr("Open Download Page")), d);
+        auto *link = new RichLabel(RichText().link(tr("Open Download Page"), QStringLiteral("page")), d);
         link->setObjectName(QStringLiteral("updateLink"));
-        link->setTextFormat(Qt::RichText);
         link->setToolTip(tr("Open the download page in your web browser and install it by hand instead."));
         const QString url = o.pageUrl;
         connect(link, &QLabel::linkActivated, this, [this, url] { openPage(url); });
@@ -941,7 +941,7 @@ void UpdateController::balloon(const QString &text)
     if (TrayController *tray = TrayController::of(m_mw))
         if (QSystemTrayIcon *icon = tray->trayIcon())
             if (icon->isVisible() && QSystemTrayIcon::supportsMessages())
-                icon->showMessage(tr("OctoMX update"), text, appIcon(), 8000);
+                trayNotice(icon, tr("OctoMX update"), text, appIcon(), 8000);
 }
 
 void UpdateController::requestQuit()

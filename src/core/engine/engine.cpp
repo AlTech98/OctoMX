@@ -1620,8 +1620,8 @@ QString DownloadEngine::workText() const
         if (x->isActive()) ++active;
     }
     QStringList parts;
-    parts << QStringLiteral("%1 downloads, %2 running").arg(d->list.size()).arg(active);
-    if (verifying || waiting) parts << QStringLiteral("verifying %1, %2 waiting to verify").arg(verifying).arg(waiting);
+    parts << QStringLiteral("%1 downloads, %2 running").arg(QString::number(d->list.size()), QString::number(active));
+    if (verifying || waiting) parts << QStringLiteral("verifying %1, %2 waiting to verify").arg(QString::number(verifying), QString::number(waiting));
     if (checks) parts << QStringLiteral("%1 waiting to be checked after an unclean stop").arg(checks);
     return parts.join(QStringLiteral("; "));
 }

@@ -285,7 +285,7 @@ void bindProxyAddress(PageKit &k, QLineEdit *le)
         QSignalBlocker bl(le);
         const QString host = s->s(connection::ProxyHost);
         const int port = s->i(connection::ProxyPort);
-        le->setText(host.isEmpty() || port == 1080 ? host : QStringLiteral("%1:%2").arg(host).arg(port));
+        le->setText(host.isEmpty() || port == 1080 ? host : QStringLiteral("%1:%2").arg(host, QString::number(port)));
     });
     QObject::connect(le, &QLineEdit::editingFinished, k.b, [le, b = k.b] {
         QString t = le->text().trimmed();

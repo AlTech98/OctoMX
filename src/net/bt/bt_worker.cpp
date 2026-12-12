@@ -2571,7 +2571,7 @@ void Worker::handleAlert(lt::alert *a)
         if (!ra->error && it->second.tries >= onDiskTestMisses() && pieceIsInFiles(*t, p, ra->buffer.get(), ra->size)) {
             if (it->second.tries > 0 && (++t->onDiskLate == 1 || t->onDiskLate % 200 == 0))
                 qCInfo(lcBt).noquote() << QStringLiteral("torrent %1 piece %2 was verified before its file held it (%3 more looks); "
-                                                         "%4 such pieces so far").arg(t->id.left(8)).arg(p).arg(it->second.tries).arg(t->onDiskLate);
+                                                         "%4 such pieces so far").arg(t->id.left(8), QString::number(p), QString::number(it->second.tries), QString::number(t->onDiskLate));
             t->onDiskAsk.erase(it);
             notePieces(*t).pieceOnDisk << p;
             break;
@@ -2850,7 +2850,7 @@ void Worker::handleAlert(lt::alert *a)
         auto *ta = static_cast<lt::tracker_alert *>(a);
         QString what;
         if (auto *e = lt::alert_cast<lt::tracker_error_alert>(a))
-            what = QStringLiteral("tracker error (%1 in a row): %2%3").arg(e->times_in_row).arg(qs(e->error.message()),
+            what = QStringLiteral("tracker error (%1 in a row): %2%3").arg(QString::number(e->times_in_row), qs(e->error.message()),
                        std::strlen(e->failure_reason()) ? QStringLiteral(", the tracker says ") + userText(QString::fromUtf8(e->failure_reason())) : QString());
         else if (auto *w = lt::alert_cast<lt::tracker_warning_alert>(a))
             what = QStringLiteral("tracker warning: ") + userText(QString::fromUtf8(w->warning_message()));
@@ -3021,7 +3021,7 @@ void Worker::checkListening(qint64 nowMs)
         m_listenSinceMs = nowMs + 27000;
         return;
     }
-    const QString msg = QStringLiteral("cannot listen on port %1 (%2), using port %3 until the next start").arg(m_port).arg(m_listenError).arg(port);
+    const QString msg = QStringLiteral("cannot listen on port %1 (%2), using port %3 until the next start").arg(QString::number(m_port), m_listenError, QString::number(port));
     qCWarning(lcBt).noquote() << msg;
     post([sink = m_sink, msg] { sink->wLog(QStringLiteral("BitTorrent: ") + msg); });
     m_port = port;

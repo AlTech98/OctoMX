@@ -59,7 +59,7 @@ void GnutellaPlugin::search(const mx::SearchQuery &q)
     rememberGuid(m_queryGuids, m_queryGuidOrder, guid, q.id);
     auto it = m_searches.insert(q.id, s);
     sendSearch(*it);
-    log(QStringLiteral("search #%1 \"%2\" sent to %3 ultrapeers").arg(q.id).arg(userText(s.words.join(QLatin1Char(' ')))).arg(it->sentTo.size()));
+    log(QStringLiteral("search #%1 \"%2\" sent to %3 ultrapeers").arg(QString::number(q.id), userText(s.words.join(QLatin1Char(' '))), QString::number(it->sentTo.size())));
 }
 
 void GnutellaPlugin::sendSearch(SearchState &s, UltrapeerConnection *only)

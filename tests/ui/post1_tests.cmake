@@ -16,3 +16,8 @@ if(MX_BASH AND NOT WIN32)
     # justified hits in tools/content-allowlist.txt
     add_test(NAME tools_check_content COMMAND ${MX_BASH} ${CMAKE_SOURCE_DIR}/tools/check-content.sh ${CMAKE_SOURCE_DIR})
 endif()
+# [iss-13] no QString::arg chain whose earlier value can hold outside text (tools/arg-chains-reviewed.txt)
+find_package(Python3 QUIET COMPONENTS Interpreter)
+if(Python3_Interpreter_FOUND AND NOT WIN32)
+    add_test(NAME tools_check_arg_chains COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/tools/check-arg-chains.py)
+endif()

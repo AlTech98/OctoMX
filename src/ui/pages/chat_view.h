@@ -13,6 +13,7 @@
 //   chatSegments() turns a ChatMessage into coloured text ("<Nick> text", "* Nick does", joins ...).
 #pragma once
 
+#include <QtGui/QTextObjectInterface>
 #include <QtWidgets/QLineEdit>
 #include <QtWidgets/QTextBrowser>
 
@@ -36,8 +37,9 @@ struct ChatFormat {
 };
 QList<Segment> chatSegments(const mx::ChatMessage &m, const ChatFormat &f);
 
-class ChatOutput : public QTextBrowser {
+class ChatOutput : public QTextBrowser, public QTextObjectInterface {
     Q_OBJECT
+    Q_INTERFACES(QTextObjectInterface)
 public:
     explicit ChatOutput(QWidget *parent = nullptr);
     // one line (block); text segments are scanned for http(s):// links
@@ -50,6 +52,21 @@ public:
     void applyColors();
     // drop everything (Clear Window, /clr)
     void clearView();
+
+    // [iss-13] the lines are outside text: only appendSegments / appendLine (plain text, links made by OctoMX) fill
+    // the view; QTextBrowser's interpreting calls do not compile on a ChatOutput
+    void append(const QString &) = delete;
+    void setText(const QString &) = delete;
+    void setHtml(const QString &) = delete;
+    void setMarkdown(const QString &) = delete;
+    void insertHtml(const QString &) = delete;
+    void setSource(const QUrl &, QTextDocument::ResourceType = QTextDocument::UnknownResource) = delete;
+    // [iss-13] last guard: the view loads no picture, style sheet or page (QTextBrowser would open local files), and
+    // an image in it (none is ever inserted) is drawn by the view itself as nothing (Qt's own image handler reads
+    // the source as a file when the document gives it no picture)
+    QVariant loadResource(int type, const QUrl &name) override;
+    QSizeF intrinsicSize(QTextDocument *doc, int posInDocument, const QTextFormat &format) override;
+    void drawObject(QPainter *painter, const QRectF &rect, QTextDocument *doc, int posInDocument, const QTextFormat &format) override;
 
 protected:
     void resizeEvent(QResizeEvent *e) override;

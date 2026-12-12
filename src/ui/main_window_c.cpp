@@ -37,6 +37,7 @@
 #include "ui/dialogs/setup_wizard.h"
 #include "ui/kit/colors.h"
 #include "ui/kit/icons.h"
+#include "ui/kit/plain_text.h"
 #include "ui/kit/theme_manager.h"
 #include "ui/kit/scale.h"
 #include "ui/main_window.h"
@@ -256,7 +257,7 @@ QMenu *createColorThemeMenu(MainWindow *mw, QWidget *parent)
                 m->addSeparator();
                 line = true;
             }
-            add(themeMenuName(e).replace(QLatin1Char('&'), QStringLiteral("&&")), e.id);
+            add(literalMenuText(themeMenuName(e)), e.id);   // [iss-13] the program's one way
         }
         m->addSeparator();
         add(QObject::tr("Follow system"), QStringLiteral("system"));
@@ -316,6 +317,7 @@ TrayController::TrayController(MainWindow *mw) : QObject(mw), m_mw(mw)
         if (!notice.isEmpty())
             mw->showNotice(notice);
     });
+    prepareTrayNotices();   // [iss-13] ask the notification service now, without waiting (escaped until it answers)
     m_icon->setContextMenu(m_menu);
     m_icon->setToolTip(mw->windowTitle());
     connect(mw, &QWidget::windowTitleChanged, m_icon, [this](const QString &t) { m_icon->setToolTip(t); });

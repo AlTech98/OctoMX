@@ -379,7 +379,7 @@ bool verifyTree(const QString &dir, const Manifest &m, QString *error)
         }
         if (fi.size() != e.size) {
             if (error)
-                *error = QStringLiteral("%1 has the wrong size (%2, expected %3)").arg(e.path).arg(fi.size()).arg(e.size);
+                *error = QStringLiteral("%1 has the wrong size (%2, expected %3)").arg(e.path, QString::number(fi.size()), QString::number(e.size));
             return false;
         }
         QString why;
@@ -547,7 +547,7 @@ bool unzip(const QString &zipPath, const QString &destDir, qint64 maxTotalBytes,
                 zs.avail_out = uInt(outBuf.size());
                 zr = inflate(&zs, Z_NO_FLUSH);
                 if (zr != Z_OK && zr != Z_STREAM_END)
-                    return fail(QStringLiteral("the zip entry %1 is damaged (zlib %2)").arg(name.left(80)).arg(zr));
+                    return fail(QStringLiteral("the zip entry %1 is damaged (zlib %2)").arg(name.left(80), QString::number(zr)));
                 const qint64 produced = outBuf.size() - zs.avail_out;
                 written += produced;
                 if (written > qint64(usize))

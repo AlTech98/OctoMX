@@ -23,6 +23,7 @@
 #include "ui/kit/colors.h"
 #include "ui/kit/draw.h"
 #include "ui/kit/launcher.h"
+#include "ui/kit/plain_text.h"
 #include "ui/kit/scale.h"
 #include "ui/kit/theme.h"
 #include "ui/kit/theme_manager.h"
@@ -77,31 +78,8 @@ private:
     QImage m_image;
 };
 
-// a label that shows its text as it is: never rich text (a theme's texts may look like HTML)
-QLabel *plainLabel(const QString &text, QWidget *parent)
-{
-    auto *l = new QLabel(parent);
-    l->setTextFormat(Qt::PlainText);
-    l->setText(text);
-    return l;
-}
-
-QMessageBox::StandardButton plainBox(QWidget *parent, QMessageBox::Icon icon, const QString &title, const QString &text,
-                                     QMessageBox::StandardButtons buttons, QMessageBox::StandardButton def)
-{
-    QMessageBox box(icon, title, QString(), buttons, parent);
-    box.setObjectName(QStringLiteral("themeMessage"));
-    box.setTextFormat(Qt::PlainText);
-    box.setText(text);
-    box.setDefaultButton(def);
-    return QMessageBox::StandardButton(box.exec());
-}
-
-bool plainAsk(QWidget *parent, const QString &title, const QString &text, bool yesIsDefault)
-{
-    return plainBox(parent, QMessageBox::Question, title, text, QMessageBox::Yes | QMessageBox::No,
-                    yesIsDefault ? QMessageBox::Yes : QMessageBox::No) == QMessageBox::Yes;
-}
+// [iss-13] the texts of a theme are cleaned by plainText() and shown the program's one plain way: a QLabel (plain by
+// the program's rule), SettingsBinder::message / ask (plain boxes), literalMenuText() in a menu
 
 QString notesText(const QStringList &all)
 {
@@ -121,34 +99,34 @@ bool themeQuestion(QWidget *parent, const QString &title, const ThemeData &t, co
 {
     QDialog dlg(parent);
     dlg.setObjectName(QStringLiteral("themeQuestion"));
-    dlg.setWindowTitle(plainText(title, limits::kShownName * 2));
+    dlg.setWindowTitle(literalTitle(title));   // [iss-13] OctoMX's own words (Install Theme, Keep This Theme?)
     dlg.setFixedSize(SS(420, notes.isEmpty() ? 236 : 300));
     auto *preview = new PreviewBox(&dlg);
     preview->setObjectName(QStringLiteral("themeQuestionPreview"));
     preview->setGeometry(SR(12, 12, 192, 120));
     preview->setTheme(std::make_shared<ThemeData>(t));
-    auto *name = plainLabel(plainText(t.name, limits::kShownName), &dlg);
+    auto *name = new QLabel(plainText(t.name, limits::kShownName), &dlg);
     name->setObjectName(QStringLiteral("themeQuestionName"));
     name->setFont(boldFont());
     name->setGeometry(SR(214, 12, 194, 16));
-    auto *by = plainLabel(t.author.isEmpty() ? QString() : QObject::tr("by %1").arg(plainText(t.author, limits::kShownName)), &dlg);
+    auto *by = new QLabel(t.author.isEmpty() ? QString() : QObject::tr("by %1").arg(plainText(t.author, limits::kShownName)), &dlg);
     by->setObjectName(QStringLiteral("themeQuestionAuthor"));
     by->setGeometry(SR(214, 30, 194, 14));
-    auto *desc = plainLabel(plainText(t.description), &dlg);
+    auto *desc = new QLabel(plainText(t.description), &dlg);
     desc->setObjectName(QStringLiteral("themeQuestionDescription"));
     desc->setWordWrap(true);
     desc->setAlignment(Qt::AlignLeft | Qt::AlignTop);
     desc->setGeometry(SR(214, 48, 194, 84));
     int y = 142;
     if (!notes.isEmpty()) {
-        auto *n = plainLabel(notesText(notes), &dlg);
+        auto *n = new QLabel(notesText(notes), &dlg);
         n->setObjectName(QStringLiteral("themeQuestionNotes"));
         n->setWordWrap(true);
         n->setAlignment(Qt::AlignLeft | Qt::AlignTop);
         n->setGeometry(SR(12, y, 396, 60));
         y += 64;
     }
-    auto *q = plainLabel(question, &dlg);
+    auto *q = new QLabel(question, &dlg);
     q->setWordWrap(true);
     q->setAlignment(Qt::AlignLeft | Qt::AlignTop);
     q->setGeometry(SR(12, y, 396, 52));
@@ -165,13 +143,13 @@ bool themeQuestion(QWidget *parent, const QString &title, const ThemeData &t, co
         // the "no" answer comes by itself; the button counts down
         cancel->setDefault(true);
         auto left = std::make_shared<int>(timeoutSeconds);
-        cancel->setText(QStringLiteral("%1 (%2)").arg(no).arg(*left));
+        cancel->setText(QStringLiteral("%1 (%2)").arg(no, QString::number(*left)));
         QObject::connect(&countdown, &QTimer::timeout, &dlg, [&dlg, cancel, no, left] {
             if (--*left <= 0) {
                 dlg.reject();
                 return;
             }
-            cancel->setText(QStringLiteral("%1 (%2)").arg(no).arg(*left));
+            cancel->setText(QStringLiteral("%1 (%2)").arg(no, QString::number(*left)));
         });
         countdown.start(1000);
     } else {
@@ -187,14 +165,14 @@ bool askExportName(QWidget *parent, QString *name, QString *author)
     dlg.setObjectName(QStringLiteral("themeExportName"));
     dlg.setWindowTitle(QObject::tr("Export Current Look As Theme"));
     dlg.setFixedSize(SS(320, 112));
-    auto *l1 = plainLabel(QObject::tr("Theme name:"), &dlg);
+    auto *l1 = new QLabel(QObject::tr("Theme name:"), &dlg);
     l1->setGeometry(SR(12, 15, 80, 14));
     auto *e1 = new QLineEdit(*name, &dlg);
     e1->setObjectName(QStringLiteral("themeExportNameEdit"));
     e1->setMaxLength(60);
     e1->setToolTip(QObject::tr("The name the theme shows in the list of themes."));
     e1->setGeometry(SR(96, 12, 212, 20));
-    auto *l2 = plainLabel(QObject::tr("Author:"), &dlg);
+    auto *l2 = new QLabel(QObject::tr("Author:"), &dlg);
     l2->setGeometry(SR(12, 43, 80, 14));
     auto *e2 = new QLineEdit(*author, &dlg);
     e2->setObjectName(QStringLiteral("themeExportAuthorEdit"));
@@ -236,7 +214,7 @@ QString themeMenuName(const themes::Entry &e)
 
 void themeMessage(QWidget *parent, const QString &text)
 {
-    plainBox(parent, QMessageBox::Warning, QObject::tr("OctoMX"), plainText(text), QMessageBox::Ok, QMessageBox::Ok);
+    SettingsBinder::message(parent, QObject::tr("OctoMX"), plainText(text));
 }
 
 void offerKeepTheme(QWidget *parent, const QString &previousId)
@@ -426,8 +404,8 @@ void buildThemesPage(SettingsDialog *d)
             it->setText(0, name);
             it->setText(1, e.info ? plainText(e.info->author, limits::kShownName) : QString());
             it->setText(2, e.builtin ? QObject::tr("Built in") : e.error.isEmpty() ? QObject::tr("Installed") : QObject::tr("Damaged"));
-            // no tool tip with a theme's text (tool tips are rich text): a damaged theme's reason is shown
-            // beside the preview when it is selected
+            // no tool tip with a theme's text: a damaged theme's reason is shown beside the preview when it is
+            // selected
             if (e.id == keep)
                 current = it;
         }
@@ -473,10 +451,10 @@ void buildThemesPage(SettingsDialog *d)
         const QString id = selectedId();
         if (id.isEmpty())
             return;
-        if (!plainAsk(d, QObject::tr("Remove Theme"),
-                      QObject::tr("Remove the theme %1? Its file is deleted from the themes folder.")
-                          .arg(plist && plist->currentItem() ? plist->currentItem()->text(0) : plainText(id, limits::kShownName)),
-                      false))
+        if (SettingsBinder::ask(d, QObject::tr("Remove Theme"),
+                                QObject::tr("Remove the theme %1? Its file is deleted from the themes folder.")
+                                    .arg(plist && plist->currentItem() ? plist->currentItem()->text(0) : plainText(id, limits::kShownName)),
+                                QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes)
             return;
         QString why;
         if (!m->remove(id, &why))
@@ -510,7 +488,7 @@ void buildThemesPage(SettingsDialog *d)
                                             "yourself are lost. This run keeps showing the theme file.")
                                     .arg(plainText(m->storedThemeName(), limits::kShownName))
                               : QObject::tr("Give every colour and font the value of the theme? The ones you changed yourself are lost.");
-        if (!plainAsk(d, QObject::tr("Reset To Theme"), q, false))
+        if (SettingsBinder::ask(d, QObject::tr("Reset To Theme"), q, QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes)
             return;
         m->resetToTheme();
     });

@@ -205,7 +205,7 @@ void OverlayPlugin::onProbeRequest(const QString &nodeId, const QJsonObject &o)
     }
     if (todo.isEmpty()) return reply({}, QStringLiteral("no ports to test"));
     job->left = int(todo.size());
-    qCInfo(lcOverlay).noquote() << QStringLiteral("port probe for %1: testing %2 ports at %3").arg(userText(userRefFor(uid).name)).arg(todo.size()).arg(userText(ip.toString()));
+    qCInfo(lcOverlay).noquote() << QStringLiteral("port probe for %1: testing %2 ports at %3").arg(userText(userRefFor(uid).name), QString::number(todo.size()), userText(ip.toString()));
     auto done = [job, reply](const QString &proto, int port, const QString &r, const QString &e) {
         QJsonObject x;
         x[QStringLiteral("p")] = proto;

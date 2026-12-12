@@ -3,6 +3,7 @@
 
 #include "ui/kit/colors.h"
 #include "ui/kit/format.h"
+#include "ui/kit/plain_text.h"
 #include "ui/models/roles.h"
 #include "ui/models/search_model.h"
 
@@ -82,7 +83,7 @@ QVariant ChannelModel::data(const QModelIndex &idx, int role) const
     case Qt::TextAlignmentRole:
         return int((idx.column() == Users ? Qt::AlignRight : Qt::AlignLeft) | Qt::AlignVCenter);
     case Qt::ToolTipRole:
-        return idx.column() == Topic ? r.topic : QVariant();
+        return idx.column() == Topic ? QVariant(mx::ui::oneLine(r.topic)) : QVariant();   // [iss-13] one line
     case SortRole:
         switch (idx.column()) {
         case Channel: return r.name;

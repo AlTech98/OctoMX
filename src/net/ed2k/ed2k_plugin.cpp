@@ -227,7 +227,7 @@ mx::PluginDiagnostics Ed2kPlugin::diagnostics() const
         const QString name = c->info().name.isEmpty() ? c->id() : c->info().name;
         if (c->lowId()) {
             d.tcpIn = mx::Reach::No;
-            d.tcpEvidence = QStringLiteral("server %1 assigned a LowID (%2): it could not connect back to TCP port %3").arg(name).arg(c->clientId()).arg(tcp.port);
+            d.tcpEvidence = QStringLiteral("server %1 assigned a LowID (%2): it could not connect back to TCP port %3").arg(name, QString::number(c->clientId()), QString::number(tcp.port));
         } else {
             d.tcpIn = mx::Reach::Yes;
             d.tcpEvidence = QStringLiteral("server %1 assigned a HighID").arg(name);
@@ -238,7 +238,7 @@ mx::PluginDiagnostics Ed2kPlugin::diagnostics() const
         }
         d.items << mx::DiagItem{QStringLiteral("ed2k.id"), QStringLiteral("Client ID"), c->lowId() ? mx::DiagLevel::Limited : mx::DiagLevel::Ok,
                                 c->lowId() ? QStringLiteral("LowID") : QStringLiteral("HighID"),
-                                QStringLiteral("%1 on %2").arg(c->clientId()).arg(name),
+                                QStringLiteral("%1 on %2").arg(QString::number(c->clientId()), name),
                                 c->lowId() ? QStringLiteral("A LowID means the server could not open a connection to your TCP port %1. You can still download, "
                                                             "but not from other LowID users, and you get fewer sources.").arg(tcp.port)
                                            : QString()};

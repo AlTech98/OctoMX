@@ -9,7 +9,9 @@
 #include <QtGui/QPainter>
 #include <QtGui/QTextBlock>
 #include <QtGui/QTextCursor>
+#include <QtGui/QAbstractTextDocumentLayout>
 #include <QtGui/QTextDocument>
+#include <QtGui/QTextObjectInterface>
 #include <QtWidgets/QScrollBar>
 
 #include "mx/services.h"
@@ -81,6 +83,7 @@ QList<Segment> chatSegments(const ChatMessage &m, const ChatFormat &f)
 
 namespace {
 constexpr int kColorKeyProp = QTextFormat::UserProperty + 7;   // [set-1] QString: the colour setting
+
 }
 
 ChatOutput::ChatOutput(QWidget *parent) : QTextBrowser(parent)
@@ -96,6 +99,7 @@ ChatOutput::ChatOutput(QWidget *parent) : QTextBrowser(parent)
     setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard | Qt::LinksAccessibleByMouse);
     document()->setDocumentMargin(S(2));
     document()->setMaximumBlockCount(1000);
+    document()->documentLayout()->registerHandler(QTextFormat::ImageObject, this);   // [iss-13] see loadResource
     connect(this, &QTextBrowser::anchorClicked, this, [](const QUrl &u) {
         if (u.scheme() == QLatin1String("http") || u.scheme() == QLatin1String("https"))
             QDesktopServices::openUrl(u);
@@ -146,6 +150,7 @@ int ChatOutput::lineCount() const
 void ChatOutput::clearView()
 {
     clear();
+    document()->documentLayout()->registerHandler(QTextFormat::ImageObject, this);   // [iss-13] kept when Qt makes a new layout
 }
 
 void ChatOutput::appendLine(const QString &text, const QColor &c)
@@ -205,6 +210,18 @@ void ChatOutput::appendSegments(const QList<Segment> &segs)
     if (atEnd)
         sb->setValue(sb->maximum());
 }
+
+QVariant ChatOutput::loadResource(int, const QUrl &)
+{
+    return QVariant(QByteArray());   // empty, not null: on a null answer QTextDocument opens the source as a file itself
+}
+
+QSizeF ChatOutput::intrinsicSize(QTextDocument *, int, const QTextFormat &)
+{
+    return QSizeF(0, 0);
+}
+
+void ChatOutput::drawObject(QPainter *, const QRectF &, QTextDocument *, int, const QTextFormat &) {}
 
 void ChatOutput::resizeEvent(QResizeEvent *e)
 {

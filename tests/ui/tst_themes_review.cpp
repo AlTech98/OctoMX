@@ -62,6 +62,7 @@
 #include "ui/dialogs/settings_themes.h"
 #include "ui/kit/classic_style.h"
 #include "ui/kit/colors.h"
+#include "ui/kit/plain_text.h"
 #include "ui/kit/sound.h"
 #include "ui/kit/theme.h"
 #include "ui/kit/theme_file.h"
@@ -531,6 +532,9 @@ private slots:
         QVERIFY(m_dir.isValid());
         Colors::setSystemSchemeOverride(0);
         Manager::instance()->setProfileDir(path(QStringLiteral("profile")));
+        // [iss-13] as main() does before any window: labels, boxes and tips are plain text unless set otherwise
+        // (the theme windows use plain QLabels, the one way of the program, since iss-13)
+        installPlainTextRule(qApp);
     }
 
     // ------------------------------------------------------------------ H2: PNG

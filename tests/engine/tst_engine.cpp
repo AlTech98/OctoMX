@@ -65,6 +65,8 @@ private slots:
     void hashLinkMidDownload();
     void dedupeJoin();
     void collisionNamingAndLibrary();
+    void collisionNamesWithPercent_data();   // [iss-13]
+    void collisionNamesWithPercent();
     void diskErrorPauses();
     void partialSharing();
     void completionNotHashedTwice();
@@ -555,6 +557,45 @@ void TstEngine::dedupeJoin()
     // once complete, the same request reports the finished download
     QCOMPARE(env.engine->download(req(QStringLiteral("d.bin"), data, hashesOf(data, 1), {a})), id1);
     QCOMPARE(env.engine->downloads().size(), 1);
+}
+
+// [iss-13] the free name of a finished download whose name is taken: "name (1).ext" also when the name holds what
+// QString::arg reads as a place (in 5.15 "Report %1 final" became "Report 1 final (%2)")
+void TstEngine::collisionNamesWithPercent_data()
+{
+    QTest::addColumn<QString>("name");
+    QTest::addColumn<QString>("expected");
+    QTest::newRow("plain") << QStringLiteral("ubuntu-24.04.iso") << QStringLiteral("ubuntu-24.04 (1).iso");
+    QTest::newRow("percent 1") << QStringLiteral("Report %1 final.iso") << QStringLiteral("Report %1 final (1).iso");
+    QTest::newRow("percent 2") << QStringLiteral("a %2 b.iso") << QStringLiteral("a %2 b (1).iso");
+    QTest::newRow("double percent") << QStringLiteral("100%% done.iso") << QStringLiteral("100%% done (1).iso");
+    QTest::newRow("percent L1") << QStringLiteral("%L1 x.iso") << QStringLiteral("%L1 x (1).iso");
+    QTest::newRow("percent") << QStringLiteral("50% off.iso") << QStringLiteral("50% off (1).iso");
+    QTest::newRow("no extension") << QStringLiteral("Report %1") << QStringLiteral("Report %1 (1)");
+}
+
+void TstEngine::collisionNamesWithPercent()
+{
+    QFETCH(QString, name);
+    QFETCH(QString, expected);
+    Env env(QStringLiteral("collide-pct"));
+    auto *http = env.addPlugin(Net::Http, NetworkPlugin::CanFetchRanges);
+    const QByteArray data = randomBytes(64 << 10, 19);
+    QDir().mkpath(env.root + QStringLiteral("/incoming"));
+    {
+        QFile f(env.root + QStringLiteral("/incoming/") + name);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("the user's own file");
+    }
+    SourceConfig c;
+    c.data = data;
+    const SearchSource s = http->addSource(QStringLiteral("http://x/file.iso"), c);
+    env.engineUp();
+    const QString id = env.engine->download(req(name, data, hashesOf(data, 1), {s}));
+    QVERIFY(env.waitDone(id, 20000));
+    QCOMPARE(env.info(id).savePath, env.root + QStringLiteral("/incoming/") + expected);
+    QCOMPARE(readFile(env.info(id).savePath), data);
+    env.engineDown(true);
 }
 
 void TstEngine::collisionNamingAndLibrary()

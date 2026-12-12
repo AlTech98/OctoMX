@@ -25,10 +25,12 @@
 #include "ui/kit/draw.h"
 #include "ui/kit/format.h"
 #include "ui/kit/piece_bar.h"
+#include "ui/kit/plain_text.h"
 #include "ui/kit/scale.h"
 #include "ui/kit/text_filter.h"
 #include "ui/kit/widgets.h"
 #include "ui/kit/theme.h"
+#include "ui/kit/tips.h"
 #include "ui/models/roles.h"
 
 namespace mx::ui {
@@ -1330,7 +1332,7 @@ bool MxListView::viewportEvent(QEvent *e)
         const QModelIndex idx = indexAt(he->pos());
         if (idx.isValid()) {
             const QString tip = idx.data(Qt::ToolTipRole).toString();
-            const QString text = idx.data(Qt::DisplayRole).toString();
+            const QString text = oneLine(idx.data(Qt::DisplayRole).toString());   // [iss-13] a name: one line
             // the full text when the cell shows it elided ("...")
             bool elided = false;
             if (!text.isEmpty() && !idx.data(ProgressRole).isValid()) {
@@ -1346,7 +1348,7 @@ bool MxListView::viewportEvent(QEvent *e)
             if (elided && !tip.contains(text))
                 show = tip.isEmpty() ? text : text + QLatin1Char('\n') + tip;
             if (!show.isEmpty()) {
-                QToolTip::showText(he->globalPos(), show, viewport(), visualRect(idx));
+                tips::show(he->globalPos(), show, viewport(), visualRect(idx));   // [iss-13] plain
                 return true;
             }
         }

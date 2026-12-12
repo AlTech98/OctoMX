@@ -11,6 +11,7 @@
 #include <QtWidgets/QStyleFactory>
 #include <QtWidgets/QToolTip>
 
+#include "ui/kit/plain_text.h"
 #include "ui/kit/tips.h"
 
 #include "mx/services.h"
@@ -464,6 +465,7 @@ void installClassicLook(QApplication *app)
     QToolTip::setPalette(classicPalette());
     QToolTip::setFont(normalFont());
     tips::installToolTipWrapper(app);   // [ui-g] long tips wrap at a readable width, below the widget
+    installPlainTextRule(app);          // [iss-13] labels, boxes, tips: plain text; no resource from outside
     app->setEffectEnabled(Qt::UI_AnimateMenu, false);
     app->setEffectEnabled(Qt::UI_FadeMenu, false);
     app->setEffectEnabled(Qt::UI_AnimateCombo, false);

@@ -12,6 +12,7 @@
 #include "ui/kit/colors.h"
 #include "ui/kit/format.h"
 #include "ui/kit/piece_bar.h"
+#include "ui/kit/plain_text.h"
 #include "ui/models/search_model.h"
 
 namespace mx::ui {
@@ -796,7 +797,7 @@ QVariant TransferModel::fileData(const TransferInfo &t, int col, int role) const
     case Qt::ToolTipRole:
         if (col == DFile) {
             // [ui-e] dates in the system locale
-            QString tip = t.savePath.isEmpty() ? t.name : t.savePath;
+            QString tip = mx::ui::oneLine(t.savePath.isEmpty() ? t.name : t.savePath);   // [iss-13] a name: one line
             if (!t.isUpload && (t.sequential || t.firstLastFirst) && !transfers::isFinished(t))   // [dl-1]
                 tip += QLatin1Char('\n') + orderTip(t);
             if (t.added.isValid())
@@ -816,7 +817,7 @@ QVariant TransferModel::fileData(const TransferInfo &t, int col, int role) const
             return nets.isEmpty() ? tr("No source found yet") : tr("Sources found on: %1").arg(nets);
         }
         if (col == DStatus) {
-            QString tip = t.errorText.isEmpty() ? displayStatus(t) : displayStatus(t) + QLatin1Char('\n') + t.errorText;
+            QString tip = t.errorText.isEmpty() ? displayStatus(t) : displayStatus(t) + QLatin1Char('\n') + mx::ui::oneLine(t.errorText);   // [iss-13] it may quote a path
             // [ui-i] what the bar shows, in numbers: "412 MB of 1.09 GB (38 %), 6 parts downloading"
             if (showsBar(t)) {
                 const QString line = piecebar::tipLine(t.done, t.size, t.pieceMap);
@@ -864,7 +865,7 @@ QVariant TransferModel::sourceData(const TransferInfo &t, const TransferSource &
         return alignFor(col);
     case Qt::ToolTipRole:
         if (col == DUser)
-            return s.client.isEmpty() ? netName(s.net) : QStringLiteral("%1 (%2)").arg(netName(s.net), s.client);
+            return s.client.isEmpty() ? netName(s.net) : QStringLiteral("%1 (%2)").arg(netName(s.net), mx::ui::oneLine(s.client));
         if (col == DStatus)   // [ui-e] the full text of a status the column cuts off
             return s.statusText.isEmpty() ? QVariant() : QVariant(classicSourceStatus(s.statusText));
         if (col == DBytes && s.bytes > 0)

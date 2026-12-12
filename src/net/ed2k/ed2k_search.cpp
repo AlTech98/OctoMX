@@ -305,7 +305,7 @@ QString formatEd2kFileLink(const QString &name, qint64 size, const QByteArray &h
     QString n = name;
     n.replace(QLatin1Char('|'), QLatin1Char('_'));
     const QString enc = QString::fromUtf8(QUrl::toPercentEncoding(n, " ()[]{}!'$&+,;=@~"));
-    return QStringLiteral("ed2k://|file|%1|%2|%3|/").arg(enc).arg(size).arg(toHex(hash).toUpper());
+    return QStringLiteral("ed2k://|file|%1|%2|%3|/").arg(enc, QString::number(size), toHex(hash).toUpper());
 }
 
 mx::MediaType mediaTypeFromEd2k(const QString &t, const QString &fileName)

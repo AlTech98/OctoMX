@@ -260,6 +260,7 @@ private slots:
     void offeredAgainAfterReconnect();
     void biggerServerReplacesFasterOne();
     void chosenServerWinsOrSaysWhy();      // [iss-11] #42
+    void hostileRefusalStaysPlain();       // [iss-13]
     void rotatesAwayFromADroppingServer(); // [iss-11] #42
     void droppingServerWaitsLonger();      // [iss-11] M1 (the review's probe_backoff)
     void disconnectEndsConnecting();       // [iss-11] M3
@@ -443,6 +444,35 @@ void TstEd2kPublish::chosenServerWinsOrSaysWhy()
     QVERIFY(x.plugin->status().statusText.startsWith(QStringLiteral("Connected to chosen")));
     QCOMPARE(big.logins, bigLogins);
     QCOMPARE(chosen.logins, chosenLogins);
+}
+
+// [iss-13] a server's own refusal text (shown in its row and the status line) is plain and on one line, and a
+// server name with "%2" in it does not take the reason into itself
+void TstEd2kPublish::hostileRefusalStaysPlain()
+{
+    FakeServer big, refusing;
+    QVERIFY(big.listen() && refusing.listen());
+    const QString words = QStringLiteral("<img src=\"//192.0.2.7/share/zorblat.png\">\tERROR %1\x0b" "full") + QChar(QChar::LineSeparator) +
+                          QStringLiteral("<b>now</b>\x01!");
+    refusing.refuse = words;
+    const QString name = QStringLiteral("Zorblat %2 <b>srv</b>");
+    Instance x;
+    x.start({serverAt(big.port(), QStringLiteral("big"), 50000), serverAt(refusing.port(), name, 200)});
+    QVERIFY(waitFor([&] { return x.plugin->status().statusText.startsWith(QStringLiteral("Connected to big")); }, 20000));
+    const auto row = [&](const QString &n) {
+        for (const mx::ServerEntry &e : x.plugin->servers()) if (e.name == n) return e;
+        return mx::ServerEntry();
+    };
+    x.plugin->connectServer(row(name).id);
+    QVERIFY2(waitFor([&] { return refusing.logins >= 1 && row(name).state == mx::ConnState::Error; }, 20000), qPrintable(x.log.join(QLatin1Char('\n'))));
+    const QString oneLine = QStringLiteral("<img src=\"//192.0.2.7/share/zorblat.png\"> ERROR %1 full <b>now</b> !");
+    QCOMPARE(row(name).description, QStringLiteral("Refused the login: \"") + oneLine + QLatin1Char('"'));
+    QVERIFY(waitFor([&] { return x.plugin->status().statusText.contains(QStringLiteral("could not connect")); }, 20000));
+    const QString st = x.plugin->status().statusText;
+    QVERIFY2(st.contains(QStringLiteral("could not connect to ") + name + QStringLiteral(": refused the login: \"") + oneLine + QLatin1Char('"')), qPrintable(st));
+    for (const QString &t : {row(name).description, st})
+        for (const QChar c : t)
+            QVERIFY2(c.category() != QChar::Other_Control && c != QChar::LineSeparator && c != QChar::ParagraphSeparator, qPrintable(t));
 }
 
 // [iss-11] #42: a server that closes the connection right after accepting the login is not dialled again

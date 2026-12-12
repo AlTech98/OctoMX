@@ -125,9 +125,8 @@ QString ProcessMemory::raiseFileLimit()
     if (before != RLIM_INFINITY && want > before) {
         r.rlim_cur = want;
         if (setrlimit(RLIMIT_NOFILE, &r) == 0)
-            return QStringLiteral("open file limit raised from %1 to %2").arg(qulonglong(before)).arg(qulonglong(want));
-        return QStringLiteral("open file limit %1, could not be raised to %2: %3").arg(qulonglong(before)).arg(qulonglong(want))
-            .arg(QString::fromLocal8Bit(strerror(errno)));
+            return QStringLiteral("open file limit raised from %1 to %2").arg(QString::number(qulonglong(before)), QString::number(qulonglong(want)));
+        return QStringLiteral("open file limit %1, could not be raised to %2: %3").arg(QString::number(qulonglong(before)), QString::number(qulonglong(want)), QString::fromLocal8Bit(strerror(errno)));
     }
     return QStringLiteral("open file limit %1 (enough, or the most allowed)").arg(before == RLIM_INFINITY ? QStringLiteral("none") : QString::number(qulonglong(before)));
 #else
@@ -406,7 +405,7 @@ void MemoryWatch::warnFiles(const ProcessMemory &m)
     if (m_lastFileWarnMs >= 0 && now - m_lastFileWarnMs < 600000) return;
     m_lastFileWarnMs = now;
     qCWarning(lcCore).noquote() << QStringLiteral("open files: %1 of the limit %2; at the limit no connection or file can be opened "
-                                                  "(the limit: ulimit -n, or LimitNOFILE= for a service)").arg(m.openFiles).arg(m.fileLimit);
+                                                  "(the limit: ulimit -n, or LimitNOFILE= for a service)").arg(QString::number(m.openFiles), QString::number(m.fileLimit));
 }
 
 void MemoryWatch::relieve(const ProcessMemory &m)

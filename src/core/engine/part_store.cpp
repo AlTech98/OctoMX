@@ -43,8 +43,8 @@ QString uniqueTarget(const QString &dir, const QString &name, const QStringList 
     };
     QString cand = QDir(dir).filePath(name);
     for (int i = 1; taken(cand) && i < 10000; ++i)
-        cand = QDir(dir).filePath(ext.isEmpty() ? QStringLiteral("%1 (%2)").arg(base).arg(i)
-                                                : QStringLiteral("%1 (%2).%3").arg(base).arg(i).arg(ext));
+        cand = QDir(dir).filePath(ext.isEmpty() ? QStringLiteral("%1 (%2)").arg(base, QString::number(i))
+                                                : QStringLiteral("%1 (%2).%3").arg(base, QString::number(i), ext));
     return cand;
 }
 

@@ -102,7 +102,7 @@ bool isNameLiteral(const QString &host, QHostAddress *out)
 QString Proxy::describe(bool forLog) const
 {
     const QString k = kind == Http ? QStringLiteral("HTTP") : QStringLiteral("SOCKS5");
-    const QString h = host.contains(QLatin1Char(':')) ? QStringLiteral("[%1]:%2").arg(host).arg(port) : QStringLiteral("%1:%2").arg(host).arg(port);
+    const QString h = host.contains(QLatin1Char(':')) ? QStringLiteral("[%1]:%2").arg(host, QString::number(port)) : QStringLiteral("%1:%2").arg(host, QString::number(port));
     return QStringLiteral("%1 proxy %2").arg(k, forLog ? userText(h) : h);   // [iss-10] the address marked for the log
 }
 
@@ -130,9 +130,9 @@ QString Adapter::fingerprint() const
 
 QString Policy::fingerprint() const
 {
-    return QStringLiteral("%1|%2|%3|%4|%5|%6|%7|%8").arg(int(proxy.kind)).arg(proxy.host).arg(proxy.port)
-        .arg(proxy.user, proxy.password, proxy.remoteDns ? QStringLiteral("r") : QStringLiteral("l"), bind,
-             ipv6 ? QStringLiteral("6") : QStringLiteral("4"));
+    return QStringLiteral("%1|%2|%3|%4|%5|%6|%7|%8").arg(QString::number(int(proxy.kind)), proxy.host, QString::number(proxy.port), proxy.user,
+                                                          proxy.password, proxy.remoteDns ? QStringLiteral("r") : QStringLiteral("l"), bind,
+                                                          ipv6 ? QStringLiteral("6") : QStringLiteral("4"));
 }
 
 Policy fromSettings(const Settings *s)

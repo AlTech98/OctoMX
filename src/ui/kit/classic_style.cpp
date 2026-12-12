@@ -22,6 +22,7 @@
 #include "ui/kit/colors.h"
 #include "ui/kit/draw.h"
 #include "ui/kit/format.h"
+#include "ui/kit/plain_text.h"
 #include "ui/kit/scale.h"
 #include "ui/kit/theme.h"
 #include "ui/kit/theme_manager.h"
@@ -455,7 +456,7 @@ QSize ClassicStyle::scaledMenuItemSize(const QStyleOptionMenuItem *mi, const QSi
     const QFontMetrics fm(mi->font);
     QString text = mi->text;
     const qsizetype tab = text.indexOf(QLatin1Char('\t'));
-    int w = fm.horizontalAdvance(QString(text).remove(QLatin1Char('&')).replace(QLatin1Char('\t'), QLatin1Char(' ')));
+    int w = fm.horizontalAdvance(stripMnemonics(text).replace(QLatin1Char('\t'), QLatin1Char(' ')));
     w = qMax(w, contents.width());
     if (tab >= 0)
         w += S(kTabSpacing);
@@ -523,7 +524,7 @@ void ClassicStyle::drawScaledMenuItem(const QStyleOptionMenuItem *mi, QPainter *
         shortcut = text.mid(tab + 1);
         text = text.left(tab);
     }
-    text.remove(QLatin1Char('&'));
+    text = stripMnemonics(text);   // [iss-13] "&&" is a '&' (an entry named by outside text)
     QFont f = mi->font;
     if (mi->menuItemType == QStyleOptionMenuItem::DefaultItem)
         f.setBold(true);
@@ -625,8 +626,7 @@ void ClassicStyle::drawControl(ControlElement ce, const QStyleOption *opt, QPain
             // single-line label: centred; 1 px above the generic baseline of the contents rect
             // (measured on the native references for 19-, 21- and 42-px buttons)
             const QRect br = c.rect;
-            QString t = c.text;
-            t.remove(QLatin1Char('&'));
+            const QString t = stripMnemonics(c.text);
             p->setFont(fitFont(p->font(), t, br.width() - 2 * uiLine()));   // [qa-2] scaled only
             const QFontMetrics fm(p->font());
             const int x = br.left() + (br.width() - fm.horizontalAdvance(t)) / 2;

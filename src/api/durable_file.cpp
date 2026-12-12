@@ -206,7 +206,7 @@ qint64 simulatePowerCut(QString *report)
         f.flush();
         syncFd(f.handle());
         zeroed += n;
-        lines << QStringLiteral("%1: %2 bytes").arg(QFileInfo(it.key()).fileName()).arg(n);
+        lines << QStringLiteral("%1: %2 bytes").arg(QFileInfo(it.key()).fileName(), QString::number(n));
     }
     if (report) *report = lines.join(QStringLiteral(", "));
     return zeroed;

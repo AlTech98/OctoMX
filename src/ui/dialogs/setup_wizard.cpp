@@ -23,6 +23,7 @@
 #include "mx/settings_keys.h"
 #include "ui/dialogs/settings_binding.h"
 #include "ui/kit/icons.h"
+#include "ui/kit/plain_text.h"
 #include "ui/kit/theme.h"
 #include "ui/kit/widgets.h"
 #include "ui/kit/scale.h"
@@ -63,7 +64,7 @@ QWizardPage *makePage(const QString &title, const QString &sub)
     auto *p = new QWizardPage;
     // rich text with a pixel size: QWizard derives the title font from a point size, and the
     // classic look uses pixel-sized fonts (point size -1)
-    p->setTitle(QStringLiteral("<span style=\"font-size:%2px; font-weight:bold\">%1</span>").arg(title.toHtmlEscaped(), QString::number(fontPx(13))));
+    p->setTitle(RichText().sized(title, fontPx(13), true).html());   // [iss-13] own pieces only
     p->setSubTitle(sub);
     p->setFinalPage(true);   // "Finish" works on every page (the one-click recommended path)
     auto *lay = new QVBoxLayout(p);
@@ -104,6 +105,7 @@ SetupWizard::SetupWizard(mx::Core *core, QWidget *parent) : QWizard(parent), m_c
     setWindowIcon(appIcon());
     setWizardStyle(QWizard::ClassicStyle);
     setTitleFormat(Qt::RichText);
+    setSubTitleFormat(Qt::PlainText);   // [iss-13] QWizard sets the format it holds on its label (AutoText otherwise)
     setOptions(QWizard::HaveFinishButtonOnEarlyPages | QWizard::NoBackButtonOnStartPage);
     setPixmap(QWizard::WatermarkPixmap, watermark());
     setFixedSize(SS(520, 372));

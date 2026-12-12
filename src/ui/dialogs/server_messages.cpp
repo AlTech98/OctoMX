@@ -6,6 +6,7 @@
 
 #include "mx/services.h"
 #include "mx/settings_keys.h"
+#include "ui/kit/plain_text.h"
 #include "ui/kit/colors.h"
 #include "ui/kit/icons.h"
 #include "ui/kit/status_bar.h"
@@ -24,7 +25,7 @@ ServerMessagesWindow::ServerMessagesWindow(mx::Core *core, Net net, const QStrin
     for (const ServerEntry &e : core->network()->servers(net))
         if (e.id == serverId)
             title = tr("[%1] %2 - Server Messages").arg(netName(net), e.name.isEmpty() ? e.address : e.name);
-    setWindowTitle(title);
+    setWindowTitle(literalTitle(title));   // [iss-13] a server's name is outside text
     auto *lay = new QVBoxLayout(this);
     lay->setContentsMargins(0, 0, 0, 0);
     lay->setSpacing(0);

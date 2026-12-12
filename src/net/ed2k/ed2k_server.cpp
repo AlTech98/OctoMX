@@ -411,7 +411,12 @@ QString ServerManager::refusalMessage(const ServerConnection *c) const
 {
     const auto it = m_lastServerMessage.constFind(c->id());
     if (it == m_lastServerMessage.cend() || it->greeting || m_clock.elapsed() - it->ms > 5000) return QString();
-    return it->text;
+    // [iss-13] the server's own words, shown in its row and the status line: on one line (a tab, a vertical tab, a
+    // Unicode line or paragraph separator or another control character is a space; the lines are split already)
+    QString t = it->text;
+    for (QChar &ch : t)
+        if (ch.category() == QChar::Other_Control || ch == QChar::LineSeparator || ch == QChar::ParagraphSeparator) ch = QLatin1Char(' ');
+    return t;
 }
 
 // [iss-11] M1 the wait after the n-th login in a row that the server closed within 30 s: 1, 2, 4, 8, 16, 30 minutes
@@ -534,7 +539,7 @@ void ServerManager::fetchServerList(const QString &urls)
                 const int before = int(m_servers.size());
                 const bool trusted = url.contains(QLatin1String("emule-security.org"));
                 mergeServers(list, trusted);
-                emit log(QStringLiteral("server list %1: %2 servers (%3 new)").arg(userText(url)).arg(list.size()).arg(m_servers.size() - before));
+                emit log(QStringLiteral("server list %1: %2 servers (%3 new)").arg(userText(url), QString::number(list.size()), QString::number(m_servers.size() - before)));
                 save();
                 emit changed();
                 m_fetching = false;
@@ -778,8 +783,7 @@ void ServerManager::onLoggedIn(ServerConnection *c)
         m_offered.clear();
         m_lastOfferMs = 0;
         emit log(QStringLiteral("connected to %1, %2 (ID %3)%4").arg(c->info().name.isEmpty() ? userText(c->id()) : userText(c->info().name),
-                  c->lowId() ? QStringLiteral("LowID") : QStringLiteral("HighID")).arg(userText(QString::number(c->clientId())))
-                  .arg(c->obfuscated() ? QStringLiteral(", obfuscated") : QString()));
+                  c->lowId() ? QStringLiteral("LowID") : QStringLiteral("HighID")).arg(userText(QString::number(c->clientId())), c->obfuscated() ? QStringLiteral(", obfuscated") : QString()));
     }
     emit connectedChanged();
     emit changed();
@@ -818,7 +822,7 @@ void ServerManager::onClosed(ServerConnection *c, const QString &reason)
             s.lastError = e.shown();
             m_dirty = true;
             emit log(QStringLiteral("%1 closed the connection %2 s after the login; trying other servers first")
-                         .arg(userText(name)).arg(c->connectedForMs() / 1000));
+                         .arg(userText(name), QString::number(c->connectedForMs() / 1000)));
         }
         if (!m_core->cfg().b(QStringLiteral("ed2k/reconnect"), true)) m_manualDisconnect = true;
         emit connectedChanged();
@@ -1175,8 +1179,8 @@ void ServerManager::pumpOffers()
     c->sendOfferFiles(batch, true);
     for (const mx::SharedFile &f : batch) m_offered.insert(f.hashes.ed2k);
     m_lastOfferMs = now;
-    emit log(QStringLiteral("offered %1 file(s) to %2 (%3 total)").arg(batch.size())
-             .arg(c->info().name.isEmpty() ? userText(c->id()) : userText(c->info().name)).arg(m_offered.size())
+    emit log(QStringLiteral("offered %1 file(s) to %2 (%3 total)").arg(QString::number(batch.size()),
+                  c->info().name.isEmpty() ? userText(c->id()) : userText(c->info().name), QString::number(m_offered.size()))
 );
 }
 

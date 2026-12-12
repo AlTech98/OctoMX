@@ -7,6 +7,7 @@
 #include "ui/kit/colors.h"
 #include "ui/kit/format.h"
 #include "ui/kit/icons.h"
+#include "ui/kit/plain_text.h"
 #include "ui/models/roles.h"
 #include "ui/models/search_model.h"
 
@@ -219,7 +220,7 @@ QVariant SharedFilesModel::data(const QModelIndex &idx, int role) const
     case Qt::TextAlignmentRole:
         return int((col == Path ? Qt::AlignLeft : Qt::AlignRight) | Qt::AlignVCenter);
     case Qt::ToolTipRole:
-        return col == Path ? QDir::toNativeSeparators(f.path) : QVariant();
+        return col == Path ? QVariant(mx::ui::oneLine(QDir::toNativeSeparators(f.path))) : QVariant();   // [iss-13] one line
     case SortRole:
         switch (col) {
         case Path: return f.name.toLower();
