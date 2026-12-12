@@ -321,7 +321,9 @@ void fakeEd2kServer(Canary &c, bool closeAfter)
         list.append(QByteArray("\xc6\x33\x64\x06\x35\x12", 6));   // 198.51.100.6:4661
         s->write(ed2kPacket(0x40, id));      // OP_IDCHANGE
         s->write(ed2kPacket(0x32, list));    // OP_SERVERLIST
-        if (closeAfter) QTimer::singleShot(500, s, [s] { s->disconnectFromHost(); });
+        // [iss-11] #42: after 31 s, a normal session: a server that closes within 30 s of the login waits
+        // its back-off (1 minute, doubling) before it is dialled again
+        if (closeAfter) QTimer::singleShot(31000, s, [s] { s->disconnectFromHost(); });
     };
 }
 } // namespace
@@ -351,9 +353,9 @@ void TstNetSettings::ed2kServerAnnouncementsAndReconnect()
         QTRY_VERIFY_WITH_TIMEOUT(server.tcpCount() >= 1, 10000);
         if (on) QTRY_COMPARE_WITH_TIMEOUT(int(p.servers().size()), before + 2, 5000);
         else { QTest::qWait(1500); QCOMPARE(int(p.servers().size()), before); }
-        // the server closed after half a second; with reconnect OctoMX connects again
+        // the server closes 31 s after the login; with reconnect OctoMX connects again (after its 10 s pause)
         const int first = server.tcpCount();
-        const bool again = QTest::qWaitFor([&] { return server.tcpCount() > first; }, on ? 25000 : 14000);
+        const bool again = QTest::qWaitFor([&] { return server.tcpCount() > first; }, on ? 31000 + 25000 : 31000 + 14000);
         QCOMPARE(again, on);
         p.stop();
     }

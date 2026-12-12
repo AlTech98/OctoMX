@@ -68,6 +68,7 @@ public:
     QStringList queuedUploadIds() const;                                 // [glue-3] queue order (tests)
     // [diag-1]
     mx::PluginDiagnostics diagnostics() const override;
+    QList<mx::MemoryUse> memoryUse() const override;   // [iss-11]
     void recheckConnectivity() override;
 
     // ---- introspection for tests / probe

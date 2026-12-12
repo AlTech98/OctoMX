@@ -440,7 +440,7 @@ QString discoveryFailureText(const DiscoveryFacts &f)
     else if (f.defaultIsVirtual)
         reason = QStringLiteral("Your internet route goes through the virtual or VPN adapter %1: the router behind it cannot be asked.").arg(f.defaultAdapter);
     else
-        reason = QStringLiteral("No device answered on any adapter: UPnP may be switched off in %1, or the network (for example a Wi-Fi access point) does not pass these messages.").arg(gw);
+        reason = QStringLiteral("No device answered on any adapter: UPnP may be switched off in %1, the network (for example a Wi-Fi access point) does not pass these messages, or a firewall on this computer hides the router's answer.").arg(gw);
     text += QStringLiteral(" Likely reason: ") + reason;
     text += QStringLiteral(" What to do: enable UPnP in %1, or forward the ports by hand (see each network below).").arg(gw);
     return text;

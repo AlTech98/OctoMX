@@ -457,11 +457,18 @@ void TstEd2k::cryptHandshake()
 
 void TstEd2k::cryptServerDh()
 {
+  // [iss-11] L6 a server's padding longer than 16 bytes is read, as eMule does (it only notes it)
+  for (const int padding : {3, 40, 255}) {
     // simulate an eD2k server side of the DH obfuscation
     StreamCrypt c;
     c.startServer();
     const QByteArray req = c.takeOutput();
-    QCOMPARE(req.size(), 97);
+    // [iss-11] #42: <marker 1><G^A 96><padding length 1><padding 0..15>, as eMule writes it; a server
+    // reads the length byte before it answers (most servers waited for it in vain)
+    QVERIFY2(req.size() >= 98 && req.size() <= 98 + 15, qPrintable(QString::number(req.size())));
+    const quint8 marker = quint8(req[0]);
+    QVERIFY(marker != PROT_EDONKEY && marker != PROT_EMULE && marker != PROT_PACKED);
+    QCOMPARE(int(quint8(req[97])), int(req.size()) - 98);
     const BigUInt p = BigUInt::fromBigEndian(ed2kDhPrime());
     const BigUInt ga = BigUInt::fromBigEndian(req.mid(1, 96));
     const BigUInt bsec = BigUInt::fromBigEndian(hx("c1c2c3c4c5c6c7c8c9cacbcccdcecfd0"));
@@ -472,10 +479,10 @@ void TstEd2k::cryptServerDh()
     s[96] = char(MAGICVALUE_REQUESTER);
     Rc4 srvRecv(QCryptographicHash::hash(s, QCryptographicHash::Md5));
     Writer enc;
-    enc.u32(MAGICVALUE_SYNC).u8(0).u8(0).u8(3).bytes("pad");
+    enc.u32(MAGICVALUE_SYNC).u8(0).u8(0).u8(quint8(padding)).bytes(QByteArray(padding, 'p'));
     QByteArray answer = gb.toBigEndian(96) + srvSend.process(enc.data());
     QVERIFY(c.receive(answer).isEmpty());
-    QCOMPARE(c.state(), StreamCrypt::Encrypting);
+    QVERIFY2(c.state() == StreamCrypt::Encrypting, qPrintable(QString::number(padding)));
     const QByteArray reply = srvRecv.process(c.takeOutput());
     Reader r(reply);
     QCOMPARE(r.u32(), MAGICVALUE_SYNC);
@@ -484,6 +491,7 @@ void TstEd2k::cryptServerDh()
     QVERIFY(r.skip(pad));
     QVERIFY(r.atEnd());
     QCOMPARE(srvRecv.process(c.send("login")), QByteArray("login"));
+  }
 }
 
 void TstEd2k::cryptRequire()

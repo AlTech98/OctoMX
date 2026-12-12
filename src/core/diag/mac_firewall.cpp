@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // [mac-1] macOS application firewall check (see mac_firewall.h). Read only.
 #include "core/diag/mac_firewall.h"
+#include "mx/child_process.h"
 
 #include <QtCore/QFileInfo>
 #include <QtCore/QProcess>
@@ -62,6 +63,7 @@ FirewallState checkMacFirewall(const QString &programPath)
     }
     auto ask = [&tool](const QStringList &args) {
         QProcess p;
+        mx::child::prepare(&p);   // [iss-11] L-a
         p.start(tool, args);
         if (!p.waitForFinished(4000)) {
             p.kill();

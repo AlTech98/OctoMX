@@ -501,16 +501,25 @@ int main(int argc, char **argv)
             return 0;
     }
 
-    // single instance (not for screenshots / scripts, which use their own profiles)
+    // single instance (screenshots / scripts do not hand over, they use their own profiles)
     mx::app::SingleInstance single(profile);
+    bool ownsProfile = true;
     if (!automation) {
         if (single.forwardToRunning(links))
             return 0;
         single.listen();
+    } else if (single.runningElsewhere()) {
+        ownsProfile = false;   // [iss-11] a script run on a profile another OctoMX is using: that one's files
+    } else {
+        single.listen();   // [iss-11] the owner of this profile for as long as it runs
     }
-    // [crash-1] from here on a crash leaves a file in the profile (this process is the only one on it)
+    // [crash-1] from here on a crash leaves a file in the profile (this process is the only one on it).
+    // [iss-11] Not for a script run beside the owner: it never touches the owner's crash file (no crash file here)
     const QDateTime sessionStart = QDateTime::currentDateTime();
-    mx::crash::install(profile);
+    if (ownsProfile)
+        mx::crash::install(profile);
+    else
+        qInfo("octomx: another OctoMX is using this profile: this run (--shot / --script) leaves no crash file");
     // [qa-2] links a second instance hands over before the main window exists (first start: the Setup
     // Wizard is open) were dropped while the sender was told "ok"; they wait here instead
     QStringList earlyLinks;

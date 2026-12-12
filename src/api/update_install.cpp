@@ -2,6 +2,7 @@
 // OctoMX [upd-1]: signature, manifest, unpacking and the journalled file swap (see
 // mx/update_install.h).
 #include "mx/update_install.h"
+#include "mx/child_process.h"
 
 #include <QtCore/QCoreApplication>
 #include <QtCore/QCryptographicHash>
@@ -582,6 +583,7 @@ bool untarXz(const QString &archive, const QString &destDir, QString *error)
         return false;
     }
     QProcess p;
+    mx::child::prepare(&p);   // [iss-11] L-a
     p.setProcessChannelMode(QProcess::MergedChannels);
     // GNU tar and bsdtar both refuse member names with ".." and strip a leading "/"
     p.start(tar, {QStringLiteral("-xJf"), archive, QStringLiteral("-C"), destDir, QStringLiteral("--no-same-owner")});

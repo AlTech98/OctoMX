@@ -37,6 +37,9 @@ add_library(mxapi STATIC
     # [crash-1] the crash file, the problem report the user sees and sends himself
     mx/crash_handler.h
     crash_handler.cpp
+    # [iss-11] programs OctoMX starts get the open-file limit it was started with
+    mx/child_process.h
+    child_process.cpp
     mx/problem_report.h
     problem_report.cpp
     log_words.h
@@ -75,6 +78,12 @@ add_library(mxapi STATIC
     i2p_router.cpp
 )
 target_include_directories(mxapi PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+# [iss-11] L-d the crash handler's pthread_create wrapper (Linux) is left out of sanitizer builds (their runtime
+# has its own) and of statically linked programs (there is no C library to pass the call on to)
+if(CMAKE_CXX_FLAGS MATCHES "-fsanitize=" OR CMAKE_EXE_LINKER_FLAGS MATCHES "-fsanitize="
+   OR CMAKE_EXE_LINKER_FLAGS MATCHES "(^| )-static(-pie)?( |$)")
+    set_source_files_properties(crash_handler.cpp PROPERTIES COMPILE_DEFINITIONS MX_NO_THREAD_HOOK=1)
+endif()
 target_link_libraries(mxapi PUBLIC Qt6::Core Qt6::Network)
 find_package(OpenSSL REQUIRED)
 find_package(ZLIB REQUIRED)

@@ -174,6 +174,7 @@ void GnutellaPlugin::start()
     int port = setting(QString(keys::gnutella::Port), 6346).toInt();
     m_server = new QTcpServer(this);
     connect(m_server, &QTcpServer::newConnection, this, &GnutellaPlugin::onNewConnection);
+    mx::netpolicy::keepAccepting(m_server, QStringLiteral("TCP listener"), [this](const QString &t) { log(t); });   // [iss-11] #37
     bool bound = false;
     bool mayListen = true;
     QString why;

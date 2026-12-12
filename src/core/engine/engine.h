@@ -87,6 +87,10 @@ public:
     int connectedSourceCount() const; // [engine-4] sources we exchange data / queue slots with (S=)
     // [engine-4] downloads without their source rows (cheap: search-hit flags, chat checks)
     QList<TransferInfo> downloadsBrief() const;
+    // [iss-11] the engine's tables for the memory line (downloads, their sources, data held for
+    // writing) and one line of what runs (verifications, checks, downloads) for the state file
+    QList<MemoryUse> memoryUse() const;
+    QString workText() const;
     QHash<QString, FileTraffic> fileTraffic() const override;   // [ui-l]
 
     // ---- TransferService (download half)

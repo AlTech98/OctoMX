@@ -9,6 +9,7 @@
 #include "ed2k_servermet.h"
 #include "ed2k_util.h"
 
+#include "mx/log_text.h"
 #include "mx/types.h"
 
 #include <QtCore/QElapsedTimer>
@@ -39,6 +40,7 @@ public:
     const ServerInfo &info() const { return m_info; }
     QString id() const { return m_info.id(); }
     bool obfuscated() const { return m_obfuscated; }
+    bool wasTcpConnected() const { return m_tcpConnected; }   // [iss-11] the TCP connection was made (then the login failed)
     quint32 clientId() const { return m_clientId; }
     bool lowId() const { return isLowId(m_clientId); }
     quint32 tcpFlags() const { return m_tcpFlags; }
@@ -72,6 +74,7 @@ private:
     Ed2kCore *m_core;
     ServerInfo m_info;
     bool m_obfuscated;
+    bool m_tcpConnected = false;
     Ed2kConnection *m_conn = nullptr;
     State m_state = Connecting;
     quint32 m_clientId = 0;
@@ -167,6 +170,23 @@ private:
     QList<ServerInfo> m_servers;
     QList<QPointer<ServerConnection>> m_attempts;
     QPointer<ServerConnection> m_current;
+    QHash<QString, int> m_attemptRank;   // [iss-11] server id -> place in connectOrder() of an automatic attempt
+    int m_currentRank = -1;              // the current server's place; -1 = chosen by the user (never replaced)
+    // [iss-11] #42: the server the user chose (Connect) until its outcome is known; what became of it,
+    // shown in the status line for a while; the last message each server sent while we tried it
+    QString m_manualId;
+    QString m_manualNote;
+    qint64 m_manualNoteUntilMs = 0;
+    // [iss-11] L4 the server's last message, kept as the reason of a refusal or a drop only when nothing came
+    // after it (an ID, a status: then it was a greeting) and the connection ended within 5 s of it
+    struct ServerMessage { QString text; qint64 ms = 0; bool greeting = false; };
+    QHash<QString, ServerMessage> m_lastServerMessage;
+    QString refusalMessage(const ServerConnection *c) const;
+    mx::Sentence failureText(const ServerConnection *c, const QString &reason, bool lower) const;
+public:
+    static qint64 fastDropBackoffMs(quint32 n);   // [iss-11] M1
+    static inline qint64 s_offerEveryMs = 60000;   // [iss-11] L2 eMule's ED2KREPUBLISHTIME; tests shorten it
+private:
     bool m_running = false;
     bool m_manualDisconnect = false;
     int m_consecutiveFailures = 0;

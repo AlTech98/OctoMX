@@ -9,6 +9,7 @@
 #include <QtWidgets/QPlainTextEdit>
 
 #include "mock/mock_core.h"
+#include "mx/net_policy.h"
 #include "mx/problem_report.h"
 #include "mx/services.h"
 #include "mx/settings_keys.h"
@@ -198,6 +199,8 @@ void TstProblemReport::window()
         if (qobject_cast<QAbstractButton *>(w)) QVERIFY2(!w->toolTip().isEmpty(), qPrintable(w->objectName()));
     QVERIFY(!d.reportText().contains("disconnecting") && !d.reportText().contains("connected to"));
     QVERIFY(d.reportText().contains("left no crash file"));
+    // [iss-11] G-2 the test setting in the environment is in the report (ctest sets it)
+    QCOMPARE(d.reportText().contains("restricted to this computer by MX_LOOPBACK_ONLY=1"), mx::netpolicy::loopbackOnly());
 
     text->insertPlainText("my own words");
     const QString before = d.reportText();

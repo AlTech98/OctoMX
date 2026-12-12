@@ -25,6 +25,7 @@
 #include <QtCore/QJsonObject>
 #include <QtCore/QProcess>
 #include <QtCore/QTextStream>
+#include <QtCore/QTime>
 #include <QtCore/QTimer>
 #include <QtCore/QMap>
 #include <QtCore/QSet>
@@ -214,6 +215,8 @@ private:
     bool addPeer(const QString &btihHex, const QString &endpoint, int waitMs);
     int hashesCmd();
     int waitHashed(QStringList a);
+    int serverSurvey(QStringList a);   // [iss-11] #42
+    int diagWatch(QStringList a);      // [iss-11] #42
     int seed(QStringList a);
 };
 
@@ -508,6 +511,67 @@ int Cli::hashesCmd()
     return 0;
 }
 
+// [iss-11] #42: one login to each eD2k server of the list, one after another (polite: never two at
+// once, never twice), and what came of it: the row's state and text, the status line, the messages.
+//   server-survey [--timeout s] [--max n] [--connect <name part>]
+int Cli::serverSurvey(QStringList a)
+{
+    const int timeout = opt(a, QStringLiteral("--timeout"), QStringLiteral("60")).toInt();
+    const int most = opt(a, QStringLiteral("--max"), QStringLiteral("100")).toInt();
+    const QString only = opt(a, QStringLiteral("--connect"), QString());
+    core->network()->disconnectServer(Net::ED2K, QString());
+    waitFor([] { return false; }, 2000);
+    const QList<ServerEntry> list = core->network()->servers(Net::ED2K);
+    say(QStringLiteral("survey: %1 servers in the list").arg(list.size()));
+    int n = 0;
+    for (const ServerEntry &e : list) {
+        if (!only.isEmpty() && !e.name.contains(only, Qt::CaseInsensitive)) continue;
+        if (++n > most) break;
+        QElapsedTimer t;
+        t.start();
+        core->network()->connectServer(Net::ED2K, e.id);
+        ServerEntry now;
+        QString status;
+        waitFor([&] {
+            for (const ServerEntry &x : core->network()->servers(Net::ED2K)) if (x.id == e.id) now = x;
+            for (const NetworkStatus &st : core->network()->networks()) if (st.net == Net::ED2K) status = st.statusText;
+            return now.state == ConnState::Connected || now.state == ConnState::Error;
+        }, qint64(timeout) * 1000);
+        say(QStringLiteral("survey: %1 | users %2 | %3 after %4 ms | %5 | status: %6").arg(e.name).arg(e.users)
+                .arg(now.state == ConnState::Connected ? QStringLiteral("CONNECTED") : now.state == ConnState::Error ? QStringLiteral("FAILED") : QStringLiteral("NO OUTCOME"))
+                .arg(t.elapsed()).arg(now.state == ConnState::Error ? now.description : QString()).arg(status));
+        if (!only.isEmpty()) return now.state == ConnState::Connected ? 0 : 1;
+        waitFor([] { return false; }, 3000);
+        core->network()->disconnectServer(Net::ED2K, QString());   // also the automatic tries after a failure
+        waitFor([] { return false; }, 2000);
+    }
+    return 0;
+}
+
+// [iss-11] #42 diag-watch <id prefix> [--every s] [--count n]: one line per round with the Connection Test
+// items whose id starts with the prefix ("kad." gives buddy and publishing), e.g. every minute for 3 hours
+int Cli::diagWatch(QStringList a)
+{
+    DiagnosticsService *d = core->diagnostics();
+    if (!d || a.isEmpty()) return 2;
+    const QString prefix = a.first();
+    const int every = opt(a, QStringLiteral("--every"), QStringLiteral("60")).toInt();
+    const int count = opt(a, QStringLiteral("--count"), QStringLiteral("1")).toInt();
+    for (int i = 0; i < count; ++i) {
+        if (i > 0) waitFor([] { return false; }, qint64(every) * 1000);
+        QStringList parts;
+        for (const DiagGroup &g : d->report().groups)
+            for (const DiagItem &it : g.items)
+                if (it.id.startsWith(prefix)) parts << QStringLiteral("%1=%2 (%3)").arg(it.id, it.result, it.details);
+        const QString net = [&] {
+            for (const NetworkStatus &st : core->network()->networks()) if (st.net == Net::Kad) return st.statusText;
+            return QString();
+        }();
+        say(QStringLiteral("watch %1 | %2 | %3").arg(QTime::currentTime().toString(QStringLiteral("HH:mm:ss")), parts.join(QStringLiteral(" | ")), net));
+    }
+    return 0;
+}
+
 int Cli::waitHashed(QStringList a)
 {
     const int count = opt(a, QStringLiteral("--count"), QStringLiteral("1")).toInt();
@@ -676,6 +740,48 @@ int Cli::run(QStringList a)
         QObject::disconnect(c);
         say(QStringLiteral("%1: %2 (after %3 ms)").arg(cmd, answer.isEmpty() ? QStringLiteral("no answer yet") : answer).arg(t.elapsed()));
         return answer.isEmpty() ? 1 : 0;
+    }
+    if (cmd == QLatin1String("server-survey")) return serverSurvey(a);   // [iss-11] #42
+    if (cmd == QLatin1String("diag-watch")) return diagWatch(a);         // [iss-11] #42
+    if (cmd == QLatin1String("verify-all")) {
+        // [iss-11] verify-all [--timeout s]: Verify File on every download that can be verified, as a
+        // selection of all rows in the Transfers page; prints every 2 s how many are verified now, wait,
+        // and have answered
+        const int ti = int(a.indexOf(QStringLiteral("--timeout")));
+        const qint64 timeout = ti >= 0 ? qint64(a.value(ti + 1).toDouble() * 1000) : 1800000;
+        QSet<QString> asked, answered;
+        QMetaObject::Connection c = QObject::connect(core->transfers(), &TransferService::downloadNotice, core,
+                                                     [&](const QString &nid, const QString &) { if (asked.contains(nid)) answered.insert(nid); });
+        for (const TransferInfo &x : core->transfers()->downloads()) {
+            QString why;
+            if (!core->transfers()->canVerifyDownload(x.id, &why)) {
+                say(QStringLiteral("  %1: not now: %2").arg(x.name, why));
+                continue;
+            }
+            asked.insert(x.id);
+            core->transfers()->verifyDownload(x.id);
+        }
+        say(QStringLiteral("verify-all: %1 asked").arg(asked.size()));
+        QElapsedTimer t;
+        t.start();
+        qint64 last = -2000;
+        waitFor([&] {
+            if (t.elapsed() - last >= 2000) {
+                last = t.elapsed();
+                int verifying = 0, waiting = 0;
+                for (const QString &id : std::as_const(asked)) {
+                    const QString st = core->transfers()->transfer(id).statusText;
+                    if (st.contains(QLatin1String("aiting to verify"))) ++waiting;
+                    else if (st.contains(QLatin1String("erifying"))) ++verifying;
+                }
+                say(QStringLiteral("  %1s verifying %2, waiting %3, answered %4 of %5").arg(t.elapsed() / 1000).arg(verifying).arg(waiting)
+                        .arg(answered.size()).arg(asked.size()));
+            }
+            return answered.size() >= asked.size();
+        }, timeout);
+        QObject::disconnect(c);
+        say(QStringLiteral("verify-all: %1 of %2 answered after %3 ms").arg(answered.size()).arg(asked.size()).arg(t.elapsed()));
+        return answered.size() >= asked.size() ? 0 : 1;
     }
     if (cmd == QLatin1String("echo")) { say(a.join(QLatin1Char(' '))); return 0; }
     if (cmd == QLatin1String("stats")) {   // [up-1] stats <id|last>: one JSON line of the engine's counters

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "core/launcher.h"
+#include "mx/child_process.h"
 
 #include "mx/services.h"
 #include "mx/settings_keys.h"
@@ -60,7 +61,7 @@ bool launchFile(Settings *settings, const QString &path)
     QStringList cmd = launchCommand(settings, path);
     if (cmd.isEmpty()) return false;
     const QString program = cmd.takeFirst();
-    return QProcess::startDetached(program, cmd);
+    return mx::child::startDetached(program, cmd);   // [iss-11] L-a
 }
 
 bool openContainingFolder(const QString &path)
@@ -68,14 +69,14 @@ bool openContainingFolder(const QString &path)
     const QFileInfo fi(path);
 #if defined(Q_OS_WIN)
     if (fi.exists() && fi.isFile())
-        return QProcess::startDetached(QStringLiteral("explorer.exe"),
+        return mx::child::startDetached(QStringLiteral("explorer.exe"),
                                        {QStringLiteral("/select,") + QDir::toNativeSeparators(fi.absoluteFilePath())});
 #endif
     const QString dir = fi.isDir() ? fi.absoluteFilePath() : fi.absolutePath();
     if (!QFileInfo(dir).isDir()) return false;
     QStringList cmd = osOpen(dir);
     const QString program = cmd.takeFirst();
-    return QProcess::startDetached(program, cmd);
+    return mx::child::startDetached(program, cmd);   // [iss-11] L-a
 }
 
 } // namespace mx

@@ -20,6 +20,8 @@
 #include <functional>
 
 class QNetworkAccessManager;
+class QNetworkReply;
+class QNetworkRequest;
 class QTcpServer;
 class QUdpSocket;
 
@@ -49,6 +51,7 @@ struct KadState {
     quint32 ip = 0;            // eD2k order, 0 = unknown
     bool udpChecked = false;   // [diag-1] the Kad UDP firewall test has a verdict ...
     bool udpOpen = false;      // ... and the shared UDP socket is reachable
+    bool directCallback = false;   // [iss-11] N1 we offer direct callbacks (TCP firewalled, UDP open and verified)
 };
 
 struct DownloadCtx {
@@ -107,6 +110,9 @@ public:
     // Gnutella) while ed2k/uploadSlots is 0 and the core gives a pool; null: uploadSlots() is eD2k's own
     mx::UploadSlots *slotPool() const;
     QNetworkAccessManager *nam();
+    // [iss-11] every list eD2k and Kad download (server.met, nodes.dat) goes through here: with MX_LOOPBACK_ONLY
+    // (tests) only from this computer, redirects included; nullptr (and a log line) when refused
+    QNetworkReply *getList(QNetworkRequest req);
     qint64 nowMs() const { return m_clock.elapsed(); }
 
     // ---- server state (convenience)
@@ -141,7 +147,37 @@ public:
     // ---- peers
     // Outgoing connection subject to the connection limits (deferred if needed).
     PeerConnection *connectPeer(const PeerDescriptor &d, bool allowObfuscation = true);
+    // [iss-11] H1, N1 a connection somebody waits for. It is started at once, not queued behind the source connects
+    // and not counted in their limits (ed2k/maxConnections, ed2k/maxHalfOpen, ed2k/maxConnectsPer5s), but each
+    // kind of asker has a budget of its own (connections started in any 5 s, connections not yet through the
+    // hello), and all of them together at most kPriorityOverCap connections above ed2k/maxConnections (the
+    // callbacks asked by others at most half of them, and with the table at the limit each of the two kinds at
+    // most kPriorityOverCap / 4 open connections), one at a time to the same address:
+    //  * Asked by others, whom we cannot check: the server's callback (only from the server we are logged in to,
+    //    while we have a LowID) and the direct UDP callback (only while Kad is firewalled for TCP and open for
+    //    UDP, one per address in 3 minutes). eMule keeps both under TooManySockets() (20 per 5 s, the half-open
+    //    limit); here together at most 20 per 5 s and 8 half-open, each of the two at most 12 and 5.
+    //  * Asked by our buddy (the Kad callback, only from the buddy connection, only for a file of ours): at most
+    //    10 per 5 s and 8 half-open. eMule: TryToConnect(true), no limit.
+    //  * Our own: the connection to a buddy, the Kad firewall checks, an upload slot for a client that is not
+    //    connected (eMule: TryToConnect(true)): with the buddy's callbacks at most 20 half-open.
+    // A flood of the first kind therefore never blocks the second and third. The callbacks (not our own) are
+    // logged here: made, or dropped with the reason, the dropped ones at most one line per kind and 10 s
+    // with the number dropped. *why (if given) says why it was not made.
+    enum class Asker { Server, Direct, Buddy, Own };
+    static constexpr int kPriorityOverCap = 40, kPriorityHalfOpen = 20;
+    PeerConnection *connectPeerNow(const PeerDescriptor &d, Asker who, const char *what, QString *why = nullptr);
+    int callbackConnectsStarted(Asker who) const { return m_askerStarted.value(int(who)); }   // tests
+    int callbackConnectsHalfOpen(Asker who) const;                                              // tests
+    // tests: a client UDP packet (plain) as if it came from ip:port (UDP senders are not checked: spoofed ones too)
+    void testClientUdp(quint32 ip, quint16 port, const QByteArray &plain) { handleClientUdp(ip, port, plain, false); }
+    void logDropped(Asker who, const QString &line);   // at most one line per kind and 10 s, with the count
     int connectionCount() const { return int(m_peers.size()); }
+    // [iss-11] H1 what the connection table holds: "N of M: a connecting, b in the hello, c downloading
+    // (sources), d uploading, e other (queued, callbacks, Kad)", and the counts (tests)
+    struct TableCounts { int all = 0, connecting = 0, hello = 0, download = 0, upload = 0, other = 0, priority = 0; };
+    TableCounts tableCounts() const;
+    QString tableText() const;
     void obfuscationCounts(int *obfuscated, int *all) const;   // [enc-1] open peer connections
     int rateDownBps() const { return m_rateDown; }
     int rateUpBps() const { return m_rateUp; }
@@ -224,6 +260,9 @@ private:
     void startPendingConnects();
     void loadState();
     void saveState();
+public:
+    QList<mx::MemoryUse> memoryUse() const;   // [iss-11]
+private:
     bool bindListener();
 
     mx::PluginContext m_ctx;
@@ -261,6 +300,13 @@ private:
     struct PartCache { qint64 atMs = -1; QList<bool> parts; };
     QHash<QByteArray, PartCache> m_partCache;
     QTimer m_tick;
+    // [iss-11] N1 the budgets of connectPeerNow: the start times of the last 5 s per asker, counts, dropped lines
+    QHash<int, QList<qint64>> m_askerStarts;
+    QHash<int, int> m_askerStarted;
+    struct DropLine { qint64 since = -1; int more = 0; QString last; };
+    QHash<int, DropLine> m_dropLines;
+    bool m_udpRefusedSaid = false;   // [iss-11] G-2
+    void flushDropLines(bool all);
     qint64 m_lastHalfOpenWindowMs = 0;
     int m_connectsInWindow = 0;
     qint64 m_closedIn = 0, m_closedOut = 0, m_prevIn = 0, m_prevOut = 0;

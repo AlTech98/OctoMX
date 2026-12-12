@@ -13,6 +13,7 @@
 #include <QtCore/QFile>
 #include <QtCore/QJsonDocument>
 #include <QtCore/QJsonObject>
+#include <QtCore/QMap>
 #include <QtCore/QRandomGenerator>
 #include <QtCore/QSaveFile>
 #include <algorithm>
@@ -139,6 +140,11 @@ bool KadNode::firewalled() const
     return false;
 }
 
+bool KadNode::firewallKnown() const
+{
+    return m_cfg.forceTcpFirewalled || !m_cfg.firewallChecks || m_fwHadVerdict || m_fwAcks >= 2 || m_recheckIp >= KADEMLIAFIREWALLCHECKS;
+}
+
 // [diag-1]
 KadNode::FirewallInfo KadNode::firewallInfo() const
 {
@@ -201,6 +207,52 @@ quint32 KadNode::ourEd2kIp() const
 quint32 KadNode::keyValue(const SenderKey &sk) const
 {
     return sk.ip == ourEd2kIp() ? sk.key : 0;
+}
+
+// [iss-11] estimates: a contact ~250 bytes, a running lookup with its candidates ~16 KB, an entry other
+// nodes stored here ~400 bytes (the index has its own limits), a file or keyword we publish ~300 bytes
+QList<mx::MemoryUse> KadNode::memoryUse() const
+{
+    const qint64 stored = qint64(m_index.keywordEntries()) + m_index.sourceEntries();
+    qint64 pubFiles = 0;
+    for (const PubKeyword &k : m_keywords) pubFiles += k.files.size();
+    return {{QStringLiteral("Kad contacts"), qint64(contacts()), qint64(contacts()) * 250},
+            {QStringLiteral("Kad lookups"), qint64(m_lookups.size()), qint64(m_lookups.size()) * 16 * 1024},
+            {QStringLiteral("Kad entries stored for others"), stored, stored * 400},
+            {QStringLiteral("Kad published"), qint64(m_shared.size()) + m_keywords.size(), (qint64(m_shared.size()) + pubFiles) * 300}};
+}
+
+// [iss-11] the keywords of the shared files that a node stored, of publishedKeywordCount()
+int KadNode::storedKeywordCount() const
+{
+    int n = 0;
+    const qint64 now = m_host->kadNowSecs();
+    for (auto it = m_keywords.cbegin(); it != m_keywords.cend(); ++it) {
+        auto s = m_storedKeywords.constFind(it.key());
+        if (s != m_storedKeywords.cend() && now - s.value() < KADEMLIAREPUBLISHTIMEK) ++n;
+    }
+    return n;
+}
+
+// [iss-11] the lookups running now, by kind ("publish-source 3, find-buddy 1"), for the Connection Test
+QString KadNode::lookupSummary() const
+{
+    QMap<QString, int> n;
+    for (const Lookup *l : std::as_const(m_lookups)) ++n[lookupTypeName(l->type())];
+    QStringList parts;
+    for (auto it = n.cbegin(); it != n.cend(); ++it) parts << QStringLiteral("%1 %2").arg(it.key()).arg(it.value());
+    return parts.isEmpty() ? QStringLiteral("none") : parts.join(QStringLiteral(", "));
+}
+
+int KadNode::publishedFileCount() const
+{
+    int n = 0;
+    const qint64 now = m_host->kadNowSecs();
+    for (auto it = m_shared.cbegin(); it != m_shared.cend(); ++it) {
+        auto s = m_storedSources.constFind(KadId::fromHash(it.key()));
+        if (s != m_storedSources.cend() && now - s.value() < KADEMLIAREPUBLISHTIMES) ++n;   // [iss-11] M2: expired ones do not count
+    }
+    return n;
 }
 
 QString KadNode::statusText() const
@@ -831,6 +883,8 @@ void KadNode::onPublishRes(const Ctx &c, const QByteArray &p)
             if (l->answers() == 0) {
                 if (l->type() == LookupType::StoreKeyword) ++m_ctr.keywordsPublished; else ++m_ctr.filesPublished;
             }
+            if (l->type() == LookupType::StoreFile) m_storedSources.insert(r.target, m_host->kadNowSecs());   // [iss-11]
+            else m_storedKeywords.insert(r.target, m_host->kadNowSecs());
             l->addAnswers();
             l->load += r.load;
             ++l->loadResponses;
@@ -1022,6 +1076,8 @@ void KadNode::buddyConnected(quint32 ed2kIp, quint16 udpPort)
 {
     m_buddyIp = ed2kIp;
     m_buddyPort = udpPort;
+    m_buddySearchFailed = false;
+    if (firewalled()) m_storedSources.clear();   // [iss-11] M2: entries made before name another buddy (or none)
     emit logMessage(QStringLiteral("buddy %1 (UDP %2), we can be reached through it").arg(userText(ipToString(ed2kIp))).arg(udpPort));
     for (auto it = m_nextSrcPublish.begin(); it != m_nextSrcPublish.end(); ++it) it.value() = 0;   // republish sources
     emit statusChanged();
@@ -1033,6 +1089,12 @@ void KadNode::buddyLost()
     m_buddyIp = 0;
     m_buddyPort = 0;
     m_nextFindBuddy = m_host->kadNowSecs() + 30;
+    // [iss-11] M2: the source entries we stored while firewalled point at this buddy: nobody can call us through
+    // them any more. Forgotten (and published again with the next buddy: buddyConnected republishes)
+    if (firewalled() && !directCallbackPossible()) {
+        m_storedSources.clear();
+        for (auto it = m_nextSrcPublish.begin(); it != m_nextSrcPublish.end(); ++it) it.value() = 0;
+    }
     emit logMessage(QStringLiteral("buddy lost"));
     emit statusChanged();
 }
@@ -1208,6 +1270,12 @@ void KadNode::lookupFinished(Lookup *l)
         }
         break;
     }
+    case LookupType::FindBuddy:   // [iss-11] evidence: how many asked, how many offered
+        if (!hasBuddy()) m_buddySearchFailed = true;   // L-c
+        emit logMessage(QStringLiteral("buddy search done: %1 asked, %2 offer(s) so far, %3")
+                            .arg(mx::countNoun(l->answers(), QStringLiteral("node"))).arg(m_ctr.buddyOffers)
+                            .arg(hasBuddy() ? QStringLiteral("buddy found") : QStringLiteral("no buddy yet")));
+        break;
     case LookupType::NodeFwCheckUdp:
         if (m_udpChecksFinished < UDP_FIREWALLTEST_CLIENTSTOASK && m_udpCandidates.isEmpty() && m_udpChecksRunning == 0)
             m_udpTestNeedsLookup = true;   // try another random target later

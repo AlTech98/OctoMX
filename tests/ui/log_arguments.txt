@@ -11,6 +11,8 @@ text  # program: a status text without values (I2p::setStatus logs logText when 
 logText  # marked where built: a Sentence (mx/log_text.h) of I2p::update, I2p::readRouter, the values marked
 
 [src/api/net_policy.cpp]
+what  # program: the listener's name ("TCP listener", "streaming API")
+server->errorString()  # system: the socket error of a failed accept
 summary()  # marked where built: Monitor::summary marks the adapter, the proxy address (logReason)
 
 [src/api/update_check.cpp]
@@ -251,6 +253,18 @@ values.size() - salvaged  # number
 cachedCount  # number
 r.error  # error
 
+[src/core/memory_watch.cpp]
+m.openFiles  # number
+m.fileLimit  # number
+text  # program: the memory line, numbers and the parts' own table names (NetworkPlugin::memoryUse), no file or user names
+memText(m.machineFree)  # number
+memText(m.machineTotal)  # number
+memText(after.inUse)  # number
+memText(m.inUse)  # number
+why  # program (why the memory warning is given, with numbers)
+usesText(uses, 6)  # program: the parts' own table names and numbers
+grewMost.join(QStringLiteral(", "))  # program: the parts' own table names and numbers
+
 [src/core/network_manager.cpp]
 t  # marked: a plugin message, marked by the plugin (log(), logMessage)
 prefix  # program: the network name
@@ -262,6 +276,8 @@ shown  # the window's copy of a log line: the marks taken off (withoutUserTextMa
 v.logReason  # marked where built: netpolicy::verdictFor, the adapter's name marked
 
 [src/core/real_core.cpp]
+lim  # program: ProcessMemory::raiseFileLimit, numbers and a system error text
+lo  # program: netpolicy::loopbackOnlyNotice, a fixed sentence (the test setting MX_LOOPBACK_ONLY)
 renamed  # program: setting names
 err  # error
 MX_VERSION_STRING  # version
@@ -290,6 +306,7 @@ id  # id
 files  # program: keep, trash or delete
 
 [src/core/stream/http_server.cpp]
+t  # program: the keepAccepting line (mx/net_policy.h), a listener name and a system error
 L.writeStallMs / 1000  # number
 
 [src/core/stream/stream_service.cpp]
@@ -361,6 +378,12 @@ lt::socket_type_name(la->socket_type)  # library: the kind of socket ("TCP", "uT
 what  # program: libtorrent's error words, what the tracker said marked
 
 [src/net/ed2k/ed2k_core.cpp]
+what  # program: a literal naming the connection ("server callback request", "upload slot", ...)
+line  # program: a refusal line made in logDropped's callers, its addresses already marked with userText()
+l.more  # number
+l.last  # program: such a refusal line, kept for the count line
+t  # program: the keepAccepting line (mx/net_policy.h), a listener name and a system error
+why  # program: why connectPeerNow refused (the bound reached, stopped, already being made)
 want  # number
 m_tcpPort  # number
 m_listener->errorString()  # error
@@ -384,6 +407,9 @@ err  # program (server.met and search expression parser)
 m_servers.size() - before  # number
 reply->errorString()  # error
 reason  # program or a socket error
+c->connectedForMs() / 1000  # number
+failureText(c, reason, true).logged()  # marked where built: a Sentence, the server's message marked (ServerManager::failureText)
+note.logged()  # marked where built: a Sentence, the server's name and message marked
 
 [src/net/ed2k/ed2k_source.cpp]
 n  # number
@@ -396,6 +422,8 @@ why  # program
 formatBytes(c.sessionBytes)  # number
 
 [src/net/ed2k/kad/kad_node.cpp]
+mx::countNoun(l->answers(), QStringLiteral("node"))  # number
+m_ctr.buddyOffers  # number
 m_id.toHex()  # id
 contacts()  # number
 n  # number
@@ -415,11 +443,13 @@ toHex(d.hash)  # id
 l->responses()  # number
 
 [src/net/ed2k/kad/kad_plugin.cpp]
+why  # program: why connectPeerNow refused (the bound reached, stopped, already being made)
 t  # marked: built by the callers of Ed2kCore::log()
 r->errorString()  # error
 err  # program (Kad search)
 tcp  # number
 v.logReason  # marked where built: netpolicy::verdictFor, the adapter's name marked
+reason  # program: a peer connection close reason (an opcode at most) or a socket error
 
 [src/net/ed2k/kad/kad_plugin.h]
 text  # marked: built by the callers of kadLog() in KadNode
@@ -442,6 +472,7 @@ hosts  # number
 caches  # number
 
 [src/net/gnutella/gnut_plugin.cpp]
+t  # program: the keepAccepting line (mx/net_policy.h), a listener name and a system error
 s  # marked: built by the callers of log()
 line  # marked: built by the callers of sourceLog()
 guidHex(m_guid)  # id

@@ -83,6 +83,7 @@ public:
     void setIgnored(const QList<mx::UserRef> &users) override;
     mx::UserRef localUser() const override;
     mx::PluginDiagnostics diagnostics() const override;
+    QList<mx::MemoryUse> memoryUse() const override;   // [iss-11]
     void recheckConnectivity() override;
     void portMappingChanged(const mx::PortMapping &m) override;
 

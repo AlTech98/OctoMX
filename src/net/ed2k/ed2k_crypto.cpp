@@ -225,7 +225,13 @@ void StreamCrypt::startServer()
     const BigUInt ga = BigUInt::powMod(BigUInt::fromU32(2), BigUInt::fromBigEndian(a), p);
     m_out.append(char(randomMarker()));
     m_out.append(ga.toBigEndian(96));
-    // eMule appends 0..15 unencrypted random bytes here; we send none (always valid).
+    // [iss-11] #42: then the length of the padding (0..15) and the padding, unencrypted, as eMule and aMule
+    // write it (EncryptedStreamSocket::StartNegotiation, ECS_PENDING_SERVER). Without the length byte a
+    // server that reads it waits for it: eMule Sunrise answered anyway, most others closed the connection
+    // after 5 s or never answered, and the login went plain only after that failure
+    const QByteArray pad = padding(15);
+    m_out.append(char(quint8(pad.size())));
+    m_out.append(pad);
     m_state = Negotiating;
     m_step = S_WaitDh;
     m_want = 96;
@@ -353,7 +359,8 @@ QByteArray StreamCrypt::receive(const QByteArray &raw)
         case S_WaitMethods: {
             r.u8(); r.u8();
             const quint8 padLen = r.u8();
-            if (padLen > 16) { fail(QStringLiteral("server obfuscation: padding too long")); break; }
+            // [iss-11] L6 more than 16 bytes of padding: eMule only notes it (EncryptedStreamSocket.cpp,
+            // "sent more than 16 padding bytes") and reads them; so do we (at most 255, the field's size)
             if (padLen > 0) { m_step = S_WaitPadding; m_want = padLen; break; }
         }
             Q_FALLTHROUGH();

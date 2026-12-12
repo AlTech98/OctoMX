@@ -509,6 +509,11 @@ DiagGroup DiagnosticsManager::generalGroup(const QList<NetFacts> &nets) const
     const netpolicy::Policy pol = netpolicy::fromSettings(m_settings);
     const netpolicy::Monitor *mon = netpolicy::Monitor::instance();
     const netpolicy::Verdict general = netpolicy::verdict(Net::Unknown, m_settings);
+    // [iss-11] G-2 a test setting in the environment: eD2k and Kad reach only this computer
+    if (mx::netpolicy::loopbackOnly())
+        g.items << item(QStringLiteral("general.loopbackOnly"), QStringLiteral("Test setting"), DiagLevel::Broken,
+                        QStringLiteral("eD2k and Kad restricted to this computer"), QStringLiteral("MX_LOOPBACK_ONLY=1"),
+                        mx::netpolicy::loopbackOnlyNotice() + QStringLiteral(". Start OctoMX without it to use these networks."));
     if (!pol.proxy.active())
         g.items << item(QStringLiteral("general.proxy"), QStringLiteral("Proxy"), DiagLevel::Ok, QStringLiteral("None"));
     else

@@ -51,6 +51,7 @@ public:
     void cancelUpload(const QString &uploadId) override;
     // [diag-1]
     mx::PluginDiagnostics diagnostics() const override;
+    QList<mx::MemoryUse> memoryUse() const override;   // [iss-11]
     void recheckConnectivity() override;
     void portMappingChanged(const mx::PortMapping &m) override;
 

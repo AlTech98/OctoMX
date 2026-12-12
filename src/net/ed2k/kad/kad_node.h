@@ -161,6 +161,17 @@ public:
     void stopFindSources(const QString &downloadId);
     void setSharedFiles(const QList<mx::SharedFile> &files);
     int publishedKeywordCount() const { return int(m_keywords.size()); }
+    // [iss-11] shared files that nodes stored as sources in this session, of sharedFileCount(); and
+    // whether publishing waits: firewalled, no buddy, no direct callback (eMule publishes nothing then)
+    int publishedFileCount() const;
+    int storedKeywordCount() const;
+    QString lookupSummary() const;
+    int sharedFileCount() const { return int(m_shared.size()); }
+    bool publishWaitsForBuddy() const { return firewalled() && !hasBuddy() && !directCallbackPossible(); }
+    // [iss-11] L-c what is known: the firewall check has a verdict; a buddy search ended without a buddy
+    bool firewallKnown() const;
+    bool buddySearchFailed() const { return m_buddySearchFailed; }
+    QList<mx::MemoryUse> memoryUse() const;   // [iss-11]
 
     // ---- TCP-side events (via the host)
     void onTcpFirewallAck(quint32 ed2kIp);
@@ -275,6 +286,7 @@ private:
     int m_fwAcks = 0;                // TCP ACKs received this round
     bool m_lastFirewallState = true;
     bool m_fwHadVerdict = false;     // [diag-1] a check round finished with a verdict
+    bool m_buddySearchFailed = false;   // [iss-11] L-c a buddy search ended without one (since the last buddy)
     QHash<quint32, qint64> m_fwAsked;   // host ip -> ms (FIREWALLED(2)_REQ sent)
     // UDP firewall test
     bool m_udpFirewalled = false, m_udpLastState = false, m_udpVerified = false, m_udpTimedOut = false;
@@ -340,6 +352,10 @@ private:
     QList<KadId> m_keywordOrder;
     int m_keywordCursor = 0;
     QHash<QByteArray, mx::SharedFile> m_shared;     // ed2k hash -> file
+    // [iss-11] keywords / files a node stored (PUBLISH_RES), with the time (s): an entry counts until it expires
+    // (24 h keywords, 5 h sources); firewalled source entries name the buddy and go with it (M2)
+    QHash<KadId, qint64> m_storedKeywords;
+    QHash<KadId, qint64> m_storedSources;                    // [iss-11] files a node stored as a source (PUBLISH_RES)
     QHash<QByteArray, qint64> m_nextSrcPublish;     // ed2k hash -> s
     QList<QByteArray> m_sharedOrder;
     int m_srcCursor = 0;

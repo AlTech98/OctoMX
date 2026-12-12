@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "core/real_core.h"
+#include "mx/net_policy.h"
+#include "core/memory_watch.h"
 #include "core/bandwidth.h"
 #include "core/chat_manager.h"
 #include "core/dao.h"
@@ -227,6 +229,12 @@ void RealCore::start()
     qCInfo(lcCore) << "OctoMX" << MX_VERSION_STRING << "starting, profile" << userText(m_profile) << "database" << QFileInfo(m_dbFile).fileName() << "with"
                    << m_network->plugins().size() << "network plugins";
     m_engine->beginSession();   // [ui-k] first: a crash while the networks start is an unclean stop too
+    // [iss-11] what the last session wrote about itself, before this one writes its own
+    m_lastRecord = MemoryWatch::readRecord(m_profile);
+    // [iss-11] #37 before the networks open their connections and files (the I2P router inherits it)
+    if (const QString lim = ProcessMemory::raiseFileLimit(); !lim.isEmpty()) qCInfo(lcCore).noquote() << lim;
+    // [iss-11] G-2 a test setting in the environment of the real program: said at once
+    if (const QString lo = mx::netpolicy::loopbackOnlyNotice(); !lo.isEmpty()) qCWarning(lcCore).noquote() << lo;
     if (!m_db->isOpen()) m_db->open(m_dbFile);
     m_network->initPlugins(m_profile, m_library, m_limiter);
     m_users->start();
@@ -237,6 +245,7 @@ void RealCore::start()
     m_engine->start();
     m_streams->start();   // [str-1] after the engine: old stream caches go, the API listens if switched on
     m_diag->start();
+    startMemoryWatch();   // [iss-11]
     if (!m_settings->b(keys::internal::FirstRunDone)) m_settings->setValue(keys::internal::FirstRunDone, true);
     m_settings->setValue(keys::internal::LastVersion, QStringLiteral(MX_VERSION_STRING));
     qCInfo(lcCore) << "core started in" << t.elapsed() << "ms";
@@ -295,6 +304,10 @@ void RealCore::shutdown()
     m_shutDown = true;
     QElapsedTimer t;
     t.start();
+    if (m_memory) {   // [iss-11] the last line of this session
+        m_memory->stop();
+        m_memory->writeRecord(QStringLiteral("closing"));
+    }
     if (m_started) {
         m_streams->shutdown();   // [str-1]
         m_engine->shutdown();
@@ -311,6 +324,32 @@ void RealCore::shutdown()
     }
     qCInfo(lcCore) << "core shut down in" << t.elapsed() << "ms";
     QTimer::singleShot(0, this, &Core::shutdownFinished);
+}
+
+// [iss-11] the memory line every 5 minutes (at once when it grew by a step) and the state file every
+// minute: the tables each part counts, what runs
+void RealCore::startMemoryWatch()
+{
+    if (m_memory) return;
+    m_memory = new MemoryWatch(m_profile, this);
+    m_memory->addSource([this] { return m_library->memoryUse(); });
+    m_memory->addSource([this] { return m_engine->memoryUse(); });
+    m_memory->addSource([this] { return m_search->memoryUse(); });
+    m_memory->addSource([this] {
+        QList<MemoryUse> all;
+        for (NetworkPlugin *p : m_network->plugins())
+            if (p->status().state != ConnState::Disabled) all << p->memoryUse();
+        return all;
+    });
+    m_memory->addRelief([this] { m_search->dropCaches(); });
+    m_memory->setWork([this] {
+        QStringList parts;
+        parts << m_engine->workText();
+        // the counts only ("Hashing 300 of 1300"), never the name of a file
+        if (m_library->isScanning()) parts << QStringLiteral("library: %1").arg(m_library->scanStatus().section(QLatin1Char(':'), 0, 0));
+        return parts.join(QStringLiteral("; "));
+    });
+    m_memory->start();
 }
 
 void RealCore::flagHit(SearchHit &h) const

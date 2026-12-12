@@ -67,6 +67,7 @@ struct RouterInfo {
     QString foundBy;                   // "search", "announcement", "cache", "Windows"
     int     igdAnswers = 0;            // answers that named an internet gateway
     bool    unicastTried = false;      // M-SEARCH sent straight to the gateway too
+    int     unicastSent = 0;           // [iss-11] U-1 how many (tests)
     bool    searchSkipped = false;     // MX_UPNP_FORCE_WINDOWS=1: only the Windows API was asked
     bool    cacheTried = false;        // the description remembered from an earlier start
     bool    cacheWorked = false;
@@ -127,6 +128,7 @@ public:
         m_testSsdpPort = port;
     }
     void setTestNotifyPort(quint16 port) { m_testNotifyPort = port; }
+    void setTestUnicastPort(quint16 port) { m_testUnicastPort = port; }   // [iss-11] the gateway's search port (else none in tests)
     void setTestWindowsFallback(bool available) { m_testWin = true; m_testWinAvailable = available; }   // simulate the Windows API answer
 
     // Description / control URL per gateway address remembered between starts (a shortcut only:
@@ -192,7 +194,8 @@ private:
     QHash<QString, Entry> m_entries;
     QStringList m_order;
     QNetworkAccessManager *m_nam = nullptr;
-    struct SearchSocket { QString name; QHostAddress addr; QUdpSocket *sock = nullptr; int answers = 0; };
+    struct SearchSocket { QString name; QHostAddress addr; QUdpSocket *sock = nullptr; int answers = 0; int prefix = -1; };
+    int unicastSocket() const;   // [iss-11] U-1 the one search socket that may ask the gateway directly, or -1
     QList<SearchSocket> m_search;       // one per adapter IPv4 address
     QString m_searchKey;                // the adapter list the sockets were made for
     QUdpSocket *m_notify = nullptr;     // passive: router announcements on 239.255.255.250:1900
@@ -208,6 +211,7 @@ private:
     QHostAddress m_testSsdpTarget;
     quint16 m_testSsdpPort = 0;
     quint16 m_testNotifyPort = 0;
+    quint16 m_testUnicastPort = 0;
     bool m_testWin = false, m_testWinAvailable = false;
     QUdpSocket *m_pmp = nullptr;
     QTimer m_ssdpTimer, m_pmpTimer, m_pump;

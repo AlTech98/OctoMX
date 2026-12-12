@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "core/library.h"
+#include "core/memory_watch.h"
 #include "mx/background.h"
 #include "core/dao.h"
 #include "core/database.h"
@@ -601,6 +602,7 @@ void Library::startScan()
     m_scanning = true;
     m_scanClock.start();
     m_rescanPending = false;
+    MemoryWatch::note(QStringLiteral("library scan"));   // [iss-11]
     m_current.clear();
     emitProgress(QString());
     const QList<SharedFolder> folders = effectiveFolders();
@@ -1320,6 +1322,20 @@ QList<SharedFile> Library::files(const QString &folder) const
     }
     std::sort(out.begin(), out.end(), [](const SharedFile &a, const SharedFile &b) { return a.path < b.path; });
     return out;
+}
+
+QList<MemoryUse> Library::memoryUse() const
+{
+    QReadLocker l(&m_lock);
+    qint64 parts = 0, names = 0;
+    for (const Entry &e : m_entries) {
+        parts += e.ed2kParts.size() + e.aichParts.size();
+        names += e.file.name.size() + e.file.path.size();
+    }
+    // an entry: the record, its hashes and tags (~700 bytes) and the two strings; a block hash ~64 bytes
+    return {{QStringLiteral("library files"), qint64(m_entries.size()), qint64(m_entries.size()) * 700 + names * 2},
+            {QStringLiteral("library block hashes"), parts, parts * 64},
+            {QStringLiteral("files waiting to be hashed"), qint64(m_queued.size()), qint64(m_queued.size()) * 200}};
 }
 
 int Library::fileCount() const

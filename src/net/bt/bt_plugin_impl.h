@@ -60,6 +60,7 @@ public:
     void cancelUpload(const QString &uploadId) override;
     // [diag-1]
     PluginDiagnostics diagnostics() const override { return m_sessionDiag; }
+    QList<MemoryUse> memoryUse() const override;   // [iss-11]
     void recheckConnectivity() override;
     void portMappingChanged(const PortMapping &m) override;
     TorrentDiag torrentDiagnostics(const QString &id) const override { return (hiddenSide(id) ? m_hidden : this)->m_torrentDiag.value(id); }

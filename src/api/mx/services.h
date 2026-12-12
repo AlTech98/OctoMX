@@ -520,6 +520,10 @@ public:
     virtual bool lastStopWasUnclean() const { return false; }
     // [ui-k] ... but only after everything had been saved (a crash while closing): nothing is checked
     virtual bool lastStopLostNothing() const { return false; }
+    // [iss-11] what the last session wrote about itself shortly before it ended (memory in use, memory
+    // free on the computer, open files, what was running, the last memory lines); empty = nothing known.
+    // Read at start(), before this session writes its own.
+    virtual QString lastStopRecord() const { return QString(); }
     // [ui-k] after shutdown(): the process may be ended by the system at any moment from here on (the
     // session ends, the console closes); that is no unclean stop. Else the core's destructor says so.
     virtual void sessionOver() {}

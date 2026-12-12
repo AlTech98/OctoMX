@@ -583,6 +583,12 @@ void I2pNode::askTracker(const QString &url)
         }
         s->write(get);
         connect(s, &QTcpSocket::disconnected, this, [this, s] {
+            // [iss-11] the 2 minute limit below ends the connection with abort(), which closes the socket
+            // before it says "disconnected": reading then only gave Qt's warning "device not open"
+            if (!s->isOpen()) {
+                qCInfo(lcOverlay) << "I2P tracker: no answer within 2 minutes";
+                return;
+            }
             const QByteArray reply = s->readAll().left(65536);
             const int at = int(reply.indexOf("5:peers"));
             const int colon = at < 0 ? -1 : int(reply.indexOf(':', at + 7));

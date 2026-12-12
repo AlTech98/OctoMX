@@ -3,6 +3,7 @@
 // This file: download list, local queue, persistence, plugin-signal routing, partial sharing and
 // throttled reporting. One Download (download.cpp) per file / torrent bundle does the real work.
 #include "core/engine/engine.h"
+#include "core/memory_watch.h"
 
 #include "core/dao.h"
 #include "core/database.h"
@@ -32,6 +33,7 @@
 #include <QtCore/QSaveFile>
 #include <QtCore/QMutex>
 #include <QtCore/QPointer>
+#include <QtCore/QElapsedTimer>
 #include <QtCore/QStorageInfo>
 #include <QtCore/QThreadPool>
 #include <QtCore/QTimer>
@@ -499,8 +501,15 @@ struct DownloadEngine::Private : public engine::EngineHost {
     }
     // [safe-1] step D: after an unclean stop every unfinished download that holds data is verified
     // before it runs or is shared, one per disk and kChecksAtOnce at a time (the others wait, their status says so)
+    // [iss-11] Verify File asked for by the user waits in the same line (after those checks): selecting
+    // every row and choosing Verify File made each file be read at the same time (BitTorrent rechecks
+    // of paused torrents start at once in libtorrent, whole-file checks filled the engine's disk threads)
     static constexpr int kChecksAtOnce = 2;
     bool checksPending = false;
+    // [iss-11] L5 folder -> disk, kept: QStorageInfo reads the mount table; asked again after 10 minutes
+    // (a disk mounted elsewhere)
+    QHash<QString, QByteArray> diskCache;
+    QElapsedTimer diskCacheAge;
     void requestChecks()
     {
         if (checksPending || stopped) return;
@@ -513,7 +522,11 @@ struct DownloadEngine::Private : public engine::EngineHost {
         // [lt-1] one check per disk: two on the same hard disk take turns reading and each gets a fraction
         int running = 0;
         QSet<QByteArray> busyDisks;
-        QHash<QString, QByteArray> disks;   // folder -> disk
+        if (!diskCacheAge.isValid() || diskCacheAge.elapsed() > 600000) {
+            diskCache.clear();
+            diskCacheAge.start();
+        }
+        QHash<QString, QByteArray> &disks = diskCache;   // folder -> disk
         const auto diskOf = [&disks](Download *d) {
             const QString part = d->partPath();
             const QString dir = QFileInfo(QFileInfo::exists(part) ? part : d->record().savePath).absolutePath();
@@ -522,7 +535,7 @@ struct DownloadEngine::Private : public engine::EngineHost {
             return it.value();
         };
         for (Download *d : std::as_const(list))
-            if (d->checkFirst() && d->isVerifying()) {
+            if (d->isVerifying()) {
                 ++running;
                 busyDisks.insert(diskOf(d));
             }
@@ -535,7 +548,21 @@ struct DownloadEngine::Private : public engine::EngineHost {
             if (d->startCheckFirst() && d->isVerifying()) {
                 ++running;
                 busyDisks.insert(disk);
+                MemoryWatch::note(QStringLiteral("a check after an unclean stop (%1 running)").arg(running));   // [iss-11]
             }
+        }
+        for (Download *d : l) {   // [iss-11] then Verify File, in the order of the list
+            if (running >= kChecksAtOnce) break;
+            if (!byId.contains(d->id()) || !d->verifyWanted() || d->isVerifying() || d->checkFirst()) continue;
+            const QByteArray disk = diskOf(d);
+            if (busyDisks.contains(disk)) continue;
+            d->startVerify();
+            if (d->isVerifying()) {
+                ++running;
+                busyDisks.insert(disk);
+                MemoryWatch::note(QStringLiteral("Verify File (%1 running)").arg(running));   // [iss-11]
+            }
+            emitNow(d, true);
         }
     }
     void requestRebalance()
@@ -1430,6 +1457,36 @@ QString DownloadEngine::preparePreview(const QString &id, int fileIndex, QString
     return x->preparePreview(fileIndex, error);
 }
 
+QList<MemoryUse> DownloadEngine::memoryUse() const
+{
+    qint64 sources = 0, buffered = 0;
+    for (const Download *x : std::as_const(d->list)) {
+        sources += x->sourceSlotCount();
+        buffered += qMax<qint64>(0, x->bufferedBytes());
+    }
+    const qint64 n = d->list.size();
+    // a download: its record, state and maps (~4 KB); a source slot with its counters ~1.5 KB
+    return {{QStringLiteral("downloads"), n, n * 4096},
+            {QStringLiteral("download sources"), sources, sources * 1536},
+            {QStringLiteral("download data waiting to be written"), buffered > 0 ? 1 : 0, buffered}};
+}
+
+QString DownloadEngine::workText() const
+{
+    int verifying = 0, waiting = 0, checks = 0, active = 0;
+    for (const Download *x : std::as_const(d->list)) {
+        if (x->isVerifying()) ++verifying;
+        else if (x->verifyWanted()) ++waiting;
+        else if (x->checkFirst()) ++checks;
+        if (x->isActive()) ++active;
+    }
+    QStringList parts;
+    parts << QStringLiteral("%1 downloads, %2 running").arg(d->list.size()).arg(active);
+    if (verifying || waiting) parts << QStringLiteral("verifying %1, %2 waiting to verify").arg(verifying).arg(waiting);
+    if (checks) parts << QStringLiteral("%1 waiting to be checked after an unclean stop").arg(checks);
+    return parts.join(QStringLiteral("; "));
+}
+
 // [ver-1] Verify File / Restart Download
 bool DownloadEngine::canVerifyDownload(const QString &id, QString *why) const
 {
@@ -1443,10 +1500,12 @@ bool DownloadEngine::canVerifyDownload(const QString &id, QString *why) const
 
 bool DownloadEngine::verifyDownload(const QString &id)
 {
+    // [iss-11] the check waits for its turn (startChecks: a few at a time, one per disk); several
+    // selected rows no longer read their files all at once
     Download *x = d->byId.value(id);
-    if (!x || !x->startVerify()) return false;
+    if (!x || !x->requestVerify()) return false;
     d->emitNow(x, true);
-    d->requestRebalance();
+    d->requestChecks();
     return true;
 }
 

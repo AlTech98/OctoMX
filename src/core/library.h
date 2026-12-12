@@ -108,6 +108,8 @@ public:
     // Number of files actually read + hashed by this Library (cache hits not counted). For tests.
     int hashRuns() const { return m_hashRuns.load(); }
     int peakParallelHashes() const { return m_hashPeak.load(); }   // [set-1] most files hashed at once (tests)
+    // [iss-11] the library's tables for the memory line: files, their block hashes, files waiting to be hashed
+    QList<MemoryUse> memoryUse() const;
     void recordUpload(const FileHashes &h, qint64 bytes);   // per-file statistics
     // The engine can expose the verified part of running downloads for serving:
     using PartialFinder = std::function<bool(const FileHashes &, SharedFile *)>;

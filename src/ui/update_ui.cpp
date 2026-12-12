@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // OctoMX UI [post-1, upd-1]: Check for Updates and the signed self-update (see update_ui.h).
 #include "ui/update_ui.h"
+#include "mx/child_process.h"
 
 #include <QtCore/QCoreApplication>
 #include <QtCore/QDateTime>
@@ -89,6 +90,7 @@ bool startProgram(const QString &exe, QStringList args)
     if (UpdateController::s_startHook)
         return UpdateController::s_startHook(exe, args);
     QProcess p;
+    mx::child::prepare(&p);   // [iss-11] L-a the new OctoMX starts with the limit we were started with
     p.setProgram(exe);
     p.setArguments(args);
     p.setWorkingDirectory(QDir::currentPath());

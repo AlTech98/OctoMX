@@ -256,7 +256,7 @@ QHash<QByteArray, QByteArray> ssdpHeaders(const QByteArray &d)
 }
 
 // up, non-loopback adapters with an IPv4 address: (display name, address, interface index)
-struct AdapterAddr { QString name; QHostAddress addr; int index = 0; };
+struct AdapterAddr { QString name; QHostAddress addr; int index = 0; int prefix = -1; };
 QList<AdapterAddr> adapterAddresses()
 {
     QList<AdapterAddr> out;
@@ -271,6 +271,7 @@ QList<AdapterAddr> adapterAddresses()
             x.name = ni.humanReadableName().isEmpty() ? ni.name() : ni.humanReadableName();
             x.addr = a;
             x.index = ni.index();
+            x.prefix = e.prefixLength();
             out << x;
         }
     }
@@ -312,7 +313,7 @@ void PortMapper::ensureSearchSockets()
 {
     QList<AdapterAddr> want;
     if (!m_testAdapters.isEmpty()) {
-        for (const auto &t : m_testAdapters) want << AdapterAddr{t.first, t.second, 0};
+        for (const auto &t : m_testAdapters) want << AdapterAddr{t.first, t.second, 0, 32};   // tests: the address itself
     } else {
         want = onAdapter(searchAdapters(), m_adapter);
     }
@@ -325,6 +326,7 @@ void PortMapper::ensureSearchSockets()
         SearchSocket s;
         s.name = a.name;
         s.addr = a.addr;
+        s.prefix = a.prefix;
         s.sock = new QUdpSocket(this);
         if (!s.sock->bind(a.addr, 0)) {
             qCInfo(lcDiag).noquote() << QStringLiteral("UPnP search: cannot use %1 %2: %3").arg(userText(a.name), userText(a.addr.toString()), s.sock->errorString());
@@ -475,22 +477,48 @@ void PortMapper::startDiscovery()
     if (!upnpRunning && !m_pmpDiscovering) discoveryFinished();
 }
 
-// M-SEARCH for every target on every adapter (3 rounds: 0, 300 ms, 1 s); round 0 also asks the
-// gateway directly (unicast; some routers answer that, many only answer multicast)
+// [iss-11] U-1 the gateway is asked directly only from the adapter whose subnet holds it (one, the one the route to
+// it leaves by when several do), only when it is a private, link-local (or, in tests, loopback) address: never a
+// public one (a cloud machine's or an ISP's), and when OctoMX is bound to an adapter that does not reach the
+// gateway (a VPN), not at all (the search sockets are then that adapter's only)
+int PortMapper::unicastSocket() const
+{
+    const QHostAddress gw(m_router.gateway);
+    if (gw.isNull() || gw.protocol() != QAbstractSocket::IPv4Protocol) return -1;
+    if (!gw.isPrivateUse() && !gw.isLinkLocal() && !gw.isLoopback()) return -1;
+    const QHostAddress route = m_testSsdpTarget.isNull() ? netpolicy::localAddressTowards(gw) : QHostAddress();
+    int pick = -1;
+    for (int i = 0; i < m_search.size(); ++i) {
+        const SearchSocket &so = m_search[i];
+        // the adapter's subnet holds the gateway; an address without a known subnet (wine's fallback: the
+        // internet route's address) counts when the route to the gateway leaves from it
+        const bool holds = so.prefix >= 0 ? gw.isInSubnet(so.addr, so.prefix) : (!route.isNull() && so.addr == route);
+        if (!holds) continue;
+        if (pick < 0 || so.addr == route) pick = i;
+    }
+    return pick;
+}
+
+// M-SEARCH for every target on every adapter (3 rounds: 0, 300 ms, 1 s); [iss-11] every round also asks the
+// gateway directly for every target (unicast; some routers answer that, many only answer multicast, and a
+// unicast answer gets through a firewall that drops answers to a multicast search), from one adapter (U-1)
 void PortMapper::sendSearches(int round)
 {
     const bool test = !m_testSsdpTarget.isNull();
     const QHostAddress target = test ? m_testSsdpTarget : kSsdpGroup;
     const quint16 port = test ? m_testSsdpPort : 1900;
     const QHostAddress gw(m_router.gateway);
-    for (SearchSocket &so : m_search) {
+    const int unicastFrom = unicastSocket();
+    for (int i = 0; i < m_search.size(); ++i) {
+        SearchSocket &so = m_search[i];
         int sent = 0;
         for (const char *st : kSearchTargets)
             if (so.sock->writeDatagram(searchMessage(st, "239.255.255.250:1900"), target, port) > 0) ++sent;
-        if (round == 0 && !test && !gw.isNull()) {
+        const quint16 unicastPort = test ? m_testUnicastPort : quint16(1900);
+        if (unicastPort && i == unicastFrom) {
             const QByteArray host = gw.toString().toLatin1() + ":1900";
-            so.sock->writeDatagram(searchMessage(kSearchTargets[0], host), gw, 1900);
-            so.sock->writeDatagram(searchMessage(kSearchTargets[2], host), gw, 1900);
+            for (const char *st : kSearchTargets)
+                if (so.sock->writeDatagram(searchMessage(st, host), gw, unicastPort) > 0) ++m_router.unicastSent;
             m_router.unicastTried = true;
         }
         if (round == 0)
@@ -607,7 +635,9 @@ void PortMapper::ssdpDone()
     if (m_locations.isEmpty() && m_descPending == 0 && m_candidates.isEmpty()) {
         if (m_router.upnpError.isEmpty())
             m_router.upnpError = m_router.ssdpReplies > 0 ? QStringLiteral("devices answered, but none is an internet gateway")
-                                                          : QStringLiteral("no UPnP router answered");
+                                                          : m_router.unicastTried
+                                                              ? QStringLiteral("no UPnP router answered, also not when asked directly (a firewall on this computer can hide the router's answer)")
+                                                              : QStringLiteral("no UPnP router answered (a firewall on this computer can hide the router's answer)");
         if (!m_pmpDiscovering) discoveryFinished();
         return;
     }

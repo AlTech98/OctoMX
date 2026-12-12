@@ -254,6 +254,7 @@ void Download::restoreState(const QByteArray &blob)
     m_restartPending = m.value(QStringLiteral("restartPending")).toBool();
     m_repairWhole = !m_repairPath.isEmpty() && m.value(QStringLiteral("repairWhole")).toBool();
     m_checkFirst = m.value(QStringLiteral("checkFirst")).toBool();   // [safe-1]
+    m_verifyWanted = m.value(QStringLiteral("verifyWait")).toBool();   // [iss-11]
     m_suspect = RangeSet::fromVariant(m.value(QStringLiteral("suspect")).toList(), clamp);
     // [merge-1] networks matched by name and size: confirmed / dropped
     const QVariantMap cn = m.value(QStringLiteral("candNets")).toMap();
@@ -373,6 +374,8 @@ QByteArray Download::saveState() const
     if (m_restartPending) m.insert(QStringLiteral("restartPending"), true);
     if (m_repairWhole) m.insert(QStringLiteral("repairWhole"), true);
     if (m_checkFirst) m.insert(QStringLiteral("checkFirst"), true);   // [safe-1]
+    // [iss-11] asked for and not yet ended: a check that a stop interrupts runs again after the next start
+    if (m_verifyWanted || (m_verify.running && !m_checkFirstRun)) m.insert(QStringLiteral("verifyWait"), true);
     if (!m_suspect.isEmpty()) m.insert(QStringLiteral("suspect"), m_suspect.toVariant());
     if (!m_candNets.isEmpty()) {   // [merge-1]
         QVariantMap cn;
@@ -680,6 +683,12 @@ void Download::deactivate()
 
 void Download::setUserPaused(bool paused)
 {
+    if (paused && m_verifyWanted) {   // [iss-11] Pause ends the wait for a check as it stops a check
+        m_verifyWanted = false;
+        qCInfo(lcEngine) << m_rec.id << "Verify File: no longer waits (paused)";
+        persist(true);
+        markDirty(true);
+    }
     if (paused && m_verify.running) {   // [ver-1] Pause stops a check; what was not read yet keeps its status
         m_verify.stopped = true;
         if (!isFinished()) m_userPaused = true;
@@ -718,6 +727,7 @@ bool Download::canPauseSharing(QString *why) const
         return no(QStringLiteral("Its file is offered from Shared Files (eD2k, Gnutella, OctoMX and Soulseek share what is there); only the "
                                  "seeding of a finished torrent is paused here."));
     if (m_verify.running) return no(QStringLiteral("It is being verified now."));
+    if (m_verifyWanted) return no(QStringLiteral("It waits to be verified: a few files are checked at a time."));   // [iss-11]
     TorrentBackend *be = m_host->backend();
     const TorrentSnapshot sn = be ? be->snapshot(m_torrentId) : TorrentSnapshot();
     if (sn.id.isEmpty()) return no(QStringLiteral("The torrent is no longer in the BitTorrent session."));
@@ -4453,6 +4463,10 @@ TransferInfo Download::info() const
         t.rateDownBps = 0;
         t.etaSec = -1;
     }
+    if (m_verifyWanted && !m_verify.running) {   // [iss-11] Verify File waits for its turn
+        t.statusText = isFinished() ? QStringLiteral("%1, waiting to verify").arg(transferStateText(TransferState::Completed))
+                                    : QStringLiteral("Waiting to verify (%1)").arg(t.statusText);
+    }
     if (m_checkFirst && !isFinished())   // [safe-1]
         t.statusText = m_verify.running ? t.statusText + QStringLiteral(" (OctoMX was not closed properly)")
                                         : (m_userPaused ? QStringLiteral("Paused, waiting to be checked (OctoMX was not closed properly)")
@@ -6287,6 +6301,7 @@ bool Download::canVerify(QString *why) const
     if (streamRestricts())   // [str-1]
         return no(QStringLiteral("It is a stream: its blocks are checked as they arrive, and its cache is deleted when the stream ends."));
     if (m_verify.running) return no(QStringLiteral("It is being verified now."));
+    if (m_verifyWanted) return no(QStringLiteral("It waits to be verified: a few files are checked at a time."));   // [iss-11]
     if (m_restartPending) return no(QStringLiteral("It is starting again from zero now."));
     if (st == TransferState::Cancelled) return no(QStringLiteral("It was cancelled."));
     if (m_completing) return no(QStringLiteral("It is being finished now; try again in a moment."));
@@ -6335,10 +6350,33 @@ QString Download::verifyStatusText() const
     return t;
 }
 
-bool Download::startVerify()
+bool Download::requestVerify()
 {
     QString why;
     if (!canVerify(&why)) return false;
+    m_verifyWanted = true;
+    qCInfo(lcEngine) << m_rec.id << "Verify File: waits for its turn";
+    persist(true);
+    markDirty(true);
+    return true;
+}
+
+bool Download::startVerify()
+{
+    QString why;
+    const bool wanted = m_verifyWanted;
+    if (wanted && (m_completing || m_promoting || !m_movingTo.isEmpty())) return false;   // busy for a moment: it keeps its place
+    m_verifyWanted = false;   // [iss-11] its turn: canVerify() answers as for a direct request
+    if (!canVerify(&why)) {
+        if (wanted) {
+            // its turn came, but it cannot be checked now (finishing, gone, ...): the user is told why
+            qCInfo(lcEngine).noquote() << m_rec.id << "Verify File: not now:" << why;
+            persist(true);
+            m_host->notice(this, QStringLiteral("%1 was not verified: %2").arg(quotedName(m_rec.name), why));
+            markDirty(true);
+        }
+        return false;
+    }
     m_verify = VerifyRun();
     m_verify.startedMs = nowMs();
     m_verifyNote.clear();
@@ -7183,6 +7221,7 @@ void Download::stopForRestart(bool keepTorrent)
         m_verifyJob->stop();
     }
     m_verify.running = false;
+    m_verifyWanted = false;   // [iss-11] a wish to verify goes with the old data
     dropPreview();
     closeAllSources(QStringLiteral("cancelled"));
     stopFindSources();

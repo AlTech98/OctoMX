@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // [i2p-1] OctoMX: see mx/i2p.h
 #include "mx/i2p.h"
+#include "mx/child_process.h"
 
 #include "mx/log_text.h"
 #include "mx/net_policy.h"
@@ -263,6 +264,7 @@ void I2p::launch()
 
     m_process = new QProcess(this);
     QProcess *p = m_process;
+    mx::child::prepare(p);   // [iss-11] L-a the router starts with the open-file limit OctoMX was started with
     p->setProgram(m_program);
     p->setArguments(m_args);
     p->setWorkingDirectory(dataDir());

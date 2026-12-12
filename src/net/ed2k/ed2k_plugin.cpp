@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ed2k_plugin.h"
+#include "mx/net_policy.h"
 #include "ed2k_plugin_impl.h"
 
 #include <QtCore/QTimer>
@@ -85,6 +86,7 @@ mx::NetworkStatus Ed2kPlugin::status() const
     if (!m_started) {
         st.state = mx::ConnState::Disconnected;
         st.statusText = QStringLiteral("Offline");
+        if (mx::netpolicy::loopbackOnly()) st.statusText += QStringLiteral(", restricted to this computer (MX_LOOPBACK_ONLY)");
         return st;
     }
     ServerManager *sm = m_core->servers();
@@ -103,6 +105,8 @@ mx::NetworkStatus Ed2kPlugin::status() const
         st.state = mx::ConnState::Connecting;
         st.firewalled = !m_core->listening();
     }
+    // [iss-11] G-2
+    if (mx::netpolicy::loopbackOnly()) st.statusText += QStringLiteral(", restricted to this computer (MX_LOOPBACK_ONLY)");
     st.rateDownBps = m_core->rateDownBps();
     st.rateUpBps = m_core->rateUpBps();
     return st;
@@ -193,6 +197,11 @@ void Ed2kPlugin::cancelUpload(const QString &uploadId)
 }
 
 // ---- [diag-1] Connection Test
+QList<mx::MemoryUse> Ed2kPlugin::memoryUse() const
+{
+    return m_core ? m_core->memoryUse() : QList<mx::MemoryUse>();
+}
+
 mx::PluginDiagnostics Ed2kPlugin::diagnostics() const
 {
     mx::PluginDiagnostics d;

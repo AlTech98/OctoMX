@@ -117,6 +117,7 @@ private slots:
     void restartTorrentBundle();
     void programRestartDuringCheckAndRepair();
     void pauseDuringCheck();
+    void manyAtOnceWaitTheirTurn();
 };
 
 // ---- 1. one damaged block of a finished file, per hash scheme and place
@@ -251,7 +252,8 @@ void TstEngineVerify::intactNothingFetched()
     QVERIFY(env.waitDone(id, 60000));
     const qint64 served = ed->served(QStringLiteral("ed2k://intact"));
     QVERIFY(env.engine->verifyDownload(id));
-    QCOMPARE(env.info(id).state, TransferState::Verifying);
+    // [iss-11] it waits for its turn (a few checks at a time), then runs
+    QVERIFY2(env.info(id).statusText.contains(QLatin1String("waiting to verify")), qPrintable(env.info(id).statusText));
     QVERIFY(!env.engine->canVerifyDownload(id));   // one check at a time
     QTRY_VERIFY_WITH_TIMEOUT(!notices.isEmpty(), 30000);
     QCOMPARE(notices.last().at(1).toString(), QStringLiteral("Verified: 'Intact.iso' is intact."));
@@ -544,14 +546,16 @@ void TstEngineVerify::programRestartDuringCheckAndRepair()
     QVERIFY(env.engine->verifyDownload(id));
     QTRY_VERIFY_WITH_TIMEOUT(env.info(id).statusText.contains(QLatin1String("Verifying 1")), 10000);
     env.engineDown(false);
-    env.engineUp();
-    QCOMPARE(env.info(id).state, TransferState::Completed);
-    QCOMPARE(env.info(id).savePath, path);
-    // killed while repairing: the next session goes on with it, the intact blocks stay
     gn->configs[uri].bytesPerSec = 8 * 1024;   // the repair takes a while
-    QSignalSpy notices(env.engine.get(), &TransferService::downloadNotice);
     const qint64 served = gn->served(uri);
-    QVERIFY(env.engine->verifyDownload(id));
+    env.engineUp();
+    // [iss-11] the record is the finished one; the check the kill interrupted runs again by itself
+    QVERIFY2(env.info(id).state == TransferState::Completed || env.info(id).state == TransferState::Verifying,
+             qPrintable(env.info(id).statusText));
+    QCOMPARE(env.info(id).savePath, path);
+    QVERIFY(!env.engine->canVerifyDownload(id));
+    // killed while repairing: the next session goes on with it, the intact blocks stay
+    QSignalSpy notices(env.engine.get(), &TransferService::downloadNotice);
     QTRY_VERIFY_WITH_TIMEOUT(!notices.isEmpty(), 30000);
     QTRY_VERIFY_WITH_TIMEOUT(gn->served(uri) > served, 20000);
     env.engineDown(false);
@@ -606,6 +610,70 @@ void TstEngineVerify::pauseDuringCheck()
     QCOMPARE(readFile(path), data);
     QCOMPARE(gn->served(uri) - served, 2 * unit);
     QVERIFY(nobodyBlamed(env.engine->debugInfo(id)));
+}
+
+
+// ---- 11. [iss-11] Verify File on many rows at once: they wait for their turn (two at a time, one per
+// disk: here one, every file is in the same folder), and a stop in the middle loses none of them
+
+void TstEngineVerify::manyAtOnceWaitTheirTurn()
+{
+    Env env(QStringLiteral("ver-many"));
+    env.tuning.verifyBlockPauseMs = 40;   // a check takes a moment
+    auto *gn = env.addPlugin(Net::Gnutella, NetworkPlugin::CanFetchRanges);
+    const qint64 unit = 64 * 1024;
+    QStringList ids;
+    env.engineUp();
+    for (int i = 0; i < 6; ++i) {
+        const QByteArray data = randomBytes(12 * unit + 100 + i, 8400 + i);
+        FileHashes h;
+        h.tth = tthRoot(data);
+        h.sha1 = hashesOf(data, 1).sha1;
+        SourceConfig c;
+        c.data = data;
+        c.hashSet = tthLeaves(data, unit);
+        c.hashSetKind = QStringLiteral("tth-leaves");
+        c.hashSetUnit = unit;
+        const QString uri = QStringLiteral("gnutella://many%1").arg(i);
+        const SearchSource s = gn->addSource(uri, c, QStringLiteral("198.51.100.%1:6346").arg(20 + i));
+        const QString id = env.engine->download(req(QStringLiteral("Many %1.bin").arg(i), data, h, {s}));
+        QVERIFY(env.waitDone(id, 60000));
+        ids << id;
+    }
+    QSignalSpy notices(env.engine.get(), &TransferService::downloadNotice);
+    for (const QString &id : std::as_const(ids)) QVERIFY(env.engine->verifyDownload(id));
+    int most = 0, waited = 0;
+    QElapsedTimer t;
+    t.start();
+    while (notices.size() < 2 && t.elapsed() < 30000) {
+        int running = 0, waiting = 0;
+        for (const QString &id : std::as_const(ids)) {
+            const TransferInfo x = env.info(id);
+            if (x.state == TransferState::Verifying) ++running;
+            if (x.statusText.contains(QLatin1String("waiting to verify"))) ++waiting;
+        }
+        most = qMax(most, running);
+        waited = qMax(waited, waiting);
+        QTest::qWait(10);
+    }
+    QCOMPARE(most, 1);   // one disk: one check at a time
+    QVERIFY(waited >= 4);
+    // stopped (as by a kill) with some still waiting: after the start they are verified all the same
+    env.engineDown(false);
+    env.engineUp();
+    QSignalSpy after(env.engine.get(), &TransferService::downloadNotice);
+    int ok = 0;
+    QTRY_VERIFY_WITH_TIMEOUT(after.size() + notices.size() >= 6, 60000);
+    for (const auto &n : after) ok += n.at(1).toString().endsWith(QLatin1String("is intact.")) ? 1 : 0;
+    for (const auto &n : notices) ok += n.at(1).toString().endsWith(QLatin1String("is intact.")) ? 1 : 0;
+    QVERIFY2(ok >= 6, qPrintable(QString::number(ok)));
+    for (const QString &id : std::as_const(ids)) QVERIFY(env.engine->canVerifyDownload(id));
+    // Pause ends a wait (as it stops a check): the row is no longer waiting and can be verified again
+    for (const QString &id : std::as_const(ids)) QVERIFY(env.engine->verifyDownload(id));
+    QVERIFY(env.info(ids[5]).statusText.contains(QLatin1String("waiting to verify")));
+    env.engine->pause(ids[5]);
+    QVERIFY2(!env.info(ids[5]).statusText.contains(QLatin1String("waiting to verify")), qPrintable(env.info(ids[5]).statusText));
+    QVERIFY(env.engine->canVerifyDownload(ids[5]));
 }
 
 QTEST_GUILESS_MAIN(TstEngineVerify)

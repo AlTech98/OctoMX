@@ -30,6 +30,7 @@ class UserManager;
 class ChatManager;
 class CoreBandwidth;
 class DiagnosticsManager;
+class MemoryWatch;
 namespace stream { class StreamService; }
 
 class RealCore : public Core {
@@ -63,6 +64,7 @@ public:
     void closeNow() override;
     bool lastStopWasUnclean() const override;
     bool lastStopLostNothing() const override;   // [ui-k]
+    QString lastStopRecord() const override { return m_lastRecord; }   // [iss-11]
     void sessionOver() override;
     StreamApiState streamApiState() const override;   // [str-1]
 
@@ -78,6 +80,7 @@ public:
 
 private:
     void flagHit(SearchHit &h) const;
+    void startMemoryWatch();
 
     QString m_profile;
     QString m_dbFile;   // [ren-1] octomx.db, or the winmx.db a legacy profile has
@@ -94,6 +97,8 @@ private:
     ChatManager *m_chat = nullptr;
     CoreBandwidth *m_bandwidth = nullptr;
     DiagnosticsManager *m_diag = nullptr;   // [diag-1]
+    MemoryWatch *m_memory = nullptr;        // [iss-11] the memory line, the state file
+    QString m_lastRecord;                   // [iss-11] the state file the last session left
     stream::StreamService *m_streams = nullptr;   // [str-1] the local streaming API
     bool m_started = false;
     bool m_saved = false;      // [ui-k] started, shut down, the running mark still there

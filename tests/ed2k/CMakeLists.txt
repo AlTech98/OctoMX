@@ -33,3 +33,28 @@ add_executable(tst_ed2k_upload_rows tst_ed2k_upload_rows.cpp)
 target_link_libraries(tst_ed2k_upload_rows PRIVATE mxnet_ed2k ed2k_test_support Qt6::Test Qt6::Network ZLIB::ZLIB)
 add_test(NAME ed2k_upload_rows COMMAND tst_ed2k_upload_rows)
 set_tests_properties(ed2k_upload_rows PROPERTIES TIMEOUT 300)
+
+# [iss-11] what the shared files look like to an eD2k server: every file offered (LowID conventions),
+# again after a reconnect, and on the server with more users when two answer
+add_executable(tst_ed2k_publish tst_ed2k_publish.cpp)
+target_link_libraries(tst_ed2k_publish PRIVATE mxnet_ed2k ed2k_test_support Qt6::Test Qt6::Network ZLIB::ZLIB)
+add_test(NAME ed2k_publish COMMAND tst_ed2k_publish)
+set_tests_properties(ed2k_publish PROPERTIES TIMEOUT 900)   # [iss-11] the back-off test waits 3.5 minutes
+
+# [iss-11] nothing of eD2k or Kad reaches outside this computer in a test: on Linux the eD2k tests run with
+# netguard (LD_PRELOAD), which refuses and reports any connect, datagram or name lookup that is not loopback;
+# a test that tried one ends with exit code 97. ed2k_netguard checks the guard itself.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    add_library(mx_netguard SHARED netguard.c)
+    target_link_libraries(mx_netguard PRIVATE ${CMAKE_DL_LIBS})
+    add_executable(netguard_selftest netguard_selftest.c)
+    target_link_libraries(netguard_selftest PRIVATE ${CMAKE_DL_LIBS} resolv)
+    add_test(NAME ed2k_netguard COMMAND netguard_selftest)
+    set_tests_properties(ed2k_netguard PROPERTIES ENVIRONMENT
+        "LD_PRELOAD=$<TARGET_FILE:mx_netguard>;MX_NETGUARD_LOG=${CMAKE_CURRENT_BINARY_DIR}/netguard-selftest.log")
+    foreach(t ed2k_unit kad_unit ed2k_glue3 ed2k_upload_rows ed2k_publish)
+        if(TEST ${t})
+            set_property(TEST ${t} APPEND PROPERTY ENVIRONMENT "LD_PRELOAD=$<TARGET_FILE:mx_netguard>" "MX_NETGUARD_FAIL=1")
+        endif()
+    endforeach()
+endif()

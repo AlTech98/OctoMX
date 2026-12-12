@@ -14,5 +14,5 @@ target_include_directories(mxcore PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/..)
 target_link_libraries(mxcore PUBLIC mxapi mxhash Qt6::Core Qt6::Network Qt6::Sql Qt6::Concurrent)
 # [diag-1] default gateway lookup (GetBestRoute) and the firewall check (COM) on Windows
 if(WIN32)
-    target_link_libraries(mxcore PUBLIC iphlpapi ws2_32 ole32 oleaut32)
+    target_link_libraries(mxcore PUBLIC iphlpapi ws2_32 ole32 oleaut32 psapi)   # psapi: [iss-11] the memory line
 endif()

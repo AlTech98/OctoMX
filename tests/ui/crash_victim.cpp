@@ -17,6 +17,7 @@
 #else
 #include <csignal>
 #include <dlfcn.h>
+#include <fcntl.h>
 #include <sys/resource.h>
 #endif
 
@@ -72,7 +73,7 @@ int main(int argc, char **argv)
     // as the program's log does
     qInstallMessageHandler([](QtMsgType t, const QMessageLogContext &, const QString &) { if (t == QtFatalMsg) mx::crash::noteQtFatal(); });
     const Function f = how == "call" ? crashCall : how == "abort" ? crashAbort : how == "throw" ? crashThrow : how == "fatal" ? crashFatal
-        : how == "overflow" ? crashOverflow : crashNull;
+        : how == "overflow" || how == "thread-overflow" ? crashOverflow : crashNull;
     QFile where(dir + QStringLiteral("/where.txt"));
     if (!where.open(QIODevice::WriteOnly | QIODevice::Truncate)) return 2;
     where.write(QByteArray::number(qulonglong(offsetOf(f)), 16) + ' ' + (ok ? "installed" : "failed") + ' '
@@ -85,6 +86,16 @@ int main(int argc, char **argv)
     if (how == "thread") {
         std::thread t([] { crashNull(1); });
         t.join();
+    } else if (how == "thread-overflow") {            // [iss-11] #37 every thread has a stack for the handler
+        std::thread t([] { g_sink = crashOverflow(1); });
+        t.join();
+#ifndef Q_OS_WIN
+    } else if (how == "no-files") {                   // [iss-11] #37 every descriptor in use, then a crash
+        const rlimit few = {64, 64};
+        setrlimit(RLIMIT_NOFILE, &few);
+        while (::open("/dev/null", O_RDONLY) >= 0) {}
+        g_sink = crashNull(1);
+#endif
     } else if (how == "both") {                       // several threads crash at the same time
         std::thread t[4];
         for (std::thread &x : t) x = std::thread([] { crashNull(1); });

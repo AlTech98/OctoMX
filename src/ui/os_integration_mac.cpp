@@ -15,6 +15,7 @@
 // place of Launch Services), so the logic runs and is tested on every platform; the Launch Services
 // calls exist only in the macOS build.
 #include "ui/os_integration.h"
+#include "mx/child_process.h"
 
 #include <QtCore/QCoreApplication>
 #include <QtCore/QDir>
@@ -260,7 +261,7 @@ public:
 
     void shutdownComputer() override
     {
-        QProcess::startDetached(QStringLiteral("/usr/bin/osascript"),
+        mx::child::startDetached(QStringLiteral("/usr/bin/osascript"),
                                 {QStringLiteral("-e"), QStringLiteral("tell application \"System Events\" to shut down")});
     }
 

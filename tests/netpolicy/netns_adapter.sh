@@ -16,5 +16,6 @@ exec unshare -rn bash -c '
     ip link add vpn0 type dummy; ip addr add 10.77.0.2/24 dev vpn0; ip link set vpn0 up
     ip link add lan0 type dummy; ip addr add 10.88.0.2/24 dev lan0; ip link set lan0 up
     ip route add default dev vpn0
-    MX_NETNS=1 exec "$0"
+    # [iss-11] the dummy devices are the test network here: inside this namespace nothing reaches out
+    MX_NETNS=1 MX_LOOPBACK_ONLY=0 exec "$0"
 ' "$bin"

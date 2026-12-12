@@ -634,6 +634,15 @@ bool hitMatchesFileType(const SearchQuery &q, const SearchHit &h);
 bool fileNameMatchesFileType(const SearchQuery &q, const QString &fileName, MediaType reported = MediaType::Any,
                              int bitrateKbps = -1);
 
+// [iss-11] what a part of OctoMX holds in memory, as far as it is cheap to count (the memory line in
+// the log, the state file the problem report shows after an unexpected stop). bytes is an estimate
+// from the counts (0 = not estimated); it names what grew, it does not add up to the process size.
+struct MemoryUse {
+    QString what;        // "Kad contacts", "eD2k sources"
+    qint64 count = 0;    // entries
+    qint64 bytes = 0;    // estimated
+};
+
 } // namespace mx
 
 Q_DECLARE_METATYPE(mx::Net)

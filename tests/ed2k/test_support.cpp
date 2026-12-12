@@ -7,6 +7,14 @@
 
 namespace mxtest {
 
+// [iss-11] every program linked with the eD2k test support (the tests, the review's probes) reaches only this
+// computer: eD2k and Kad refuse other addresses and names and download no list from elsewhere
+// (mx/net_policy.h). Set before main(); ed2k_probe, the real-network check started on purpose, sets it to 0.
+static const bool s_loopbackOnly = [] {
+    if (!qEnvironmentVariableIsSet("MX_LOOPBACK_ONLY")) qputenv("MX_LOOPBACK_ONLY", "1");
+    return true;
+}();
+
 static constexpr qint64 PART = 9728000;
 static constexpr qint64 CHUNK = 512000;
 

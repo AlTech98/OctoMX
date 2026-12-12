@@ -79,6 +79,11 @@ public:
     // [glue-2] search hygiene counters of one search (see core/search_hygiene.h)
     struct HygieneStats { int droppedBridges = 0; int hiddenSuspects = 0; int flagged = 0; int hits = 0; };
     HygieneStats hygieneStats(quint32 id) const;
+    // [iss-11] the searches' tables for the memory line: open searches and the results they keep, file
+    // lists of torrents (kept for a while: at most kBundleCacheMax torrents)
+    QList<MemoryUse> memoryUse() const;
+    static constexpr int kBundleCacheMax = 2000;
+    void dropCaches() { m_bundleCache.clear(); }   // [iss-11] the computer runs short of memory
 
 signals:
     void searchStarted(quint32 id);   // [glue-2] (core-internal: the SPM figure)

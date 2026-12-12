@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // OctoMX UI: [ui-h] alert sounds, see sound.h.
 #include "ui/kit/sound.h"
+#include "mx/child_process.h"
 
 #include <QtCore/QDataStream>
 #include <QtCore/QDir>
@@ -210,7 +211,7 @@ bool play(const QString &what)
     const QString exe = player();
     if (what == QLatin1String("beep")) {
         if (QFileInfo(exe).fileName() == QLatin1String("canberra-gtk-play"))
-            return QProcess::startDetached(exe, {QStringLiteral("-i"), QStringLiteral("bell")});
+            return mx::child::startDetached(exe, {QStringLiteral("-i"), QStringLiteral("bell")});
         QApplication::beep();
         return true;
     }
@@ -219,7 +220,7 @@ bool play(const QString &what)
         QApplication::beep();
         return true;
     }
-    return QProcess::startDetached(exe, playerArgs(exe, file));
+    return mx::child::startDetached(exe, playerArgs(exe, file));   // [iss-11] L-a
 #endif
 }
 

@@ -340,6 +340,9 @@ public:
     // Overlay only: ask OctoMX peers to connect back to our public address on these ports.
     // false = unsupported / no peer to ask; true = portProbeResult(token, ...) follows.
     virtual bool probePorts(quint32 token, const QList<PortProbe> &ports) { Q_UNUSED(token) Q_UNUSED(ports) return false; }
+    // [iss-11] the big tables of this network (peers, sources, contacts, results, buffers): counts and
+    // an estimate of their memory, cheap to call on the main thread every few minutes
+    virtual QList<MemoryUse> memoryUse() const { return {}; }
 
 signals:
     void statusChanged(const mx::NetworkStatus &st);

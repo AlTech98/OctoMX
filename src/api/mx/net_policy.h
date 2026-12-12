@@ -33,6 +33,7 @@
 #include "mx/types.h"
 
 class QNetworkAccessManager;
+class QTcpServer;
 class QTimer;
 class QUdpSocket;
 
@@ -167,6 +168,26 @@ private:
 // what is off. Kept here so every place says the same.
 QString proxyCoverageText();
 QString adapterCoverageText();
+
+// [iss-11] #37 a listener that runs out of descriptors (EMFILE: the open file limit) is paused by Qt for good:
+// no incoming connection would ever be taken again. This takes it up again after 5 s and tells the log
+// why, at most once a minute per listener.
+void keepAccepting(QTcpServer *server, const QString &what, const std::function<void(const QString &)> &log);
+
+// [iss-11] Tests reach only this computer: with MX_LOOPBACK_ONLY=1 in the environment (every ctest test has
+// it, see the root CMakeLists.txt; the eD2k test support sets it too) eD2k and Kad connect, send and download
+// lists only to loopback addresses and names ("localhost"); anything else is refused and logged. Real-network
+// checks (ed2k_probe) are started on purpose and set MX_LOOPBACK_ONLY=0.
+bool loopbackOnly();
+// [iss-11] G-2 the shipped program honours it too (tests run the release code), and says so wherever one looks:
+// at the start (log), in the eD2k and Kad status, in the Connection Test and in the problem report. Empty when off.
+QString loopbackOnlyNotice();
+bool isLoopbackHost(const QString &host);   // 127.0.0.0/8, ::1, "localhost"
+bool allowedTarget(const QHostAddress &a);  // true unless loopbackOnly() and a is not loopback
+bool allowedTarget(const QString &host);    // the same for a name or an address in text
+// a TCP connection made as prepareTcp() sets it up: through the proxy of the settings the first hop is the
+// proxy (allowed when it is on this computer: a test's own), else the target itself
+bool allowedTcp(const Settings *s, const QString &target);
 
 } // namespace netpolicy
 } // namespace mx

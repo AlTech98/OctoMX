@@ -19,6 +19,8 @@ public:
     bool forwardToRunning(const QStringList &links, int timeoutMs = 1500);
     // become the primary instance; false if listening failed (the app still runs)
     bool listen();
+    // [iss-11] another instance is the primary one on this profile (it listens); nothing is sent to it
+    bool runningElsewhere(int timeoutMs = 500);
     QString serverName() const { return m_name; }
 
 signals:

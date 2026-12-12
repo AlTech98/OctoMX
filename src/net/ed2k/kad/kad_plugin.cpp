@@ -164,6 +164,7 @@ void KadPlugin::syncState()
     k.running = m_started && m_node->running();
     k.connected = m_node->connected();
     k.tcpFirewalled = m_node->firewalled();
+    k.directCallback = m_node->directCallbackPossible();   // [iss-11] N1
     k.ip = m_node->kadIp() ? kadIpToEd2k(m_node->kadIp()) : 0;
     {   // [diag-1] the eD2k facade reports the shared UDP socket's reachability from this
         const KadNode::FirewallInfo f = m_node->firewallInfo();
@@ -239,7 +240,8 @@ void KadPlugin::fetchNext()
     req.setTransferTimeout(20000);
     req.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("OctoMX"));
     req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
-    QNetworkReply *r = m_core->nam()->get(req);
+    QNetworkReply *r = m_core->getList(req);   // [iss-11] tests: only from this computer
+    if (!r) { fetchNext(); return; }
     connect(r, &QNetworkReply::downloadProgress, r, [r](qint64 got, qint64) { if (got > 2 * 1024 * 1024) r->abort(); });
     connect(r, &QNetworkReply::finished, this, [this, r, url] {
         r->deleteLater();
@@ -257,6 +259,11 @@ void KadPlugin::fetchNext()
 }
 
 // ---------------------------------------------------------------- [diag-1] Connection Test
+QList<mx::MemoryUse> KadPlugin::memoryUse() const
+{
+    return m_node ? m_node->memoryUse() : QList<mx::MemoryUse>();
+}
+
 mx::PluginDiagnostics KadPlugin::diagnostics() const
 {
     mx::PluginDiagnostics d;
@@ -315,6 +322,13 @@ mx::PluginDiagnostics KadPlugin::diagnostics() const
     d.items << mx::DiagItem{QStringLiteral("kad.buddy"), QStringLiteral("Buddy"), mx::DiagLevel::Ok,
                             m_node->hasBuddy() ? QStringLiteral("Yes") : QStringLiteral("No"),
                             m_node->firewalled() ? QStringLiteral("firewalled users need one to be reached") : QStringLiteral("not needed"), QString()};
+    // [iss-11] how far publishing is, and what runs: for a firewalled user everything hangs on the buddy
+    d.items << mx::DiagItem{QStringLiteral("kad.publish"), QStringLiteral("Published"), mx::DiagLevel::Ok,
+                            QStringLiteral("%1 of %2 files, %3 of %4 keywords").arg(m_node->publishedFileCount()).arg(m_node->sharedFileCount())
+                                .arg(m_node->storedKeywordCount()).arg(m_node->publishedKeywordCount()),
+                            QStringLiteral("lookups: %1; buddy searches %2, offers %3").arg(m_node->lookupSummary())
+                                .arg(m_node->counters().buddyRequests).arg(m_node->counters().buddyOffers),
+                            QStringLiteral("Files and keywords a Kad node stored for this session. Firewalled, nothing is published while there is no buddy.")};
     {   // [enc-1] Kad 2 packet obfuscation (contacts of version 6 and later; always on, as in eMule)
         const KadCounters &k = m_node->counters();
         const quint64 inAll = k.obfuscatedIn + k.plainIn;
@@ -353,6 +367,7 @@ mx::NetworkStatus KadPlugin::status() const
     if (!m_started || !m_node || !m_node->running()) {
         st.state = mx::ConnState::Disconnected;
         st.statusText = QStringLiteral("Offline");
+        if (mx::netpolicy::loopbackOnly()) st.statusText += QStringLiteral(", restricted to this computer (MX_LOOPBACK_ONLY)");
         return st;
     }
     const KadNode *n = m_node.get();
@@ -375,9 +390,22 @@ mx::NetworkStatus KadPlugin::status() const
         const quint64 answered = k.answeredHello + k.answeredReq + k.answeredBootstrap + k.answeredPing + k.answeredSearch
                                  + k.answeredPublish + k.answeredFirewall + k.answeredBuddy;
         text += QStringLiteral(", %1 answered").arg(mx::countNoun(qint64(answered), QStringLiteral("request")));
-        if (n->publishedKeywordCount())
-            text += QStringLiteral(", published %1 keyword(s), %2 file(s)").arg(k.keywordsPublished).arg(k.filesPublished);
+        // [iss-11] how far the shared files are on Kad; firewalled without a buddy nothing is published
+        // (eMule does the same: nobody could reach us), and the line says so
+        if (const int shared = n->sharedFileCount()) {
+            // [iss-11] M2 said plainly whenever a firewalled user has no buddy: nobody can call us through Kad.
+            // L-c only what is known: the check still running, the first buddy search not over yet
+            if (n->publishWaitsForBuddy() && !n->firewallKnown())
+                text += QStringLiteral(", shared files not published yet: checking whether others can reach you");
+            else if (n->publishWaitsForBuddy() && !n->buddySearchFailed())
+                text += QStringLiteral(", shared files not published yet: firewalled, looking for a buddy");
+            else if (n->publishWaitsForBuddy())
+                text += QStringLiteral(", shared files not published: firewalled, no buddy found (nobody can reach you through Kad)");
+            else
+                text += QStringLiteral(", %1 of %2 published").arg(n->publishedFileCount()).arg(mx::countNoun(shared, QStringLiteral("shared file")));
+        }
     }
+    if (mx::netpolicy::loopbackOnly()) text += QStringLiteral(", restricted to this computer (MX_LOOPBACK_ONLY)");   // [iss-11] G-2
     st.statusText = text;
     st.rateDownBps = m_core->rateDownBps();
     st.rateUpBps = m_core->rateUpBps();
@@ -443,6 +471,10 @@ void KadPlugin::addServer(const QString &address, const QString &name)
     QHostAddress a;
     if (a.setAddress(host) && a.protocol() == QAbstractSocket::IPv4Protocol) {
         m_node->addBootstrapNode(a.toIPv4Address(), port, true);
+        return;
+    }
+    if (!mx::netpolicy::allowedTarget(host)) {   // [iss-11] tests: no name looked up that is not this computer
+        emit logMessage(QStringLiteral("bootstrap node %1 not looked up: not this computer (MX_LOOPBACK_ONLY)").arg(userText(host)));
         return;
     }
     QPointer<KadPlugin> self(this);
@@ -551,7 +583,7 @@ static PeerDescriptor descriptor(quint32 ip, quint16 port, const QByteArray &uh,
 bool KadPlugin::kadTcpFirewallCheck(quint32 ed2kIp, quint16 tcpPort, const QByteArray &userHash, quint8 cryptOptions)
 {
     if (m_fwChecksRunning >= 4 || !tcpPort || !m_core->acceptableSourceIp(ed2kIp)) return false;
-    PeerConnection *pc = m_core->connectPeer(descriptor(ed2kIp, tcpPort, userHash, cryptOptions));
+    PeerConnection *pc = m_core->connectPeerNow(descriptor(ed2kIp, tcpPort, userHash, cryptOptions), Ed2kCore::Asker::Own, "Kad firewall check");   // [iss-11] as eMule
     if (!pc) return false;
     ++m_fwChecksRunning;
     connect(pc, &PeerConnection::handshakeComplete, this, [](PeerConnection *p) {
@@ -567,7 +599,7 @@ bool KadPlugin::kadTcpFirewallCheck(quint32 ed2kIp, quint16 tcpPort, const QByte
 bool KadPlugin::kadUdpFirewallCheck(quint32 ed2kIp, quint16 tcpPort, quint16 internPort, quint16 externPort, quint32 senderKey)
 {
     if (!tcpPort || !m_core->acceptableSourceIp(ed2kIp)) return false;
-    PeerConnection *pc = m_core->connectPeer(descriptor(ed2kIp, tcpPort, QByteArray(), 0));
+    PeerConnection *pc = m_core->connectPeerNow(descriptor(ed2kIp, tcpPort, QByteArray(), 0), Ed2kCore::Asker::Own, "Kad UDP firewall check");   // [iss-11] as eMule
     if (!pc) return false;
     auto sent = std::make_shared<bool>(false);
     connect(pc, &PeerConnection::handshakeComplete, this, [sent, internPort, externPort, senderKey](PeerConnection *p) {
@@ -587,7 +619,10 @@ bool KadPlugin::kadUdpFirewallCheck(quint32 ed2kIp, quint16 tcpPort, quint16 int
 bool KadPlugin::kadRequestBuddy(quint32 ed2kIp, quint16 tcpPort, quint16 udpPort, const QByteArray &userHash, quint8 cryptOptions)
 {
     if (m_buddyPc || m_buddyConnecting || !tcpPort || !m_core->acceptableSourceIp(ed2kIp)) return false;
-    PeerConnection *pc = m_core->connectPeer(descriptor(ed2kIp, tcpPort, userHash, cryptOptions));
+    // [iss-11] H1 the buddy offered itself for a short time: as eMule (TryToConnect(true, true)) past the limit
+    QString why;
+    PeerConnection *pc = m_core->connectPeerNow(descriptor(ed2kIp, tcpPort, userHash, cryptOptions), Ed2kCore::Asker::Own, "Kad buddy", &why);
+    if (!pc) emit logMessage(QStringLiteral("buddy offer from %1 not taken: %2").arg(userText(ipToString(ed2kIp)), why));
     if (!pc) return false;
     m_buddyConnecting = true;
     m_buddyUdpPort = udpPort;
@@ -600,7 +635,9 @@ bool KadPlugin::kadRequestBuddy(quint32 ed2kIp, quint16 tcpPort, quint16 udpPort
         m_node->buddyConnected(p->ip(), m_buddyUdpPort);
         syncState();
     });
-    connect(pc, &PeerConnection::closed, this, [this](PeerConnection *p, const QString &) {
+    connect(pc, &PeerConnection::closed, this, [this](PeerConnection *p, const QString &reason) {
+        // [iss-11] why the buddy went (the 3 hour run: who closes it, after how long)
+        if (p == m_buddyPc.data()) emit logMessage(QStringLiteral("buddy connection closed: %1").arg(reason));
         if (p == m_buddyPc || !m_buddyPc) {
             m_buddyConnecting = false;
             if (p == m_buddyPc.data() && m_node) m_node->buddyLost();
@@ -669,9 +706,8 @@ void KadPlugin::onKadTcp(PeerConnection *pc, quint8 opcode, const QByteArray &pa
         if (!r.ok() || !m_node->checkCallback(check, file)) return;
         const quint32 ed2kIp = kadIpToEd2k(ip);
         if (!m_core->acceptableSourceIp(ed2kIp) || !tcp) return;
-        emit logMessage(QStringLiteral("Kad callback via buddy: connecting to %1:%2").arg(userText(ipToString(ed2kIp)))
-.arg(tcp));
-        m_core->connectPeer(descriptor(ed2kIp, tcp, QByteArray(), 0));
+        // [iss-11] H1 as eMule (TryToConnect(true)): past the connection limit and before the source connects
+        m_core->connectPeerNow(descriptor(ed2kIp, tcp, QByteArray(), 0), Ed2kCore::Asker::Buddy, "Kad callback via buddy");   // logs it
         return;
     }
     case OP_BUDDYPING:

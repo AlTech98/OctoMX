@@ -17,8 +17,12 @@
 #include <QtNetwork/QHostAddress>
 #include <QtNetwork/QNetworkAccessManager>
 #include <QtNetwork/QNetworkDatagram>
+#include <QtNetwork/QNetworkReply>
+#include <QtNetwork/QNetworkRequest>
 #include <QtNetwork/QTcpServer>
 #include <QtNetwork/QUdpSocket>
+
+#include <algorithm>
 
 #include "mx/log_text.h"
 #include "mx/net_policy.h"
@@ -137,12 +141,30 @@ QNetworkAccessManager *Ed2kCore::nam()
     return m_nam;
 }
 
+QNetworkReply *Ed2kCore::getList(QNetworkRequest req)
+{
+    if (!mx::netpolicy::allowedTarget(req.url().host())) {
+        log(QStringLiteral("list %1 not fetched: not this computer (MX_LOOPBACK_ONLY)").arg(userText(req.url().toString())));
+        return nullptr;
+    }
+    if (!mx::netpolicy::loopbackOnly()) return nam()->get(req);
+    req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::UserVerifiedRedirectPolicy);
+    QNetworkReply *r = nam()->get(req);
+    connect(r, &QNetworkReply::redirected, r, [this, r](const QUrl &to) {
+        if (mx::netpolicy::allowedTarget(to.host())) { emit r->redirectAllowed(); return; }
+        log(QStringLiteral("list redirected to %1: not followed, not this computer (MX_LOOPBACK_ONLY)").arg(userText(to.toString())));
+        r->abort();
+    });
+    return r;
+}
+
 bool Ed2kCore::bindListener()
 {
     if (!m_listener) {
         m_listener = new QTcpServer(this);
         m_listener->setMaxPendingConnections(50);
         connect(m_listener, &QTcpServer::newConnection, this, &Ed2kCore::onNewConnection);
+        mx::netpolicy::keepAccepting(m_listener, QStringLiteral("TCP listener"), [this](const QString &t) { log(t); });   // [iss-11] #37
     }
     // schema key ed2k/tcpPort (mx/settings_keys.h) [glue-2: the old ed2k/port alias was dropped]
     const quint16 want = quint16(qBound(0, m_cfg.i(QStringLiteral("ed2k/tcpPort"), 4662), 65535));
@@ -237,6 +259,7 @@ void Ed2kCore::stopBase()
     if (!m_running) return;
     m_running = false;
     m_tick.stop();
+    flushDropLines(true);   // [iss-11] N1 the callbacks dropped since the last line
     m_servers->stop();
     m_uploads->stop();
     // transfers that still run while the network stops (it was switched off): like a stop by the user,
@@ -269,6 +292,13 @@ void Ed2kCore::log(const QString &text) { emit logMessage(QStringLiteral("eD2k: 
 bool Ed2kCore::sendUdp(quint32 ip, quint16 port, const QByteArray &d)
 {
     if (!m_udp || m_udp->state() != QAbstractSocket::BoundState) return false;
+    if (!mx::netpolicy::allowedTarget(QHostAddress(ipToHostOrder(ip)))) {   // [iss-11] tests: this computer only
+        if (!m_udpRefusedSaid) {   // G-2 said once (Kad sends many)
+            m_udpRefusedSaid = true;
+            log(QStringLiteral("UDP to %1 not sent: not this computer (MX_LOOPBACK_ONLY); further ones not logged").arg(userText(ipToString(ip))));
+        }
+        return false;
+    }
     const bool ok = m_udp->writeDatagram(d, QHostAddress(ipToHostOrder(ip)), port) == d.size();
     if (ok) accountUdp(mx::RateLimiter::Up, d);
     return ok;
@@ -342,12 +372,24 @@ void Ed2kCore::handleClientUdp(quint32 ip, quint16 port, const QByteArray &plain
             if (s && s->awaitingUdpAnswer(ip, port)) { s->udpAnswer(op, payload); return; }
         return;
     case OP_DIRECTCALLBACKREQ: {
-        // a downloader wants us (firewalled, UDP open) to connect to it
-        if (!m_kad.running || !m_kad.tcpFirewalled) return;
+        // a downloader wants us (firewalled, UDP open) to connect to it. [iss-11] N1 only when we offer it: Kad
+        // running, firewalled for TCP, UDP open and verified (that is when our sources say "direct callback");
+        // eMule checks Kad running and firewalled
+        if (!m_kad.running || !m_kad.tcpFirewalled || !m_kad.directCallback) return;
         const qint64 now = nowMs();
-        if (now - m_directCallbackLog.value(ip, -3600000) < 60000) return;   // ≤ 1 per minute and IP
+        // [iss-11] H1 one per address in 3 minutes, as eMule (ClientList::AllowCalbackRequest)
+        if (now - m_directCallbackLog.value(ip, -3600000) < 180000) {
+            logDropped(Asker::Direct, QStringLiteral("direct callback request from %1 dropped: asked again within 3 minutes").arg(userText(ipToString(ip))));
+            return;
+        }
         m_directCallbackLog.insert(ip, now);
-        if (m_directCallbackLog.size() > 2000) m_directCallbackLog.clear();
+        if (m_directCallbackLog.size() > 2000) {   // the oldest half goes
+            QList<qint64> t = m_directCallbackLog.values();
+            std::nth_element(t.begin(), t.begin() + t.size() / 2, t.end());
+            const qint64 mid = t[t.size() / 2];
+            for (auto it = m_directCallbackLog.begin(); it != m_directCallbackLog.end();)
+                it = it.value() < mid ? m_directCallbackLog.erase(it) : std::next(it);
+        }
         Reader r(payload);
         PeerDescriptor d;
         d.ip = ip;
@@ -355,8 +397,7 @@ void Ed2kCore::handleClientUdp(quint32 ip, quint16 port, const QByteArray &plain
         d.userHash = r.hash16();
         d.cryptOptions = r.u8() & 0x07;
         if (!r.ok() || !d.port || !acceptableSourceIp(ip)) return;
-        log(QStringLiteral("direct callback request from %1:%2").arg(userText(ipToString(ip))).arg(d.port));
-        connectPeer(d);
+        connectPeerNow(d, Asker::Direct, "direct callback request");   // logs what it did
         return;
     }
     default:
@@ -419,6 +460,140 @@ PeerConnection *Ed2kCore::connectPeer(const PeerDescriptor &d, bool allowObf)
     m_pendingConnects.append(pc);
     QMetaObject::invokeMethod(this, [this] { startPendingConnects(); }, Qt::QueuedConnection);
     return pc;
+}
+
+Ed2kCore::TableCounts Ed2kCore::tableCounts() const
+{
+    TableCounts t;
+    for (const auto &p : std::as_const(m_peers)) {
+        if (!p) continue;
+        ++t.all;
+        if (p->property("mxPriority").toBool()) ++t.priority;
+        if (!p->handshakeDone()) ++(p->outgoing() ? t.connecting : t.hello);
+        else if (p->downloadSink()) ++t.download;
+        else if (p->uploadRole) ++t.upload;
+        else ++t.other;
+    }
+    return t;
+}
+
+QString Ed2kCore::tableText() const
+{
+    const TableCounts t = tableCounts();
+    return QStringLiteral("%1 of %2: %3 connecting, %4 in the hello, %5 with a source, %6 uploading, %7 other; %8 of them callbacks")
+        .arg(t.all).arg(qBound(10, m_cfg.i(QStringLiteral("ed2k/maxConnections"), 100), 2000)).arg(t.connecting).arg(t.hello)
+        .arg(t.download).arg(t.upload).arg(t.other).arg(t.priority);
+}
+
+PeerConnection *Ed2kCore::connectPeerNow(const PeerDescriptor &d, Asker who, const char *what, QString *why)
+{
+    // the budgets (see the header): per asker {starts in 5 s, half-open}, and per group
+    struct Budget { int per5s, halfOpen; };
+    static const Budget kOwn[] = {{12, 5}, {12, 5}, {10, 8}, {1000000, kPriorityHalfOpen}};   // Server, Direct, Buddy, Own
+    const bool asked = who == Asker::Server || who == Asker::Direct;
+    const qint64 now = nowMs();
+    auto startsIn5s = [this, now](Asker a) {
+        QList<qint64> &l = m_askerStarts[int(a)];
+        while (!l.isEmpty() && now - l.first() >= 5000) l.removeFirst();
+        return int(l.size());
+    };
+    const int maxConn = qBound(10, m_cfg.i(QStringLiteral("ed2k/maxConnections"), 100), 2000);
+    int halfOpenMine = 0, halfOpenGroup = 0, openMine = 0;
+    for (const auto &p : std::as_const(m_peers)) {
+        if (!p || !p->property("mxPriority").toBool()) continue;
+        const Asker a = Asker(p->property("mxAsker").toInt());
+        if (a == who) ++openMine;
+        if (p->handshakeDone()) continue;
+        if (a == who) ++halfOpenMine;
+        if ((a == Asker::Server || a == Asker::Direct) == asked) ++halfOpenGroup;
+        if (p->property("mxIp").toUInt() == d.ip && quint16(p->property("mxPort").toUInt()) == d.port) {
+            if (why) *why = QStringLiteral("a connection to that address is already being made");
+            if (who != Asker::Own)
+                logDropped(who, QStringLiteral("%1 to %2:%3 dropped: a connection to that address is already being made")
+                                    .arg(QString::fromLatin1(what), userText(ipToString(d.ip))).arg(d.port));
+            return nullptr;
+        }
+    }
+    const int mine5s = startsIn5s(who);
+    const int group5s = asked ? startsIn5s(Asker::Server) + startsIn5s(Asker::Direct) : 0;
+    QString no;
+    if (!m_running) no = QStringLiteral("eD2k is stopped");
+    else if (int(m_peers.size()) >= maxConn + (asked ? kPriorityOverCap / 2 : kPriorityOverCap))   // half kept for ours
+        no = QStringLiteral("%1 connections open, the limit is %2 plus %3 for these").arg(m_peers.size()).arg(maxConn).arg(asked ? kPriorityOverCap / 2 : kPriorityOverCap);
+    // [iss-11] N1-a of the room over the limit for the callbacks asked by others, each kind holds at most half: open
+    // server callbacks can never keep the direct ones out, nor the other way round
+    else if (asked && int(m_peers.size()) >= maxConn && openMine >= kPriorityOverCap / 4)
+        no = QStringLiteral("%1 connections open, the limit is %2, and %3 of these are open already (at most %4 over the limit)")
+                 .arg(m_peers.size()).arg(maxConn).arg(openMine).arg(kPriorityOverCap / 4);
+    else if (mine5s >= kOwn[int(who)].per5s) no = QStringLiteral("%1 of these started in the last 5 s").arg(mine5s);
+    else if (asked && group5s >= 20) no = QStringLiteral("%1 callbacks asked by others started in the last 5 s").arg(group5s);
+    else if (halfOpenMine >= kOwn[int(who)].halfOpen) no = QStringLiteral("%1 of these are still being made").arg(halfOpenMine);
+    else if (halfOpenGroup >= (asked ? 8 : kPriorityHalfOpen)) no = QStringLiteral("%1 such connections are still being made").arg(halfOpenGroup);
+    if (!no.isEmpty()) {
+        if (why) *why = no;
+        if (who != Asker::Own)
+            logDropped(who, QStringLiteral("%1 to %2:%3 dropped: %4").arg(QString::fromLatin1(what), userText(ipToString(d.ip))).arg(d.port).arg(no));
+        return nullptr;
+    }
+    auto *conn = new Ed2kConnection();
+    conn->setPolicySettings(m_cfg.s);   // [net-2] proxy / adapter
+    auto *pc = new PeerConnection(this, conn, true, this);
+    pc->setProperty("mxAllowObf", true);
+    pc->setProperty("mxIp", d.ip);
+    pc->setProperty("mxPort", d.port);
+    pc->setProperty("mxHash", d.userHash);
+    pc->setProperty("mxCrypt", d.cryptOptions);
+    pc->setProperty("mxPriority", true);
+    pc->setProperty("mxAsker", int(who));
+    pc->setProperty("mxWhat", QString::fromLatin1(what));
+    m_askerStarts[int(who)].append(now);
+    ++m_askerStarted[int(who)];
+    adoptPeer(pc);
+    pc->startOutgoing(d, true);   // at once: not behind the source connects, not counted in their limits
+    if (who != Asker::Own) log(QStringLiteral("%1: connecting to %2:%3").arg(QString::fromLatin1(what), userText(ipToString(d.ip))).arg(d.port));
+    return pc;
+}
+
+int Ed2kCore::callbackConnectsHalfOpen(Asker who) const
+{
+    int n = 0;
+    for (const auto &p : std::as_const(m_peers))
+        if (p && p->property("mxPriority").toBool() && !p->handshakeDone() && Asker(p->property("mxAsker").toInt()) == who) ++n;
+    return n;
+}
+
+// [iss-11] N1 a refused callback is logged; within 10 s of that line the next ones of the same kind are counted
+// and said in one line when the 10 s are over (a flood does not fill the log)
+void Ed2kCore::logDropped(Asker who, const QString &line)
+{
+    DropLine &l = m_dropLines[int(who)];
+    const qint64 now = nowMs();
+    if (l.since >= 0 && now - l.since < 10000) {
+        ++l.more;
+        l.last = line;
+        return;
+    }
+    if (l.more > 0) flushDropLines(false);
+    l.since = now;
+    l.more = 0;
+    log(line);
+    QTimer::singleShot(10000, Qt::PreciseTimer, this, [this] { flushDropLines(false); });
+}
+
+void Ed2kCore::flushDropLines(bool all)
+{
+    const qint64 now = nowMs();
+    for (auto it = m_dropLines.begin(); it != m_dropLines.end(); ++it) {
+        DropLine &l = it.value();
+        if (l.more == 0) continue;
+        if (!all && now - l.since < 10000) {   // a timer that came early: again when the 10 s are over
+            QTimer::singleShot(int(10000 - (now - l.since)), Qt::PreciseTimer, this, [this] { flushDropLines(false); });
+            continue;
+        }
+        log(QStringLiteral("%1 more like it in the last 10 s; the last: %2").arg(l.more).arg(l.last));
+        l.more = 0;
+        l.since = -1;
+    }
 }
 
 void Ed2kCore::startPendingConnects()
@@ -498,8 +673,9 @@ void Ed2kCore::onCallbackRequested(quint32 ip, quint16 port, quint8 crypt, const
     d.port = port;
     d.cryptOptions = crypt;
     if (uh.size() == 16) d.userHash = uh;
-    log(QStringLiteral("server callback request: connecting to %1:%2").arg(userText(ipToString(ip))).arg(port));
-    connectPeer(d);
+    // [iss-11] H1 a LowID user can upload only through callbacks: never behind the source connects, never
+    // dropped by the connection limit; if it cannot be made the log says why
+    connectPeerNow(d, Asker::Server, "server callback request");   // logs what it did
 }
 
 void Ed2kCore::registerSource(Ed2kRangeSource *s) { m_sources.append(s); }
@@ -587,14 +763,35 @@ void Ed2kCore::loadState()
     }
 }
 
+QList<mx::MemoryUse> Ed2kCore::memoryUse() const
+{
+    qint64 known = 0;
+    for (const DownloadCtx &d : m_downloads) known += d.knownSources.size();
+    const qint64 asks = m_askLog.size() + m_sxLog.size() + m_early.size();
+    // estimates: a connection with its buffers ~48 KB, a source ~2 KB, a remembered ask ~200 bytes
+    return {{QStringLiteral("eD2k connections"), qint64(m_peers.size()), qint64(m_peers.size()) * 48 * 1024},
+            {QStringLiteral("eD2k sources"), qint64(m_sources.size()), qint64(m_sources.size()) * 2048},
+            {QStringLiteral("eD2k sources known"), known, known * 100},
+            {QStringLiteral("eD2k asks remembered"), asks, asks * 200},
+            {QStringLiteral("eD2k shared files"), qint64(m_shared.size()), qint64(m_shared.size()) * 700}};
+}
+
 void Ed2kCore::saveState()
 {
     const qint64 now = QDateTime::currentMSecsSinceEpoch();
     QJsonObject asks, sx;
-    for (auto it = m_askLog.cbegin(); it != m_askLog.cend(); ++it)
-        if (now - it.value() < 2LL * 3600 * 1000) asks.insert(it.key(), double(it.value()));
-    for (auto it = m_sxLog.cbegin(); it != m_sxLog.cend(); ++it)
-        if (now - it.value() < kSxReaskMs) sx.insert(it.key(), double(it.value()));
+    // [iss-11] what is too old to be saved goes from memory too: one entry per peer and file asked,
+    // a long run with many downloads and sources gathered them without end
+    for (auto it = m_askLog.begin(); it != m_askLog.end();) {
+        if (now - it.value() >= 2LL * 3600 * 1000) { it = m_askLog.erase(it); continue; }
+        asks.insert(it.key(), double(it.value()));
+        ++it;
+    }
+    for (auto it = m_sxLog.begin(); it != m_sxLog.end();) {
+        if (now - it.value() >= kSxReaskMs) { it = m_sxLog.erase(it); continue; }
+        sx.insert(it.key(), double(it.value()));
+        ++it;
+    }
     QJsonObject early;
     for (auto it = m_early.begin(); it != m_early.end();) {
         if (now - it->lastMs >= kEarlyKeepMs || (!it->stopped && it->used <= 0)) { it = m_early.erase(it); continue; }

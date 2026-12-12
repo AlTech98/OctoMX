@@ -3,6 +3,7 @@
 #include "mx/net_policy.h"
 #include "bind_relay.h"
 
+#include <QtCore/QDateTime>
 #include <QtCore/QElapsedTimer>
 #include <QtCore/QHash>
 #include <QtCore/QLoggingCategory>
@@ -12,9 +13,11 @@
 #include <QtNetwork/QHostInfo>
 #include <QtNetwork/QNetworkAccessManager>
 #include <QtNetwork/QNetworkInterface>
+#include <QtNetwork/QTcpServer>
 #include <QtNetwork/QUdpSocket>
 
 #include "mx/log_text.h"
+#include <memory>
 #include "mx/services.h"
 #include "mx/settings_keys.h"
 
@@ -559,6 +562,50 @@ QString adapterCoverageText()
         "Every network, web request, the update check and port mapping use only this adapter. When it is missing "
         "or loses its address (VPN down), every network stops and starts again when it is back. The OctoMX network "
         "and Rats run with it only while the internet route goes through it. Name lookups use the system's DNS.");
+}
+
+void keepAccepting(QTcpServer *server, const QString &what, const std::function<void(const QString &)> &log)
+{
+    auto lastSaid = std::make_shared<qint64>(-1);
+    QObject::connect(server, &QTcpServer::acceptError, server, [server, what, log, lastSaid](QAbstractSocket::SocketError) {
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        if (log && (*lastSaid < 0 || now - *lastSaid >= 60000)) {
+            *lastSaid = now;
+            log(QStringLiteral("%1: incoming connections paused for 5 s: %2 (too many open files?)").arg(what, server->errorString()));
+        }
+        QTimer::singleShot(5000, server, [server] { if (server->isListening()) server->resumeAccepting(); });
+    });
+}
+
+// [iss-11] tests reach only this computer (mx/net_policy.h)
+bool loopbackOnly()
+{
+    static const bool on = qgetenv("MX_LOOPBACK_ONLY").trimmed() == "1";
+    return on;
+}
+
+QString loopbackOnlyNotice()
+{
+    return loopbackOnly() ? QStringLiteral("eD2k and Kad are restricted to this computer by MX_LOOPBACK_ONLY=1 (a test setting in the environment)")
+                          : QString();
+}
+
+bool isLoopbackHost(const QString &host)
+{
+    const QString h = host.trimmed().toLower();
+    if (h == QLatin1String("localhost") || h.endsWith(QLatin1String(".localhost"))) return true;
+    QHostAddress a;
+    return a.setAddress(h.startsWith(QLatin1Char('[')) ? h.mid(1, h.size() - 2) : h) && a.isLoopback();
+}
+
+bool allowedTarget(const QHostAddress &a) { return !loopbackOnly() || a.isLoopback(); }
+bool allowedTarget(const QString &host) { return !loopbackOnly() || isLoopbackHost(host); }
+
+bool allowedTcp(const Settings *s, const QString &target)
+{
+    if (!loopbackOnly()) return true;
+    const Policy p = fromSettings(s);
+    return p.proxy.active() ? isLoopbackHost(p.proxy.host) : isLoopbackHost(target);
 }
 
 } // namespace netpolicy

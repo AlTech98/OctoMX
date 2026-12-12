@@ -3,6 +3,7 @@
 #include "core/stream/http_server.h"
 
 #include "core/log.h"
+#include "mx/net_policy.h"
 
 #include <QtCore/QElapsedTimer>
 #include <QtCore/QTimer>
@@ -411,6 +412,7 @@ bool HttpServer::listen(const QList<QHostAddress> &addresses, quint16 port, QStr
         }
         if (p == 0) p = s->serverPort();
         connect(s, &QTcpServer::newConnection, this, [this] { onNewConnection(); });
+        mx::netpolicy::keepAccepting(s, QStringLiteral("streaming API"), [](const QString &t) { qCWarning(lcCore).noquote() << t; });   // [iss-11] #37
         m_servers << s;
         m_addresses << a;
     }

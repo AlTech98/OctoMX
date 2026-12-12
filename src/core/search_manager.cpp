@@ -612,9 +612,26 @@ void SearchManager::requestBundleFiles(quint32 id, const QString &hitKey)
     for (NetworkPlugin *p : m_network->activePlugins()) p->requestBundleFiles(req);
 }
 
+QList<MemoryUse> SearchManager::memoryUse() const
+{
+    qint64 hits = 0, bundleFiles = 0;
+    for (const Search *x : m_searches)
+        if (x->merger) hits += x->merger->size();
+    for (const QList<BundleFile> &l : m_bundleCache) bundleFiles += l.size();
+    // a merged hit with its sources ~2 KB; a file of a torrent's list ~200 bytes
+    return {{QStringLiteral("searches open"), qint64(m_searches.size()), 0},
+            {QStringLiteral("search results"), hits, hits * 2048},
+            {QStringLiteral("torrent file lists kept"), qint64(m_bundleCache.size()), bundleFiles * 200}};
+}
+
 void SearchManager::onBundleFiles(const FileHashes &h, const QList<BundleFile> &files)
 {
     if (h.btih.isEmpty() || files.isEmpty()) return;
+    // [iss-11] bounded: the file lists of torrents seen in results, not kept forever (a new search asks again)
+    if (m_bundleCache.size() >= kBundleCacheMax && !m_bundleCache.contains(h.btih)) {
+        int drop = kBundleCacheMax / 4;
+        for (auto it = m_bundleCache.begin(); it != m_bundleCache.end() && drop > 0; --drop) it = m_bundleCache.erase(it);
+    }
     m_bundleCache.insert(h.btih, files);
     m_pendingBundles.remove(h.btih);   // [engine-4]
     bool any = false;

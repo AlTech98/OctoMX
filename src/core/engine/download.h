@@ -78,6 +78,7 @@ public:
     bool isPausedByUser() const { return m_userPaused; }
     bool hasError() const { return !m_rec.errorText.isEmpty() && m_errorState; }
     bool isActive() const { return m_active; }
+    int sourceSlotCount() const { return int(m_slots.size()); }   // [iss-11] the memory line
     bool wantsToRun() const;          // not paused, not finished, not errored
     QString torrentId() const { return m_torrentId; }
     QString originalUri() const { return m_rec.uri; }
@@ -236,6 +237,11 @@ public:
     bool canVerify(QString *why) const;
     bool startVerify();
     bool isVerifying() const { return m_verify.running; }
+    // [iss-11] Verify File waits its turn: the engine runs a few checks at a time (one per disk) and
+    // starts this one with startVerify() when one ends. Stored: a program closed before its turn
+    // verifies it after the next start.
+    bool requestVerify();
+    bool verifyWanted() const { return m_verifyWanted; }
     bool awaitsBlockHashes() const { return m_repairWhole; }
     bool canRestart(QString *why) const;
     // the record and the engine-state blob the restarted download starts from: identity, place,
@@ -563,6 +569,7 @@ private:
     bool m_quitting = false;                  // [safe-1] beginShutdown() ran
     bool m_checkFirst = false;                // [safe-1] see checkFirst()
     bool m_checkFirstRun = false;             // [safe-1] the check running now is the one after an unclean stop
+    bool m_verifyWanted = false;              // [iss-11] Verify File asked for, waiting for its turn (stored)
     // [safe-1] bytes held from before an unclean stop that no check proved yet (in units not complete
     // then): a unit with them that fails its check is the disk's fault, nobody is blamed (persisted)
     RangeSet m_suspect;

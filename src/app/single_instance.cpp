@@ -20,6 +20,15 @@ SingleInstance::SingleInstance(const QString &profileDir, QObject *parent) : QOb
     m_name = QStringLiteral("winmx-ng-") + QString::fromLatin1(h);
 }
 
+bool SingleInstance::runningElsewhere(int timeoutMs)
+{
+    QLocalSocket s;
+    s.connectToServer(m_name);
+    const bool there = s.waitForConnected(timeoutMs);
+    s.abort();
+    return there;
+}
+
 bool SingleInstance::forwardToRunning(const QStringList &links, int timeoutMs)
 {
     QLocalSocket s;

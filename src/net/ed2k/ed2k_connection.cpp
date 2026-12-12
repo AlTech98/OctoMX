@@ -83,6 +83,10 @@ void Ed2kConnection::connectTo(quint32 ip, quint16 port)
     m_connectClock.start();
     QString why;   // [net-2] through the proxy or bound to the chosen adapter, else not at all
     if (!mx::netpolicy::prepareTcp(m_sock, m_policy, &why)) { finish(QStringLiteral("not connected: %1").arg(why)); return; }
+    if (!mx::netpolicy::allowedTcp(m_policy, QHostAddress(ipToHostOrder(ip)).toString())) {   // [iss-11] tests: this computer only
+        finish(QStringLiteral("not connected: not this computer (MX_LOOPBACK_ONLY)"));
+        return;
+    }
     m_sock->connectToHost(QHostAddress(ipToHostOrder(ip)), port);
 }
 
@@ -93,6 +97,10 @@ void Ed2kConnection::connectToHost(const QString &host, quint16 port)
     m_connectClock.start();
     QString why;
     if (!mx::netpolicy::prepareTcp(m_sock, m_policy, &why)) { finish(QStringLiteral("not connected: %1").arg(why)); return; }
+    if (!mx::netpolicy::allowedTcp(m_policy, host)) {   // [iss-11] tests: this computer only, no name looked up
+        finish(QStringLiteral("not connected: not this computer (MX_LOOPBACK_ONLY)"));
+        return;
+    }
     // a SOCKS5 proxy that resolves names gets the name (no lookup here)
     m_sock->connectToHost(host, port, QIODevice::ReadWrite, QAbstractSocket::IPv4Protocol);
 }

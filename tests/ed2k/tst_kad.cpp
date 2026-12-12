@@ -2,6 +2,7 @@
 // Kad (eMule Kademlia 2) tests: IDs, wire codecs, obfuscation vectors, routing rules, nodes.dat,
 // keywords, index, lookups on a simulated 200-node network, and real plugin instances on loopback.
 #include "ed2k_core.h"
+#include "mx/net_policy.h"
 #include "ed2k_opcodes.h"
 #include "ed2k_peer.h"
 #include "ed2k_plugin_impl.h"
@@ -21,6 +22,8 @@
 #include <QtCore/QElapsedTimer>
 #include <QtCore/QRandomGenerator>
 #include <QtCore/QTemporaryDir>
+#include <QtNetwork/QTcpServer>
+#include <QtNetwork/QTcpSocket>
 #include <QtTest/QtTest>
 #include <algorithm>
 #include <map>
@@ -50,6 +53,8 @@ private slots:
     void simulatedNetwork();
     void loopbackPlugins_data();
     void loopbackPlugins();
+    void firewalledWithoutBuddyPublishesNothing();   // [iss-11]
+    void buddySearchWithoutOffer();   // [iss-11] L-c
     void udpReask();
     void partialFileSharing();
 };
@@ -811,7 +816,7 @@ struct KadInstance {
     QTemporaryDir dir;
     std::shared_ptr<Ed2kCore> core = makeSharedCore();
     std::unique_ptr<KadPlugin> kad;
-    explicit KadInstance(bool firewalled = false, bool udpFirewalled = false)
+    explicit KadInstance(bool firewalled = false, bool udpFirewalled = false, int findBuddyDelay = 5, bool checks = false)
     {
         settings.setValue(QStringLiteral("ed2k/tcpPort"), 0);
         settings.setValue(QStringLiteral("ed2k/udpPort"), 0);
@@ -821,11 +826,11 @@ struct KadInstance {
         settings.setValue(QStringLiteral("ed2k/udpPing"), false);
         settings.setValue(QStringLiteral("kad/allowLan"), true);
         settings.setValue(QStringLiteral("kad/allowSameIp"), true);
-        settings.setValue(QStringLiteral("kad/firewallChecks"), false);
+        settings.setValue(QStringLiteral("kad/firewallChecks"), checks);
         settings.setValue(QStringLiteral("kad/autoBootstrap"), false);
         settings.setValue(QStringLiteral("kad/forceFirewalled"), firewalled);
         settings.setValue(QStringLiteral("kad/forceUdpFirewalled"), udpFirewalled);
-        settings.setValue(QStringLiteral("kad/findBuddyDelay"), 5);
+        settings.setValue(QStringLiteral("kad/findBuddyDelay"), findBuddyDelay);
         kad = std::make_unique<KadPlugin>(core);
         mx::PluginContext ctx = mxtest::makeContext(&settings, &lib, &limiter, dir.path());
         ctx.dataDir = QDir(dir.path()).filePath(QStringLiteral("kad"));
@@ -866,6 +871,10 @@ void TstKad::loopbackPlugins_data()
     QTest::newRow("open-source") << 0;
     QTest::newRow("firewalled-direct-callback") << 1;
     QTest::newRow("firewalled-buddy") << 2;
+    // [iss-11] H1: the same, with the sharer's eD2k connection table full (ed2k/maxConnections 10, 12 idle
+    // incoming connections) and its connect queue full of sources that never answer: the Kad callback still
+    // reaches the downloader at once
+    QTest::newRow("firewalled-buddy-busy") << 3;
 }
 
 void TstKad::loopbackPlugins()
@@ -873,7 +882,7 @@ void TstKad::loopbackPlugins()
     QFETCH(int, mode);
     std::vector<std::unique_ptr<KadInstance>> inst;
     const int N = 6, SHARER = 2, GETTER = 5;
-    for (int i = 0; i < N; ++i) inst.push_back(std::make_unique<KadInstance>(i == SHARER && mode >= 1, i == SHARER && mode == 2));
+    for (int i = 0; i < N; ++i) inst.push_back(std::make_unique<KadInstance>(i == SHARER && mode >= 1, i == SHARER && mode >= 2));
     // mesh-ish bootstrap: everyone knows instance 0, instance 0 knows instance 1
     for (int i = 1; i < N; ++i) inst[size_t(i)]->kad->addServer(QStringLiteral("127.0.0.1:%1").arg(inst[0]->udp()), QString());
     inst[0]->kad->addServer(QStringLiteral("127.0.0.1:%1").arg(inst[1]->udp()), QString());
@@ -883,7 +892,7 @@ void TstKad::loopbackPlugins()
     }, 60000));
     KadNode *sharer = inst[SHARER]->kad->node();
     if (mode == 1) QVERIFY(sharer->directCallbackPossible());
-    if (mode == 2) {
+    if (mode >= 2) {
         QVERIFY(waitUntil([&] { return sharer->hasBuddy(); }, 90000));
         qInfo("buddy found");
     }
@@ -895,6 +904,10 @@ void TstKad::loopbackPlugins()
     inst[SHARER]->kad->setSharedFiles(inst[SHARER]->lib.sharedFiles());
     QVERIFY2(waitUntil([&] { return sharer->counters().keywordsPublished >= 2 && sharer->counters().filesPublished >= 1; }, 180000),
              qPrintable(sharer->statusText()));
+    // [iss-11] the status line says how far the shared files are
+    QCOMPARE(sharer->publishedFileCount(), 1);
+    QVERIFY2(inst[SHARER]->kad->status().statusText.contains(QLatin1String(", 1 of 1 shared file published")),
+             qPrintable(inst[SHARER]->kad->status().statusText));
     // keyword search
     KadPlugin *getter = inst[GETTER]->kad.get();
     QList<mx::SearchHit> hits;
@@ -917,7 +930,27 @@ void TstKad::loopbackPlugins()
     QCOMPARE(sources[0].net, mx::Net::Kad);
     qInfo("source: %s", qPrintable(sources[0].uri));
     if (mode == 1) QVERIFY(sources[0].uri.contains(QLatin1String("dcb=1")));
-    if (mode == 2) QVERIFY(sources[0].uri.contains(QLatin1String("bid=")));
+    if (mode >= 2) QVERIFY(sources[0].uri.contains(QLatin1String("bid=")));
+    QTcpServer silent;   // [iss-11] H1: accepts (the kernel does) and never says a word
+    QList<QTcpSocket *> idle;
+    if (mode == 3) {
+        Ed2kCore *sc = inst[SHARER]->core.get();
+        inst[SHARER]->settings.setValue(QStringLiteral("ed2k/maxConnections"), 10);
+        QVERIFY(silent.listen(QHostAddress::LocalHost));
+        for (int i = 0; i < 30; ++i) {
+            PeerDescriptor d;
+            d.ip = ipFromString(QStringLiteral("127.0.0.1"));
+            d.port = silent.serverPort();
+            sc->connectPeer(d);
+        }
+        for (int i = 0; i < 12; ++i) {
+            auto *s = new QTcpSocket(this);
+            s->connectToHost(QHostAddress::LocalHost, sc->tcpPort());
+            idle << s;
+        }
+        QVERIFY(waitUntil([&] { return sc->connectionCount() >= 10; }, 5000));
+        qInfo("sharer busy: %d eD2k connections, limit 10", sc->connectionCount());
+    }
     const QString out = QDir(inst[GETTER]->dir.path()).filePath(QStringLiteral("download.bin"));
     mxtest::SimpleDownloader dl(out, sf.size, sf.hashes.ed2k);
     mx::RangeSource *rs = getter->openSource(QStringLiteral("dl"), hits[0].hashes, hits[0].size, sources[0]);
@@ -933,6 +966,94 @@ void TstKad::loopbackPlugins()
     qInfo("mode %d: downloaded %lld bytes via Kad-found source, byte-identical", mode, sf.size);
     rs->close();
     delete rs;   // before the engines go away
+    qDeleteAll(idle);
+    // [iss-11] M2: when the buddy goes, the source entries that named it are forgotten and the line says why
+    if (mode >= 2) {
+        QVERIFY(sharer->publishedFileCount() >= 1);
+        sharer->buddyLost();
+        QCOMPARE(sharer->publishedFileCount(), 0);
+        QVERIFY2(inst[SHARER]->kad->status().statusText.contains(QLatin1String("not published yet: firewalled, looking for a buddy")),
+                 qPrintable(inst[SHARER]->kad->status().statusText));
+    }
+}
+
+// [iss-11] #39: firewalled (TCP and UDP), no buddy (none asked for during the test), no direct callback:
+// nothing is published, neither keywords nor sources, as in eMule (SharedFileList::Publish), because
+// nobody could reach us; the status line says why instead of "published 0".
+void TstKad::firewalledWithoutBuddyPublishesNothing()
+{
+    std::vector<std::unique_ptr<KadInstance>> inst;
+    const int N = 4, SHARER = 2;
+    for (int i = 0; i < N; ++i) inst.push_back(std::make_unique<KadInstance>(i == SHARER, i == SHARER, i == SHARER ? 3600 : 5));
+    for (int i = 1; i < N; ++i) inst[size_t(i)]->kad->addServer(QStringLiteral("127.0.0.1:%1").arg(inst[0]->udp()), QString());
+    inst[0]->kad->addServer(QStringLiteral("127.0.0.1:%1").arg(inst[1]->udp()), QString());
+    KadNode *sharer = inst[SHARER]->kad->node();
+    QVERIFY(waitUntil([&] { return sharer->connected() && sharer->contacts() >= N - 2; }, 60000));
+    QVERIFY(sharer->firewalled() && !sharer->hasBuddy() && !sharer->directCallbackPossible());
+    const QString path = makeRandomFile(QDir(inst[SHARER]->dir.path()).filePath(QStringLiteral("OctoMX Kad Hidden Sample.bin")), 300000);
+    QVERIFY(inst[SHARER]->lib.addFile(path).hashes.ed2k.size() == 16);
+    inst[SHARER]->kad->setSharedFiles(inst[SHARER]->lib.sharedFiles());
+    QTest::qWait(8000);   // several publish rounds (one every second)
+    QCOMPARE(sharer->counters().keywordsPublished, quint64(0));
+    QCOMPARE(sharer->counters().filesPublished, quint64(0));
+    QCOMPARE(sharer->publishedFileCount(), 0);
+    QVERIFY(sharer->publishWaitsForBuddy());
+    const QString st = inst[SHARER]->kad->status().statusText;
+    // [iss-11] L-c no buddy search yet (the first one is an hour away here): it does not say "no buddy found"
+    QVERIFY2(st.contains(QLatin1String("shared files not published yet: firewalled, looking for a buddy")), qPrintable(st));
+    for (int i = 0; i < N; ++i)
+        if (i != SHARER) QCOMPARE(inst[size_t(i)]->kad->node()->index().keywordEntries() + inst[size_t(i)]->kad->node()->index().sourceEntries(), 0);
+}
+
+// [iss-11] L-c every node firewalled for TCP: nobody offers itself as a buddy. Before the search ends the line says it is
+// looking; after a search that ended without one it says plainly that nobody can reach us
+void TstKad::buddySearchWithoutOffer()
+{
+    std::vector<std::unique_ptr<KadInstance>> inst;
+    const int N = 4, SHARER = 2;
+    // all firewalled for TCP (none offers itself as a buddy), the others open for UDP (they are contacts)
+    for (int i = 0; i < N; ++i) inst.push_back(std::make_unique<KadInstance>(true, i == SHARER, i == SHARER ? 8 : 3600));
+    for (int i = 1; i < N; ++i) inst[size_t(i)]->kad->addServer(QStringLiteral("127.0.0.1:%1").arg(inst[0]->udp()), QString());
+    inst[0]->kad->addServer(QStringLiteral("127.0.0.1:%1").arg(inst[1]->udp()), QString());
+    KadNode *sharer = inst[SHARER]->kad->node();
+    const QString path = makeRandomFile(QDir(inst[SHARER]->dir.path()).filePath(QStringLiteral("OctoMX Kad Lonely Sample.bin")), 200000);
+    QVERIFY(inst[SHARER]->lib.addFile(path).hashes.ed2k.size() == 16);
+    inst[SHARER]->kad->setSharedFiles(inst[SHARER]->lib.sharedFiles());
+    QVERIFY(waitUntil([&] { return sharer->connected() && sharer->contacts() >= N - 2; }, 60000));
+    if (!sharer->buddySearchFailed())
+        QVERIFY2(inst[SHARER]->kad->status().statusText.contains(QLatin1String("not published yet: firewalled, looking for a buddy")),
+                 qPrintable(inst[SHARER]->kad->status().statusText));
+    QVERIFY2(waitUntil([&] { return sharer->buddySearchFailed(); }, 90000), qPrintable(inst[SHARER]->kad->status().statusText));
+    QVERIFY(!sharer->hasBuddy());
+    QVERIFY2(inst[SHARER]->kad->status().statusText.contains(
+                 QLatin1String("shared files not published: firewalled, no buddy found (nobody can reach you through Kad)")),
+             qPrintable(inst[SHARER]->kad->status().statusText));
+
+    // a node that checks for itself: until the check has a verdict the line says it is checking, never "no buddy"
+    KadInstance checker(false, false, 3600, true);
+    checker.kad->addServer(QStringLiteral("127.0.0.1:%1").arg(inst[0]->udp()), QString());
+    const QString p2 = makeRandomFile(QDir(checker.dir.path()).filePath(QStringLiteral("OctoMX Kad Checker Sample.bin")), 100000);
+    QVERIFY(checker.lib.addFile(p2).hashes.ed2k.size() == 16);
+    checker.kad->setSharedFiles(checker.lib.sharedFiles());
+    KadNode *cn = checker.kad->node();
+    int checkingSeen = 0;
+    QElapsedTimer t;
+    t.start();
+    while (t.elapsed() < 15000 && !(cn->connected() && cn->firewallKnown())) {
+        const QString st = checker.kad->status().statusText;
+        if (cn->connected() && !cn->firewallKnown() && cn->firewalled()) {
+            QVERIFY2(st.contains(QLatin1String("shared files not published yet: checking whether others can reach you")), qPrintable(st));
+            ++checkingSeen;
+        }
+        QVERIFY2(!st.contains(QLatin1String("no buddy found")) && !st.contains(QLatin1String("looking for a buddy")), qPrintable(st));
+        QTest::qWait(20);
+    }
+    qInfo("the checking line seen %d times before the verdict", checkingSeen);
+    QVERIFY(checkingSeen > 0);
+    // [iss-11] G-2 the eD2k test support sets MX_LOOPBACK_ONLY=1: the Kad line says so
+    QVERIFY(mx::netpolicy::loopbackOnly());
+    QVERIFY2(checker.kad->status().statusText.contains(QLatin1String("restricted to this computer (MX_LOOPBACK_ONLY)")),
+             qPrintable(checker.kad->status().statusText));
 }
 
 void TstKad::udpReask()

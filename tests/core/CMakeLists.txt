@@ -31,6 +31,7 @@ mx_core_test(tst_network)
 mx_core_test(tst_ratelimiter)
 mx_core_test(tst_chat)
 mx_core_test(tst_realcore)
+mx_core_test(tst_memory_watch)  # [iss-11] the memory line, the state file, "Last stop" in the problem report
 mx_core_test(tst_legacy_names)   # [ren-1] legacy profiles, database, download folder, settings
 mx_core_test(tst_upload_rows)    # [up-1] how an upload row ends: Complete only for the whole file
 mx_core_test(tst_set1_core)     # [set-1] the settings the core reads, each with its effect

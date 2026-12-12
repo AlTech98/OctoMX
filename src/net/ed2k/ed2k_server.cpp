@@ -88,6 +88,7 @@ void ServerConnection::send(quint8 opcode, const QByteArray &payload, bool allow
 void ServerConnection::onConnected()
 {
     m_state = LoggingIn;
+    m_tcpConnected = true;
     Writer w;
     w.hash16(m_core->userHash()).u32(0).u16(m_core->tcpPort());
     quint32 flags = SRVCAP_ZLIB | SRVCAP_NEWTAGS | SRVCAP_LARGEFILES | SRVCAP_UNICODE;
@@ -393,14 +394,46 @@ ServerConnection *ServerManager::current() const
     return (m_current && m_current->state() == ServerConnection::Connected) ? m_current.data() : nullptr;
 }
 
+// [iss-11] #42: why a try failed, for the list row and the status line
+// [iss-11] #42 why a try failed: shown in the row (the server's message as it is), logged with that message marked
+// (iss-10: the text of others is marked only in the log). `lower`: starting with a small letter, inside a sentence
+mx::Sentence ServerManager::failureText(const ServerConnection *c, const QString &reason, bool lower) const
+{
+    const QString msg = refusalMessage(c);
+    auto f = [lower](QString t) { if (lower && !t.isEmpty()) t[0] = t[0].toLower(); return t; };
+    if (reason == QLatin1String("login timeout")) return mx::Sentence(f(QStringLiteral("No answer to the login within 45 s")));
+    if (!msg.isEmpty()) return mx::Sentence(f(QStringLiteral("Refused the login: \"%1\""))).user(msg);
+    if (c->wasTcpConnected()) return mx::Sentence(f(QStringLiteral("Closed the connection before the login (%1)"))).arg(reason);
+    return mx::Sentence(f(QStringLiteral("Not reachable (%1)"))).arg(reason);
+}
+
+QString ServerManager::refusalMessage(const ServerConnection *c) const
+{
+    const auto it = m_lastServerMessage.constFind(c->id());
+    if (it == m_lastServerMessage.cend() || it->greeting || m_clock.elapsed() - it->ms > 5000) return QString();
+    return it->text;
+}
+
+// [iss-11] M1 the wait after the n-th login in a row that the server closed within 30 s: 1, 2, 4, 8, 16, 30 minutes
+qint64 ServerManager::fastDropBackoffMs(quint32 n)
+{
+    if (n == 0) return 0;
+    return qMin<qint64>(30LL * 60 * 1000, 60000LL << qMin<quint32>(n - 1, 5));
+}
+
 QString ServerManager::statusText() const
 {
+    const QString note = !m_manualNote.isEmpty() && m_clock.elapsed() < m_manualNoteUntilMs ? QStringLiteral("; ") + m_manualNote : QString();
     if (ServerConnection *c = current()) {
         return QStringLiteral("Connected to %1 (%2)").arg(c->info().name.isEmpty() ? c->id() : c->info().name,
-                                                         c->lowId() ? QStringLiteral("LowID") : QStringLiteral("HighID"));
+                                                         c->lowId() ? QStringLiteral("LowID") : QStringLiteral("HighID")) + note;
     }
-    if (!m_attempts.isEmpty()) return QStringLiteral("Connecting to %1 server(s)...").arg(m_attempts.size());
-    return m_running ? QStringLiteral("Not connected") : QStringLiteral("Offline");
+    if (!m_manualId.isEmpty()) {
+        const int i = indexOf(m_manualId);
+        return QStringLiteral("Connecting to %1...").arg(i >= 0 && !m_servers[i].name.isEmpty() ? m_servers[i].name : m_manualId);
+    }
+    if (!m_attempts.isEmpty()) return QStringLiteral("Connecting to %1 server(s)...").arg(m_attempts.size()) + note;
+    return (m_running ? QStringLiteral("Not connected") : QStringLiteral("Offline")) + note;
 }
 
 int ServerManager::indexOf(const QString &id) const
@@ -433,6 +466,10 @@ QList<mx::ServerEntry> ServerManager::entries() const
         e.pingMs = s.ping ? int(s.ping) : -1;
         e.description = s.description;
         if (isKnownBadServer(s)) e.description = QStringLiteral("[suspected fake] ") + e.description;
+        if (e.state == mx::ConnState::Disconnected && !s.lastError.isEmpty()) {   // [iss-11] #42: the last try's outcome
+            e.state = mx::ConnState::Error;
+            e.description = s.lastError;
+        }
         e.isStatic = s.isStatic;
         out.append(e);
     }
@@ -483,7 +520,8 @@ void ServerManager::fetchServerList(const QString &urls)
         req.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("OctoMX/" MX_VERSION_STRING));
         req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
         req.setTransferTimeout(30000);
-        QNetworkReply *reply = m_core->nam()->get(req);
+        QNetworkReply *reply = m_core->getList(req);   // [iss-11] tests: only from this computer
+        if (!reply) { (*tryNext)(remaining); return; }
         connect(reply, &QNetworkReply::downloadProgress, reply, [reply](qint64 got, qint64) {
             if (got > 4 * 1024 * 1024) reply->abort();
         });
@@ -555,6 +593,13 @@ void ServerManager::connectServer(const QString &id)
     for (auto &a : m_attempts) if (a) { a->disconnect(this); a->close(QStringLiteral("switching server")); a->deleteLater(); }
     m_attempts.clear();
     if (!m_running) { m_running = true; m_tick.start(); }
+    m_attemptRank.clear();   // [iss-11] the user's choice stays
+    // [iss-11] #42: the chosen server is tried (obfuscated, then plain as eMule), its outcome is shown in
+    // its row and the status line, and only then OctoMX falls back to the automatic choice, saying so
+    m_manualId = id;
+    m_manualNote.clear();
+    m_servers[i].obfFailed = false;
+    m_servers[i].lastError.clear();
     tryConnect(i, true);
     emit changed();
 }
@@ -583,6 +628,8 @@ void ServerManager::disconnectServer(const QString &id)
         auto a = m_attempts[k];
         if (a && (id.isEmpty() || a->id() == id)) { a->disconnect(this); a->close(QStringLiteral("cancelled")); a->deleteLater(); m_attempts.removeAt(k); any = true; }
     }
+    // [iss-11] M3 the user's choice ends with Disconnect (and a cancelled try): no "Connecting to X..." any more
+    if (id.isEmpty() || id == m_manualId) { m_manualId.clear(); m_manualNote.clear(); }
     if (any) {
         m_manualDisconnect = true;
         m_offered.clear();
@@ -627,13 +674,19 @@ void ServerManager::tryConnect(int i, bool manual)
     const bool obf = m_core->cryptSupported() && s.obfuscationTcpPort != 0 && !s.obfFailed;
     auto *c = new ServerConnection(m_core, s, obf, this);
     m_attempts.append(c);
-    connect(c, &ServerConnection::loggedIn, this, [this, c] { onLoggedIn(c); });
+    connect(c, &ServerConnection::loggedIn, this, [this, c] {
+        if (auto it = m_lastServerMessage.find(c->id()); it != m_lastServerMessage.end()) it->greeting = true;   // [iss-11] L4
+        onLoggedIn(c);
+    });
     connect(c, &ServerConnection::closed, this, [this, c](const QString &why) { onClosed(c, why); });
+    m_lastServerMessage.remove(s.id());
     connect(c, &ServerConnection::serverMessage, this, [this, c](const QString &m) {
+        m_lastServerMessage.insert(c->id(), ServerMessage{m.left(200), m_clock.elapsed(), false});   // [iss-11] why it refused us, if it did
         emit log(QStringLiteral("[%1] %2").arg(c->info().name.isEmpty() ? userText(c->id()) : userText(c->info().name), userText(m)));
         emit serverMessage(c->id(), m);   // [glue-2] NetworkPlugin::serverMessage
     });
     connect(c, &ServerConnection::statusUpdated, this, [this, c](quint32 users, quint32 files) {
+        if (auto it = m_lastServerMessage.find(c->id()); it != m_lastServerMessage.end()) it->greeting = true;   // [iss-11] L4
         const int k = indexOf(c->id());
         if (k >= 0) { m_servers[k].users = users; m_servers[k].files = files; m_dirty = true; }
         emit changed();
@@ -651,7 +704,11 @@ void ServerManager::tryConnect(int i, bool manual)
     connect(c, &ServerConnection::sourcesFound, this, [this](const QByteArray &h, const QList<PeerDescriptor> &l) {
         emit sourcesFound(h, l, QStringLiteral("server"));
     });
-    connect(c, &ServerConnection::callbackRequested, this, &ServerManager::callbackRequested);
+    // [iss-11] N1 a callback is asked for only by the server we are logged in to, and only while we have a LowID
+    connect(c, &ServerConnection::callbackRequested, this, [this, c](quint32 ip, quint16 port, quint8 crypt, const QByteArray &uh) {
+        if (c != current() || !c->lowId()) return;
+        emit callbackRequested(ip, port, crypt, uh);
+    });
     connect(c, &ServerConnection::serverListReceived, this, [this](const QList<ServerInfo> &l) {
         // announced servers are added untrusted (never outrank the trusted ones), fakes filtered
         if (!m_core->cfg().b(QStringLiteral("ed2k/addServersFromServer"), true)) return;
@@ -667,24 +724,52 @@ void ServerManager::tryConnect(int i, bool manual)
 
 void ServerManager::onLoggedIn(ServerConnection *c)
 {
+    // [iss-11] the servers tried side by side are ranked (connectOrder: the user's preference, static,
+    // trusted, then the most users). A small server answers a login at once, a big one takes seconds
+    // (it tests whether it can reach us): the first to answer is used, but one that ranks higher and
+    // still logs in replaces it. The shared files are then offered where most users search; eMule's
+    // automatic search asks the server only when it is a big one, and that server only knows the files
+    // offered to it.
+    const int rank = m_attemptRank.value(c->id(), -1);
+    const auto ranksBetter = [this](int r) { return r >= 0 && m_currentRank >= 0 && r < m_currentRank; };
     if (m_current && m_current != c) {
         if (m_current->state() == ServerConnection::Connected) {
-            m_attempts.removeAll(c);
-            c->disconnect(this);
-            c->close(QStringLiteral("already connected elsewhere"));
-            c->deleteLater();
-            return;
+            if (!ranksBetter(rank)) {
+                m_attempts.removeAll(c);
+                c->disconnect(this);
+                c->close(QStringLiteral("already connected elsewhere"));
+                c->deleteLater();
+                return;
+            }
+            ServerConnection *old = m_current;
+            m_current = nullptr;
+            if (m_tcpActive) finishTcpSearch(m_tcpActive);
+            old->disconnect(this);
+            old->close(QStringLiteral("a server with more users accepted the login"));
+            old->deleteLater();
+            emit log(QStringLiteral("leaving %1 for %2: more users search there").arg(userText(old->info().name.isEmpty() ? old->id() : old->info().name),
+                                                                                     userText(c->info().name.isEmpty() ? c->id() : c->info().name)));
         }
     }
     const bool fresh = (m_current != c);
     m_current = c;
+    m_currentRank = rank;
     m_attempts.removeAll(c);
-    for (auto &a : m_attempts) if (a) { a->disconnect(this); a->close(QStringLiteral("connected to another server")); a->deleteLater(); }
-    m_attempts.clear();
+    for (int i = int(m_attempts.size()) - 1; i >= 0; --i) {
+        ServerConnection *a = m_attempts[i];
+        if (a && ranksBetter(m_attemptRank.value(a->id(), -1))) continue;   // may still log in and replace this one
+        if (a) { a->disconnect(this); a->close(QStringLiteral("connected to another server")); a->deleteLater(); }
+        m_attempts.removeAt(i);
+    }
+    if (c->id() == m_manualId) {   // [iss-11] the user's choice logged in
+        m_manualId.clear();
+        m_manualNote.clear();
+    }
     const int k = indexOf(c->id());
     if (k >= 0) {
         m_servers[k].failCount = 0;
         m_servers[k].nextRetryMs = 0;
+        m_servers[k].lastError.clear();
         if (c->info().obfuscationTcpPort) m_servers[k].obfuscationTcpPort = c->info().obfuscationTcpPort;
         m_dirty = true;
     }
@@ -707,16 +792,55 @@ void ServerManager::onClosed(ServerConnection *c, const QString &reason)
     const bool wasLoggedIn = c->connectedForMs() > 0;
     m_attempts.removeAll(c);
     const int k = indexOf(c->id());
+    const QString name = c->info().name.isEmpty() ? c->id() : c->info().name;
     if (wasCurrent) {
         m_current = nullptr;
         m_offered.clear();
-        emit log(QStringLiteral("disconnected from %1: %2").arg(c->info().name.isEmpty() ? userText(c->id()) : userText(c->info().name), reason));
+        emit log(QStringLiteral("disconnected from %1: %2").arg(userText(name), reason));
         if (m_tcpActive) finishTcpSearch(m_tcpActive);
         m_nextAutoConnectMs = m_clock.elapsed() + 10000;
+        // [iss-11] #42: a server that closes the connection within 30 s of accepting the login (full, a limit
+        // per address, a ban) counts as a failed try: it waits (30 s doubling, at most 30 min) and the
+        // next servers are tried, instead of logging in to it again every 10 s
+        // M1 (review): counted in fastDrops, which a login does not clear (failCount is cleared by every login and
+        // by a UDP answer): the waits are 1, 2, 4, 8, 16, 30 minutes, 30 from then on
+        if (k >= 0 && c->connectedForMs() >= 30000) m_servers[k].fastDrops = 0;
+        if (k >= 0 && c->connectedForMs() < 30000) {
+            ServerInfo &s = m_servers[k];
+            ++s.fastDrops;
+            s.nextRetryMs = m_clock.elapsed() + fastDropBackoffMs(s.fastDrops);
+            // the row's text (shown, plain); the server's message in it is marked only in the log
+            mx::Sentence e(QStringLiteral("Closed the connection %1 s after the login%2"));
+            e.arg(qMax<qint64>(0, c->connectedForMs() / 1000));
+            if (const QString why = refusalMessage(c); !why.isEmpty())
+                e.both(QStringLiteral(" (\"%1\")").arg(why), QStringLiteral(" (\"%1\")").arg(userText(why)));
+            else e.arg(QString());
+            s.lastError = e.shown();
+            m_dirty = true;
+            emit log(QStringLiteral("%1 closed the connection %2 s after the login; trying other servers first")
+                         .arg(userText(name)).arg(c->connectedForMs() / 1000));
+        }
         if (!m_core->cfg().b(QStringLiteral("ed2k/reconnect"), true)) m_manualDisconnect = true;
         emit connectedChanged();
     } else if (k >= 0 && !wasLoggedIn) {
         ServerInfo &s = m_servers[k];
+        s.lastError = failureText(c, reason, false).shown();
+        if (c->id() == m_manualId) {   // [iss-11] #42: the user's choice
+            if (c->obfuscated() && !m_core->cryptRequired()) {
+                s.obfFailed = true;
+                emit log(QStringLiteral("%1: %2 with obfuscation; trying without").arg(userText(name), failureText(c, reason, true).logged()));
+                c->deleteLater();
+                tryConnect(k, true);
+                emit changed();
+                return;
+            }
+            m_manualId.clear();
+            const mx::Sentence why = failureText(c, reason, true);
+            const mx::Sentence note = mx::Sentence(QStringLiteral("could not connect to %1: %2")).user(name).both(why.shown(), why.logged());
+            m_manualNote = note.shown();   // the status line: plain
+            m_manualNoteUntilMs = m_clock.elapsed() + 5 * 60 * 1000;
+            emit log(QStringLiteral("%1; connecting to another server").arg(note.logged()));
+        }
         if (c->obfuscated() && !s.obfFailed) {
             s.obfFailed = true;           // retry this server without obfuscation soon
             s.nextRetryMs = m_clock.elapsed() + 2000;
@@ -743,13 +867,20 @@ void ServerManager::autoConnect()
     if (m_clock.elapsed() < m_nextAutoConnectMs) return;
     QList<int> order = connectOrder();
     if (order.isEmpty()) {
-        // everything is backing off: retry the least failed server after 30 s
+        // everything is backing off: retry the servers that could not be reached after 30 s (the internet may be
+        // back), as eMule goes through its list again. [iss-11] M1: never a server that accepted the login and
+        // dropped it: its wait (1 minute doubling to 30) runs to the end
         m_nextAutoConnectMs = m_clock.elapsed() + 30000;
-        for (ServerInfo &s : m_servers) s.nextRetryMs = qMin(s.nextRetryMs, m_clock.elapsed() + 30000);
+        for (ServerInfo &s : m_servers)
+            if (!s.fastDrops) s.nextRetryMs = qMin(s.nextRetryMs, m_clock.elapsed() + 30000);
         return;
     }
     const int parallel = qBound(1, m_core->cfg().i(QStringLiteral("ed2k/parallelServerConnects"), 2), 4);
-    for (int k = 0; k < order.size() && k < parallel; ++k) tryConnect(order[k], false);
+    m_attemptRank.clear();
+    for (int k = 0; k < order.size() && k < parallel; ++k) {
+        m_attemptRank.insert(m_servers[order[k]].id(), k);
+        tryConnect(order[k], false);
+    }
 }
 
 void ServerManager::tick()
@@ -1028,15 +1159,17 @@ void ServerManager::pumpOffers()
     ServerConnection *c = current();
     if (!c || c->connectedForMs() < 2000) return;
     const qint64 now = m_clock.elapsed();
-    if (m_lastOfferMs && now - m_lastOfferMs < 2000) return;
-    const int softLimit = c->info().softFiles ? int(qMin<quint32>(c->info().softFiles, 5000)) : 1000;
+    // [iss-11] L2 as eMule (SharedFileList::Process, SendListToServer): one packet a minute (ED2KREPUBLISHTIME),
+    // of at most 200 files, fewer when the server's soft limit is lower; no limit on the total (a server keeps
+    // what it wants: its soft and hard limits are its own business). 1,300 files: 7 minutes.
+    if (m_lastOfferMs && now - m_lastOfferMs < s_offerEveryMs) return;
+    const int perPacket = c->info().softFiles ? int(qMin<quint32>(c->info().softFiles, 200)) : 200;
     QList<mx::SharedFile> batch;
     for (const mx::SharedFile &f : m_shared) {
-        if (m_offered.size() + batch.size() >= softLimit) break;
         if (m_offered.contains(f.hashes.ed2k)) continue;
         if (f.size > 0xFFFFFFFFLL && !(c->tcpFlags() & SRV_TCPFLG_LARGEFILES)) continue;
         batch.append(f);
-        if (batch.size() >= 200) break;
+        if (batch.size() >= perPacket) break;
     }
     if (batch.isEmpty()) return;
     c->sendOfferFiles(batch, true);

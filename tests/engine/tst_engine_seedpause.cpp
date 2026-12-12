@@ -418,7 +418,10 @@ void TstEngineSeedPause::verifyFinishedTorrents()
     QCOMPARE(why(env, ids.at(0)), QStringLiteral("can"));
     QSignalSpy notices2(env.engine.get(), &TransferService::downloadNotice);   // the engine of this start
     QVERIFY(env.engine->verifyDownload(ids.at(0)));
-    QCOMPARE(why(env, ids.at(0)), QStringLiteral("It is being verified now."));
+    // [iss-11] Verify File takes its turn in the engine's check line: waiting a moment, then verified
+    QVERIFY2(why(env, ids.at(0)) == QStringLiteral("It is being verified now.")
+                 || why(env, ids.at(0)) == QStringLiteral("It waits to be verified: a few files are checked at a time."),
+             qPrintable(why(env, ids.at(0))));
     QVERIFY2(QTest::qWaitFor([&] { return !notices2.isEmpty(); }, 60000),
              qPrintable(QStringLiteral("row: %1; torrent: %2, state %3, paused %4, checks %5")
                             .arg(env.info(ids.at(0)).statusText, b->be->snapshot(s.ids.at(0)).statusText)

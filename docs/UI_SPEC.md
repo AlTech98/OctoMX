@@ -1343,6 +1343,17 @@ rather than removing it. Proposed relabellings (old → new):
   `Export .WSX` → `Find .MET` / `Import .MET` / `Export .MET` (server.met / nodes.dat import; the
   wording keeps the classic WinMX shape). Context menu identical incl. `View Server Messages` (eD2k server
   messages, tracker/DHT log).
+  [iss-11] (#42) eD2k servers: OctoMX tries the servers with the most users first (two at once) and moves to a
+  bigger one that accepts the login later (`leaving ed2k-rust for eMule Sunrise: more users search there`): the
+  shared files are offered where most people search. `Connect` on a chosen server leaves the current one and
+  tries the chosen one (obfuscated, then without, as eMule); while it does, the eD2k line reads `Connecting to
+  <name>...`. A server the user chose is never left for a bigger one. If it fails, its row says why in red
+  (`No answer to the login within 45 s`, `Refused the login: "<the server's message>"`, `Closed the connection
+  before the login (...)`, `Not reachable (...)`), OctoMX goes back to another server and the eD2k line says so
+  for 5 minutes (`Connected to eMule Sunrise (LowID); could not connect to <name>: ...`). A server that closes
+  the connection within 30 s of accepting the login (full, a limit per address, a ban) is not dialled again at
+  once: its row says `Closed the connection 0 s after the login`, it waits (1 minute, doubling, at most 30
+  minutes) and the next servers are tried.
 
 ### 8.3 Shared Files
 Unchanged (Share Folder / Unshare Folder / Refresh / Shared File Types / Scan For Media; columns
@@ -1736,7 +1747,12 @@ Fidelity checks must treat these as intentional (the classic forms stay reachabl
   paused, stopped (error, timed out) and a running one (a running download stops fetching for the check and
   goes on by itself): every block on disk is read again and checked against the block hashes the download
   knows (torrent pieces, eD2k parts, tiger tree leaves, the block hashes a file keeps from its final check);
-  the row says `Verifying 42%...` (`(1 part damaged so far)`); Pause stops the check. Damaged blocks, and
+  the row says `Verifying 42%...` (`(1 part damaged so far)`); Pause stops the check. [iss-11] (#37) Files are
+  verified a few at a time: at most 2 at once and one per disk (as the checks after an unclean stop); the others
+  wait their turn in the order of the list, the row says `Completed, waiting to verify` (an unfinished one
+  `Waiting to verify (<its status>)`), `Verify File` is greyed for it (`It waits to be verified: a few files
+  are checked at a time.`), Pause ends the wait (as it stops a check), and a wait or a check cut short by
+  closing OctoMX goes on after the next start. Damaged blocks, and
   only those, are downloaded again (a finished row becomes unfinished until they are back, its file is not
   shared meanwhile and stays where it was, with its name). The answer is the page's notice and the row's
   status text: `Verified: 'name' is intact.`, `Verified: 2 parts of 'name' (19.5 MB) are damaged; they are
@@ -2005,6 +2021,23 @@ Fidelity checks must treat these as intentional (the classic forms stay reachabl
   `Include the last log lines` (off) adds them below; everything in them that is not a word of OctoMX's own
   messages is replaced (`<address 1>`, `<text 2>`). Buttons `Copy`, `Save...`, `Open GitHub` (the page for a new
   issue, with a title and a short text; the user pastes the report), `Close`. OctoMX sends nothing.
+  [iss-11] (#37) After a stop without the safe quit or after a crash, the report also has `What it wrote about
+  itself shortly before:` and the state file the last session kept (`<profile>/octomx.state`, written every
+  minute, when heavy work starts and when OctoMX closes): the time, the memory in use and its peak, the free
+  memory of the computer, open files, threads, what ran (`12 downloads, 3 running; verifying 2, 5 waiting to
+  verify`, a library scan) and the last memory lines of the log. No names or paths are in it. The log has a line
+  `memory: 412 MB in use (peak 530 MB), the computer has 5.1 GB free of 15.5 GB, 312 open files, 41 threads;
+  largest: ...` every 5 minutes (and at once when the process grew by 256 MB or a quarter since the last line),
+  with the biggest tables each part counts (library files and block hashes, downloads and their sources,
+  search results, torrent file lists, eD2k connections, sources and remembered asks, Kad contacts, lookups and
+  stored entries, BitTorrent torrents and peers, Gnutella connections, hosts and alternate sources, Soulseek
+  peer links, addresses and searches; the sizes are estimates from the counts). A warning line names
+  what grew most when OctoMX uses more than half of the computer's memory or grew in each of the last 6 hours
+  (by more than 200 MB and 30 %), at most once an hour; on Linux memory freed inside the program is then given
+  back to the system. When the computer has less than 10 % of its memory free, the kept file lists of torrents
+  (at most 2,000 torrents at any time) are dropped and freed memory is given back, at most every 10 minutes,
+  with a warning line. On Linux the kernel's own record of a process it ended for lack of memory (`dmesg`, the
+  kernel journal) usually needs special rights to be read (`kernel.dmesg_restrict`), so OctoMX does not use it.
 * **Status line** [ui-l] (issue #3): at the right end, before `Float`: `Downloaded 978 MB   Uploaded 107 MB   Free
   115 GB`: the file data since OctoMX started and the free space of the disk with the incoming folder. The page's own
   texts come first: with less room it reads `Down ...   Up ...   Free ...`, then only `Free ...`, then nothing. The tool

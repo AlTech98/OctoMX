@@ -10,6 +10,7 @@
 #include <QtTest/QtTest>
 
 #include "core/diag/diag_rules.h"
+#include "mx/net_policy.h"
 #include "core/diag/diagnostics_manager.h"
 #include "core/diag/port_mapper.h"
 #include "core/network_manager.h"
@@ -187,6 +188,9 @@ private slots:
     // [diag-1 follow-up] discovery
     void searchAnswerOnSecondAdapter();
     void passiveAnnouncement();
+    void unicastAnswerInSecondRound();   // [iss-11]
+    void unicastFromTheGatewaysAdapterOnly_data();   // [iss-11] U-1
+    void unicastFromTheGatewaysAdapterOnly();
     void quietWhenNoPortIsWanted();
     void cacheShortcut();
     void nothingAnsweredText();
@@ -643,11 +647,22 @@ void TstDiag::managerReport()
     Core *c = createRealCore(dir.path(), QList<NetworkPlugin *>{fp});
     c->settings()->setValue(QString(keys::connection::Upnp), false);
     c->settings()->setValue(QString(keys::connection::NatPmp), false);
+    // [iss-11] the Connection Test looks up and fetches the server list and nodes.dat: on this computer only
+    // (the defaults are a real host; found by the guard under wine)
+    c->settings()->setValue(QString(keys::ed2k::ServerListUrl), QStringLiteral("http://127.0.0.1:9/server.met"));
+    c->settings()->setValue(QString(keys::kad::NodesDatUrl), QStringLiteral("http://127.0.0.1:9/nodes.dat"));
+    // [iss-11] G-2 the test setting is said at the start (ctest sets MX_LOOPBACK_ONLY=1 for every test)
+    const bool lo = mx::netpolicy::loopbackOnly();
+    if (lo) QTest::ignoreMessage(QtWarningMsg, QRegularExpression(QStringLiteral("restricted to this computer by MX_LOOPBACK_ONLY=1")));
     c->start();
     QVERIFY(c->diagnostics());
     DiagReport r = c->diagnostics()->report();
     QVERIFY(!r.groups.isEmpty());
     QCOMPARE(r.groups.first().id, QStringLiteral("general"));
+    bool loItem = false;   // and the Connection Test has a line for it
+    for (const DiagItem &i : r.groups.first().items)
+        if (i.id == QLatin1String("general.loopbackOnly")) loItem = i.level == DiagLevel::Broken && i.explain.contains(QLatin1String("MX_LOOPBACK_ONLY"));
+    QCOMPARE(loItem, lo);
     const DiagGroup *ed = nullptr;
     for (const DiagGroup &g : r.groups)
         if (g.net == Net::ED2K) ed = &g;
@@ -764,6 +779,126 @@ void TstDiag::searchAnswerOnSecondAdapter()
     QCOMPARE(m.cache().value(QStringLiteral("127.0.0.1")).toMap().value(QStringLiteral("location")).toString(), igd.descriptionUrl().toString());
 }
 
+// [iss-11] a router that answers only a search sent to it directly (a firewall here drops the answers to a
+// multicast search), and only the second time: every round asks it for every target
+void TstDiag::unicastAnswerInSecondRound()
+{
+    FakeIgd igd;
+    QUdpSocket router;
+    QVERIFY(router.bind(QHostAddress::LocalHost, 0));
+    int unicast = 0, multicast = 0, answered = 0;
+    QSet<QByteArray> targets;
+    QObject::connect(&router, &QUdpSocket::readyRead, &router, [&] {
+        while (router.hasPendingDatagrams()) {
+            QByteArray d(int(router.pendingDatagramSize()), 0);
+            QHostAddress src;
+            quint16 port = 0;
+            router.readDatagram(d.data(), d.size(), &src, &port);
+            if (!d.startsWith("M-SEARCH")) continue;
+            if (d.contains("HOST: 239.255.255.250:1900")) { ++multicast; continue; }   // never answered
+            const int n = unicast++;
+            const int st = d.indexOf("\r\nST: ") + 2;
+            targets.insert(d.mid(st + 4, d.indexOf('\r', st) - st - 4));
+            if (n < 6 || n >= 12) continue;   // round 1 (the first 6) and round 3 stay unanswered
+            if (!d.contains("ST: urn:schemas-upnp-org:device:InternetGatewayDevice:1")) continue;
+            ++answered;
+            router.writeDatagram("HTTP/1.1 200 OK\r\nCACHE-CONTROL: max-age=120\r\nST: urn:schemas-upnp-org:device:InternetGatewayDevice:1\r\n"
+                                 "USN: uuid:fake::urn:schemas-upnp-org:device:InternetGatewayDevice:1\r\nLOCATION: "
+                                 + igd.descriptionUrl().toString().toLatin1() + "\r\n\r\n", src, port);
+        }
+    });
+    PortMapper m;
+    // the multicast searches reach a port where nobody answers; the gateway (127.0.0.1) is asked on the router's port
+    m.setTestSsdp({{QStringLiteral("WiFi"), QHostAddress::LocalHost}}, QHostAddress::LocalHost, deadUdpPort());
+    m.setTestUnicastPort(router.localPort());
+    m.setTestNatPmp(QHostAddress::LocalHost, deadUdpPort());
+    m.setTestInternalClient(QStringLiteral("192.168.1.20"));
+    m.setTestRetryScale(0.5);
+    m.setEnabled(true, false);
+    m.setWanted({want(QStringLiteral("TCP"), 6346)});
+    QTRY_COMPARE_WITH_TIMEOUT(int(mappingOf(m, QStringLiteral("TCP"), 6346).result), int(PortMapping::Mapped), 10000);
+    QCOMPARE(answered, 1);
+    QVERIFY2(unicast >= 12, qPrintable(QString::number(unicast)));
+    QCOMPARE(targets.size(), 6);   // every target asked directly
+    QCOMPARE(multicast, 0);        // those went to the dead port
+    QVERIFY(m.router().upnpFound);
+    QVERIFY(m.router().unicastTried);
+    QCOMPARE(m.router().foundBy, QStringLiteral("search"));
+
+    // nobody answers at all: the error says a firewall here can hide the answer
+    PortMapper quiet;
+    quiet.setTestSsdp({{QStringLiteral("WiFi"), QHostAddress::LocalHost}}, QHostAddress::LocalHost, deadUdpPort());
+    quiet.setTestUnicastPort(deadUdpPort());
+    quiet.setTestNatPmp(QHostAddress::LocalHost, deadUdpPort());
+    quiet.setTestInternalClient(QStringLiteral("192.168.1.20"));
+    quiet.setTestRetryScale(0.1);
+    quiet.setEnabled(true, false);
+    quiet.setWanted({want(QStringLiteral("TCP"), 6346)});
+    QTRY_COMPARE_WITH_TIMEOUT(int(mappingOf(quiet, QStringLiteral("TCP"), 6346).result), int(PortMapping::Failed), 10000);
+    const QString err = mappingOf(quiet, QStringLiteral("TCP"), 6346).error;
+    QVERIFY2(err.contains(QLatin1String("no UPnP router answered, also not when asked directly (a firewall on this computer can hide the router's answer)")),
+             qPrintable(err));
+    DiscoveryFacts f;
+    f.adapters = quiet.router().adapters;
+    f.answers = quiet.router().adapterAnswers;
+    f.gateway = QStringLiteral("192.168.1.1");
+    f.unicastTried = true;
+    const QString t = discoveryFailureText(f);
+    QVERIFY2(t.contains(QLatin1String("or a firewall on this computer hides the router's answer")), qPrintable(t));
+}
+
+// [iss-11] U-1 the gateway is asked directly from one adapter only (the one whose subnet holds it; a test
+// adapter's subnet is its own address), only when it is a private (here: loopback) address, and not at all
+// when the adapters searched on (OctoMX bound to a VPN adapter: that one only) do not reach it
+void TstDiag::unicastFromTheGatewaysAdapterOnly_data()
+{
+    QTest::addColumn<QStringList>("adapters");   // addresses; names "a0", "a1", ...
+    QTest::addColumn<QString>("gateway");
+    QTest::addColumn<int>("perRound");          // unicast searches per round
+    QTest::newRow("several-adapters") << QStringList{QStringLiteral("127.0.0.2"), QStringLiteral("127.0.0.1"), QStringLiteral("127.0.0.3")}
+                                      << QStringLiteral("127.0.0.1") << 6;
+    QTest::newRow("public-gateway") << QStringList{QStringLiteral("127.0.0.1")} << QStringLiteral("203.0.113.1") << 0;
+    QTest::newRow("bound-to-another-adapter") << QStringList{QStringLiteral("127.0.0.2")} << QStringLiteral("127.0.0.1") << 0;
+}
+
+void TstDiag::unicastFromTheGatewaysAdapterOnly()
+{
+    QFETCH(QStringList, adapters);
+    QFETCH(QString, gateway);
+    QFETCH(int, perRound);
+    QUdpSocket router;   // the gateway's search port: counts the unicast searches and from where
+    QVERIFY(router.bind(QHostAddress::AnyIPv4, 0));
+    int unicast = 0;
+    QSet<QString> from;
+    QObject::connect(&router, &QUdpSocket::readyRead, &router, [&] {
+        while (router.hasPendingDatagrams()) {
+            QByteArray d(int(router.pendingDatagramSize()), 0);
+            QHostAddress src;
+            router.readDatagram(d.data(), d.size(), &src);
+            if (d.startsWith("M-SEARCH") && !d.contains("HOST: 239.255.255.250:1900")) {
+                ++unicast;
+                from.insert(QHostAddress(src.toIPv4Address()).toString());
+            }
+        }
+    });
+    QList<QPair<QString, QHostAddress>> list;
+    for (int i = 0; i < adapters.size(); ++i) list << qMakePair(QStringLiteral("a%1").arg(i), QHostAddress(adapters[i]));
+    PortMapper m;
+    m.setTestSsdp(list, QHostAddress::LocalHost, deadUdpPort());
+    m.setTestUnicastPort(router.localPort());
+    m.setTestNatPmp(QHostAddress(gateway), deadUdpPort());   // the gateway; NAT-PMP is off below
+    m.setTestInternalClient(QStringLiteral("192.168.1.20"));
+    m.setTestRetryScale(0.1);
+    m.setEnabled(true, false);
+    m.setWanted({want(QStringLiteral("TCP"), 6346)});
+    QTRY_COMPARE_WITH_TIMEOUT(int(mappingOf(m, QStringLiteral("TCP"), 6346).result), int(PortMapping::Failed), 10000);
+    QTest::qWait(200);
+    QCOMPARE(m.router().unicastSent, 3 * perRound);   // three rounds
+    QCOMPARE(unicast, gateway.startsWith(QLatin1String("127.")) ? 3 * perRound : 0);
+    if (perRound) QCOMPARE(from, QSet<QString>{QStringLiteral("127.0.0.1")});
+    QCOMPARE(m.router().unicastTried, perRound > 0);
+}
+
 // nobody answers the search; the router's own announcement (NOTIFY ssdp:alive) heals it
 void TstDiag::passiveAnnouncement()
 {
@@ -857,7 +992,7 @@ void TstDiag::nothingAnsweredText()
     QVERIFY(r.winTried);
     QCOMPARE(r.winResult, QStringLiteral("Windows found no UPnP router either"));
     const QString err = mappingOf(m, QStringLiteral("TCP"), 6346).error;
-    QVERIFY2(err.startsWith(QLatin1String("No router answered; UPnP: no UPnP router answered; NAT-PMP: no answer")), qPrintable(err));
+    QVERIFY2(err.startsWith(QLatin1String("No router answered; UPnP: no UPnP router answered (a firewall on this computer can hide the router's answer); NAT-PMP: no answer")), qPrintable(err));
     QVERIFY(!err.contains(QLatin1String("((")));
     DiscoveryFacts f;
     f.adapters = r.adapters;

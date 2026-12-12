@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ui/kit/launcher.h"
+#include "mx/child_process.h"
 
 #include <QtCore/QDir>
 #include <QtCore/QFile>
@@ -66,6 +67,7 @@ bool startCommand(const QString &program, const QStringList &args, const QString
         return QDesktopServices::openUrl(QUrl::fromEncoded(args.value(0).toUtf8()));
     if (detached) {
         QProcess p;
+        mx::child::prepare(&p);   // [iss-11] L-a
         p.setProgram(program);
 #ifdef Q_OS_WIN
         p.setNativeArguments(nativeArgs);
@@ -81,12 +83,14 @@ bool startCommand(const QString &program, const QStringList &args, const QString
     if (!nativeArgs.isEmpty()) {
         // QProcess would quote the whole "/select,<path>" argument; Explorer wants /select,"<path>"
         QProcess p;
+        mx::child::prepare(&p);
         p.setProgram(program);
         p.setNativeArguments(nativeArgs);
         return p.startDetached();
     }
 #endif
     QProcess p;
+    mx::child::prepare(&p);
     p.start(program, args);
     if (p.waitForFinished(3000) && p.exitStatus() == QProcess::NormalExit && p.exitCode() == 0)
         return true;
@@ -487,6 +491,7 @@ bool runEntry(QWidget *parent, mx::Settings *settings, const QVariantMap &e, con
         return true;
     if (!cmd.isEmpty()) {
         QProcess p;
+        mx::child::prepare(&p);   // [iss-11] L-a
         p.setProgram(cmd.first());
         p.setArguments(cmd.mid(1));
         const QString dir = e.value(QStringLiteral("workdir")).toString().trimmed();

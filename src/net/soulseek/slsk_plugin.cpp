@@ -162,6 +162,7 @@ bool SoulseekPlugin::listen()
     auto open = [&](bool obf, int from) {
         auto *s = new QTcpServer(this);
         connect(s, &QTcpServer::newConnection, this, [this, s, obf] { onIncoming(s, obf); });
+        mx::netpolicy::keepAccepting(s, QStringLiteral("TCP listener"), [this](const QString &t) { log(t); });   // [iss-11] #37
         bool ok = false;
         for (int i = 0; i < 10 && !ok; ++i) ok = from == 0 ? s->listen(on, 0) : from + i < 65536 && s->listen(on, quint16(from + i));
         if (!ok) ok = s->listen(on, 0);
@@ -432,6 +433,14 @@ mx::UserRef SoulseekPlugin::localUser() const
 }
 
 // ---------------------------------------------------------------- diagnostics
+// [iss-11] estimates: a peer link with its buffers ~64 KB, a known address ~100 bytes, a search ~2 KB
+QList<mx::MemoryUse> SoulseekPlugin::memoryUse() const
+{
+    return {{QStringLiteral("Soulseek peer links"), qint64(m_links.size()), qint64(m_links.size()) * 64 * 1024},
+            {QStringLiteral("Soulseek addresses known"), qint64(m_addr.size()), qint64(m_addr.size()) * 100},
+            {QStringLiteral("Soulseek searches"), qint64(m_searches.size()), qint64(m_searches.size()) * 2048}};
+}
+
 mx::PluginDiagnostics SoulseekPlugin::diagnostics() const
 {
     mx::PluginDiagnostics d;

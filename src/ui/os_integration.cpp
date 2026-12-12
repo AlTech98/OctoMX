@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ui/os_integration.h"
+#include "mx/child_process.h"
 
 #include <QtCore/QCoreApplication>
 #include <QtCore/QDir>
@@ -430,6 +431,7 @@ public:
         if (exe.isEmpty())
             return;
         QProcess p;
+        mx::child::prepare(&p);   // [iss-11] L-a
         QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
         env.insert(QStringLiteral("XDG_CONFIG_HOME"), options.configHome);
         env.insert(QStringLiteral("XDG_DATA_HOME"), options.dataHome);
@@ -660,7 +662,7 @@ public:
         }
         return st;
     }
-    void shutdownComputer() override { QProcess::startDetached(QStringLiteral("systemctl"), {QStringLiteral("poweroff")}); }
+    void shutdownComputer() override { mx::child::startDetached(QStringLiteral("systemctl"), {QStringLiteral("poweroff")}); }
 
 private:
     bool m_redirected = false;
@@ -1001,7 +1003,7 @@ public:
     }
     void shutdownComputer() override
     {
-        QProcess::startDetached(QStringLiteral("shutdown"), {QStringLiteral("/s"), QStringLiteral("/t"), QStringLiteral("30")});
+        mx::child::startDetached(QStringLiteral("shutdown"), {QStringLiteral("/s"), QStringLiteral("/t"), QStringLiteral("30")});
     }
 
     QStringList migrateLegacy() override

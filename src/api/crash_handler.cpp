@@ -14,6 +14,7 @@
 #include <cstdlib>
 #include <cxxabi.h>
 #include <exception>
+#include <new>
 #include <typeinfo>
 
 #ifdef Q_OS_WIN
@@ -35,8 +36,12 @@
 #include <ucontext.h>
 #include <unwind.h>
 #endif
+#ifdef Q_OS_LINUX
+#include <dlfcn.h>
+#endif
 #ifdef Q_OS_MACOS
 #include <dlfcn.h>
+#include <pthread/introspection.h>
 #include <mach-o/dyld.h>
 #include <mach-o/loader.h>
 #include <mach/mach.h>
@@ -179,6 +184,14 @@ constexpr int kSignalCount = int(sizeof kSignals / sizeof *kSignals);
 struct sigaction g_old[kSignalCount];
 
 char g_path[4096];
+// [iss-11] #37, L-b the crash file and the module list are open from the start: a program that ran out of
+// descriptors (EMFILE), with other threads taking every one that comes free, still writes its report.
+// The empty crash file is removed when the program ends normally (atexit); one left by a kill is empty
+// and removed at the next start.
+#ifdef Q_OS_LINUX
+int g_mapsFd = -1;                                   // /proc/self/maps, read again from the start
+#endif
+std::atomic<bool> g_threadStacks{false};             // [iss-11] #37 every new thread gets a signal stack
 pid_t g_pid = 0;
 pthread_t g_mainThread;
 time_t g_started = 0;                                // monotonic clock
@@ -228,8 +241,8 @@ uintptr_t g_stackEnd = 0;                            // the end of the memory ar
 // /proc/self/maps, character by character: "start-end perms offset dev inode   path"
 void loadModules()
 {
-    const int fd = ::open("/proc/self/maps", O_RDONLY | O_CLOEXEC);
-    if (fd < 0) return;
+    const int fd = g_mapsFd;
+    if (fd < 0 || lseek(fd, 0, SEEK_SET) != 0) return;   // a proc file read from 0 again is made again
     static char buf[4096];
     uintptr_t start = 0, end = 0, offset = 0, base = 0;
     uint64_t inode = 0, baseInode = 0;
@@ -288,7 +301,6 @@ void loadModules()
             }
         }
     }
-    ::close(fd);
 }
 
 bool g_seenFault = false;
@@ -514,7 +526,7 @@ void writeReport(int sig, const siginfo_t *si)
     pthread_sigmask(SIG_UNBLOCK, &alarms, nullptr);
     alarm(kMaxSeconds);
 
-    g_file = ::open(g_path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+    if (g_file < 0) g_file = ::open(g_path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);   // opened at install
     if (g_file < 0) return;
     timespec mono = {}, wall = {};
     clock_gettime(CLOCK_MONOTONIC, &mono);
@@ -583,6 +595,63 @@ void onSignal(int sig, siginfo_t *si, void *context)
     errno = savedErrno;
 }
 
+// [iss-11] L-b the program ends normally: no crash, no file
+void removeUnusedFile()
+{
+    if (g_file < 0 || g_owner.load() != 0 || getpid() != g_pid) return;
+    ::close(g_file);
+    g_file = -1;
+    ::unlink(g_path);
+}
+
+// [iss-11] #37 a stack overflow leaves no room on the thread's own stack: the handler runs on a stack of
+// its own, which every thread needs (sigaltstack is per thread). The main thread gets it at install, every
+// thread started later when it starts (Linux: pthread_create below; macOS: the pthread introspection hook),
+// and gives it back when it ends. Pages are only used when a handler runs.
+constexpr size_t kSignalStack = 256 * 1024;
+
+void *giveSignalStack()
+{
+    stack_t cur = {};
+    if (sigaltstack(nullptr, &cur) == 0 && !(cur.ss_flags & SS_DISABLE)) return nullptr;   // has one
+    void *mem = mmap(nullptr, kSignalStack, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+    if (mem == MAP_FAILED) return nullptr;
+    stack_t st = {};
+    st.ss_sp = mem;
+    st.ss_size = kSignalStack;
+    if (sigaltstack(&st, nullptr) != 0) {
+        munmap(mem, kSignalStack);
+        return nullptr;
+    }
+    return mem;
+}
+
+void takeSignalStack(void *mem)
+{
+    if (!mem) return;
+    stack_t off = {};
+    off.ss_flags = SS_DISABLE;
+    sigaltstack(&off, nullptr);
+    munmap(mem, kSignalStack);
+}
+
+#ifdef Q_OS_MACOS
+pthread_introspection_hook_t g_prevHook = nullptr;
+
+void onThreadEvent(unsigned int event, pthread_t thread, void *addr, size_t size)
+{
+    // both events come on the thread itself
+    if (event == PTHREAD_INTROSPECTION_THREAD_START && g_threadStacks.load()) {
+        giveSignalStack();
+    } else if (event == PTHREAD_INTROSPECTION_THREAD_TERMINATE) {
+        stack_t cur = {};
+        if (sigaltstack(nullptr, &cur) == 0 && !(cur.ss_flags & SS_DISABLE) && cur.ss_size == kSignalStack && !(cur.ss_flags & SS_ONSTACK))
+            takeSignalStack(cur.ss_sp);
+    }
+    if (g_prevHook) g_prevHook(event, thread, addr, size);
+}
+#endif
+
 bool installHandlers(const QString &path)
 {
     const QByteArray p = QFile::encodeName(path);
@@ -593,15 +662,16 @@ bool installHandlers(const QString &path)
     timespec mono = {};
     clock_gettime(CLOCK_MONOTONIC, &mono);
     g_started = mono.tv_sec;
-    // a stack overflow leaves no room on the main thread's stack: the handler has its own
-    const size_t size = 256 * 1024;
-    void *mem = mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
-    if (mem != MAP_FAILED) {
-        stack_t st = {};
-        st.ss_sp = mem;
-        st.ss_size = size;
-        sigaltstack(&st, nullptr);
-    }
+    g_file = ::open(g_path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+#ifdef Q_OS_LINUX
+    g_mapsFd = ::open("/proc/self/maps", O_RDONLY | O_CLOEXEC);
+#endif
+    std::atexit(removeUnusedFile);
+    giveSignalStack();   // the main thread's: kept to the end
+    g_threadStacks = true;
+#ifdef Q_OS_MACOS
+    g_prevHook = pthread_introspection_hook_install(onThreadEvent);
+#endif
     struct sigaction sa = {};
     sa.sa_sigaction = onSignal;
     sigemptyset(&sa.sa_mask);
@@ -632,6 +702,7 @@ QByteArray buildId()
 // deleted when the program ends; writing a report takes that mark away.
 
 LPTOP_LEVEL_EXCEPTION_FILTER g_prevFilter = nullptr;
+std::atomic<bool> g_threadGuarantee{false};
 HANDLE g_go = nullptr, g_done = nullptr, g_main = nullptr;
 DWORD g_helper = 0, g_mainThread = 0;
 ULONGLONG g_started = 0;
@@ -789,6 +860,7 @@ bool installHandlers(const QString &path)
     CloseHandle(t);
     ULONG room = 64 * 1024;                          // left for the handler after a stack overflow
     SetThreadStackGuarantee(&room);
+    g_threadGuarantee = true;                        // [iss-11] #37 and for every thread started from now on
     g_prevFilter = SetUnhandledExceptionFilter(onException);
     signal(SIGABRT, onAbort);
     return true;
@@ -847,3 +919,85 @@ void noteQtFatal()
 }
 
 } // namespace mx::crash
+
+// [iss-11] L-d not in a sanitizer build: the sanitizer's own pthread_create must stay the one called
+#if defined(__has_feature)
+#if __has_feature(address_sanitizer) || __has_feature(thread_sanitizer) || __has_feature(memory_sanitizer)
+#define MX_NO_THREAD_HOOK 1
+#endif
+#endif
+#if defined(__SANITIZE_ADDRESS__) || defined(__SANITIZE_THREAD__)
+#define MX_NO_THREAD_HOOK 1
+#endif
+
+#if defined(Q_OS_LINUX) && !defined(MX_NO_THREAD_HOOK)
+// [iss-11] #37 every thread started in this program (ours, Qt's, libtorrent's) goes through here: it gets
+// its own signal stack when it starts and gives it back when it ends, so that a stack overflow in any thread
+// leaves a crash file. This definition in the program comes before the C library's; that one does the work.
+namespace {
+struct ThreadStart {
+    void *(*fn)(void *);
+    void *arg;
+};
+
+struct SignalStackHolder {
+    void *mem = mx::crash::giveSignalStack();
+    ~SignalStackHolder() { mx::crash::takeSignalStack(mem); }   // also on pthread_exit (an unwind) and a cancel
+};
+
+void *startThread(void *p)
+{
+    const ThreadStart s = *static_cast<ThreadStart *>(p);
+    delete static_cast<ThreadStart *>(p);
+    SignalStackHolder holder;
+    return s.fn(s.arg);
+}
+} // namespace
+
+// glibc's own name for it (a static program has it when its object is linked in; a shared C library hides it)
+extern "C" int __pthread_create_2_1(pthread_t *, const pthread_attr_t *, void *(*)(void *), void *) __attribute__((weak));
+
+extern "C" int pthread_create(pthread_t *__restrict thread, const pthread_attr_t *__restrict attr, void *(*fn)(void *),
+                              void *__restrict arg) noexcept
+{
+    // [iss-11] L-d the C library's: by name, else (glibc) by the versions it has had, else its internal name if
+    // it is in the program. A statically linked program has no C library to find here: the wrapper is left out
+    // of such builds (src/api/CMakeLists.txt, as for sanitizer builds), so a shared C library is always there.
+    using Real = int (*)(pthread_t *, const pthread_attr_t *, void *(*)(void *), void *);
+    static const Real real = [] {
+        void *f = dlsym(RTLD_NEXT, "pthread_create");
+#ifdef __GLIBC__
+        for (const char *v : {"GLIBC_2.34", "GLIBC_2.2.5", "GLIBC_2.17", "GLIBC_2.1", "GLIBC_2.0"})
+            if (!f) f = dlvsym(RTLD_NEXT, "pthread_create", v);
+#endif
+        if (!f) f = reinterpret_cast<void *>(&__pthread_create_2_1);   // weak: null unless linked in
+        return reinterpret_cast<Real>(f);
+    }();
+    if (!real) {   // no C library function at all: nothing can make a thread, with or without this wrapper
+        static const char msg[] = "octomx: pthread_create of the C library not found\n";
+        [[maybe_unused]] const ssize_t n = ::write(2, msg, sizeof msg - 1);
+        return ENOSYS;
+    }
+    if (!mx::crash::g_threadStacks.load()) return real(thread, attr, fn, arg);
+    auto *s = new (std::nothrow) ThreadStart{fn, arg};
+    if (!s) return real(thread, attr, fn, arg);
+    const int r = real(thread, attr, startThread, s);
+    if (r != 0) delete s;
+    return r;
+}
+#endif
+
+#ifdef Q_OS_WIN
+// [iss-11] #37 every thread started in this program: room kept on its stack for the handler after a stack
+// overflow (SetThreadStackGuarantee is per thread; the main thread's is set at install). Called by the system
+// in the new thread before it runs (a TLS callback of the program).
+namespace {
+void NTAPI onThreadAttach(PVOID, DWORD reason, PVOID)
+{
+    if (reason != DLL_THREAD_ATTACH || !mx::crash::g_threadGuarantee.load()) return;
+    ULONG room = 32 * 1024;
+    SetThreadStackGuarantee(&room);
+}
+} // namespace
+extern "C" __attribute__((used, section(".CRT$XLM"))) const PIMAGE_TLS_CALLBACK mx_crash_thread_attach = onThreadAttach;
+#endif

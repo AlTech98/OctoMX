@@ -444,7 +444,7 @@ void UploadManager::process()
             d.userHash = c.userHash;
             d.cryptOptions = c.cryptOptions;   // [enc-1] was 0x01: obfuscated connect-backs to clients without crypt failed
             c.connectingBack = true;
-            c.pc = m_core->connectPeer(d);
+            c.pc = m_core->connectPeerNow(d, Ed2kCore::Asker::Own, "upload slot");   // [iss-11] H1 as eMule (TryToConnect(true))
             if (!c.pc) { c.connectingBack = false; c.addNextConnect = true; }
             ++idx;
             continue;
@@ -570,6 +570,9 @@ void UploadManager::endSession(Client &c, const QString &why, bool requeue)
             c.pc->disconnect(this);
             if (requeue && c.pc->isOpen()) c.pc->send(PROT_EDONKEY, OP_OUTOFPARTREQS);
             c.pc->uploadRole = false;
+            // [iss-11] H1 back to the timeout of a connection without a transfer (eMule: CONNECTION_TIMEOUT 40 s);
+            // the 2 minutes of an upload kept an ended slot's connection in the table that long
+            if (!c.pc->downloadSink()) c.pc->setIdleTimeoutMs(45000);
         }
         m_core->log(QStringLiteral("upload to %1 ended (%2, %3 sent)").arg(c.pc ? userText(c.pc->describe()) : userText(c.key), why, formatBytes(c.sessionBytes)));
         report(c, true);

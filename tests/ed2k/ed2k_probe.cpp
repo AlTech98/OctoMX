@@ -54,6 +54,7 @@ static void sleepMs(int ms) { waitFor([] { return false; }, ms); }
 
 int main(int argc, char **argv)
 {
+    qputenv("MX_LOOPBACK_ONLY", "0");   // [iss-11] the real network, on purpose (the test support would set 1)
     QCoreApplication app(argc, argv);
     g_clock.start();
     mx::registerMetaTypes();

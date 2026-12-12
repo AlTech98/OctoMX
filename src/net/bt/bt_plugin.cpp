@@ -193,6 +193,25 @@ void BtPlugin::prepareStop(bool closeNow)
     toWorker([w] { w->beginOffline(); });
 }
 
+// [iss-11] estimates: a connected peer with its buffers in libtorrent ~40 KB, a torrent's record and
+// state ~8 KB plus its piece hashes (20 bytes a piece)
+QList<MemoryUse> BtPlugin::memoryUse() const
+{
+    qint64 torrents = 0, peers = 0, pieces = 0, seeds = 0;
+    for (const BtPlugin *side : {static_cast<const BtPlugin *>(this), static_cast<const BtPlugin *>(m_hidden)}) {
+        if (!side) continue;
+        torrents += side->m_snap.size();
+        seeds += side->m_seedTi.size();
+        for (const TorrentSnapshot &t : side->m_snap) {
+            peers += t.seeds + t.peers;
+            pieces += t.numPieces;
+        }
+    }
+    return {{QStringLiteral("BitTorrent torrents"), torrents, torrents * 8192 + pieces * 20},
+            {QStringLiteral("BitTorrent library seeds"), seeds, 0},
+            {QStringLiteral("BitTorrent peers"), peers, peers * 40 * 1024}};
+}
+
 bool BtPlugin::savePending() const
 {
     return (m_hidden && m_hidden->savePending()) || (m_worker && m_quitPrepared && m_worker->quitSaving());

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // [crash-1] see mx/problem_report.h
 #include "mx/problem_report.h"
+#include "mx/net_policy.h"
 
 #include <QtCore/QDir>
 #include <QtCore/QFile>
@@ -323,9 +324,14 @@ QString text(Core *core, const QString &crashFile, bool uncleanStop)
     out += QStringLiteral("OctoMX %1, Qt %2\n%3, %4 %5, %6\n")
                .arg(QStringLiteral(MX_VERSION_FULL), QString::fromLatin1(qVersion()), QSysInfo::prettyProductName(), QSysInfo::kernelType(),
                     QSysInfo::kernelVersion(), QSysInfo::currentCpuArchitecture());
+    // [iss-11] G-2 a test setting in the environment (a program value, not user text)
+    if (const QString lo = mx::netpolicy::loopbackOnlyNotice(); !lo.isEmpty()) out += lo + QStringLiteral("\n");
     const QString crash = crashText(crashFile);
     if (!crash.isEmpty()) out += QStringLiteral("\n--- Last crash ---\n") + crash;
     else if (uncleanStop) out += QStringLiteral("\n--- Last stop ---\nOctoMX was not closed properly and left no crash file (it was ended from outside, the computer stopped, or the system ended it at once).\n");
+    // [iss-11] what the last session wrote about itself every minute and when heavy work started
+    const QString record = (uncleanStop || !crash.isEmpty()) ? core->lastStopRecord().trimmed() : QString();
+    if (!record.isEmpty()) out += QStringLiteral("What it wrote about itself shortly before:\n") + record + QLatin1Char('\n');
     out += QStringLiteral("\n--- Networks now ---\n") + networksText(core->network());
     out += QStringLiteral("\n--- Changed settings ---\n") + settingsText(core->settings());
     return out;

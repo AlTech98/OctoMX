@@ -473,6 +473,18 @@ void GnutellaPlugin::recheckConnectivity()
     }
 }
 
+// [iss-11] estimates: a connection with its buffers and query routing table ~96 KB, a known host ~100
+// bytes, an alternate location or a servent ~120 bytes, a remembered query ~40 bytes
+QList<mx::MemoryUse> GnutellaPlugin::memoryUse() const
+{
+    qint64 alts = 0;
+    for (const auto &l : m_altLocs) alts += l.size();
+    return {{QStringLiteral("Gnutella connections"), qint64(m_conns.size()), qint64(m_conns.size()) * 96 * 1024},
+            {QStringLiteral("Gnutella hosts known"), qint64(m_hosts.size()), qint64(m_hosts.size()) * 100},
+            {QStringLiteral("Gnutella alternate sources"), alts + m_servents.size(), (alts + m_servents.size()) * 120},
+            {QStringLiteral("Gnutella queries remembered"), qint64(m_seenQueries.size()), qint64(m_seenQueries.size()) * 40}};
+}
+
 mx::PluginDiagnostics GnutellaPlugin::diagnostics() const
 {
     mx::PluginDiagnostics d;
