@@ -22,6 +22,7 @@ namespace mx::ui {
 namespace {
 double g_scale = 1.0;
 int g_smooth = -1;   // -1 = automatic (on above 100 %)
+int g_themeSmooth = -1;   // [theme-1] the theme's antialias, -1 = not said
 QHash<int, int> g_fontPx;
 
 int roundEdge(double v)
@@ -154,7 +155,17 @@ QFont fitFont(const QFont &f, const QString &text, int width)
 
 bool smoothFonts()
 {
+    if (g_smooth < 0 && g_themeSmooth >= 0)   // [theme-1] Automatic: the theme decides when it says
+        return g_themeSmooth > 0;
     return g_smooth < 0 ? g_scale > 1.0 : g_smooth > 0;
+}
+
+void setThemeSmoothFonts(int on)
+{
+    if (g_themeSmooth == on)
+        return;
+    g_themeSmooth = on;
+    g_fontPx.clear();
 }
 
 void setSmoothFonts(bool on)

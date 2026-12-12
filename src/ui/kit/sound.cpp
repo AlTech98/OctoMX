@@ -4,6 +4,7 @@
 #include "mx/child_process.h"
 
 #include <QtCore/QDataStream>
+#include <QtCore/QCryptographicHash>
 #include <QtCore/QDir>
 #include <QtCore/QFile>
 #include <QtCore/QFileInfo>
@@ -29,6 +30,12 @@ Hook &hook()
 {
     static Hook h;
     return h;
+}
+
+QHash<QString, QByteArray> &themeSounds()
+{
+    static QHash<QString, QByteArray> s;
+    return s;
 }
 
 QString &last()
@@ -86,6 +93,71 @@ QString builtinFile()
         path.clear();
     return path;
 }
+
+// [theme-1] the folder of the theme sounds (the profile's), and the files made in it this run
+QString &themeSoundDir()
+{
+    static QString d;
+    return d;
+}
+
+// a regular file that is not a link, with exactly these bytes
+bool sameRegularFile(const QString &path, const QByteArray &bytes)
+{
+    const QFileInfo fi(path);
+    if (fi.isSymLink() || !fi.isFile() || fi.size() != bytes.size())
+        return false;
+    QFile f(path);
+    return f.open(QIODevice::ReadOnly) && f.readAll() == bytes;
+}
+
+// the name of a theme sound's file: the event and a hash of the bytes (the same in every run)
+QString themeFileName(const QString &event, const QByteArray &bytes)
+{
+    const QByteArray h = QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex().left(16);
+    return QStringLiteral("%1-%2.wav").arg(event, QString::fromLatin1(h));
+}
+
+// [theme-1] a theme's sound as a file the player can open: <profile>/theme-sounds/<event>-<hash>.wav
+QString themeFile(const QString &event)
+{
+    const auto it = themeSounds().constFind(event);
+    const QString dir = themeSoundDir();
+    if (it == themeSounds().constEnd() || dir.isEmpty())
+        return QString();
+    const QFileInfo di(dir);
+    if (di.isSymLink() || (di.exists() && !di.isDir()) || !QDir().mkpath(dir))
+        return QString();
+    const QString path = QDir(dir).filePath(themeFileName(event, *it));
+    if (sameRegularFile(path, *it))
+        return path;
+    // anything else of that name goes (a link is removed, not followed); the new file is made exclusively
+    QFile::remove(path);
+    QFile f(path);
+    if (!f.open(QIODevice::WriteOnly | QIODevice::NewOnly) || f.write(*it) != it->size()) {
+        f.close();
+        QFile::remove(path);
+        return QString();
+    }
+    f.close();
+    return path;
+}
+
+// every file in the folder that the sounds in use do not need goes: those of the theme before, and those
+// left by an earlier run (a crash, another theme then)
+void clearThemeFiles()
+{
+    const QString dir = themeSoundDir();
+    if (dir.isEmpty() || QFileInfo(dir).isSymLink() || !QFileInfo(dir).isDir())
+        return;
+    QStringList keep;
+    for (auto it = themeSounds().constBegin(); it != themeSounds().constEnd(); ++it)
+        keep << themeFileName(it.key(), it.value());
+    const QDir d(dir);
+    for (const QString &f : d.entryList(QDir::Files | QDir::System | QDir::Hidden | QDir::NoDotAndDotDot))
+        if (!keep.contains(f))
+            QFile::remove(d.filePath(f));
+}
 #endif
 
 } // namespace
@@ -99,6 +171,39 @@ bool suppressed()
 }
 
 void setHook(const Hook &h) { hook() = h; }
+
+void setThemeSounds(const QHash<QString, QByteArray> &sounds)
+{
+#ifdef Q_OS_WIN
+    // a sound of the old theme may be playing from its memory: stop it before that memory goes
+    if (!themeSounds().isEmpty())
+        PlaySoundW(nullptr, nullptr, 0);
+    themeSounds() = sounds;
+#else
+    themeSounds() = sounds;
+    clearThemeFiles();   // what these sounds do not use, from this run or an earlier one
+#endif
+}
+
+void setThemeSoundDir(const QString &dir)
+{
+#ifndef Q_OS_WIN
+    themeSoundDir() = dir;
+    clearThemeFiles();   // left by an earlier run: only the sounds in use stay
+#else
+    Q_UNUSED(dir)
+#endif
+}
+
+QString themeSoundFile(const QString &event)
+{
+#ifndef Q_OS_WIN
+    return themeFile(event);
+#else
+    Q_UNUSED(event)
+    return QString();
+#endif
+}
 
 QString lastPlayed() { return last(); }
 
@@ -177,7 +282,11 @@ QString choiceFor(const Settings *s, Event e)
 
 QString alert(const Settings *s, Event e)
 {
-    const QString what = choiceFor(s, e);
+    QString what = choiceFor(s, e);
+    // [theme-1] the theme's sound for this event instead of the built-in chime
+    const char *name = e == Event::Message ? "message" : e == Event::HotlistOnline ? "online" : "download";
+    if (what == QLatin1String("sound") && themeSounds().contains(QLatin1String(name)))
+        what = QStringLiteral("theme:") + QLatin1String(name);
     if (!what.isEmpty())
         play(what);
     return what;
@@ -205,6 +314,12 @@ bool play(const QString &what)
         static const QByteArray wav = builtinWav();   // must stay alive while PlaySound plays it
         return PlaySoundW(reinterpret_cast<LPCWSTR>(wav.constData()), nullptr, SND_MEMORY | SND_ASYNC | SND_NODEFAULT) != 0;
     }
+    if (what.startsWith(QLatin1String("theme:"))) {   // [theme-1] stays alive in themeSounds() while it plays
+        const auto it = themeSounds().constFind(what.mid(6));
+        if (it == themeSounds().constEnd())
+            return false;
+        return PlaySoundW(reinterpret_cast<LPCWSTR>(it->constData()), nullptr, SND_MEMORY | SND_ASYNC | SND_NODEFAULT) != 0;
+    }
     const QString native = QDir::toNativeSeparators(what);
     return PlaySoundW(reinterpret_cast<LPCWSTR>(native.utf16()), nullptr, SND_FILENAME | SND_ASYNC | SND_NODEFAULT) != 0;
 #else
@@ -215,7 +330,9 @@ bool play(const QString &what)
         QApplication::beep();
         return true;
     }
-    const QString file = what == QLatin1String("sound") ? builtinFile() : what;
+    const QString file = what == QLatin1String("sound") ? builtinFile()
+                         : what.startsWith(QLatin1String("theme:")) ? themeFile(what.mid(6))
+                                                                    : what;
     if (exe.isEmpty() || file.isEmpty()) {
         QApplication::beep();
         return true;

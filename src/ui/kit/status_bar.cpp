@@ -37,6 +37,13 @@ void FloatTab::paintEvent(QPaintEvent *)
     p.fillRect(rect(), Face);
     const int h = height();
     const int t = uiLine();
+    if (draw::flat()) {   // [theme-1] flat: an outlined tab, round at the bottom
+        draw::panel(&p, rect().adjusted(0, -S(6), 0, 0), Button, Border, draw::radius(), draw::borderWidth());
+        p.setPen(Text);
+        p.setFont(normalFont());
+        p.drawText(QRect(0, -S(2), width(), h + S(1)), Qt::AlignHCenter | Qt::AlignVCenter, m_text);
+        return;
+    }
     // upside-down sheet tab: white slanted left edge, gray slanted right edge and bottom
     for (int y = 0; y < h; ++y) {
         const int inset = y * S(4) / (h - 1);   // 0..4

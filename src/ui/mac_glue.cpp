@@ -31,13 +31,17 @@ OpenEventFilter::OpenEventFilter(QObject *parent) : QObject(parent)
 
 QString OpenEventFilter::linkOf(const QString &file, const QString &url)
 {
+    // [theme-1] .octotheme files too (MainWindow::addLinks asks before installing them)
+    const auto opens = [](const QString &f) {
+        return f.endsWith(QLatin1String(".torrent"), Qt::CaseInsensitive) || f.endsWith(QLatin1String(".octotheme"), Qt::CaseInsensitive);
+    };
     if (!file.isEmpty())
-        return file.endsWith(QLatin1String(".torrent"), Qt::CaseInsensitive) ? QFileInfo(file).absoluteFilePath() : QString();
+        return opens(file) ? QFileInfo(file).absoluteFilePath() : QString();
     const QUrl u(url);
     const QString s = u.scheme().toLower();
     if (s == QLatin1String("magnet") || s == QLatin1String("ed2k"))
         return url;
-    if (u.isLocalFile() && u.toLocalFile().endsWith(QLatin1String(".torrent"), Qt::CaseInsensitive))
+    if (u.isLocalFile() && opens(u.toLocalFile()))
         return u.toLocalFile();
     return QString();
 }

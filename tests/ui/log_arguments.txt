@@ -663,6 +663,10 @@ to.y()  # number
 key  # setting name
 v  # setting value, a font choice
 
+[src/ui/kit/theme_manager.cpp]
+baseId  # program (the id of a built-in theme the 5.x colours were made for)
+replaced  # count
+
 [src/ui/main_window_b.cpp]
 label  # program (name of a script check)
 clock->elapsed()  # time

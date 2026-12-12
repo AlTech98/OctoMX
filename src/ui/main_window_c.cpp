@@ -33,9 +33,11 @@
 #include "ui/dialogs/close_prompt.h"
 #include "ui/dialogs/settings_binding.h"
 #include "ui/dialogs/settings_dialog.h"
+#include "ui/dialogs/settings_themes.h"
 #include "ui/dialogs/setup_wizard.h"
 #include "ui/kit/colors.h"
 #include "ui/kit/icons.h"
+#include "ui/kit/theme_manager.h"
 #include "ui/kit/scale.h"
 #include "ui/main_window.h"
 #include "ui/os_integration.h"
@@ -216,28 +218,51 @@ bool MainWindow::handleCloseRequest()
 
 QMenu *createColorThemeMenu(MainWindow *mw, QWidget *parent)
 {
-    auto *m = new QMenu(QObject::tr("Color Theme"), parent);
+    // [theme-1] every theme (built-in and installed) and Follow system; also the way back from a theme
+    // that makes the windows hard to use (the tray menu is drawn by the system on most desktops)
+    auto *m = new QMenu(QObject::tr("Theme"), parent);
     m->setObjectName(QStringLiteral("colorThemeMenu"));
-    auto *group = new QActionGroup(m);
-    group->setExclusive(true);
-    const struct { const char *text; const char *id; } items[] = {
-        {QT_TR_NOOP("Dark (classic)"), "dark"}, {QT_TR_NOOP("Light"), "light"}, {QT_TR_NOOP("Follow system"), "system"}};
-    for (const auto &it : items) {
-        QAction *a = m->addAction(QObject::tr(it.text));
-        a->setCheckable(true);
-        a->setData(QString::fromLatin1(it.id));
-        group->addAction(a);
-        QObject::connect(a, &QAction::triggered, mw, [mw, id = QString::fromLatin1(it.id)] {
-            mw->core()->settings()->setValue(keys::ui::ColorTheme, id);
-        });
-    }
-    auto sync = [m, mw] {
-        const QString cur = mw->core()->settings()->s(keys::ui::ColorTheme);
-        for (QAction *a : m->actions())
-            a->setChecked(a->data().toString() == cur);
+    auto fill = [m, mw] {
+        m->clear();
+        auto *group = new QActionGroup(m);
+        group->setExclusive(true);
+        themes::Manager *tm = themes::Manager::instance();
+        const QString cur = tm->chosenId();
+        auto add = [&](const QString &text, const QString &id) {
+            QAction *a = m->addAction(text);
+            a->setCheckable(true);
+            a->setData(id);
+            a->setChecked(id == cur);
+            group->addAction(a);
+            QObject::connect(a, &QAction::triggered, mw, [mw, id] {
+                themes::Manager *tm = themes::Manager::instance();
+                const QString previous = tm->chosenId();
+                QString why;
+                if (!tm->choose(id, &why)) {
+                    mw->showNotice(themes::plainText(why));
+                    return;
+                }
+                if (tm->applied() && !tm->applied()->builtin)
+                    offerKeepTheme(mw, previous);
+            });
+        };
+        // the built-in themes first, then the installed ones, marked (a theme named "Classic" from someone
+        // else can never pass for the way back); "&" stays a character, not a shortcut mark
+        bool line = false;
+        for (const themes::Entry &e : tm->available()) {
+            if (!e.info)
+                continue;
+            if (!e.builtin && !line) {
+                m->addSeparator();
+                line = true;
+            }
+            add(themeMenuName(e).replace(QLatin1Char('&'), QStringLiteral("&&")), e.id);
+        }
+        m->addSeparator();
+        add(QObject::tr("Follow system"), QStringLiteral("system"));
     };
-    sync();
-    QObject::connect(m, &QMenu::aboutToShow, m, sync);
+    fill();
+    QObject::connect(m, &QMenu::aboutToShow, m, fill);
     return m;
 }
 
@@ -282,8 +307,15 @@ TrayController::TrayController(MainWindow *mw) : QObject(mw), m_mw(mw)
 {
     setObjectName(QStringLiteral("trayController"));
     buildMenus();
-    m_icon = new QSystemTrayIcon(appIcon(), this);
+    m_icon = new QSystemTrayIcon(mx::ui::trayIcon(), this);   // [theme-1] the program's icon unless a theme has "tray"
     m_icon->setObjectName(QStringLiteral("trayIcon"));
+    connect(themes::Manager::instance(), &themes::Manager::changed, m_icon, [this] { m_icon->setIcon(mx::ui::trayIcon()); });
+    // [theme-1] a theme that was not kept (OctoMX ended during "Keep This Theme?") was taken back at this start
+    QTimer::singleShot(0, mw, [mw] {
+        const QString notice = themes::Manager::instance()->takeStartNotice();
+        if (!notice.isEmpty())
+            mw->showNotice(notice);
+    });
     m_icon->setContextMenu(m_menu);
     m_icon->setToolTip(mw->windowTitle());
     connect(mw, &QWidget::windowTitleChanged, m_icon, [this](const QString &t) { m_icon->setToolTip(t); });

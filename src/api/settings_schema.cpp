@@ -732,7 +732,16 @@ QList<SettingDef> buildSchema()
     B.s(ui::ConnectionDefaults, QString(), "Connection type the transfer slots were set for");
     // [post-1]
     B.e(ui::ColorTheme, QStringLiteral("dark"), L({"dark", "light", "system"}), "Color theme",
-        L({"Dark (classic)", "Light", "Follow system"}));   // [ui-h] not hidden: Settings > Appearance shows it
+        L({"Dark (classic)", "Light", "Follow system"}));
+    B.hide();   // [theme-1] the legacy alias of ui/theme (Settings shows ui/theme)
+    // [theme-1] themes: an id, not an enum (installed themes have their own ids)
+    B.s(ui::Theme, QStringLiteral("classic"), "Theme");
+    B.s(ui::ThemeApplied, QString(), "Theme the colour and font settings were made for");
+    B.hide();
+    B.sl(ui::ThemeOwn, QStringList(), "Colours and fonts you set yourself");
+    B.hide();
+    B.s(ui::ThemeToConfirm, QString(), "Theme to go back to when a new theme was not kept");
+    B.hide();
     B.map(QLatin1StringView("ui/columns/*"), "Column widths / order");
     B.bytes(QLatin1StringView("ui/splitters/*"), "Splitter positions");
     B.map(QLatin1StringView("ui/sort/*"), "Sort column");

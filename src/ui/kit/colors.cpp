@@ -8,6 +8,7 @@
 #include <cmath>
 
 #include "mx/services.h"
+#include "ui/kit/theme_manager.h"
 
 namespace mx::ui {
 
@@ -150,14 +151,15 @@ bool Colors::showGrid() const
 
 void Colors::attach(mx::Settings *s)
 {
-    // [post-1] "Follow system": the OS switched between light and dark (connected once, as soon as
-    // a GUI application exists)
-    static bool hinted = false;
-    if (!hinted) {
-        if (auto *app = qobject_cast<QGuiApplication *>(QCoreApplication::instance())) {
-            hinted = true;
-            connect(app->styleHints(), &QStyleHints::colorSchemeChanged, this, [this] { scheduleApply(); });
-        }
+    // [theme-1] a theme was applied: the colours are read again, and the windows that follow the list
+    // variant (light / dark) are told
+    static bool hooked = false;
+    if (!hooked) {
+        hooked = true;
+        connect(themes::Manager::instance(), &themes::Manager::changed, this, [this] {
+            reload();
+            emit themeChanged(theme());
+        });
     }
     if (m_conn)
         disconnect(m_conn);
@@ -170,8 +172,6 @@ void Colors::attach(mx::Settings *s)
             }
         });
         m_conn = connect(s, &mx::Settings::changed, this, [this](const QString &key, const QVariant &) {
-            if (key == QLatin1String(keys::ui::ColorTheme) || key == QLatin1String(keys::colors::ThemeApplied))
-                scheduleApply();
             if (key.startsWith(QLatin1String("colors/")) && !m_batch)
                 reload();
             if (key == QLatin1String(keys::ui::ShowGrid))   // [ui-h]
@@ -179,7 +179,14 @@ void Colors::attach(mx::Settings *s)
         });
     }
     reload();
-    applyTheme();   // e.g. "Follow system" and the system is now light, or a profile edited by hand
+    themes::Manager::instance()->attach(s);   // [theme-1] migrates a 5.x profile once, shows the chosen theme
+}
+
+void Colors::setBatch(bool on)
+{
+    m_batch = on;
+    if (!on)
+        reload();
 }
 
 void Colors::reload()
@@ -193,7 +200,6 @@ void Colors::scheduleApply()
     if (m_applyPending)
         return;
     m_applyPending = true;
-    // queued: never rewrite colours from inside another Settings::changed handler
     QTimer::singleShot(0, this, [this] {
         m_applyPending = false;
         applyTheme();
@@ -224,19 +230,17 @@ ColorTheme Colors::wantedTheme(const mx::Settings *s)
 {
     if (!s)
         return ColorTheme::Dark;
-    const QString t = s->s(QString(keys::ui::ColorTheme));
-    if (t == QLatin1String("light"))
-        return ColorTheme::Light;
-    if (t == QLatin1String("system"))
-        return systemScheme() == 1 ? ColorTheme::Light : ColorTheme::Dark;   // no answer: Dark
-    return ColorTheme::Dark;
+    const QString id = themes::Manager::resolve(s->s(QString(keys::ui::Theme)));
+    if (id == themes::look().id)
+        return themes::look().variant == QLatin1String("light") ? ColorTheme::Light : ColorTheme::Dark;
+    QString why;
+    const themes::ThemePtr t = themes::Manager::instance()->info(id, &why);   // the variant: the [theme] part is enough
+    return t && t->variant == QLatin1String("light") ? ColorTheme::Light : ColorTheme::Dark;
 }
 
 ColorTheme Colors::theme() const
 {
-    if (!m_settings)
-        return ColorTheme::Dark;
-    return m_settings->s(QString(keys::colors::ThemeApplied)) == QLatin1String("light") ? ColorTheme::Light : ColorTheme::Dark;
+    return themes::look().variant == QLatin1String("light") ? ColorTheme::Light : ColorTheme::Dark;
 }
 
 QColor Colors::themeDefault(const QString &key, ColorTheme t)
@@ -251,30 +255,7 @@ QColor Colors::themeDefault(const QString &key, ColorTheme t)
 
 void Colors::applyTheme()
 {
-    if (!m_settings)
-        return;
-    const ColorTheme from = theme(), to = wantedTheme(m_settings);
-    if (from == to)
-        return;
-    m_batch = true;
-    int replaced = 0, kept = 0;
-    for (const QString &key : knownKeys()) {
-        const QColor oldDef = themeDefault(key, from), newDef = themeDefault(key, to);
-        if (oldDef == newDef)
-            continue;
-        const QColor cur(m_settings->s(key));
-        if (!cur.isValid() || cur == oldDef) {
-            m_settings->setValue(key, newDef.name());
-            ++replaced;
-        } else {
-            ++kept;   // the user's own colour
-        }
-    }
-    m_settings->setValue(QString(keys::colors::ThemeApplied), themeId(to));
-    m_batch = false;
-    qInfo("octomx: colour theme %s (%d colours replaced, %d customised kept)", qPrintable(themeId(to)), replaced, kept);
-    reload();
-    emit themeChanged(to);
+    themes::Manager::instance()->follow();
 }
 
 double Colors::contrast(const QColor &a, const QColor &b)
@@ -302,13 +283,38 @@ QStringList Colors::knownKeys()
     return l;
 }
 
+bool chrome::set(const QString &key, const QColor &c)
+{
+    static const QHash<QString, QColor *> table = {
+        {QStringLiteral("face"), &detail::face}, {QStringLiteral("button"), &detail::button},
+        {QStringLiteral("light"), &detail::light}, {QStringLiteral("shadow"), &detail::shadow},
+        {QStringLiteral("darkShadow"), &detail::darkShadow}, {QStringLiteral("text"), &detail::text},
+        {QStringLiteral("disabledText"), &detail::disabledText}, {QStringLiteral("highlight"), &detail::highlight},
+        {QStringLiteral("tooltip"), &detail::tooltip}, {QStringLiteral("base"), &detail::base},
+        {QStringLiteral("baseText"), &detail::baseText}, {QStringLiteral("highlightText"), &detail::highlightText},
+        {QStringLiteral("tooltipText"), &detail::tooltipText}, {QStringLiteral("link"), &detail::link},
+        {QStringLiteral("linkVisited"), &detail::linkVisited}, {QStringLiteral("selectedTab"), &detail::selectedTab},
+        {QStringLiteral("border"), &detail::border}, {QStringLiteral("accent"), &detail::accent},
+        {QStringLiteral("scrollTrack"), &detail::scrollTrack}, {QStringLiteral("scrollThumb"), &detail::scrollThumb},
+        {QStringLiteral("menu"), &detail::menu}, {QStringLiteral("menuText"), &detail::menuText},
+        {QStringLiteral("findMark"), &detail::findMark}, {QStringLiteral("findMarkBorder"), &detail::findMarkBorder}};
+    QColor *slot = table.value(key);
+    if (!slot || !c.isValid())
+        return false;
+    *slot = c;
+    return true;
+}
+
 QColor Colors::get(const QString &key) const
 {
     auto it = m_cache.constFind(key);
     if (it != m_cache.constEnd())
         return *it;
     QColor c;
-    if (m_settings) {
+    // [theme-1] --theme <file>: the theme's colour for a key the user does not own (no setting written)
+    if (const QString lent = themes::temporaryValue(key); !lent.isEmpty())
+        c = QColor(lent);
+    if (!c.isValid() && m_settings) {
         const QVariant v = m_settings->value(key);
         if (v.isValid()) {
             const QColor sc(v.toString());
@@ -317,7 +323,7 @@ QColor Colors::get(const QString &key) const
         }
     }
     if (!c.isValid())
-        c = themeDefault(key, theme()).isValid() ? themeDefault(key, theme()) : QColor(Qt::white);
+        c = themes::look().color(key).isValid() ? themes::look().color(key) : QColor(Qt::white);
     m_cache.insert(key, c);
     return c;
 }

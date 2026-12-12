@@ -357,12 +357,13 @@ bool SearchMark::eventFilter(QObject *o, QEvent *e)
 void SearchMark::paintEvent(QPaintEvent *)
 {
     QPainter p(this);
-    // multiplied: a yellow ground under text that stays as dark as it was
-    p.setCompositionMode(QPainter::CompositionMode_Multiply);
-    p.fillRect(rect(), QColor(0xFF, 0xF2, 0x8C));
+    // multiplied: a yellow ground under text that stays as dark as it was; [theme-1] the theme's
+    // "findMark", and on a dark theme screened instead (light text stays light)
+    p.setCompositionMode(chrome::FindMark.lightness() >= 128 ? QPainter::CompositionMode_Multiply : QPainter::CompositionMode_Screen);
+    p.fillRect(rect(), chrome::FindMark);
     p.setCompositionMode(QPainter::CompositionMode_SourceOver);
     const int line = uiLine() * (m_current ? 2 : 1);
-    const QColor c = m_current ? chrome::MenuHighlight : QColor(0xC0, 0x90, 0x00);
+    const QColor c = m_current ? chrome::MenuHighlight : chrome::FindMarkBorder;
     p.fillRect(0, 0, width(), line, c);
     p.fillRect(0, height() - line, width(), line, c);
     p.fillRect(0, 0, line, height(), c);

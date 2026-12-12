@@ -36,6 +36,7 @@
 #include "mx/update_check.h"
 #include "single_instance.h"
 #include "ui/kit/colors.h"
+#include "ui/kit/theme_manager.h"
 #include "ui/kit/icons.h"
 #include "ui/kit/session.h"
 #include "ui/kit/scale.h"
@@ -459,7 +460,12 @@ int main(int argc, char **argv)
     const QCommandLineOption oMin(QStringLiteral("minimized"), QStringLiteral("Start minimized."));
     const QCommandLineOption oIcons(QStringLiteral("export-icons"), QStringLiteral("Write the app icon files."), QStringLiteral("dir"));
     const QCommandLineOption oNoWizard(QStringLiteral("no-wizard"), QStringLiteral("Do not show the Setup Wizard on the first start."));
-    for (const auto *o : {&oProfile, &oDemo, &oFrozen, &oPage, &oSize, &oShot, &oDelay, &oScript, &oMin, &oIcons, &oNoWizard})
+    // [theme-1] the way back from a theme that makes the windows unusable (--theme classic), and for
+    // theme makers: a theme file or folder shown for this run only, without installing it
+    const QCommandLineOption oTheme(QStringLiteral("theme"),
+                                    QStringLiteral("Use a theme: its id (classic = the classic look), or an .octotheme file or theme folder to try without installing it."),
+                                    QStringLiteral("id|file"));
+    for (const auto *o : {&oProfile, &oDemo, &oFrozen, &oPage, &oSize, &oShot, &oDelay, &oScript, &oMin, &oIcons, &oNoWizard, &oTheme})
         cl.addOption(*o);
     cl.addPositionalArgument(QStringLiteral("links"), QStringLiteral("magnet:, ed2k://, http(s):// links or .torrent files."));
     cl.process(app);
@@ -546,6 +552,11 @@ int main(int argc, char **argv)
 
     const bool demo = cl.isSet(oDemo) || cl.isSet(oFrozen);
     mx::Core *core = createCore(profile, demo, cl.isSet(oFrozen));
+    mx::ui::themes::Manager::instance()->setProfileDir(profile);   // [theme-1] <profile>/themes
+    // [theme-1] --theme: shown instead of the chosen theme, which is then not read at all (the way back
+    // from a theme that cannot be used; a refusal is logged and the chosen theme is shown)
+    if (cl.isSet(oTheme))
+        mx::ui::themes::Manager::instance()->setStartTheme(cl.value(oTheme));
     mx::ui::Colors::instance()->attach(core->settings());
     if (cl.isSet(oFrozen))
         core->settings()->setValue(mx::keys::ui::Geometry, QByteArray());   // reproducible placement

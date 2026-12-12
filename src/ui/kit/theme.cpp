@@ -5,6 +5,7 @@
 #include <QtCore/QFile>
 #include <QtGui/QFontDatabase>
 #include <QtGui/QFontMetrics>
+#include <QtGui/QFontMetricsF>
 #include <QtGui/QGuiApplication>
 #include <QtWidgets/QApplication>
 #include <QtWidgets/QStyleFactory>
@@ -16,6 +17,7 @@
 #include "ui/kit/classic_style.h"
 #include "ui/kit/colors.h"
 #include "ui/kit/scale.h"
+#include "ui/kit/theme_manager.h"
 
 namespace mx::ui {
 
@@ -331,9 +333,24 @@ QFont Fonts::parse(const QString &value, const QFont &fallback)
     // pixel sizes like everything else in the kit (96 dpi: 8 pt = 11 px)
     QFont f = classicFont(qBound(6, qRound(pt * 96.0 / 72.0), 72), bold);
     // "Tahoma" is the kit's Tahoma (the bundled one with Windows metrics unless the genuine one exists)
+    // [theme-1] "@system": the system's own UI font (a theme's [fonts])
+    const bool system = family.compare(QLatin1String("@system"), Qt::CaseInsensitive) == 0;
+    if (system)
+        family = themes::resolveFamily(family);
     if (!family.isEmpty() && family.compare(QLatin1String("Tahoma"), Qt::CaseInsensitive) != 0 &&
-        family.compare(uiFontFamily(), Qt::CaseInsensitive) != 0)
+        family.compare(uiFontFamily(), Qt::CaseInsensitive) != 0) {
+        const QFont tahoma = f;
         f.setFamily(family);
+        // [theme-1] the windows are laid out for Tahoma: the system font of a theme is made as small as
+        // needed for a text to take no more room than in Tahoma (system fonts like DejaVu Sans run wider)
+        if (system && f.pixelSize() > 0) {
+            const QString sample = QStringLiteral("Auto Find Sources Settings Ignored 0123456789");
+            const qreal room = QFontMetricsF(tahoma).horizontalAdvance(sample) * 1.02;
+            const int floor = qMax(6, f.pixelSize() * 3 / 4);
+            while (f.pixelSize() > floor && QFontMetricsF(f).horizontalAdvance(sample) > room)
+                f.setPixelSize(f.pixelSize() - 1);
+        }
+    }
     f.setItalic(italic);
     return f;
 }
@@ -363,7 +380,9 @@ void Fonts::reload()
         if (!m_settings)
             return builtin;
         const QString k = QString::fromLatin1(key);
-        const QString v = m_settings->value(k).toString();
+        // [theme-1] --theme <file>: the theme's font where the user has none of their own
+        const QString lent = themes::temporaryValue(k);
+        const QString v = lent.isEmpty() ? m_settings->value(k).toString() : lent;
         // the default value is the built-in face exactly (its metrics are tuned to the references)
         if (v.isEmpty() || v == m_settings->defaultValue(k).toString())
             return builtin;
@@ -395,9 +414,10 @@ QPalette classicPalette()
 {
     using namespace chrome;
     QPalette p;
+    // [theme-1] every role from the chrome colours of the theme (Classic: the Windows 2000 scheme)
     for (QPalette::ColorGroup g : {QPalette::Active, QPalette::Inactive, QPalette::Disabled}) {
         p.setColor(g, QPalette::Window, Face);
-        p.setColor(g, QPalette::Button, Face);
+        p.setColor(g, QPalette::Button, Button);
         p.setColor(g, QPalette::Light, Light);
         p.setColor(g, QPalette::Midlight, Face);
         p.setColor(g, QPalette::Mid, Shadow);
@@ -405,17 +425,18 @@ QPalette classicPalette()
         p.setColor(g, QPalette::Shadow, DarkShadow);
         p.setColor(g, QPalette::WindowText, Text);
         p.setColor(g, QPalette::ButtonText, Text);
-        p.setColor(g, QPalette::Text, Text);
+        p.setColor(g, QPalette::Text, BaseText);
         p.setColor(g, QPalette::BrightText, Light);
-        p.setColor(g, QPalette::Base, Light);
+        p.setColor(g, QPalette::Base, Base);
         p.setColor(g, QPalette::AlternateBase, Face);
         p.setColor(g, QPalette::Highlight, MenuHighlight);
-        p.setColor(g, QPalette::HighlightedText, Light);
+        p.setColor(g, QPalette::HighlightedText, HighlightText);
         p.setColor(g, QPalette::ToolTipBase, Info);
-        p.setColor(g, QPalette::ToolTipText, Text);
-        p.setColor(g, QPalette::Link, QColor(0x00, 0x00, 0xFF));
-        p.setColor(g, QPalette::LinkVisited, QColor(0x80, 0x00, 0x80));
-        p.setColor(g, QPalette::PlaceholderText, Shadow);
+        p.setColor(g, QPalette::ToolTipText, TooltipText);
+        p.setColor(g, QPalette::Link, Link);
+        p.setColor(g, QPalette::LinkVisited, LinkVisited);
+        p.setColor(g, QPalette::PlaceholderText, DisabledText);   // [theme-1] #808080 = Shadow in Classic
+        p.setColor(g, QPalette::Accent, Accent);
     }
     p.setColor(QPalette::Disabled, QPalette::WindowText, DisabledText);
     p.setColor(QPalette::Disabled, QPalette::ButtonText, DisabledText);

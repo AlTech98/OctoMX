@@ -58,7 +58,7 @@ public:
                 m_tree->style()->drawPrimitive(QStyle::PE_FrameFocusRect, &fr, p, m_tree);
             }
         }
-        p->setPen(sel && focus ? chrome::Light : chrome::Text);
+        p->setPen(sel && focus ? chrome::HighlightText : chrome::Text);   // [theme-1] white in Classic
         draw::text(p, r.adjusted(S(2), 0, 0, 0), Qt::AlignLeft, t);
         p->restore();
     }

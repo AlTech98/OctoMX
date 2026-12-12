@@ -603,7 +603,12 @@ inline constexpr K NotifyDownloadDone{"ui/notifyDownloadDone"}; // tray notifica
 inline constexpr K SearchHistoryMenu{"ui/searchHistoryMenu"};   // recent searches drop-down on the search box
 inline constexpr K ConnectionDefaults{"ui/connectionDefaults"}; // connection type the slot / queue values were derived for
 // [post-1] colour theme of the lists, chat views and graphs (the gray chrome is the same in both)
-inline constexpr K ColorTheme{"ui/colorTheme"};            // Enum: dark (classic) | light | system (follow the OS)
+inline constexpr K ColorTheme{"ui/colorTheme"};            // [theme-1] legacy alias of ui/theme: dark = classic | light = classic-light | system
+// [theme-1] user-installable themes (src/ui/kit/theme_manager.h, docs/THEMES.md)
+inline constexpr K Theme{"ui/theme"};                      // id of the chosen theme (classic, classic-light, ...) or "system"
+inline constexpr K ThemeApplied{"ui/themeApplied"};        // id of the theme the colour / font settings were made for
+inline constexpr K ThemeToConfirm{"ui/themeToConfirm"};   // String: while "Keep This Theme?" is open, the theme to go back to (a kill goes back at the next start)
+inline constexpr K ThemeOwn{"ui/themeOwn"};                // StringList: the colour / font keys the user set by hand (kept by every theme)
 inline constexpr K ColumnsPrefix{"ui/columns/"};          // + list name: Map {widths:[..], order:[..], hidden:[..]}
 inline constexpr K SplittersPrefix{"ui/splitters/"};       // + splitter name: Bytes (QSplitter::saveState)
 inline constexpr K SortPrefix{"ui/sort/"};                 // + list name: Map {column:int, order:int}

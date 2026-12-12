@@ -4,6 +4,7 @@
 // and every list / graph / chat view repaints.
 #include <QtCore/QFile>
 #include <QtCore/QFileInfo>
+#include <QtCore/QPointer>
 #include <QtCore/QTextStream>
 #include <QtCore/QUrl>
 #include <QtGui/QDesktopServices>
@@ -14,8 +15,10 @@
 
 #include "mx/services.h"
 #include "ui/dialogs/settings_pages.h"
+#include "ui/dialogs/settings_themes.h"
 #include "ui/kit/colors.h"
 #include "ui/kit/theme.h"
+#include "ui/kit/theme_manager.h"
 #include "ui/kit/widgets.h"
 #include "ui/kit/scale.h"
 #include "ui/kit/translation.h"
@@ -171,7 +174,7 @@ public:
     LinkText(const QString &t, const QString &url) : StaticText(t), m_url(url)
     {
         QPalette p = palette();
-        p.setColor(QPalette::WindowText, QColor(0x00, 0x00, 0xFF));
+        p.setColor(QPalette::WindowText, chrome::Link);   // [theme-1] blue in Classic
         setPalette(p);
         setCursor(Qt::PointingHandCursor);
     }
@@ -190,35 +193,68 @@ void buildAppearancePages(SettingsDialog *d)
         PageKit k(d, d->addPage(QStringLiteral("appearance"), QObject::tr("Appearance")));
         const int x = 227, w = 282;
         // [post-1] owner request: one obvious switch between the dark and the light lists (live, every
-        // window); the rows below moved down by 28 px, "Search For Color Scheme Files" is one line now
-        k.label(QObject::tr("Color theme:"), x, 17, 70);
-        QComboBox *theme = k.combo(keys::ui::ColorTheme, x + 72, 13, w - 72, 21);
-        theme->setToolTip(QObject::tr("The colours of the lists, chat rooms and graphs in every window. Follow system uses "
-                                      "the light or dark setting of the operating system. Colours you changed yourself are kept."));
+        // window); the rows below moved down by 28 px, "Search For Color Scheme Files" is one line now.
+        // [theme-1] the switch chooses a theme now (Settings > Appearance > Themes has the full list)
+        k.label(QObject::tr("Theme:"), x, 17, 70);
+        auto *theme = k.place(new QComboBox, x + 72, 13, w - 72, 21);
+        theme->setObjectName(PageKit::nameFor(QString(keys::ui::Theme)));
+        theme->setToolTip(QObject::tr("The look of every window: colours, shapes, fonts and icons. Follow system uses Classic "
+                                      "or Classic Light by the light or dark setting of the operating system. Colours you "
+                                      "changed yourself are kept. More on the Themes page below."));
+        {
+            QPointer<QComboBox> pc = theme;
+            auto loadThemes = [pc] {
+                if (!pc)
+                    return;
+                QSignalBlocker block(pc);
+                pc->clear();
+                for (const themes::Entry &e : themes::Manager::instance()->available())
+                    if (e.info)
+                        pc->addItem(themeMenuName(e), e.id);   // installed themes marked, plain text
+                pc->addItem(QObject::tr("Follow system"), QStringLiteral("system"));
+                pc->setCurrentIndex(pc->findData(themes::Manager::instance()->chosenId()));
+            };
+            loadThemes();
+            d->binder()->bindCustom({theme}, {QString(keys::ui::Theme)}, loadThemes);
+            QObject::connect(themes::Manager::instance(), &themes::Manager::listChanged, theme, loadThemes);
+            QObject::connect(themes::Manager::instance(), &themes::Manager::changed, theme, loadThemes);
+            QObject::connect(theme, &QComboBox::activated, d, [d, pc, loadThemes](int i) {
+                if (!pc)
+                    return;
+                themes::Manager *m = themes::Manager::instance();
+                const QString previous = m->chosenId();
+                const QString id = pc->itemData(i).toString();
+                QString why;
+                if (!m->choose(id, &why)) {
+                    themeMessage(d, why);
+                    loadThemes();
+                    return;
+                }
+                if (m->applied() && !m->applied()->builtin)
+                    offerKeepTheme(d, previous);
+            });
+        }
         PushButton *dark = k.button(QObject::tr("Load Standard Dark Background / Light Text Defaults"), x, 41, w, 23);
         dark->setObjectName(QStringLiteral("appearanceDark"));
-        dark->setToolTip(QObject::tr("Black lists with light text, the classic WinMX look. Every colour goes back to its "
-                                     "standard value, also the ones you changed yourself."));
+        dark->setToolTip(QObject::tr("The Classic theme: black lists with light text, the classic WinMX look. Every colour "
+                                     "goes back to its standard value, also the ones you changed yourself."));
         // [post-1] the two presets choose the theme and reset every colour to its defaults
-        QObject::connect(dark, &QPushButton::clicked, d, [d] {
-            d->binder()->commit(QString(keys::ui::ColorTheme), QStringLiteral("dark"));
-            QVariantMap m = colorSchemePreset(false);
-            for (const QString &key : Colors::knownKeys())
-                if (!m.contains(key))
-                    m.insert(key, Colors::specDefault(key).name());
-            m.insert(QString(colors::ThemeApplied), QStringLiteral("dark"));
-            applyScheme(d, m);
-        });
+        // [theme-1] the themes Classic and Classic Light
+        auto preset = [d](const QString &id) {
+            themes::Manager *m = themes::Manager::instance();
+            QString why;
+            if (!m->choose(id, &why)) {
+                themeMessage(d, why);
+                return;
+            }
+            m->resetToTheme(true);
+        };
+        QObject::connect(dark, &QPushButton::clicked, d, [preset] { preset(themes::classicId()); });
         PushButton *light = k.button(QObject::tr("Load Standard Light Background / Dark Text Defaults"), x, 68, w, 23);
         light->setObjectName(QStringLiteral("appearanceLight"));
-        light->setToolTip(QObject::tr("White lists with dark text. Every colour goes back to its standard light value, "
-                                      "also the ones you changed yourself."));
-        QObject::connect(light, &QPushButton::clicked, d, [d] {
-            d->binder()->commit(QString(keys::ui::ColorTheme), QStringLiteral("light"));
-            QVariantMap m = colorSchemePreset(true);
-            m.insert(QString(colors::ThemeApplied), QStringLiteral("light"));
-            applyScheme(d, m);
-        });
+        light->setToolTip(QObject::tr("The Classic Light theme: white lists with dark text. Every colour goes back to its "
+                                      "standard light value, also the ones you changed yourself."));
+        QObject::connect(light, &QPushButton::clicked, d, [preset] { preset(QStringLiteral("classic-light")); });
         PushButton *load = k.button(QObject::tr("Load Color Scheme From File..."), x, 96, w, 23);
         load->setObjectName(QStringLiteral("appearanceLoad"));
         load->setToolTip(QObject::tr("Read a colour scheme file (.clr) and use its colours at once in every window. "
@@ -298,6 +334,7 @@ void buildAppearancePages(SettingsDialog *d)
             ->setToolTip(QObject::tr("Open the OctoMX project page in your web browser: how to make a translation, "
                                      "news and the source code."));
     }
+    buildThemesPage(d);   // [theme-1] Settings > Appearance > Themes (settings_themes.cpp)
 
     // ---- colour sub-pages (tree order of settings_appearance_subtree.png)
     listPage(d, QStringLiteral("appearance/main"), QObject::tr("Main Window"),

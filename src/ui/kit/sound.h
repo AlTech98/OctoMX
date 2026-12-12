@@ -16,6 +16,7 @@
 #pragma once
 
 #include <QtCore/QByteArray>
+#include <QtCore/QHash>
 #include <QtCore/QString>
 
 #include <functional>
@@ -41,6 +42,17 @@ QString alert(const Settings *s, Event e);
 
 // Plays "beep", "sound" or a .wav path (asynchronously); false if nothing could be started.
 bool play(const QString &what);
+
+// [theme-1] the sounds of the theme in use ("message", "online", "download" -> a checked WAV file): where
+// the settings say "sound" (the built-in chime), the theme's sound of that event plays instead; what is
+// played is then "theme:<event>"
+void setThemeSounds(const QHash<QString, QByteArray> &sounds);
+// [theme-1] the folder where a theme's sounds are written for a player program (macOS, Linux):
+// <profile>/theme-sounds. Its files are made exclusively (no link followed), compared before they are
+// used again, and deleted when the theme goes. Windows plays them from memory.
+void setThemeSoundDir(const QString &dir);
+// tests: the file a theme sound of `event` is played from (made when needed); empty on Windows
+QString themeSoundFile(const QString &event);
 
 // Recording instead of playing (tests). An empty hook restores normal playing.
 using Hook = std::function<void(const QString &what)>;

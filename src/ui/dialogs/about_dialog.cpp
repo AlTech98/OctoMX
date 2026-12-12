@@ -9,6 +9,7 @@
 #include "mx/services.h"
 #include "ui/kit/icons.h"
 #include "ui/kit/theme.h"
+#include "ui/kit/theme_manager.h"
 #include "ui/kit/widgets.h"
 #include "ui/kit/scale.h"
 #include "ui/main_window.h"
@@ -22,6 +23,7 @@ AboutDialog::AboutDialog(mx::Core *core, QWidget *parent) : QDialog(parent)
     setWindowTitle(tr("About OctoMX"));
     setWindowIcon(appIcon());
     setFixedSize(SS(520, 346));   // [ren-1] wider: the former name and the statement of independence
+    themes::paintPictureOn(this, themes::Area::About, [this] { return rect(); });   // [theme-1] a theme's picture
 
     auto *icon = new QLabel(this);
     icon->setPixmap(QPixmap::fromImage(iconImage(IconId::App, S(32))));

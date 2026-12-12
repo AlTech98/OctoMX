@@ -21,6 +21,7 @@
 #include "mx/services.h"
 #include "mx/settings_keys.h"
 #include "ui/kit/colors.h"
+#include "ui/kit/theme_manager.h"
 #include "ui/kit/draw.h"
 #include "ui/kit/format.h"
 #include "ui/kit/piece_bar.h"
@@ -296,7 +297,7 @@ MxListView::MxListView(QWidget *parent) : QTreeView(parent)
     setFrameStyle(QFrame::StyledPanel | QFrame::Sunken);
     setLineWidth(2 * uiLine());
     setFont(dynamicFont());
-    m_rowHeight = S(m_baseRowHeight) + qMax(0, QFontMetrics(font()).height() - S(13));
+    m_rowHeight = S(m_baseRowHeight) + qMax(0, QFontMetrics(font()).height() - S(13)) + S(themes::shape().rowPadding);
     setMouseTracking(false);
     setAttribute(Qt::WA_MacShowFocusRect, false);
     setFocusPolicy(Qt::StrongFocus);
@@ -328,6 +329,15 @@ MxListView::MxListView(QWidget *parent) : QTreeView(parent)
         hp.setColor(QPalette::ButtonText, color(keys::colors::ListHeaderText));
         h->setPalette(hp);
     }
+    // [theme-1] another theme: the row height may change ([shape] row-padding)
+    connect(themes::Manager::instance(), &themes::Manager::changed, this, [this] {
+        const int before = m_rowHeight;
+        updateRowHeightSilently();
+        if (m_rowHeight != before) {
+            doItemsLayout();
+            viewport()->update();
+        }
+    });
     connect(Colors::instance(), &Colors::changed, this, [this] {
         QPalette p = palette();
         p.setColor(QPalette::Base, color(m_backgroundKey));
@@ -406,8 +416,9 @@ void MxListView::setRowHeight(int h)
 
 void MxListView::updateRowHeight()
 {
-    // the base height belongs to the 13-px line of Tahoma 8 pt; a bigger font adds its extra pixels
-    m_rowHeight = S(m_baseRowHeight) + qMax(0, QFontMetrics(font()).height() - S(13));
+    // the base height belongs to the 13-px line of Tahoma 8 pt; a bigger font adds its extra pixels;
+    // [theme-1] a theme's [shape] row-padding adds its own
+    m_rowHeight = S(m_baseRowHeight) + qMax(0, QFontMetrics(font()).height() - S(13)) + S(themes::shape().rowPadding);
     doItemsLayout();
     viewport()->update();
 }
@@ -1491,9 +1502,39 @@ void MxListView::drawRow(QPainter *p, const QStyleOptionViewItem &opt, const QMo
     }
 }
 
+void MxListView::updateRowHeightSilently()
+{
+    m_rowHeight = S(m_baseRowHeight) + qMax(0, QFontMetrics(font()).height() - S(13)) + S(themes::shape().rowPadding);
+}
+
 void MxListView::paintEvent(QPaintEvent *e)
 {
     QTreeView::paintEvent(e);
+    // [theme-1] a theme's picture of the lists ([pictures] list) in the empty part below the last row
+    // (never under text, so the rows stay as readable as the theme's colours make them)
+    const themes::Picture &pic = themes::picture(themes::Area::List);
+    if (pic.isNull())
+        return;
+    int bottom = 0;
+    const QModelIndex last = lastVisibleRow();
+    if (last.isValid())
+        bottom = visualRect(last).bottom() + 1;
+    const QRect empty(0, qMax(0, bottom), viewport()->width(), viewport()->height() - qMax(0, bottom));
+    if (empty.height() <= 0)
+        return;
+    QPainter p(viewport());
+    p.setClipRect(empty.intersected(e->rect()));
+    draw::picture(&p, viewport()->rect(), pic);
+}
+
+QModelIndex MxListView::lastVisibleRow() const
+{
+    if (!model())
+        return QModelIndex();
+    QModelIndex idx = model()->index(model()->rowCount() - 1, 0);
+    while (idx.isValid() && isExpanded(idx) && model()->rowCount(idx) > 0)
+        idx = model()->index(model()->rowCount(idx) - 1, 0, idx);
+    return idx;
 }
 
 } // namespace mx::ui

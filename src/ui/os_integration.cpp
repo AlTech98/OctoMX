@@ -596,6 +596,36 @@ public:
         return moved;
     }
 
+    // [theme-1] the theme file type and a hidden entry that opens it (apart from octomx.desktop, whose
+    // MimeType line follows the association settings)
+    bool registerThemeFiles() override
+    {
+        const QString xml = QStringLiteral(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+            "<mime-info xmlns=\"http://www.freedesktop.org/standards/shared-mime-info\">\n"
+            "  <mime-type type=\"application/x-octomx-theme\">\n"
+            "    <comment>OctoMX theme</comment>\n"
+            "    <sub-class-of type=\"application/zip\"/>\n"
+            "    <glob pattern=\"*.octotheme\"/>\n"
+            "  </mime-type>\n"
+            "</mime-info>\n");
+        const QString entry = QStringLiteral("[Desktop Entry]\nType=Application\nName=%1\nComment=Install an OctoMX theme\nExec=%2\n"
+                                             "Icon=octomx\nTerminal=false\nNoDisplay=true\nMimeType=application/x-octomx-theme;\n")
+                                  .arg(QLatin1String(kAppName), desktopExec(false, true));
+        const QString xmlFile = options.dataHome + QStringLiteral("/mime/packages/octomx-theme.xml");
+        const QString entryFile = options.dataHome + QStringLiteral("/applications/octomx-theme.desktop");
+        bool ok = true;
+        if (readText(xmlFile) != xml) {
+            ok = writeFile(xmlFile, xml) && ok;
+            runTool(QStringLiteral("update-mime-database"), {options.dataHome + QStringLiteral("/mime")});
+        }
+        if (readText(entryFile) != entry) {
+            ok = writeFile(entryFile, entry) && ok;
+            runTool(QStringLiteral("update-desktop-database"), {options.dataHome + QStringLiteral("/applications")});
+        }
+        return ok;
+    }
+
     bool setHandler(Assoc a, bool on) override
     {
         QStringList types = registeredTypes();
@@ -895,6 +925,24 @@ public:
     // Windows starts while the user has made no choice (no UserChoice). A UserChoice of another
     // program stays: handlerState() then says so and the Settings page offers Default apps.
     // off: everything of ours for the type goes; the scheme key and .torrent only where they are ours.
+    // [theme-1] .octotheme -> OctoMX.octotheme (written when it is not already ours, for this program)
+    bool registerThemeFiles() override
+    {
+        auto s = root();
+        const QString pid = QStringLiteral("Classes/OctoMX.octotheme");
+        const QString cmd = commandLine(false, QStringLiteral("%1"));
+        if (s->value(QStringLiteral("Classes/.octotheme/.")).toString() == QLatin1String("OctoMX.octotheme") &&
+            s->value(pid + QStringLiteral("/shell/open/command/.")).toString() == cmd)
+            return true;
+        s->setValue(QStringLiteral("Classes/.octotheme/."), QStringLiteral("OctoMX.octotheme"));
+        s->setValue(QStringLiteral("Classes/.octotheme/Content Type"), QStringLiteral("application/x-octomx-theme"));
+        s->setValue(pid + QStringLiteral("/."), QStringLiteral("OctoMX Theme"));
+        s->setValue(pid + QStringLiteral("/DefaultIcon/."), exeNative() + QStringLiteral(",0"));
+        s->setValue(pid + QStringLiteral("/shell/."), QStringLiteral("open"));
+        s->setValue(pid + QStringLiteral("/shell/open/command/."), cmd);
+        return finish(*s);   // also tells Explorer
+    }
+
     bool setHandler(Assoc a, bool on) override
     {
         auto s = root();
@@ -1173,6 +1221,9 @@ void OsIntegration::attach(mx::Settings *s)
     const QStringList moved = migrateLegacy();
     for (const QString &m : moved)
         qInfo("octomx: OS integration: %s (moved from a copy installed before 5.0)", qPrintable(m));
+    // [theme-1] OctoMX's own file type, always
+    if (!registerThemeFiles())
+        qInfo("octomx: OS integration: the theme file type could not be registered: %s", qPrintable(mx::userText(lastError())));
     // start-up check: the autostart entry follows the setting both ways; associations are only
     // (re)claimed: never removed at start (another program may own them on purpose)
     if (s->b(misc::StartWithOs) != isAutostart())

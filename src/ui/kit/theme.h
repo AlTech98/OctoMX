@@ -12,6 +12,7 @@
 #pragma once
 
 #include <QtCore/QObject>
+#include <QtCore/QPointer>
 #include <QtGui/QFont>
 #include <QtGui/QPalette>
 
@@ -62,7 +63,7 @@ signals:
 private:
     using QObject::QObject;
     void reload();
-    mx::Settings *m_settings = nullptr;
+    QPointer<mx::Settings> m_settings;   // [theme-1] a settings object deleted before the windows (tests, shutdown)
     QMetaObject::Connection m_conn;
     QFont m_normal, m_dynamic, m_large;
     bool m_ready = false;

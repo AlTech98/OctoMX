@@ -36,8 +36,9 @@ class OsIntegration;
 // start by the TrayController)
 void saveFloatingPages(MainWindow *mw);
 
-// [post-1] "Color Theme" submenu: Dark (classic) / Light / Follow system (exclusive, checked = the
-// current ui/colorTheme). Used by the tray menu and the Settings button's right-click menu.
+// [post-1] "Color Theme" submenu; [theme-1] now "Theme": every theme (built-in and installed), a line,
+// Follow system (exclusive, checked = ui/theme). Used by the tray menu and the Settings button's
+// right-click menu; also the way back from a theme that makes the windows hard to use.
 QMenu *createColorThemeMenu(MainWindow *mw, QWidget *parent);
 
 class TrayController : public QObject {

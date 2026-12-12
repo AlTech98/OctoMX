@@ -2,8 +2,10 @@
 #include "ui/kit/icons.h"
 
 #include "ui/kit/scale.h"
+#include "ui/kit/theme_manager.h"
 
 #include <QtCore/QHash>
+#include <QtGui/QIconEngine>
 #include <QtCore/QtMath>
 #include <QtGui/QPainter>
 #include <QtGui/QPolygon>
@@ -1020,10 +1022,73 @@ QImage draw(IconId id, int size)
     return QImage();
 }
 
+// [theme-1] a theme's picture for an icon at `px` pixels: the smallest of its 1x / 2x / 3x pictures that is
+// at least that large, scaled smoothly to the size (the largest one when none is); null = not themed
+QImage themedImage(const QString &name, int px)
+{
+    const auto &icons = themes::look().icons;
+    const auto it = icons.constFind(name);
+    if (it == icons.constEnd())
+        return QImage();
+    QImage best;
+    for (const QImage &img : *it) {
+        if (img.isNull())
+            continue;
+        if (best.isNull() || (best.width() < px && img.width() > best.width()) || (img.width() >= px && img.width() < best.width()))
+            best = img;
+    }
+    if (best.isNull())
+        return QImage();
+    return best.size() == QSize(px, px) ? best : best.scaled(px, px, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+}
+
+// the icon as the classic program makes it (four drawn sizes), or as the theme has it
+QIcon makeIcon(IconId id)
+{
+    QIcon i;
+    for (int s : {16, 24, 32, 48})
+        i.addPixmap(QPixmap::fromImage(iconImage(id, s)));
+    return i;
+}
+
+// [theme-1] an icon that follows the theme: windows that hold it show the new one after a theme switch
+class ThemedIconEngine : public QIconEngine {
+public:
+    explicit ThemedIconEngine(IconId id) : m_id(id) {}
+    QIconEngine *clone() const override { return new ThemedIconEngine(m_id); }
+    QString key() const override { return QStringLiteral("mxthemed"); }
+    void paint(QPainter *p, const QRect &r, QIcon::Mode mode, QIcon::State state) override { current().paint(p, r, Qt::AlignCenter, mode, state); }
+    QPixmap pixmap(const QSize &size, QIcon::Mode mode, QIcon::State state) override { return current().pixmap(size, mode, state); }
+    QPixmap scaledPixmap(const QSize &size, QIcon::Mode mode, QIcon::State state, qreal scale) override
+    {
+        return current().pixmap(size, scale, mode, state);
+    }
+    QSize actualSize(const QSize &size, QIcon::Mode mode, QIcon::State state) override { return current().actualSize(size, mode, state); }
+    QList<QSize> availableSizes(QIcon::Mode mode, QIcon::State state) override { return current().availableSizes(mode, state); }
+
+private:
+    QIcon current()
+    {
+        if (m_generation != themes::generation() || m_icon.isNull()) {
+            m_generation = themes::generation();
+            m_icon = makeIcon(m_id);
+        }
+        return m_icon;
+    }
+    IconId m_id;
+    QIcon m_icon;
+    int m_generation = -1;
+};
+
 } // namespace
 
 QImage iconImage(IconId id, int size)
 {
+    if (id != IconId::App) {   // the program's own icon stays ours
+        const QImage t = themedImage(iconName(id), size);
+        if (!t.isNull())
+            return t;
+    }
     return draw(id, size);
 }
 
@@ -1031,10 +1096,12 @@ QPixmap iconPixmap(IconId id)
 {
     static QHash<int, QPixmap> cache;
     static int cachedSize = 0;
+    static int cachedGeneration = 0;
     const int size = S(16);
-    if (cachedSize != size) {
+    if (cachedSize != size || cachedGeneration != themes::generation()) {
         cache.clear();
         cachedSize = size;
+        cachedGeneration = themes::generation();
     }
     auto it = cache.constFind(int(id));
     if (it != cache.constEnd())
@@ -1046,9 +1113,26 @@ QPixmap iconPixmap(IconId id)
 
 QIcon icon(IconId id)
 {
+    return QIcon(new ThemedIconEngine(id));
+}
+
+QStringList themableIconNames()
+{
+    QStringList out;
+    for (IconId id : allIcons())
+        if (id != IconId::App)
+            out << iconName(id);
+    out << QStringLiteral("tray") << QStringLiteral("information");
+    return out;
+}
+
+QIcon trayIcon()
+{
+    if (!themes::look().icons.contains(QStringLiteral("tray")))
+        return appIcon();
     QIcon i;
-    for (int s : {16, 24, 32, 48})
-        i.addPixmap(QPixmap::fromImage(iconImage(id, s)));
+    for (int s : {16, 20, 22, 24, 32, 48, 64})
+        i.addPixmap(QPixmap::fromImage(themedImage(QStringLiteral("tray"), s)));
     return i;
 }
 
@@ -1081,6 +1165,9 @@ QString iconName(IconId id)
 
 QPixmap informationPixmap(int px)
 {
+    const QImage themed = themedImage(QStringLiteral("information"), px);   // [theme-1]
+    if (!themed.isNull())
+        return QPixmap::fromImage(themed);
     QImage img(px, px, QImage::Format_ARGB32_Premultiplied);
     img.fill(Qt::transparent);
     QPainter p(&img);

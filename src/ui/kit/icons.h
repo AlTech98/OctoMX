@@ -44,6 +44,10 @@ QIcon appIcon();
 // [ui-e] every icon id and its name ("networks", "help" ...), icon export / review
 QList<IconId> allIcons();
 QString iconName(IconId id);
+// [theme-1] the names a theme can replace in [icons] (every icon but the program's own, which stays
+// ours, plus "tray" and "information"), and the tray icon (the program icon unless the theme has one)
+QStringList themableIconNames();
+QIcon trayIcon();
 // [ui-h] the information sign of the original WinMX's own message boxes (a blue disc with a white "i"), drawn the
 // same on every platform (the style's icon is wine's generic one under wine), `px` pixels square
 QPixmap informationPixmap(int px);

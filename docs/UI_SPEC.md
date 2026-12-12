@@ -1093,7 +1093,7 @@ fallback "Unable to accept incoming TCP connections"); (5) UDP port test (6257) 
 ### 6.2 Tray icon menu [obs: same file, right]
 `Show` / **`Hide`** (bold default) / - / `Exit When Xfers Stop` / `Shutdown When Xfers Stop` / - /
 `Reset All Windows` / - / `Auto - Startup` / - / `Exit`. Double-click the tray icon = Show/Hide.
-Tooltip = window title text (reconstructed). §8.11: `Color Theme ▸` after `Reset All Windows`.
+Tooltip = window title text (reconstructed). §8.11: `Color Theme ▸` after `Reset All Windows` ([theme-1] now `Theme ▸`).
 
 ### 6.3 Close behaviour
 Settings ▸ Miscellaneous "When main window closed:" `Prompt` (default) / `Minimize to tray` / `Exit`.
@@ -1592,6 +1592,51 @@ Fidelity checks must treat these as intentional (the classic forms stay reachabl
   counterpart of each state colour (at least 7:1 on white, 4.5:1 on the #d0d0d0 selection; table in
   `mx::colorSchemePreset(true)`); colours the user changed are kept when the theme switches. The two
   "Load Standard ... Defaults" buttons choose the theme and reset every colour.
+  [theme-1: replaced by the themes below; `Dark (classic)` is the theme Classic, `Light` is Classic
+  Light, ui/colorTheme is kept as a hidden alias of ui/theme.]
+* **Themes** [theme-1] (6.00; user guide: docs/THEMES.md): a theme is one `.octotheme` file (a zip
+  holding `theme.ini` and optional PNG and WAV files; font files in it are not used, see THEMES.md) that changes the chrome colours, the
+  list and chat colours, the shape (classic or flat bevels, outline width, corner radius, flat list
+  headers, thin scroll bars, extra row height), the three Appearance fonts (fonts installed on the computer) and smooth edges, any icon
+  by name, pictures behind the button strip, the empty part of the lists, the news bar and the About
+  box, and the three alert sounds. Built in: `Classic` (default for new and updated profiles, pixel
+  for pixel the look of 5.x), `Classic Light`, `Modern Dark`, `Modern Light` (flat, the system font).
+  Settings ▸ Appearance starts with `Theme:` (ui/theme, default `classic`): the themes by name and
+  `Follow system` (Classic or Classic Light by the system's light / dark setting). The two `Load
+  Standard ... Defaults` buttons choose Classic / Classic Light and reset every colour. New page
+  Settings ▸ Appearance ▸ Themes: the list (Theme, Author, Kind: Built in / Installed / Damaged, the
+  one in use marked `(in use)`), a preview (the theme's preview.png or a sample drawn from its colours
+  and shape) with its description, `Apply` (double-click too), `Install From File...`, `Remove`
+  (installed themes only), `Open Themes Folder` (<profile>/themes), `Export Current Look As Theme...`
+  (name and author asked, the look with the user's own colours and fonts), a line that counts the
+  colours and fonts the user changed and `Reset To Theme`, and how to get back (tray menu, `--theme
+  classic`). The tray menu and the Settings button's right-click menu have `Theme ▸` (the built-in themes, a
+  line, the installed ones marked `(installed)`, a line, `Follow system`). A theme from someone else that was just applied asks `Keep This Theme?`
+  (`Keep` / `Go Back (15)`, going back by itself after 15 seconds; hidden ui/themeToConfirm holds the
+  theme to go back to while the question is open, so a start after OctoMX ended during it goes back
+  and says so in the status bar: "OctoMX ended before the theme <name> was kept: the theme you had
+  before is back."). A `.octotheme` file opened from
+  outside (double-click, command line, dropped on the main window, the macOS Finder; a running
+  OctoMX takes it over) shows name, author, preview, description and any notes (hard-to-read colours)
+  and asks `Install and Use` / `Cancel`. Switching keeps every colour and font the user changed: OctoMX records
+  them (hidden ui/themeOwn) when they are set, whatever the value, and only `Reset To Theme`, a page's
+  `Reset` or the reset of one setting (Advanced) gives them back to the theme (a 5.x profile: decided once by what
+  differs from the table its colours were made for). Command line `--theme <id | file | folder>`:
+  an id is chosen (`--theme classic` is the way back and reads no installed theme), a file or folder
+  is shown for that run only and nothing of it is ever stored: in such a run `Reset To Theme` and a
+  page's `Reset` give the stored settings the values of the stored theme (ui/themeApplied) while the
+  screen keeps showing the file's theme, and the Themes page says so in place of the way-back line
+  ("A theme file is tried in this run and nothing of it is stored. Reset gives your settings the values
+  of <theme>."); choosing a theme ends the trial. Every text of a theme (name, author, description,
+  notes, the reason it is refused) is shown as plain text, in one line, without control characters,
+  blank fillers or piles of accents; a right-to-left name is isolated so it cannot reorder the words
+  around it. `Install From File...` takes the same way as a double-click: the file is read once,
+  checked, shown and those bytes are installed. A zipped folder (theme.ini in the archive's only
+  folder) is read as a theme; a refused picture is reported with its file, the reason and "Saving the
+  picture again with any picture program makes a file OctoMX reads". An installed theme never gets a built-in id, `system`
+  or a Windows device name as its id (it gets `-user` after it), and never another installed theme's
+  id: only a theme of the same own id is replaced (the question then says "It replaces the installed
+  theme <name> by <author>."), any other gets a free `-2`, `-3` ...
 * **Help button** [post-1]: a click pops a small menu `About OctoMX...` (bold default) / `Check for
   Updates...` (F1 still opens About directly); the About box has `Check for Updates...` left of OK.
   The update box is a classic message box titled `OctoMX`: "OctoMX 5.16 is available (you have 5.15)."

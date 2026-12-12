@@ -213,7 +213,8 @@ that contradicts the type.
 |---|---|
 | minimise = taskbar always; X = misc/closeAction (Prompt / Keep running in tray / Exit), no tray = exit; close prompt `Exit OctoMX` (default) / `Keep running in the tray` / `Do not ask again` | `main_window_c.cpp` (`TrayController::handleClose`, `eventFilter`), `dialogs/close_prompt.*`, `app/main.cpp` ("Always start minimized" = taskbar) |
 | colour theme Dark (classic) / Light / Follow system (ui/colorTheme): the light table, conversion that keeps customised colours (colors/themeApplied), QStyleHints::colorScheme() live | `kit/colors.*` (`Colors::applyTheme`, `themeDefault`, `wantedTheme`, `setSystemSchemeOverride`, `contrast`), `mx::colorSchemePreset(true)` in `src/api/settings_schema.cpp` |
-| theme switch in Settings ▸ Appearance, `Color Theme ▸` in the tray menu and the Settings button's right-click menu | `dialogs/settings_appearance.cpp`, `createColorThemeMenu()` (`tray.h`), `MainWindow::settingsButtonMenu()` |
+| theme switch in Settings ▸ Appearance, `Theme ▸` in the tray menu and the Settings button's right-click menu | `dialogs/settings_appearance.cpp`, `createColorThemeMenu()` (`tray.h`), `MainWindow::settingsButtonMenu()` |
+| [theme-1] themes: .octotheme reader / writer and limits, the theme on the screen, Settings ▸ Appearance ▸ Themes | `kit/theme_file.*`, `kit/theme_manager.*`, `dialogs/settings_themes.*`, built-in themes `res/themes/`, docs/THEMES.md |
 | Help button menu (About OctoMX... / Check for Updates...), About box button, update box, automatic check at most once a day | `update_ui.*` (`UpdateController`), `MainWindow::helpMenu()` / `checkForUpdates()`, `dialogs/about_dialog.*`; network part `mx::UpdateChecker` (`src/api/mx/update_check.h`) |
 
 Never hard-code a list colour: anything drawn on a list, chat view or graph takes `color(...)` and

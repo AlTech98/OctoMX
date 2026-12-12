@@ -141,7 +141,7 @@ void buildAdvancedPage(SettingsDialog *d)
         auto *key = new StaticText(def.key, list);
         key->setGeometry(SR(4, 0, w - 8, 13));
         QPalette pal = key->palette();
-        pal.setColor(QPalette::WindowText, chrome::Shadow);
+        pal.setColor(QPalette::WindowText, chrome::DisabledText);   // [theme-1] #808080 = Shadow in Classic
         key->setPalette(pal);
         r.widgets << desc << key;
         r.dy << 0 << 13;

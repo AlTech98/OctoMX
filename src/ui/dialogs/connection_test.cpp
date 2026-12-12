@@ -55,7 +55,7 @@ protected:
     void paintEvent(QPaintEvent *) override
     {
         QPainter p(this);
-        p.fillRect(rect(), Qt::black);
+        p.fillRect(rect(), chrome::Text);   // [theme-1] black in Classic
         p.fillRect(rect().adjusted(uiLine(), uiLine(), -uiLine(), -uiLine()), m_c);
     }
 

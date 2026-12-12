@@ -2,8 +2,15 @@
 #include "ui/kit/classic_style.h"
 
 #include <QtGui/QPainter>
+#include <QtCore/QDateTime>
+#include <QtCore/QEvent>
+#include <QtGui/QPainterPath>
+#include <QtWidgets/QComboBox>
+#include <QtWidgets/QFrame>
+#include <QtWidgets/QScrollBar>
 #include <QtWidgets/QAbstractButton>
 #include <QtWidgets/QAbstractItemView>
+#include <QtWidgets/QAbstractSpinBox>
 #include <QtWidgets/QDialogButtonBox>
 #include <QtWidgets/QHeaderView>
 #include <QtWidgets/QLineEdit>
@@ -17,6 +24,7 @@
 #include "ui/kit/format.h"
 #include "ui/kit/scale.h"
 #include "ui/kit/theme.h"
+#include "ui/kit/theme_manager.h"
 
 namespace mx::ui {
 
@@ -37,11 +45,56 @@ void ClassicStyle::polish(QPalette &pal)
     pal = classicPalette();
 }
 
+namespace {
+// [theme-1] menus and tool tips with round corners (a theme's [shape] radius): a window mask that follows
+// the size; removed again by unpolish (another theme)
+class RoundMask : public QObject {
+public:
+    explicit RoundMask(QObject *parent) : QObject(parent) { setObjectName(QStringLiteral("mxRoundMask")); }
+    static QRegion region(const QSize &s, int r)
+    {
+        QPainterPath path;
+        path.addRoundedRect(QRectF(0, 0, s.width(), s.height()), r, r);
+        return QRegion(path.toFillPolygon().toPolygon());
+    }
+    bool eventFilter(QObject *o, QEvent *e) override
+    {
+        if (e->type() == QEvent::Resize || e->type() == QEvent::Show) {
+            auto *w = static_cast<QWidget *>(o);
+            if (draw::radius() > 0)
+                w->setMask(region(w->size(), draw::radius()));
+            else
+                w->clearMask();
+        }
+        return false;
+    }
+};
+} // namespace
+
 void ClassicStyle::polish(QWidget *w)
 {
     QProxyStyle::polish(w);
     if (qobject_cast<QMenu *>(w))
         w->setFont(normalFont());
+    // [theme-1] round menus and tool tips
+    if (draw::flat() && draw::radius() > 0 && (qobject_cast<QMenu *>(w) || w->inherits("QTipLabel")) &&
+        !w->findChild<QObject *>(QStringLiteral("mxRoundMask"), Qt::FindDirectChildrenOnly)) {
+        w->installEventFilter(new RoundMask(w));
+        if (w->isVisible())
+            w->setMask(RoundMask::region(w->size(), draw::radius()));
+    }
+    if (draw::flat() && (qobject_cast<QAbstractButton *>(w) || qobject_cast<QComboBox *>(w) || qobject_cast<QScrollBar *>(w)))
+        w->setAttribute(Qt::WA_Hover, true);
+}
+
+void ClassicStyle::unpolish(QWidget *w)
+{
+    if (QObject *m = w->findChild<QObject *>(QStringLiteral("mxRoundMask"), Qt::FindDirectChildrenOnly)) {
+        w->removeEventFilter(m);
+        delete m;
+        w->clearMask();
+    }
+    QProxyStyle::unpolish(w);
 }
 
 int ClassicStyle::pixelMetric(PixelMetric m, const QStyleOption *opt, const QWidget *w) const
@@ -51,11 +104,11 @@ int ClassicStyle::pixelMetric(PixelMetric m, const QStyleOption *opt, const QWid
     switch (m) {
     case PM_ButtonShiftHorizontal:
     case PM_ButtonShiftVertical:
-        return t;
+        return draw::flat() ? 0 : t;   // [theme-1] flat buttons do not move their text
     case PM_DefaultFrameWidth:
         return 2 * t;
     case PM_ScrollBarExtent:
-        return S(16);
+        return S(themes::shape().scrollBarWidth);   // [theme-1] 16 in the Classic theme
     case PM_ScrollBarSliderMin:
         return S(8);
     case PM_SplitterWidth:
@@ -107,7 +160,7 @@ int ClassicStyle::styleHint(StyleHint h, const QStyleOption *opt, const QWidget 
     switch (h) {
     case SH_EtchDisabledText:
     case SH_DitherDisabledText:
-        return 1;
+        return draw::flat() ? 0 : 1;
     case SH_ItemView_ShowDecorationSelected:
         return 1;
     case SH_Menu_AllowActiveAndDisabled:
@@ -153,6 +206,8 @@ int ClassicStyle::styleHint(StyleHint h, const QStyleOption *opt, const QWidget 
 
 void ClassicStyle::drawPrimitive(PrimitiveElement pe, const QStyleOption *opt, QPainter *p, const QWidget *w) const
 {
+    if (drawFlatPrimitive(pe, opt, p, w))   // [theme-1]
+        return;
     switch (pe) {
     case PE_PanelButtonCommand:
     case PE_PanelButtonBevel:
@@ -419,15 +474,24 @@ void ClassicStyle::drawScaledMenuItem(const QStyleOptionMenuItem *mi, QPainter *
     const bool dis = !(mi->state & State_Enabled);
     const bool act = mi->state & State_Selected;
     const int t = uiLine();
-    p->fillRect(r, act ? mi->palette.brush(QPalette::Highlight) : mi->palette.brush(QPalette::Button));
+    const bool fl = draw::flat();   // [theme-1] flat menus: the menu colour, a round selection, no embossed text
+    if (fl) {
+        p->fillRect(r, Menu);
+        if (act)
+            draw::panel(p, r.adjusted(S(2), 0, -S(2), 0), mi->palette.highlight().color(), QColor(), draw::radius(), 0);
+    } else {
+        p->fillRect(r, act ? mi->palette.brush(QPalette::Highlight) : mi->palette.brush(QPalette::Button));
+    }
     if (mi->menuItemType == QStyleOptionMenuItem::Separator) {
         const int yoff = y + h / 2 - t;
-        p->fillRect(QRect(x + S(2), yoff, wd - S(6), t), Shadow);
-        p->fillRect(QRect(x + S(2), yoff + t, wd - S(6), t), Light);
+        p->fillRect(QRect(x + S(2), yoff, wd - S(6), t), fl ? Border : Shadow);
+        if (!fl)
+            p->fillRect(QRect(x + S(2), yoff + t, wd - S(6), t), Light);
         return;
     }
     const int checkcol = qMax(mi->maxIconWidth, S(kCheckWidth));
-    const QColor fg = dis ? QColor(DisabledText) : act ? mi->palette.highlightedText().color() : mi->palette.buttonText().color();
+    const QColor fg = dis ? QColor(DisabledText) : act ? mi->palette.highlightedText().color()
+                                                 : fl ? QColor(MenuText) : mi->palette.buttonText().color();
     if (mi->checkType != QStyleOptionMenuItem::NotCheckable && mi->checked) {
         const QRect cr(x + S(kItemFrame), y + S(kItemFrame), checkcol - 2 * S(kItemFrame) + S(4), h - 2 * S(kItemFrame));
         if (mi->checkType == QStyleOptionMenuItem::Exclusive) {
@@ -468,7 +532,7 @@ void ClassicStyle::drawScaledMenuItem(const QStyleOptionMenuItem *mi, QPainter *
     const QRect tr(x + xm, y + S(kItemVMargin), wd - xm - S(kRightBorder) - mi->reservedShortcutWidth + 1, h - 2 * S(kItemVMargin));
     const QRect sr(tr.right() + 1, tr.top(), r.right() - tr.right() - S(kRightBorder), tr.height());
     const int flags = Qt::AlignVCenter | Qt::AlignLeft | Qt::TextSingleLine | Qt::TextDontClip;
-    if (dis && !act) {
+    if (dis && !act && !fl) {
         p->setPen(Light);
         p->drawText(tr.translated(t, t), flags, text);
         if (!shortcut.isEmpty())
@@ -495,6 +559,8 @@ void ClassicStyle::drawScaledMenuItem(const QStyleOptionMenuItem *mi, QPainter *
 
 void ClassicStyle::drawControl(ControlElement ce, const QStyleOption *opt, QPainter *p, const QWidget *w) const
 {
+    if (drawFlatControl(ce, opt, p, w))   // [theme-1]
+        return;
     switch (ce) {
     case CE_HeaderSection: {
         const QRect r = opt->rect;
@@ -550,7 +616,7 @@ void ClassicStyle::drawControl(ControlElement ce, const QStyleOption *opt, QPain
     case CE_PushButtonLabel: {
         if (const auto *b = qstyleoption_cast<const QStyleOptionButton *>(opt)) {
             QStyleOptionButton c = *b;
-            if (c.state & (State_On | State_Sunken)) // pressed / latched buttons shift their text
+            if ((c.state & (State_On | State_Sunken)) && !draw::flat()) // pressed / latched buttons shift their text
                 c.rect.translate(uiLine(), uiLine());
             if (!c.icon.isNull() || c.text.contains(QLatin1Char('\n'))) {
                 QProxyStyle::drawControl(ce, &c, p, w);
@@ -567,8 +633,10 @@ void ClassicStyle::drawControl(ControlElement ce, const QStyleOption *opt, QPain
             const int y = fm.ascent() <= 11 && fm.height() <= 13 ? draw::baselineFor(br.top(), br.height()) - 1
                                                                  : br.top() + (br.height() - fm.height()) / 2 + fm.ascent();
             if (!(c.state & State_Enabled)) {
-                p->setPen(Light);
-                p->drawText(QPoint(x + uiLine(), y + uiLine()), t);
+                if (!draw::flat()) {   // [theme-1] the embossed text of the classic look
+                    p->setPen(Light);
+                    p->drawText(QPoint(x + uiLine(), y + uiLine()), t);
+                }
                 p->setPen(DisabledText);
             } else {
                 p->setPen(c.palette.color(QPalette::ButtonText));
@@ -588,8 +656,10 @@ void ClassicStyle::drawControl(ControlElement ce, const QStyleOption *opt, QPain
             const QFont keep = p->font();   // [qa-2] scaled: shrink a little rather than cut the text
             p->setFont(fitFont(keep, t, b->rect.width()));
             if (!(b->state & State_Enabled)) {
-                p->setPen(Light);
-                draw::text(p, b->rect.translated(uiLine(), uiLine()), Qt::AlignLeft, t);
+                if (!draw::flat()) {
+                    p->setPen(Light);
+                    draw::text(p, b->rect.translated(uiLine(), uiLine()), Qt::AlignLeft, t);
+                }
                 p->setPen(DisabledText);
             } else {
                 p->setPen(b->palette.color(QPalette::WindowText));
@@ -603,7 +673,7 @@ void ClassicStyle::drawControl(ControlElement ce, const QStyleOption *opt, QPain
     case CE_MenuItem: {
         // exclusive choices show the classic radio bullet instead of a check mark (UI_SPEC §1.7)
         const auto *mi = qstyleoption_cast<const QStyleOptionMenuItem *>(opt);
-        if (mi && isScaled()) {   // [ui-e] Qt's Windows style uses fixed pixel constants for menus
+        if (mi && (isScaled() || draw::flat())) {   // [ui-e] Qt's Windows style uses fixed pixel constants for menus
             drawScaledMenuItem(mi, p, w);
             return;
         }
@@ -631,6 +701,8 @@ void ClassicStyle::drawControl(ControlElement ce, const QStyleOption *opt, QPain
 
 void ClassicStyle::drawComplexControl(ComplexControl cc, const QStyleOptionComplex *opt, QPainter *p, const QWidget *w) const
 {
+    if (drawFlatComplex(cc, opt, p, w))   // [theme-1]
+        return;
     QProxyStyle::drawComplexControl(cc, opt, p, w);
 }
 
@@ -643,7 +715,7 @@ QSize ClassicStyle::sizeFromContents(ContentsType ct, const QStyleOption *opt, c
         return s;
     }
     case CT_MenuItem: {
-        if (isScaled())
+        if (isScaled() || draw::flat())
             if (const auto *mi = qstyleoption_cast<const QStyleOptionMenuItem *>(opt))
                 return scaledMenuItemSize(mi, size);
         QSize s = QProxyStyle::sizeFromContents(ct, opt, size, w);
@@ -662,6 +734,30 @@ QSize ClassicStyle::sizeFromContents(ContentsType ct, const QStyleOption *opt, c
 
 QRect ClassicStyle::subControlRect(ComplexControl cc, const QStyleOptionComplex *opt, SubControl sc, const QWidget *w) const
 {
+    // [theme-1] thin scroll bars have no arrow buttons: the groove is the whole bar
+    if (cc == CC_ScrollBar && themes::shape().thinScrollBar) {
+        if (const auto *sb = qstyleoption_cast<const QStyleOptionSlider *>(opt)) {
+            const QRect r = sb->rect;
+            const bool hor = sb->orientation == Qt::Horizontal;
+            const int len = hor ? r.width() : r.height();
+            // 64 bits: maximum - minimum overflows an int for a range such as INT_MIN ... INT_MAX
+            const qint64 range = qint64(sb->maximum) - sb->minimum;
+            const qint64 page = qMax<qint64>(0, sb->pageStep);
+            int slen = range > 0 ? int(page * len / (range + page)) : len;
+            slen = qBound(qMin(len, pixelMetric(PM_ScrollBarSliderMin, sb, w)), slen, len);
+            const int start = sliderPositionFromValue(sb->minimum, sb->maximum, sb->sliderPosition, len - slen, sb->upsideDown);
+            auto seg = [&](int a, int b) { return hor ? QRect(r.left() + a, r.top(), b - a, r.height()) : QRect(r.left(), r.top() + a, r.width(), b - a); };
+            QRect out;
+            switch (sc) {
+            case SC_ScrollBarGroove: out = r; break;
+            case SC_ScrollBarSlider: out = seg(start, start + slen); break;
+            case SC_ScrollBarSubPage: out = seg(0, start); break;
+            case SC_ScrollBarAddPage: out = seg(start + slen, len); break;
+            default: out = QRect(); break;   // SubLine, AddLine, First, Last: none
+            }
+            return out.isNull() ? out : visualRect(sb->direction, r, out);
+        }
+    }
     // [qa-2] Qt's Windows style gives the combo box arrow button a fixed 16 px: at 250 % that was a
     // sliver with a 7-px arrow next to a 51-px tall field. Scaled: S(16) wide (the arrow scales with it)
     if (cc == CC_ComboBox && isScaled() && (sc == SC_ComboBoxArrow || sc == SC_ComboBoxEditField)) {
@@ -682,6 +778,316 @@ QRect ClassicStyle::subControlRect(ComplexControl cc, const QStyleOptionComplex 
 QRect ClassicStyle::subElementRect(SubElement se, const QStyleOption *opt, const QWidget *w) const
 {
     return QProxyStyle::subElementRect(se, opt, w);
+}
+
+// ------------------------------------------------------------------------- [theme-1] the flat shape
+// A theme with [shape] bevel = flat replaces every bevel by an outline ("border", "radius"), header = flat
+// draws the list headers without bevels, scrollbar = thin draws narrow bars without arrows. Everything
+// Qt's Windows style would draw with a bevel is drawn here, so no widget is left half-themed. The
+// Classic theme never reaches these functions (they return false at once).
+
+namespace {
+void flatArrow(QPainter *p, const QRect &r, Qt::ArrowType dir, const QColor &c)
+{
+    // a small open chevron, centred, about a third of the box
+    const double s = qMax(3.0, qMin(r.width(), r.height()) / 4.0);
+    const QPointF m = QRectF(r).center();
+    QPolygonF pts;
+    switch (dir) {
+    case Qt::UpArrow: pts << m + QPointF(-s, s / 2) << m + QPointF(0, -s / 2) << m + QPointF(s, s / 2); break;
+    case Qt::DownArrow: pts << m + QPointF(-s, -s / 2) << m + QPointF(0, s / 2) << m + QPointF(s, -s / 2); break;
+    case Qt::LeftArrow: pts << m + QPointF(s / 2, -s) << m + QPointF(-s / 2, 0) << m + QPointF(s / 2, s); break;
+    default: pts << m + QPointF(-s / 2, -s) << m + QPointF(s / 2, 0) << m + QPointF(-s / 2, s); break;
+    }
+    p->save();
+    p->setRenderHint(QPainter::Antialiasing, true);
+    p->setPen(QPen(c, qMax(1.2, 1.4 * uiLine()), Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    p->setBrush(Qt::NoBrush);
+    p->drawPolyline(pts);
+    p->restore();
+}
+
+QColor pressedOf(const QColor &c)
+{
+    return draw::mix(c, chrome::Text, 0.18);
+}
+
+QColor hoverOf(const QColor &c)
+{
+    return draw::mix(c, chrome::Accent, 0.12);
+}
+} // namespace
+
+bool ClassicStyle::drawFlatPrimitive(PrimitiveElement pe, const QStyleOption *opt, QPainter *p, const QWidget *w) const
+{
+    const themes::Shape &sh = themes::shape();
+    if (pe == PE_IndicatorHeaderArrow && sh.flatHeader) {
+        const auto *hdr = qstyleoption_cast<const QStyleOptionHeader *>(opt);
+        if (!hdr)
+            return false;
+        const bool up = hdr->sortIndicator == QStyleOptionHeader::SortDown;   // see the classic arrow
+        flatArrow(p, opt->rect, up ? Qt::UpArrow : Qt::DownArrow, opt->palette.color(QPalette::ButtonText));
+        return true;
+    }
+    if (!sh.flat)
+        return false;
+    const int bw = draw::borderWidth();
+    const int rad = draw::radius();
+    const bool enabled = opt->state & State_Enabled;
+    switch (pe) {
+    case PE_PanelButtonCommand:
+    case PE_PanelButtonBevel:
+    case PE_PanelButtonTool: {
+        const bool sunken = opt->state & State_Sunken;
+        const bool on = opt->state & State_On;
+        const auto *btn = qstyleoption_cast<const QStyleOptionButton *>(opt);
+        const bool def = pe == PE_PanelButtonCommand && btn && (btn->features & QStyleOptionButton::DefaultButton);
+        QColor fill = opt->palette.color(QPalette::Button);
+        if (on)
+            fill = SelectedTab;
+        if (sunken)
+            fill = pressedOf(fill);
+        else if (enabled && (opt->state & State_MouseOver))
+            fill = hoverOf(fill);
+        const QColor border = !enabled ? draw::mix(Border, Face, 0.5) : (def || on || sunken) ? QColor(Accent) : QColor(Border);
+        draw::panel(p, opt->rect, fill, border, rad, def ? bw + uiLine() : bw);
+        return true;
+    }
+    case PE_FrameDefaultButton:
+        return true;
+    case PE_IndicatorCheckBox:
+    case PE_IndicatorItemViewItemCheck: {
+        const QRect r = opt->rect;
+        const bool on = opt->state & (State_On | State_NoChange);
+        const QColor acc = enabled ? QColor(Accent) : QColor(DisabledText);
+        draw::panel(p, r, on ? acc : opt->palette.color(QPalette::Base), on ? acc : draw::mix(Border, Text, 0.35), qMin(rad, S(3)), bw);
+        if (opt->state & State_NoChange) {
+            p->fillRect(QRect(r.left() + r.width() / 4, r.center().y() - uiLine() / 2, r.width() / 2, qMax(1, uiLine() + 1)), HighlightText);
+        } else if (opt->state & State_On) {
+            const QRectF in = QRectF(r).adjusted(r.width() * 0.22, r.height() * 0.22, -r.width() * 0.22, -r.height() * 0.22);
+            QPolygonF tick;
+            tick << QPointF(in.left(), in.top() + in.height() * 0.55) << QPointF(in.left() + in.width() * 0.38, in.bottom())
+                 << QPointF(in.right(), in.top() + in.height() * 0.08);
+            p->save();
+            p->setRenderHint(QPainter::Antialiasing, true);
+            p->setPen(QPen(HighlightText, qMax(1.5, 1.6 * uiLine()), Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+            p->drawPolyline(tick);
+            p->restore();
+        }
+        return true;
+    }
+    case PE_IndicatorRadioButton: {
+        const QRectF r = QRectF(opt->rect).adjusted(0.5, 0.5, -0.5, -0.5);
+        const bool on = opt->state & State_On;
+        const QColor acc = enabled ? QColor(Accent) : QColor(DisabledText);
+        p->save();
+        p->setRenderHint(QPainter::Antialiasing, true);
+        p->setPen(QPen(on ? acc : draw::mix(Border, Text, 0.35), bw));
+        p->setBrush(opt->palette.color(QPalette::Base));
+        p->drawEllipse(r.adjusted(bw / 2.0, bw / 2.0, -bw / 2.0, -bw / 2.0));
+        if (on) {
+            const double d = r.width() * 0.45;
+            p->setPen(Qt::NoPen);
+            p->setBrush(acc);
+            p->drawEllipse(QRectF(r.center().x() - d / 2, r.center().y() - d / 2, d, d));
+        }
+        p->restore();
+        return true;
+    }
+    case PE_FrameGroupBox:
+        draw::outline(p, opt->rect, Border, rad, uiLine());
+        return true;
+    case PE_FrameMenu:
+    case PE_PanelMenu:
+        draw::panel(p, opt->rect, pe == PE_PanelMenu ? QColor(Menu) : QColor(), Border, rad, uiLine());
+        return true;
+    case PE_PanelTipLabel:
+        draw::panel(p, opt->rect, Info, Border, rad, uiLine());
+        return true;
+    case PE_FrameLineEdit:
+        draw::outline(p, opt->rect, (opt->state & State_HasFocus) ? QColor(Accent) : QColor(Border), rad, bw);
+        return true;
+    case PE_PanelLineEdit: {
+        const auto *f = qstyleoption_cast<const QStyleOptionFrame *>(opt);
+        if (f && f->lineWidth > 0) {
+            const QColor border = (opt->state & State_HasFocus) && enabled ? QColor(Accent) : QColor(Border);
+            draw::panel(p, opt->rect, opt->palette.color(enabled ? QPalette::Active : QPalette::Disabled, QPalette::Base), border, rad, bw);
+        } else {
+            p->fillRect(opt->rect, opt->palette.brush(QPalette::Base));
+        }
+        return true;
+    }
+    case PE_Frame:
+        draw::fieldSunken(p, opt->rect, opt->palette.color(QPalette::Base));
+        return true;
+    case PE_FrameFocusRect: {
+        // buttons, check boxes, radio buttons: the default button / accent outline shows the focus
+        if (w && (qobject_cast<const QAbstractButton *>(w) || w->inherits("QAbstractItemView")))
+            return true;
+        if (!w && opt->styleObject && opt->styleObject->inherits("QAbstractItemView"))
+            return true;
+        draw::outline(p, opt->rect, Accent, qMin(rad, S(2)), uiLine());
+        return true;
+    }
+    case PE_IndicatorArrowUp:
+    case PE_IndicatorArrowDown:
+    case PE_IndicatorArrowLeft:
+    case PE_IndicatorArrowRight: {
+        const Qt::ArrowType a = pe == PE_IndicatorArrowUp ? Qt::UpArrow : pe == PE_IndicatorArrowDown ? Qt::DownArrow
+                              : pe == PE_IndicatorArrowLeft ? Qt::LeftArrow : Qt::RightArrow;
+        flatArrow(p, opt->rect, a, enabled ? opt->palette.color(QPalette::ButtonText) : QColor(DisabledText));
+        return true;
+    }
+    default:
+        return false;
+    }
+}
+
+bool ClassicStyle::drawFlatControl(ControlElement ce, const QStyleOption *opt, QPainter *p, const QWidget *w) const
+{
+    const themes::Shape &sh = themes::shape();
+    if (ce == CE_HeaderSection && sh.flatHeader) {
+        const QRect r = opt->rect;
+        const int t = uiLine();
+        p->fillRect(r, (opt->state & State_Sunken) ? pressedOf(Face) : QColor(Face));
+        p->fillRect(QRect(r.right() - t + 1, r.top() + S(3), t, r.height() - S(6)), Border);   // between sections
+        p->fillRect(QRect(r.left(), r.bottom() - t + 1, r.width(), t), Border);                  // under the header
+        return true;
+    }
+    if (!sh.flat)
+        return false;
+    const int rad = draw::radius();
+    switch (ce) {
+    case CE_ProgressBarGroove:
+        draw::panel(p, opt->rect, opt->palette.color(QPalette::Base), Border, rad, draw::borderWidth());
+        return true;
+    case CE_ProgressBarContents: {
+        const auto *pb = qstyleoption_cast<const QStyleOptionProgressBar *>(opt);
+        if (!pb)
+            return false;
+        const QRect r = draw::inset(opt->rect, 1);
+        const qint64 range = qint64(pb->maximum) - pb->minimum;
+        if (range <= 0) {   // busy: a moving third
+            const int x = int((QDateTime::currentMSecsSinceEpoch() / 8) % qMax(1, r.width()));
+            draw::panel(p, QRect(r.left() + x - r.width() / 6, r.top(), r.width() / 3, r.height()).intersected(r), Accent, QColor(), rad, 0);
+            return true;
+        }
+        const int wpx = int((qint64(pb->progress) - pb->minimum) * r.width() / range);
+        if (wpx > 0)
+            draw::panel(p, QRect(r.left(), r.top(), wpx, r.height()), Accent, QColor(), rad, 0);
+        return true;
+    }
+    case CE_SizeGrip: {
+        const QRect r = opt->rect;
+        const int d = qMax(2, S(2));
+        for (int i = 0; i < 3; ++i)
+            for (int j = 0; j <= i; ++j)
+                p->fillRect(QRect(r.right() - S(3) - j * S(4), r.bottom() - S(3) - (i - j) * S(4), d, d), Border);
+        return true;
+    }
+    case CE_Splitter:
+        p->fillRect(opt->rect, Face);
+        return true;
+    case CE_ShapedFrame: {
+        const auto *f = qstyleoption_cast<const QStyleOptionFrame *>(opt);
+        if (f && (f->frameShape == QFrame::HLine || f->frameShape == QFrame::VLine)) {
+            const QRect r = opt->rect;
+            const int t = uiLine();
+            if (f->frameShape == QFrame::HLine)
+                p->fillRect(QRect(r.left(), r.center().y(), r.width(), t), Border);
+            else
+                p->fillRect(QRect(r.center().x(), r.top(), t, r.height()), Border);
+            return true;
+        }
+        if (f && f->frameShape == QFrame::Box) {
+            draw::outline(p, opt->rect, Border, 0, uiLine());
+            return true;
+        }
+        return false;
+    }
+    default:
+        Q_UNUSED(w)
+        return false;
+    }
+}
+
+bool ClassicStyle::drawFlatComplex(ComplexControl cc, const QStyleOptionComplex *opt, QPainter *p, const QWidget *w) const
+{
+    const themes::Shape &sh = themes::shape();
+    if (cc == CC_ScrollBar && (sh.flat || sh.thinScrollBar)) {
+        const auto *sb = qstyleoption_cast<const QStyleOptionSlider *>(opt);
+        if (!sb)
+            return false;
+        const bool hor = sb->orientation == Qt::Horizontal;
+        p->fillRect(sb->rect, sh.thinScrollBar ? QColor(ScrollTrack) : draw::mix(Face, Base, 0.5));
+        if (!sh.thinScrollBar) {
+            for (SubControl sc : {SC_ScrollBarSubLine, SC_ScrollBarAddLine}) {
+                const QRect r = subControlRect(cc, sb, sc, w);
+                if (r.isEmpty())
+                    continue;
+                const bool down = (sb->activeSubControls & sc) && (sb->state & State_Sunken);
+                draw::panel(p, r, down ? pressedOf(Button) : QColor(Button), Border, 0, uiLine());
+                const Qt::ArrowType a = sc == SC_ScrollBarSubLine ? (hor ? Qt::LeftArrow : Qt::UpArrow) : (hor ? Qt::RightArrow : Qt::DownArrow);
+                flatArrow(p, r, a, (sb->state & State_Enabled) ? QColor(Text) : QColor(DisabledText));
+            }
+        }
+        const QRect slider = subControlRect(cc, sb, SC_ScrollBarSlider, w);
+        if ((sb->state & State_Enabled) && !slider.isEmpty() && sb->maximum > sb->minimum) {
+            QColor c = ScrollThumb;
+            if ((sb->activeSubControls & SC_ScrollBarSlider) && (sb->state & State_Sunken))
+                c = pressedOf(c);
+            else if (sb->state & State_MouseOver)
+                c = hoverOf(c);
+            if (sh.thinScrollBar) {
+                const int m = qMax(1, (hor ? slider.height() : slider.width()) / 5);
+                const QRect r = hor ? slider.adjusted(m, m, -m, -m) : slider.adjusted(m, m, -m, -m);
+                draw::panel(p, r, c, QColor(), qMin(r.width(), r.height()) / 2, 0);
+            } else {
+                draw::panel(p, slider, c, Border, qMin(draw::radius(), S(3)), uiLine());
+            }
+        }
+        return true;
+    }
+    if (!sh.flat)
+        return false;
+    const int rad = draw::radius();
+    const int bw = draw::borderWidth();
+    const bool enabled = opt->state & State_Enabled;
+    if (cc == CC_ComboBox) {
+        const auto *cb = qstyleoption_cast<const QStyleOptionComboBox *>(opt);
+        if (!cb)
+            return false;
+        const bool focus = (cb->state & State_HasFocus) && enabled;
+        QColor fill = cb->editable ? cb->palette.color(QPalette::Base) : cb->palette.color(QPalette::Button);
+        if (!cb->editable && enabled && (cb->state & State_MouseOver))
+            fill = hoverOf(fill);
+        if (!enabled)
+            fill = Face;
+        draw::panel(p, cb->rect, fill, focus || (cb->state & State_On) ? QColor(Accent) : QColor(Border), rad, cb->frame ? bw : 0);
+        const QRect arrow = subControlRect(CC_ComboBox, cb, SC_ComboBoxArrow, w);
+        flatArrow(p, arrow, Qt::DownArrow, enabled ? cb->palette.color(cb->editable ? QPalette::Text : QPalette::ButtonText) : QColor(DisabledText));
+        return true;
+    }
+    if (cc == CC_SpinBox) {
+        const auto *sp = qstyleoption_cast<const QStyleOptionSpinBox *>(opt);
+        if (!sp)
+            return false;
+        if (sp->frame)
+            draw::panel(p, sp->rect, sp->palette.color(enabled ? QPalette::Active : QPalette::Disabled, QPalette::Base),
+                        (sp->state & State_HasFocus) ? QColor(Accent) : QColor(Border), rad, bw);
+        for (SubControl sc : {SC_SpinBoxUp, SC_SpinBoxDown}) {
+            const QRect r = subControlRect(CC_SpinBox, sp, sc, w);
+            if (r.isEmpty() || sp->buttonSymbols == QAbstractSpinBox::NoButtons)
+                continue;
+            const bool on = (sc == SC_SpinBoxUp ? (sp->stepEnabled & QAbstractSpinBox::StepUpEnabled)
+                                                 : (sp->stepEnabled & QAbstractSpinBox::StepDownEnabled)) && enabled;
+            if ((sp->activeSubControls & sc) && (sp->state & State_Sunken))
+                p->fillRect(r.adjusted(0, 0, -bw, 0), pressedOf(sp->palette.color(QPalette::Base)));
+            flatArrow(p, r, sc == SC_SpinBoxUp ? Qt::UpArrow : Qt::DownArrow, on ? sp->palette.color(QPalette::Text) : QColor(DisabledText));
+        }
+        return true;
+    }
+    return false;
 }
 
 } // namespace mx::ui

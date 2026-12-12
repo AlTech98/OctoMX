@@ -303,7 +303,7 @@ const QHash<QString, const char *> &tipTable()
         {"ui/restoreLastPage", QT_TR_NOOP("Open the page that was shown when OctoMX was closed, instead of the Networks page.")},
         {"ui/showGrid", QT_TR_NOOP("Draw lines between the rows and columns of every list, in the Grid Lines colour (Appearance, Main Window).")},
         {"ui/scale", nullptr}, {"ui/smoothFonts", nullptr}, {"ui/exactSizes", nullptr}, {"ui/searchHistoryMenu", nullptr},
-        {"ui/notifyDownloadDone", nullptr}, {"ui/colorTheme", nullptr}, {"updates/mode", nullptr},
+        {"ui/notifyDownloadDone", nullptr}, {"ui/theme", nullptr}, {"updates/mode", nullptr},
         {"transfers/sequentialDefault", nullptr}, {"transfers/firstLastDefault", nullptr},
     };
     return t;

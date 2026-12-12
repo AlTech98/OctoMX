@@ -350,7 +350,7 @@ inline const Proof kProofs[] = {
     {"ui/notifyDownloadDone", "test", "tests/ui/tst_uie.cpp", "completedDownloadNotifies", ""},
     {"ui/searchHistoryMenu", "test", "tests/ui/tst_set1.cpp", "searchTabSettings", ""},
     {"ui/connectionDefaults", "internal", "src/ui/kit/session.cpp", "ui::ConnectionDefaults", "connection type the slots were set for (applyConnectionDefaults)"},
-    {"ui/colorTheme", "test", "tests/ui/tst_theme.cpp", "switchKeepsCustomColours", ""},
+    {"ui/theme", "test", "tests/ui/tst_themes.cpp", "switchingKeepsTheUsersOwn", ""},   // [theme-1] ui/colorTheme is its hidden alias now
     {"ui/columns/*", "internal", "src/ui/kit/list_view.h", "\"ui/columns/", "column layouts of the lists (MxListView::setStateKey)"},
     {"ui/splitters/*", "internal", "src/ui/main_window.cpp", "splitterKey(", "splitter positions"},
     {"ui/sort/*", "internal", "src/ui/kit/list_view.h", "\"ui/sort/", "sort column of the lists"},

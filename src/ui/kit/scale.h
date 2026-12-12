@@ -60,6 +60,9 @@ QFont fitFont(const QFont &f, const QString &text, int width);
 // antialiased text (ui/smoothFonts: Auto = on above 100 %)
 bool smoothFonts();
 void setSmoothFonts(bool on);
+// [theme-1] a theme's [fonts] antialias (-1 = the theme says nothing, 0 = off, 1 = on): used when
+// ui/smoothFonts is Automatic
+void setThemeSmoothFonts(int on);
 
 // ui/scale values: "auto", "100" ... "300"
 QStringList scaleChoices();                        // "auto", "100", "125", ...

@@ -5,6 +5,7 @@
 //   Windows   HKCU\Software\Microsoft\Windows\CurrentVersion\Run  "OctoMX"
 //             HKCU\Software\Classes\magnet | ed2k  (URL protocol, shell\open\command)
 //             HKCU\Software\Classes\.torrent -> OctoMX.torrent
+//             HKCU\Software\Classes\.octotheme -> OctoMX.octotheme ([theme-1], always)
 //   macOS     ~/Library/LaunchAgents/io.github.robtacconelli.octomx.plist; Launch Services for the
 //             links and .torrent files declared in Info.plist ([mac-1], os_integration_mac.cpp)
 //   Linux     $XDG_CONFIG_HOME/autostart/octomx.desktop
@@ -113,6 +114,11 @@ public:
     // and application entries; names in os_integration.cpp) are moved to the current names;
     // registrations of other copies stay. Called by attach() first. Returns one line per moved thing.
     virtual QStringList migrateLegacy() { return {}; }
+    // [theme-1] .octotheme files (OctoMX's own type, no setting: nobody else opens them) open with this
+    // copy of OctoMX, which asks before installing the theme. Windows: HKCU\Software\Classes\.octotheme
+    // -> OctoMX.octotheme; Linux: the MIME type application/x-octomx-theme ($XDG_DATA_HOME/mime) and
+    // the hidden entry octomx-theme.desktop; macOS: declared in Info.plist. Called by attach().
+    virtual bool registerThemeFiles() { return true; }
     // "Shutdown When Xfers Stop": power the computer off (fake: records the call)
     virtual void shutdownComputer() = 0;
     QString lastError() const { return m_error; }

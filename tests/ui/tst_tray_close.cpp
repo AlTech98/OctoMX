@@ -74,7 +74,7 @@ private slots:
     {
         QCOMPARE(menuTexts(m_tray->trayMenu()),
                  QStringList({"Show", "Hide", "-", "Exit When Xfers Stop", "Shutdown When Xfers Stop", "-", "Reset All Windows",
-                              "Color Theme", "Speed Limits", "-", "Auto - Startup", "-", "Exit"}));   // [post-1] Color Theme ▸, [bw-1] Speed Limits ▸
+                              "Theme", "Speed Limits", "-", "Auto - Startup", "-", "Exit"}));   // [post-1] Color Theme ▸ ([theme-1] Theme ▸), [bw-1] Speed Limits ▸
         QCOMPARE(menuTexts(m_tray->systemMenu()),
                  QStringList({"Hide", "Exit", "-", "Exit When Transfers Finish", "Shutdown When Transfers Finish", "-",
                               "Auto - Startup", "-", "Reset All Windows"}));

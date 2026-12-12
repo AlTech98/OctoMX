@@ -183,6 +183,8 @@ protected:
 private:
     friend class MxHeaderView;
     void scheduleSave();
+    void updateRowHeightSilently();   // [theme-1]
+    QModelIndex lastVisibleRow() const;
     void updateRowHeight();
     void autoFill();
     void captureFractions();

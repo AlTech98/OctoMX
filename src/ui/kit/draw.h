@@ -10,6 +10,10 @@
 
 class QPainter;
 
+namespace mx::ui::themes {
+struct Picture;
+}
+
 namespace mx::ui::draw {
 
 // 1-px raised edge (thin buttons): top/left white, bottom/right #808080.
@@ -23,9 +27,10 @@ void buttonRaised(QPainter *p, const QRect &r);
 // pressed push button: 1-px #404040 frame + 1-px #808080 inside.
 void buttonPressed(QPainter *p, const QRect &r);
 // 2-px sunken field (edits, list frames): outer #808080/white, inner #404040/#D4D0C8.
-void fieldSunken(QPainter *p, const QRect &r);
-// news-bar edge: 2 px, outer #808080, inner #404040 on all sides.
-void newsEdge(QPainter *p, const QRect &r);
+// [theme-1] flat shape: an outline and a ring of `inner` (the field's background; invalid = chrome "base")
+void fieldSunken(QPainter *p, const QRect &r, const QColor &inner = QColor());
+// news-bar edge: 2 px, outer #808080, inner #404040 on all sides. [theme-1] flat: outline + ring of `inner`
+void newsEdge(QPainter *p, const QRect &r, const QColor &inner = QColor());
 // classic etched line (group boxes): #808080 then white.
 void etchedHLine(QPainter *p, int x0, int x1, int y);
 // 50 % dither (white / face checkerboard) used for latched toggle buttons and scrollbar troughs.
@@ -40,5 +45,21 @@ void edge(QPainter *p, const QRect &r, const QColor &tl, const QColor &br);
 // [ui-e] scale helpers: the width of one chrome line (1 px at 100 %) and a rect shrunk by n lines
 int lw();
 QRect inset(const QRect &r, int lines);
+
+// ---- [theme-1] the flat shape of a theme ([shape] bevel = flat). The bevel helpers above draw a flat
+// outline in it; whole panels with round corners are drawn with panel().
+bool flat();
+// the corner radius (device pixels) and the outline width (device pixels) of the theme
+int radius();
+int borderWidth();
+// a panel: `fill` (invalid = none) inside an outline of `border` (invalid = none), `radius` device pixels
+// round (0 = square, pixel-exact), `width` device pixels wide
+void panel(QPainter *p, const QRect &r, const QColor &fill, const QColor &border, int radius, int width);
+// an outline only (square when radius is 0)
+void outline(QPainter *p, const QRect &r, const QColor &c, int radius, int width);
+// a theme's background picture over `r`: tiled from r's corner, stretched to r or centred in it
+void picture(QPainter *p, const QRect &r, const themes::Picture &pic);
+// a mix of two colours (amount of b: 0 ... 1)
+QColor mix(const QColor &a, const QColor &b, double amount);
 
 } // namespace mx::ui::draw

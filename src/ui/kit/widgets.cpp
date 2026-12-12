@@ -13,6 +13,7 @@
 #include "ui/kit/format.h"
 #include "ui/kit/scale.h"
 #include "ui/kit/theme.h"
+#include "ui/kit/theme_manager.h"
 
 namespace mx::ui {
 
@@ -51,13 +52,22 @@ void ThinButton::paintEvent(QPaintEvent *)
     const QRect r = rect();
     const bool sel = isSelected() && !m_blank;
     const bool down = isDown() && !sel;
-    p.fillRect(r, sel ? Light : Face);
-    if (sel)
-        draw::thinSelected(&p, r);
-    else if (down)
-        draw::thinSunken(&p, r);
-    else
-        draw::thinRaised(&p, r);
+    if (draw::flat()) {   // [theme-1] a flat panel with the theme's round corners
+        QColor fill = sel ? SelectedTab : Button;
+        if (down)
+            fill = draw::mix(fill, Text, 0.18);
+        else if (!sel && underMouse() && isEnabled() && !m_blank)
+            fill = draw::mix(fill, Accent, 0.12);
+        draw::panel(&p, r, fill, sel ? QColor(Accent) : QColor(Border), draw::radius(), draw::borderWidth());
+    } else {
+        p.fillRect(r, sel ? SelectedTab : Button);
+        if (sel)
+            draw::thinSelected(&p, r);
+        else if (down)
+            draw::thinSunken(&p, r);
+        else
+            draw::thinRaised(&p, r);
+    }
     if (m_blank)
         return;
     const int lw = uiLine();
@@ -76,8 +86,10 @@ void ThinButton::paintEvent(QPaintEvent *)
     const QRect cr = m_centered ? QRect(shift, shift, r.width(), r.height() - lw) : tr;
     const int ha = m_centered ? Qt::AlignHCenter : Qt::AlignLeft;
     if (!isEnabled()) {
-        p.setPen(Light);
-        draw::text(&p, cr.translated(lw, lw), ha, t);
+        if (!draw::flat()) {
+            p.setPen(Light);
+            draw::text(&p, cr.translated(lw, lw), ha, t);
+        }
         p.setPen(DisabledText);
     } else {
         p.setPen(Text);
@@ -309,14 +321,21 @@ void VerticalButton::paintEvent(QPaintEvent *)
 {
     QPainter p(this);
     const QRect r = rect();
-    p.fillRect(r, Face);
     const bool down = isDown();
-    if (down)
-        draw::buttonPressed(&p, r);
-    else
-        draw::buttonRaised(&p, r);
+    const bool fl = draw::flat();
+    if (fl) {   // [theme-1]
+        draw::panel(&p, r, down ? draw::mix(Button, Text, 0.18) : QColor(Button), down ? QColor(Accent) : QColor(Border),
+                    draw::radius(), draw::borderWidth());
+    } else {
+        p.fillRect(r, Face);
+        if (down)
+            draw::buttonPressed(&p, r);
+        else
+            draw::buttonRaised(&p, r);
+    }
     p.save();
-    p.translate(r.width() / 2.0 + (down ? uiLine() : 0), r.height() / 2.0 + (down ? uiLine() : 0));
+    const int shift = down && !fl ? uiLine() : 0;
+    p.translate(r.width() / 2.0 + shift, r.height() / 2.0 + shift);
     p.rotate(-90);
     p.setPen(Text);
     const QFontMetrics fm(font());
@@ -368,7 +387,8 @@ void NewsBar::paintEvent(QPaintEvent *)
     QPainter p(this);
     const QRect r = rect();
     p.fillRect(draw::inset(r, 2), color(ckeys::NewsBackground));
-    draw::newsEdge(&p, r);
+    draw::picture(&p, draw::inset(r, 2), themes::picture(themes::Area::NewsBar));   // [theme-1] a theme's picture
+    draw::newsEdge(&p, r, color(ckeys::NewsBackground));
     const QFont f = largeFont();
     p.setFont(f);
     const QFontMetrics fm(f);

@@ -75,6 +75,11 @@ public:
     // new theme's default; colours the user customised stay. Runs by itself when ui/colorTheme,
     // colors/themeApplied or the system colour scheme change; public for tests.
     void applyTheme();
+    // [theme-1] the theme manager (kit/theme_manager.h) owns the choice now: ui/theme, with ui/colorTheme as
+    // its alias (dark = Classic, light = Classic Light, system). theme() / wantedTheme() tell the "variant"
+    // (light or dark lists) of the applied / chosen theme. While a theme rewrites many colours at once,
+    // setBatch(true) holds back the repaints; setBatch(false) reloads once.
+    void setBatch(bool on);
     // tests: pretend the system colour scheme is -1 = ask Qt, 0 = unknown, 1 = light, 2 = dark
     static void setSystemSchemeOverride(int v);
     static int systemScheme();   // 0 = unknown, 1 = light, 2 = dark
@@ -103,16 +108,45 @@ private:
 inline QColor color(QLatin1StringView key) { return Colors::instance()->get(key); }
 inline QColor color(const QString &key) { return Colors::instance()->get(key); }
 
-// Fixed chrome colours of the classic Windows 2000 scheme (UI_SPEC §1.3). Not user-configurable.
+// Chrome colours: the classic Windows 2000 scheme (UI_SPEC §1.3) unless a theme sets them ([theme-1],
+// kit/theme_manager.h, docs/THEMES.md [chrome]). Read-only for everyone but the theme manager, which
+// changes them (chrome::set) and then repaints every window. The names in quotes are the theme keys.
 namespace chrome {
-inline const QColor Face{0xD4, 0xD0, 0xC8};
-inline const QColor Light{0xFF, 0xFF, 0xFF};
-inline const QColor Shadow{0x80, 0x80, 0x80};
-inline const QColor DarkShadow{0x40, 0x40, 0x40};
-inline const QColor Text{0x00, 0x00, 0x00};
-inline const QColor DisabledText{0x80, 0x80, 0x80};
-inline const QColor MenuHighlight{0x0A, 0x24, 0x6A};
-inline const QColor Info{0xFF, 0xFF, 0xE1};               // tooltip background
+namespace detail {
+inline QColor face{0xD4, 0xD0, 0xC8}, button{0xD4, 0xD0, 0xC8}, light{0xFF, 0xFF, 0xFF}, shadow{0x80, 0x80, 0x80},
+    darkShadow{0x40, 0x40, 0x40}, text{0x00, 0x00, 0x00}, disabledText{0x80, 0x80, 0x80}, highlight{0x0A, 0x24, 0x6A},
+    tooltip{0xFF, 0xFF, 0xE1}, base{0xFF, 0xFF, 0xFF}, baseText{0x00, 0x00, 0x00}, highlightText{0xFF, 0xFF, 0xFF},
+    tooltipText{0x00, 0x00, 0x00}, link{0x00, 0x00, 0xFF}, linkVisited{0x80, 0x00, 0x80}, selectedTab{0xFF, 0xFF, 0xFF},
+    border{0x80, 0x80, 0x80}, accent{0x0A, 0x24, 0x6A}, scrollTrack{0xEA, 0xE8, 0xE4}, scrollThumb{0xD4, 0xD0, 0xC8},
+    menu{0xD4, 0xD0, 0xC8}, menuText{0x00, 0x00, 0x00}, findMark{0xFF, 0xF2, 0x8C}, findMarkBorder{0xC0, 0x90, 0x00};
+}
+inline const QColor &Face = detail::face;                 // "face": windows, panels, the gray chrome
+inline const QColor &Light = detail::light;               // "light": the light side of bevels
+inline const QColor &Shadow = detail::shadow;             // "shadow": the dark side of bevels, etched lines
+inline const QColor &DarkShadow = detail::darkShadow;     // "darkShadow": the outer dark side of bevels
+inline const QColor &Text = detail::text;                 // "text": window, label and button text
+inline const QColor &DisabledText = detail::disabledText; // "disabledText"
+inline const QColor &MenuHighlight = detail::highlight;   // "highlight": menu selection, selected text in fields
+inline const QColor &Info = detail::tooltip;              // "tooltip": tool tip background
+// [theme-1] the same as one of the above in the Classic theme, separate so a theme can tell them apart
+inline const QColor &Button = detail::button;             // "button": push buttons, page buttons, tabs
+inline const QColor &Base = detail::base;                 // "base": text fields, check boxes, white lists
+inline const QColor &BaseText = detail::baseText;         // "baseText": text in fields
+inline const QColor &HighlightText = detail::highlightText; // "highlightText": text on "highlight"
+inline const QColor &TooltipText = detail::tooltipText;   // "tooltipText"
+inline const QColor &Link = detail::link;                 // "link"
+inline const QColor &LinkVisited = detail::linkVisited;   // "linkVisited"
+inline const QColor &SelectedTab = detail::selectedTab;   // "selectedTab": face of the current page button / tab
+inline const QColor &Border = detail::border;             // "border": outlines of the flat shape
+inline const QColor &Accent = detail::accent;             // "accent": flat shape: checked boxes, default button, focus
+inline const QColor &ScrollTrack = detail::scrollTrack;   // "scrollTrack": thin scroll bars: the track
+inline const QColor &ScrollThumb = detail::scrollThumb;   // "scrollThumb": flat / thin scroll bars: the thumb
+inline const QColor &Menu = detail::menu;                 // "menu": menu background
+inline const QColor &MenuText = detail::menuText;         // "menuText"
+inline const QColor &FindMark = detail::findMark;         // "findMark": Settings search: the found control
+inline const QColor &FindMarkBorder = detail::findMarkBorder; // "findMarkBorder"
+// set a colour by its theme key ("face", "darkShadow" ...); false for an unknown key (theme manager only)
+bool set(const QString &key, const QColor &c);
 }
 
 } // namespace mx::ui

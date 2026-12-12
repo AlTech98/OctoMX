@@ -44,6 +44,8 @@
 #include "ui/kit/scale.h"
 #include "ui/kit/session.h"
 #include "ui/kit/theme.h"
+#include "ui/kit/theme_manager.h"
+#include "ui/dialogs/settings_themes.h"
 #include "ui/kit/status_bar.h"
 #include "ui/kit/widgets.h"
 #include "ui/pages/networks_page.h"
@@ -91,6 +93,8 @@ MainWindow::MainWindow(mx::Core *core, QWidget *parent) : QWidget(parent), m_cor
     setObjectName(QStringLiteral("mainWindow"));
     setWindowIcon(appIcon());
     setAutoFillBackground(true);
+    // [theme-1] a theme's picture behind the news bar and the page buttons (the strip above the pages)
+    themes::paintPictureOn(this, themes::Area::Toolbar, [this] { return QRect(0, 0, width(), S(kPageAreaY)); });
     // [qa-1] the original could be made narrower than its 682-px button band (networks_wpn_tab_354b3.png
     // is 643 px wide, the band is clipped): rows A/B and the pages simply clip below their natural size
     setMinimumSize(SS(400, 300));
@@ -908,6 +912,11 @@ void MainWindow::addLinks(const QStringList &uris, const QString &saveDir, int i
         const QUrl url(u);
         if (url.isLocalFile())
             u = url.toLocalFile();
+        // [theme-1] a theme file (double-click, command line, dropped, the Finder): asks before installing
+        if (QFileInfo(u).isFile() && u.endsWith(QLatin1String(".octotheme"), Qt::CaseInsensitive)) {
+            QTimer::singleShot(0, this, [this, u] { askInstallTheme(this, u); });
+            continue;
+        }
         // [ui-e] a dropped / pasted file must be a .torrent (other files are not downloads)
         if (!isLink(u) && !(QFileInfo(u).isFile() && u.endsWith(QLatin1String(".torrent"), Qt::CaseInsensitive))) {
             skipped << QFileInfo(u).fileName().left(60);

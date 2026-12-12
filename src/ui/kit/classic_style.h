@@ -19,6 +19,7 @@ public:
 
     void polish(QPalette &pal) override;
     void polish(QWidget *w) override;
+    void unpolish(QWidget *w) override;
     QPalette standardPalette() const override;
 
     int pixelMetric(PixelMetric m, const QStyleOption *opt = nullptr, const QWidget *w = nullptr) const override;
@@ -37,6 +38,10 @@ public:
     QRect subElementRect(SubElement se, const QStyleOption *opt, const QWidget *w = nullptr) const override;
 
 private:
+    // [theme-1] the flat shape of a theme ([shape] bevel = flat, scrollbar = thin): true when drawn
+    bool drawFlatPrimitive(PrimitiveElement pe, const QStyleOption *opt, QPainter *p, const QWidget *w) const;
+    bool drawFlatControl(ControlElement ce, const QStyleOption *opt, QPainter *p, const QWidget *w) const;
+    bool drawFlatComplex(ComplexControl cc, const QStyleOptionComplex *opt, QPainter *p, const QWidget *w) const;
     // [ui-e] menu items above 100 % interface scale
     QSize scaledMenuItemSize(const QStyleOptionMenuItem *mi, const QSize &contents) const;
     void drawScaledMenuItem(const QStyleOptionMenuItem *mi, QPainter *p, const QWidget *w) const;

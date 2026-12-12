@@ -50,6 +50,9 @@ include(${CMAKE_CURRENT_SOURCE_DIR}/ui_f_tests.cmake OPTIONAL)
 # [post-1] 4.1: close / minimise, colour theme, Check for Updates, commas for dashes
 include(${CMAKE_CURRENT_SOURCE_DIR}/post1_tests.cmake OPTIONAL)
 
+# [theme-1] 6.00: themes
+include(${CMAKE_CURRENT_SOURCE_DIR}/theme1_tests.cmake OPTIONAL)
+
 # [ui-g] 4.3: full-width columns, results filter, tool tips, translations
 include(${CMAKE_CURRENT_SOURCE_DIR}/ui_g_tests.cmake OPTIONAL)
 

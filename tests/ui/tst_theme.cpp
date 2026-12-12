@@ -4,6 +4,8 @@
 // theme's default, "Follow system" follows the system scheme live, and every list, chat view,
 // graph and filter box of every window (main pages, floating window, Connection Test, chat room,
 // search tabs) changes at once. Also the Settings ▸ Appearance switch and the quick menus.
+// [theme-1] Dark = the theme Classic, Light = Classic Light (ui/colorTheme is the alias of ui/theme);
+// tst_themes.cpp tests the themes themselves.
 #include <QtTest/QtTest>
 #include <QtWidgets/QAbstractButton>
 #include <QtWidgets/QApplication>
@@ -239,17 +241,17 @@ private slots:
         uib::App app;
         app.start(m_dir.filePath(QStringLiteral("p2")));
         MainWindow *mw = app.mw;
-        // Settings ▸ Appearance: one obvious combo box with the three choices
+        // Settings ▸ Appearance: one obvious combo box; [theme-1] the themes and Follow system
         mw->openSettings(QStringLiteral("appearance"));
         auto *dlg = mw->findChild<SettingsDialog *>();
         QVERIFY(dlg);
-        auto *combo = dlg->findChild<QComboBox *>(QStringLiteral("set_ui_colorTheme"));
+        auto *combo = dlg->findChild<QComboBox *>(QStringLiteral("set_ui_theme"));
         QVERIFY(combo);
-        QCOMPARE(combo->count(), 3);
-        QCOMPARE(combo->itemText(0), QStringLiteral("Dark (classic)"));
-        QCOMPARE(combo->itemText(1), QStringLiteral("Light"));
-        QCOMPARE(combo->itemText(2), QStringLiteral("Follow system"));
-        QCOMPARE(combo->currentData().toString(), QStringLiteral("dark"));   // default
+        QCOMPARE(combo->count(), 5);
+        QCOMPARE(combo->itemText(0), QStringLiteral("Classic"));
+        QCOMPARE(combo->itemText(1), QStringLiteral("Classic Light"));
+        QCOMPARE(combo->itemText(4), QStringLiteral("Follow system"));
+        QCOMPARE(combo->currentData().toString(), QStringLiteral("classic"));   // default
         combo->setCurrentIndex(1);
         emit combo->activated(1);
         QTRY_COMPARE(Colors::instance()->theme(), ColorTheme::Light);
@@ -258,7 +260,7 @@ private slots:
         app.core->settings()->setValue(QString(keys::colors::PingGood), QStringLiteral("#010203"));
         dlg->findChild<QAbstractButton *>(QStringLiteral("appearanceDark"))->click();
         QTRY_COMPARE(Colors::instance()->theme(), ColorTheme::Dark);
-        QCOMPARE(combo->currentData().toString(), QStringLiteral("dark"));
+        QCOMPARE(combo->currentData().toString(), QStringLiteral("classic"));
         QCOMPARE(color(keys::colors::PingGood), QColor(QStringLiteral("#00ff00")));
         dlg->findChild<QAbstractButton *>(QStringLiteral("appearanceLight"))->click();
         QTRY_COMPARE(Colors::instance()->theme(), ColorTheme::Light);
@@ -266,28 +268,31 @@ private slots:
         dlg->close();
         QTest::qWait(20);
 
-        // tray menu: Color Theme ▸ Dark (classic) / Light / Follow system
+        // tray menu: [theme-1] Theme ▸ the themes / Follow system
         TrayController *tray = TrayController::of(mw);
         QVERIFY(tray);
         QMenu *sub = nullptr;
         for (QAction *a : tray->trayMenu()->actions())
-            if (a->menu() && a->text() == QLatin1String("Color Theme"))
+            if (a->menu() && a->text() == QLatin1String("Theme"))
                 sub = a->menu();
         QVERIFY(sub);
         emit sub->aboutToShow();
         QStringList texts;
         for (QAction *a : sub->actions())
-            texts << a->text() + (a->isChecked() ? QStringLiteral("*") : QString());
-        QCOMPARE(texts, QStringList({"Dark (classic)", "Light*", "Follow system"}));
+            if (!a->isSeparator())
+                texts << a->text() + (a->isChecked() ? QStringLiteral("*") : QString());
+        QCOMPARE(texts, QStringList({"Classic", "Classic Light*", "Modern Dark", "Modern Light", "Follow system"}));
         sub->actions().at(0)->trigger();
         QTRY_COMPARE(Colors::instance()->theme(), ColorTheme::Dark);
-        // the Settings button's right-click menu: Settings... / Color Theme ▸
+        // the Settings button's right-click menu: Settings... / Theme ▸
         QMenu *sm = mw->settingsButtonMenu();
         QCOMPARE(sm->actions().first()->text(), QStringLiteral("Settings..."));
         QMenu *sub2 = sm->actions().last()->menu();
         QVERIFY(sub2);
-        QCOMPARE(sub2->actions().size(), 3);
-        sub2->actions().at(2)->trigger();   // Follow system (no answer here: Dark)
+        emit sub2->aboutToShow();
+        QCOMPARE(sub2->actions().size(), 6);   // four themes, a line, Follow system
+        sub2->actions().at(5)->trigger();   // Follow system (no answer here: Dark)
+        QCOMPARE(app.core->settings()->s(keys::ui::Theme), QStringLiteral("system"));
         QCOMPARE(app.core->settings()->s(keys::ui::ColorTheme), QStringLiteral("system"));
         QTest::qWait(30);
         QCOMPARE(Colors::instance()->theme(), ColorTheme::Dark);

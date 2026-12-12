@@ -84,6 +84,44 @@
 				<string>org.bittorrent.torrent</string>
 			</array>
 		</dict>
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>OctoMX Theme</string>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>LSHandlerRank</key>
+			<string>Owner</string>
+			<key>CFBundleTypeIconFile</key>
+			<string>octomx.icns</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>io.github.robtacconelli.octomx.theme</string>
+			</array>
+		</dict>
+	</array>
+	<key>UTExportedTypeDeclarations</key>
+	<array>
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>io.github.robtacconelli.octomx.theme</string>
+			<key>UTTypeDescription</key>
+			<string>OctoMX Theme</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.data</string>
+			</array>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>octotheme</string>
+				</array>
+				<key>public.mime-type</key>
+				<array>
+					<string>application/x-octomx-theme</string>
+				</array>
+			</dict>
+		</dict>
 	</array>
 	<key>UTImportedTypeDeclarations</key>
 	<array>

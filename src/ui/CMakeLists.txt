@@ -44,3 +44,32 @@ qt_add_resources(mxui mxui_res
     PREFIX "/mx"
     BASE ${CMAKE_CURRENT_SOURCE_DIR}/res
     FILES ${CMAKE_CURRENT_SOURCE_DIR}/res/licenses.txt)
+
+# [theme-1] themes: zlib for the theme files (kit/theme_file.cpp) and the built-in themes, kept as
+# folders in res/themes (they are also the examples for theme authors) and packed into .octotheme
+# files at build time (cmake -E tar --format=zip), then compiled into the program under :/mx/themes.
+find_package(ZLIB REQUIRED)
+target_link_libraries(mxui PRIVATE ZLIB::ZLIB)
+set(MX_THEME_PACKS)
+foreach(theme classic classic-light modern-dark modern-light)
+    set(theme_dir ${CMAKE_CURRENT_SOURCE_DIR}/res/themes/${theme})
+    file(GLOB_RECURSE theme_files CONFIGURE_DEPENDS RELATIVE ${theme_dir} ${theme_dir}/*)
+    list(SORT theme_files)
+    set(theme_deps)
+    foreach(f ${theme_files})
+        list(APPEND theme_deps ${theme_dir}/${f})
+    endforeach()
+    set(theme_out ${CMAKE_CURRENT_BINARY_DIR}/themes/${theme}.octotheme)
+    add_custom_command(OUTPUT ${theme_out}
+        COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_CURRENT_BINARY_DIR}/themes
+        COMMAND ${CMAKE_COMMAND} -E tar cf ${theme_out} --format=zip --mtime=2026-12-01 -- ${theme_files}
+        WORKING_DIRECTORY ${theme_dir}
+        DEPENDS ${theme_deps}
+        COMMENT "Packing the built-in theme ${theme}"
+        VERBATIM)
+    list(APPEND MX_THEME_PACKS ${theme_out})
+endforeach()
+qt_add_resources(mxui mxui_themes
+    PREFIX "/mx/themes"
+    BASE ${CMAKE_CURRENT_BINARY_DIR}/themes
+    FILES ${MX_THEME_PACKS})

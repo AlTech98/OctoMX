@@ -28,6 +28,7 @@
 #include "ui/kit/format.h"
 #include "ui/kit/colors.h"
 #include "ui/kit/draw.h"
+#include "ui/kit/theme_manager.h"
 #include "ui/kit/scale.h"
 
 namespace mx::ui {
@@ -229,7 +230,9 @@ void SettingsBinder::resetKeys(const QStringList &keys)
 {
     for (const QString &k : keys) {
         rememberInitial(k);
-        m_s->setValue(k, QVariant());   // = back to the default (mx::Settings contract)
+        // [theme-1] a colour or font goes back to the value of the theme in use and is no longer the user's own
+        if (!themes::Manager::instance()->resetKey(k))
+            m_s->setValue(k, QVariant());   // = back to the default (mx::Settings contract)
         const SettingDef *def = findSetting(k);
         if (def && def->restartRequired) {
             if (m_s->value(k) != m_initial.value(k))
@@ -508,13 +511,13 @@ void ColorButton::paintEvent(QPaintEvent *)
     initStyleOption(&opt);
     opt.text.clear();
     style()->drawControl(QStyle::CE_PushButton, &opt, &p, this);
-    const int shift = isDown() ? uiLine() : 0;
+    const int shift = isDown() && !draw::flat() ? uiLine() : 0;   // [theme-1] flat buttons stay put
     p.setFont(font());
     p.setPen(isEnabled() ? chrome::Text : chrome::DisabledText);
     const QRect sw(width() - S(8) - S(30) + shift, (height() - S(9)) / 2 + shift, S(30), S(9));
     draw::text(&p, QRect(S(6) + shift, shift, qMax(0, sw.left() - S(10)), height()), Qt::AlignLeft, text());
     p.fillRect(sw, isEnabled() ? m_color : chrome::Face);
-    const QColor fc = isEnabled() ? QColor(Qt::black) : QColor(chrome::Shadow);
+    const QColor fc = isEnabled() ? chrome::Text : chrome::Shadow;   // [theme-1] black in Classic
     draw::edge(&p, sw, fc, fc);
 }
 
