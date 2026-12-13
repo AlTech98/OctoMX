@@ -24,7 +24,12 @@ public:
             QTcpSocket *s = nextPendingConnection();
             connect(s, &QTcpSocket::disconnected, s, &QObject::deleteLater);
             connect(s, &QTcpSocket::readyRead, this, [this, s] {
-                const QString line = QString::fromLatin1(s->readAll()).section(QLatin1Char('\n'), 0, 0);
+                // [flaky-1] a request can come in more than one piece: one announce is one request, noted once
+                const QByteArray q = s->property("q").toByteArray() + s->readAll();
+                s->setProperty("q", q);
+                if (!q.contains("\r\n\r\n") || s->property("answered").toBool()) return;
+                s->setProperty("answered", true);
+                const QString line = QString::fromLatin1(q).section(QLatin1Char('\n'), 0, 0);
                 asked << line.section(QStringLiteral("k="), 1).section(QLatin1Char('&'), 0, 0);
                 const QByteArray body = "d8:completei3e10:incompletei2e8:intervali1800e5:peers0:e";
                 s->write("HTTP/1.0 200 OK\r\nContent-Length: " + QByteArray::number(body.size()) + "\r\n\r\n" + body);
@@ -44,16 +49,31 @@ QStringList urls(const QList<Tracker> &l)
 }
 QStringList sorted(QStringList l) { l.sort(); return l; }
 
+// [flaky-1] the first list told for `id` in `spy` (-1: none yet). torrentTrackers carries no request: an answer must be
+// for this torrent, and no answer may be left on its way when the next request is made (edit() takes its own)
+int toldFor(const QSignalSpy &spy, const QString &id)
+{
+    for (int i = 0; i < spy.size(); ++i)
+        if (spy.at(i).at(0).toString() == id) return i;
+    return -1;
+}
+
 TorrentTrackers ask(Node &n, const QString &id)
 {
     QSignalSpy spy(n.ev, &TorrentEvents::torrentTrackers);
-    if (!n.be->requestTrackers(id) || !QTest::qWaitFor([&] { return !spy.isEmpty(); }, 10000)) return {};
-    return spy.last().at(1).value<TorrentTrackers>();
+    if (!n.be->requestTrackers(id) || !QTest::qWaitFor([&] { return toldFor(spy, id) >= 0; }, 10000)) return {};
+    return spy.at(toldFor(spy, id)).at(1).value<TorrentTrackers>();
 }
 
 void edit(Node &n, const QString &id, const QList<Tracker> &list, bool exactly = false)
 {
-    QVERIFY(n.be->editTrackers(id, trackerEdit(ask(n, id), list, exactly)));
+    const TorrentTrackers now = ask(n, id);
+    // [flaky-1] the worker answers a change with the new list (what the Edit Trackers window shows next). Taken here: on
+    // a busy machine it came after the next ask() had asked, and that ask() took it for its own answer (a list from
+    // before that ask's change, or of another torrent: "1 tracker instead of 2", tst_bt_trackers.cpp:175 on macOS)
+    QSignalSpy spy(n.ev, &TorrentEvents::torrentTrackers);
+    QVERIFY(n.be->editTrackers(id, trackerEdit(now, list, exactly)));
+    QVERIFY(QTest::qWaitFor([&] { return toldFor(spy, id) >= 0; }, 10000));
 }
 
 QString magnet(const QString &id, const QStringList &trackers)
@@ -211,7 +231,8 @@ void TstBtTrackers::whatOctoMXAdds()
         n.create();
         n.settings.setValue(QString(keys::bt::ExtraTrackers), QStringList{extra});
         QVERIFY(n.start());
-        QTest::qWait(1200);   // the settings are read again
+        // the settings are read again (a moment after they change): [flaky-1] waited for, not slept for
+        QTRY_VERIFY_WITH_TIMEOUT(urls(n.be->trackersIn(magnet(id, {own})).list).contains(extra), 10000);
         for (const QString &t : {id, id2}) {
             QCOMPARE(n.be->addTorrent(magnet(t, {own}), {}, root, true, {}, &err), t);
             QCOMPARE(urls(ask(n, t).list), sorted({own, extra, all}));

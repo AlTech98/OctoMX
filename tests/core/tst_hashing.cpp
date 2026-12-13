@@ -218,6 +218,39 @@ private slots:
 #endif
     }
 
+    // [flaky-1] a pause right after a block was read: the next block is being read ahead at that moment, and the pages
+    // still on their way were not dropped (before the fix about half of these pauses left up to a whole block in the
+    // cache; readerLeavesTheCacheAlone above pauses once and failed now and then)
+    void readerPausedDuringTheReadAhead()
+    {
+#ifdef Q_OS_LINUX
+        QTemporaryDir dir;
+        const QString path = dir.filePath(QStringLiteral("ahead.bin"));
+        writeFile(path, randomBytes(8 * MB, 6));
+        QFile f(path);
+        QVERIFY(f.open(QIODevice::ReadWrite));
+        QCOMPARE(fsync(f.handle()), 0);
+        QByteArray buf(2 * MB, Qt::Uninitialized);
+        int left = 0;
+        double most = 0;
+        for (int i = 0; i < 40; ++i) {
+            posix_fadvise(f.handle(), 0, 0, POSIX_FADV_DONTNEED);
+            if (background::cachedShare(path) > 0.01) QSKIP("this file system keeps the pages (tmpfs)");
+            background::Reader r(2 * MB);
+            QVERIFY(r.open(path));
+            QCOMPARE(r.read(buf.data()), qint64(2 * MB));   // the second block is asked for now
+            r.close();                                         // and the reader pauses at once
+            const double share = background::cachedShare(path);
+            if (share > 0) ++left;
+            most = qMax(most, share);
+        }
+        qInfo("pauses right after a read: %d of 40 left pages in the cache, at most %.3f of the file", left, most);
+        QCOMPARE(left, 0);
+#else
+        QSKIP("the read ahead is a Linux matter (posix_fadvise)");
+#endif
+    }
+
     // ------------------------------------------------------------------ the library
     void pauseAndResume()
     {

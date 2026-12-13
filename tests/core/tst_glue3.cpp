@@ -119,6 +119,7 @@ private slots:
         for (TrafficPlugin *p : ps) QVERIFY(p->ctx.limiter == &lim);
         CoreBandwidth bw(&lim, nullptr);
         QSignalSpy samples(&bw, &BandwidthService::sample);
+        const qint64 started = QDateTime::currentMSecsSinceEpoch();
         bw.start();
         // one "second": BT downloads payload + DHT overhead, eD2k uploads with protocol, Kad UDP only,
         // Gnutella / overlay / rats / web / http protocol-only or payload
@@ -133,13 +134,14 @@ private slots:
         ps[5]->wire(RateLimiter::Down, 700, 0);
         ps[6]->legacy(RateLimiter::Down, 600);
         ps[7]->wire(RateLimiter::Down, 20000, 20000);
-        QTest::qWait(1000);
-        bw.tickNow();
-        QCOMPARE(samples.count(), 1);
+        // [flaky-1] the service's own 1 Hz sample. A second one taken by hand after qWait(1000) raced it: on a busy machine
+        // the timer came first now and then (two samples, the bytes in the first), or the second was 1.3 s long
+        QTRY_COMPARE_WITH_TIMEOUT(samples.count(), 1, 10000);
         const BandwidthSample s = samples.at(0).at(0).value<BandwidthSample>();
-        const qint64 dt = 1;   // ≈ 1 s: compare ratios / sums, not absolute rates
-        Q_UNUSED(dt)
-        QVERIFY2(s.downBps > 100000 && s.downBps <= 131300, qPrintable(QString::number(s.downBps)));
+        // the rate over the time the sample covers: at least the timer's second, at most from before start() to the sample
+        const double coveredMax = qMax<qint64>(1000, s.timeMs - started) / 1000.0;
+        QVERIFY2(s.downBps <= 131300 && s.downBps >= int(131300 / coveredMax) - 1,
+                 qPrintable(QStringLiteral("%1 B/s, the sample covers at most %2 s").arg(QString::number(s.downBps), QString::number(coveredMax))));
         // every network is in the per-network map; the parts add up to the total
         int sumDown = 0, sumUp = 0;
         for (auto it = s.netDownBps.constBegin(); it != s.netDownBps.constEnd(); ++it) sumDown += it.value();

@@ -382,7 +382,7 @@ void StreamService::cleanLeftovers()
             if (u == p || u.startsWith(p + QLatin1Char('/'))) inUse = true;
         for (const QString &id : std::as_const(live))
             if (fi.fileName() == id) inUse = true;
-        if (inUse) continue;
+        if (inUse || m_cachesLeaving.contains(p)) continue;   // [flaky-1] its torrent still leaves the session: deleteCacheLater()
         qCInfo(lcCore) << "streaming: dropping the cache of an earlier stream" << fi.fileName();
         if (fi.isDir() && !fi.isSymLink()) QDir(p).removeRecursively();
         else QFile::remove(p);
@@ -646,13 +646,15 @@ void StreamService::endStream(Stream *s, const QString &reason, bool allowKeep)
             d->endStream(true, m_engine->incomingDir());
         } else if (s->owned) {
             const QString tid = d->torrentId();
+            const bool inSession = !tid.isEmpty() && m_torrents && m_torrents->torrents().contains(tid);   // [flaky-1]
             m_engine->dropStream(s->downloadId);
-            deleteCacheLater(s->cacheDir, tid);
+            deleteCacheLater(s->cacheDir, inSession ? tid : QString());
         } else {
             d->endStream(false, QString());
         }
     } else if (s->owned) {
-        deleteCacheLater(s->cacheDir, s->torrentId);
+        const bool inSession = !s->torrentId.isEmpty() && m_torrents && m_torrents->torrents().contains(s->torrentId);   // [flaky-1]
+        deleteCacheLater(s->cacheDir, inSession ? s->torrentId : QString());
     }
     s->ended = true;
     s->endedMs = m_clock.elapsed();
@@ -667,9 +669,24 @@ void StreamService::deleteCacheLater(const QString &dir, const QString &torrentI
     const QString root = QDir::cleanPath(m_engine->streamCacheRoot());
     const QString d = QDir::cleanPath(dir);
     if (d.isEmpty() || !d.startsWith(root + QLatin1Char('/'))) return;   // never anything else
-    // a torrent: libtorrent closes its files once it has left the session
-    if (!torrentId.isEmpty() && m_torrents && m_torrents->torrents().contains(torrentId) && attempt < 40) {
-        QTimer::singleShot(250, this, [this, dir, torrentId, attempt] { deleteCacheLater(dir, torrentId, attempt + 1); });
+    // a torrent of the session: libtorrent closes its files once the torrent has left the session.
+    // [flaky-1] The plugin takes it out of torrents() at once, its worker takes it out of libtorrent
+    // later (seconds later while a slow disk holds the worker in synced writes; the cache went
+    // meanwhile, its torrent still running in it) and says so with torrentRemoved: the cache goes
+    // after that, after 30 s at the latest
+    auto *ev = !torrentId.isEmpty() && m_torrents ? qobject_cast<TorrentEvents *>(m_torrents->torrentEvents()) : nullptr;
+    if (ev && attempt == 0) {
+        auto *wait = new QObject(this);
+        m_cachesLeaving.insert(d);   // cleanLeftovers() leaves it alone meanwhile
+        const auto left = [this, wait, dir, d] {
+            if (wait->property("left").toBool()) return;   // the signal and the time limit, both before the delete below
+            wait->setProperty("left", true);
+            wait->deleteLater();
+            m_cachesLeaving.remove(d);
+            deleteCacheLater(dir, QString());
+        };
+        connect(ev, &TorrentEvents::torrentRemoved, wait, [torrentId, left](const QString &id) { if (id == torrentId) left(); });
+        QTimer::singleShot(30000, wait, left);
         return;
     }
     QTimer::singleShot(attempt == 0 ? 50 : 1000, this, [this, d, torrentId, attempt] {

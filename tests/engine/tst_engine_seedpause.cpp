@@ -6,6 +6,7 @@
 //    An unfinished torrent is paused and resumed the same way (the menu offered only that before).
 //  - #29 Verify File of finished torrents: after a restart, several at once, while BitTorrent checks
 //    the files by itself, and a torrent that left the BitTorrent session.
+#include <QtCore/QDirIterator>
 #include <QtNetwork/QTcpServer>
 #include <QtNetwork/QTcpSocket>
 #include <QtTest/QTest>
@@ -15,6 +16,8 @@
 #include <libtorrent/load_torrent.hpp>
 #include <libtorrent/torrent_info.hpp>
 
+#include "../bt/fresh_report.h"   // [flaky-1]
+#include "../bt/sync_waits.h"     // [flaky-1]
 #include "bt_node.h"
 #include "engine_env.h"
 
@@ -34,7 +37,12 @@ public:
             QTcpSocket *s = nextPendingConnection();
             connect(s, &QTcpSocket::disconnected, s, &QObject::deleteLater);
             connect(s, &QTcpSocket::readyRead, this, [this, s] {
-                const QString line = QString::fromLatin1(s->readAll()).section(QLatin1Char('\n'), 0, 0);
+                // [flaky-1] a request can come in more than one piece: one announce is one request, heard once
+                const QByteArray q = s->property("q").toByteArray() + s->readAll();
+                s->setProperty("q", q);
+                if (!q.contains("\r\n\r\n") || s->property("answered").toBool()) return;
+                s->setProperty("answered", true);
+                const QString line = QString::fromLatin1(q).section(QLatin1Char('\n'), 0, 0);
                 auto arg = [&line](const char *k) {
                     return line.section(QStringLiteral("%1=").arg(QLatin1String(k)), 1).section(QLatin1Char('&'), 0, 0).section(QLatin1Char(' '), 0, 0);
                 };
@@ -124,13 +132,85 @@ QStringList downloadAll(Env &env, BtNode &a, BtNode &b, const Swarm &s)
 
 qint64 doneOf(BtNode &n, const QString &tid) { return n.be->snapshot(tid).totalDone; }
 
-// bytes `who` receives in `ms` (the leecher's counter after a pause: nothing arrives)
+// bytes `who` receives in `ms` (something arrives: an old snapshot only makes it later; nothing arrives: settled())
 qint64 grows(BtNode &who, const QString &tid, int ms)
 {
     const qint64 before = doneOf(who, tid);
     QTest::qWait(ms);
     return doneOf(who, tid) - before;
 }
+
+// [flaky-1] the node's snapshot as it is now (fresh_report.h): under load the worker was held in synced writes, a
+// second without growth was a second without a report, and what the leecher received before the pause came with
+// the next report, counted as received after it (80 KiB, 5 pieces)
+using freshreport::reported;
+
+// what `who` has of the torrent once nothing is on its way any more (its peer paused, or it is paused itself):
+// what it received is in the files (flushTorrent waits for every write queued before it), reported, and the
+// same in two reports in a row. -1: not settled
+qint64 settled(BtNode &who, const QString &tid)
+{
+    QSignalSpy flushed(qobject_cast<TorrentEvents *>(who.be->torrentEvents()), &TorrentEvents::torrentFlushed);
+    const auto done = [&] {
+        for (const QList<QVariant> &f : std::as_const(flushed))
+            if (f.at(0).toString() == tid) return true;
+        return false;
+    };
+    if (!who.be->flushTorrent(tid) || !QTest::qWaitFor(done, 60000)) return -1;
+    qint64 last = -1;
+    for (int i = 0; i < 20; ++i) {
+        if (!reported(who)) return -1;
+        const qint64 now = doneOf(who, tid);
+        if (now == last) return now;
+        last = now;
+    }
+    return -1;
+}
+
+// [flaky-1] the seed `n` runs the torrent again (a Resume reached libtorrent, a check without resume data is over), as
+// reported after now. The engine says "seeding" at once, the plugin's worker gets there later (seconds later behind
+// synced writes, a check first without resume data): a leecher that asked before was refused, and libtorrent tries a
+// peer that refused it again only after a minute (the leecher got nothing in 30 s and 60 s)
+bool seedsAgain(BtNode &n, const QString &tid)
+{
+    for (int i = 0; i < 40; ++i) {
+        if (!reported(n)) return false;
+        const TorrentSnapshot sn = n.be->snapshot(tid);
+        if (!sn.paused && sn.state == TransferState::Seeding) return true;
+    }
+    return false;
+}
+
+// what `who` received since it settled at `from`, `ms` later and reported (nothing arrives)
+qint64 receivedSince(BtNode &who, const QString &tid, qint64 from, int ms)
+{
+    QTest::qWait(ms);
+    return reported(who) ? doneOf(who, tid) - from : -1;
+}
+
+// [flaky-1] BtNode::start() gives the session 10 s to listen. A node that starts again restores its torrents first, and
+// what it writes then is synced: on a busy machine the worker waited 9 s for the disk between "restored 4 torrents"
+// and "session online" (strace), and the start failed. The 10 s hold for the rest of it (sync_waits.h)
+bool listening(BtNode &n)
+{
+    const syncwaits::Count before = syncwaits::now();
+    QElapsedTimer clock;
+    clock.start();
+    if (n.start()) return true;
+    const auto listens = [&] { return n.plugin->status().listenPort > 0; };
+    (void)QTest::qWaitFor([&] { return listens() || clock.elapsed() - syncwaits::mostOneThreadMs(before, syncwaits::now()) > 10000; }, 120000);
+    qInfo("the session listens after %lld ms, %lld ms of it waiting for the disk to confirm synced writes: %s", clock.elapsed(),
+          syncwaits::mostOneThreadMs(before, syncwaits::now()), listens() ? "yes" : "no");
+    return listens();
+}
+
+// [flaky-1] concurrentChecks() runs 8 rounds of 6 checks, each check followed by the synced writes of its resume data: on a
+// busy disk that took longer than QtTest's 5 minutes for one test function, and the test was stopped in its last part.
+// How long it takes is not what it checks
+const bool g_functionTimeout = [] {
+    if (!qEnvironmentVariableIsSet("QTEST_FUNCTION_TIMEOUT")) qputenv("QTEST_FUNCTION_TIMEOUT", "900000");
+    return true;
+}();
 
 QString why(Env &env, const QString &id)
 {
@@ -155,10 +235,10 @@ void TstEngineSeedPause::pauseUnfinishedTorrent()
     Env env(QStringLiteral("seedpause-unfinished"));
     TestTracker tracker;
     BtNode a(env.root + QStringLiteral("/nodeA"));
-    QVERIFY(a.start());
+    QVERIFY(listening(a));
     const Swarm s = makeSwarm(env, a, 1, 8 * 1024 * 1024, QString());
     BtNode b(env.root + QStringLiteral("/nodeB"), /*limitLan*/ true);
-    QVERIFY(b.start());
+    QVERIFY(listening(b));
     b.ctl->setRateLimits(256 * 1024, 0);
     env.engineUp(b.be, b.plugin.get());
     struct Down { Env &e; ~Down() { e.engineDown(true); } } down{env};
@@ -172,8 +252,9 @@ void TstEngineSeedPause::pauseUnfinishedTorrent()
     env.engine->pause(id);
     QCOMPARE(env.info(id).state, TransferState::Paused);   // at once
     QVERIFY(QTest::qWaitFor([&] { return b.be->snapshot(tid).paused; }, 10000));
-    QVERIFY(QTest::qWaitFor([&] { return grows(b, tid, 1000) == 0; }, 10000));   // what was on the way (a block, under load)
-    const qint64 still = grows(b, tid, 4000);
+    const qint64 atPause = settled(b, tid);   // what was on the way (was: a second without growth)
+    QVERIFY(atPause >= 0);
+    const qint64 still = receivedSince(b, tid, atPause, 4000);
     qInfo("paused unfinished torrent: %lld bytes in 4 s (at %lld of %lld)", still, doneOf(b, tid), qint64(s.data.first().size()));
     QCOMPARE(still, qint64(0));
     // [iss-5] Verify File of an unfinished torrent in the session (the same recheck): nothing it has is lost
@@ -210,10 +291,10 @@ void TstEngineSeedPause::pauseFinishedTorrent()
     Env env(QStringLiteral("seedpause-finished"));
     TestTracker tracker;
     BtNode a(env.root + QStringLiteral("/nodeA"));
-    QVERIFY(a.start());
+    QVERIFY(listening(a));
     const Swarm s = makeSwarm(env, a, 2, 6 * 1024 * 1024, tracker.url());
     auto b = std::make_unique<BtNode>(env.root + QStringLiteral("/nodeB"));
-    QVERIFY(b->start());
+    QVERIFY(listening(*b));
     env.engineUp(b->be, b->plugin.get());
     struct Down { Env &e; ~Down() { e.engineDown(true); } } down{env};   // before the plugin goes, also on a failure
     const QStringList ids = downloadAll(env, a, *b, s);
@@ -226,7 +307,7 @@ void TstEngineSeedPause::pauseFinishedTorrent()
 
     // a leecher, slow enough to pause in the middle
     BtNode c(env.root + QStringLiteral("/nodeC"), /*limitLan*/ true);
-    QVERIFY(c.start());
+    QVERIFY(listening(c));
     c.ctl->setRateLimits(160 * 1024, 0);
     QString err;
     QVERIFY2(c.be->addTorrent(QString(), readFile(s.torrentFiles.first()), env.root + QStringLiteral("/leech"), false, {}, &err) == tid, qPrintable(err));
@@ -238,25 +319,41 @@ void TstEngineSeedPause::pauseFinishedTorrent()
     auto leech = [&](int ms) {   // the leecher is told where the seed is, again and again (a refused try waits long)
         int tick = 0;
         return QTest::qWaitFor([&] {
-            if (tick++ % 40 == 0) {   // both ways: a peer that closed on the leecher is tried again only after a while
+            if (tick++ % 12 == 0) {   // both ways: a peer that closed on the leecher is tried again only after a while
                 c.ctl->addPeer(tid, b->endpoint());
                 b->ctl->addPeer(tid, c.endpoint());
             }
             return grows(c, tid, 250) > 0;
         }, ms);
     };
+    // [flaky-1] what both sides say when the leecher got nothing
+    auto sides = [&] {
+        const TorrentSnapshot sc = c.be->snapshot(tid), sb = b->be->snapshot(tid);
+        return QStringLiteral("leecher: %1 bytes, %2 peers %3 seeds, \"%4\", paused %5; seed: \"%6\", paused %7, %8 peers")
+            .arg(QString::number(sc.totalDone), QString::number(sc.peers), QString::number(sc.seeds), sc.statusText,
+                 QString::number(int(sc.paused)), sb.statusText, QString::number(int(sb.paused)), QString::number(sb.peers));
+    };
     // libtorrent tries a peer that closed the connection again only after min_reconnect_time (60 s): after a
-    // Resume the leecher takes the torrent anew (what it has stays: it is checked), so it asks the seed at once
+    // Resume the leecher takes the torrent anew, so it asks the seed at once. [flaky-1] From nothing: what it had
+    // is deleted. On a busy machine the steps between took long enough for the leecher to get the whole file
+    // (160 KiB/s), and then nothing could grow after Resume All
     auto freshLeecher = [&] {
-        c.be->removeTorrent(tid, false);
+        c.be->removeTorrent(tid, true);
         if (!QTest::qWaitFor([&] { return c.be->snapshot(tid).id.isEmpty(); }, 10000)) return false;
+        const auto filesLeft = [&] {   // libtorrent deletes them after the torrent left
+            QDirIterator it(env.root + QStringLiteral("/leech"), QDir::Files | QDir::Hidden, QDirIterator::Subdirectories);
+            return it.hasNext();
+        };
+        if (!QTest::qWaitFor([&] { return !filesLeft(); }, 60000)) return false;
         QString e;
         if (c.be->addTorrent(QString(), readFile(s.torrentFiles.first()), env.root + QStringLiteral("/leech"), false, {}, &e) != tid) return false;
-        return QTest::qWaitFor([&] { return !c.be->snapshot(tid).id.isEmpty(); }, 10000);
+        // [flaky-1] in the leecher's session, as its worker reports it, before both are told about each other (on a busy
+        // machine, told at once, both sides still had 0 peers 30 s later: a refused try waits a minute)
+        return QTest::qWaitFor([&] { return !c.be->snapshot(tid).id.isEmpty(); }, 10000) && reported(c);
     };
-    QVERIFY(leech(30000));
+    QVERIFY2(leech(30000), qPrintable(sides()));
     QVERIFY(QTest::qWaitFor([&] { return doneOf(c, tid) > 512 * 1024; }, 30000));
-    QVERIFY(!ups.isEmpty());
+    QVERIFY(QTest::qWaitFor([&] { return !ups.isEmpty(); }, 30000));   // [flaky-1] the seed's report of its upload comes later on a busy machine
     const int bPort = b->plugin->status().listenPort;
     const int stoppedBefore = tracker.count(bPort, QStringLiteral("stopped"));
 
@@ -274,11 +371,11 @@ void TstEngineSeedPause::pauseFinishedTorrent()
         return true;
     }, 10000));
     for (const TransferInfo &t : std::as_const(ups)) QCOMPARE(ended.count(t.id), 1);
-    QTest::qWait(1500);
-    const qint64 atPause = doneOf(c, tid);
+    const qint64 atPause = settled(c, tid);   // [flaky-1] what was on its way to the leecher (was: 1.5 s)
+    QVERIFY(atPause >= 0);
     for (int i = 0; i < 3; ++i) {   // asked again: nothing comes
         c.ctl->addPeer(tid, b->endpoint());
-        QCOMPARE(grows(c, tid, 2000), qint64(0));
+        QCOMPARE(receivedSince(c, tid, atPause, 2000), qint64(0));
     }
     qInfo("paused seed: the leecher stays at %lld of %lld bytes for 6 s; tracker heard %s", atPause, qint64(s.data.first().size()),
           qPrintable(tracker.heard.join(QLatin1Char(','))));
@@ -288,8 +385,9 @@ void TstEngineSeedPause::pauseFinishedTorrent()
     env.engine->resume(id);
     QCOMPARE(env.info(id).sharing, 1);
     QCOMPARE(env.info(id).statusText, QStringLiteral("Complete"));
+    QVERIFY(seedsAgain(*b, tid));   // [flaky-1]
     QVERIFY(freshLeecher());
-    QVERIFY(leech(30000));
+    QVERIFY2(leech(30000), qPrintable(sides()));
     QVERIFY(QTest::qWaitFor([&] { return tracker.count(bPort, QStringLiteral("started")) > startedBefore; }, 15000));
 
     // ---- paused over a restart of the engine and of the plugin: with its resume data, and without it (the
@@ -302,7 +400,7 @@ void TstEngineSeedPause::pauseFinishedTorrent()
         b.reset();
         if (dropResume) QVERIFY(QFile::remove(env.root + QStringLiteral("/nodeB/bt/torrents/") + tid + QStringLiteral(".fastresume")));
         b = std::make_unique<BtNode>(env.root + QStringLiteral("/nodeB"));
-        QVERIFY(b->start());
+        QVERIFY(listening(*b));
         env.engineUp(b->be, b->plugin.get());
         QCOMPARE(env.info(id).sharing, 0);
         QCOMPARE(env.info(id).statusText, QStringLiteral("Complete, paused"));
@@ -310,10 +408,11 @@ void TstEngineSeedPause::pauseFinishedTorrent()
             const TorrentSnapshot sn = b->be->snapshot(tid);
             return sn.paused && (dropResume || (sn.finished && sn.seedPaused));   // unchecked, it is not finished yet
         }, 20000));
-        QTest::qWait(1500);
+        const qint64 atRestart = settled(c, tid);   // [flaky-1] (was: 1.5 s)
+        QVERIFY(atRestart >= 0);
         for (int i = 0; i < 3; ++i) {
             c.ctl->addPeer(tid, b->endpoint());
-            QCOMPARE(grows(c, tid, 2000), qint64(0));
+            QCOMPARE(receivedSince(c, tid, atRestart, 2000), qint64(0));
         }
         QCOMPARE(env.info(id).sharing, 0);
         QCOMPARE(env.info(ids.at(1)).sharing, 1);
@@ -325,8 +424,9 @@ void TstEngineSeedPause::pauseFinishedTorrent()
     for (const QString &x : ids) QCOMPARE(env.info(x).sharing, 0);
     env.engine->resumeAll();
     for (const QString &x : ids) QCOMPARE(env.info(x).sharing, 1);
+    QVERIFY(seedsAgain(*b, tid));   // [flaky-1] without its resume data the torrent is checked first
     QVERIFY(freshLeecher());
-    QVERIFY(leech(60000));   // without its resume data the torrent is checked first
+    QVERIFY2(leech(60000), qPrintable(sides()));
 
     // ---- the seed limit stops it: told apart from the user's pause, and nothing to pause
     b->settings.setValue(QString(keys::bt::SeedRatioLimit), 0.05);
@@ -349,10 +449,10 @@ void TstEngineSeedPause::verifyFinishedTorrents()
 {
     Env env(QStringLiteral("seedpause-verify"));
     BtNode a(env.root + QStringLiteral("/nodeA"));
-    QVERIFY(a.start());
+    QVERIFY(listening(a));
     const Swarm s = makeSwarm(env, a, 4, 12 * 1024 * 1024, QString());
     auto b = std::make_unique<BtNode>(env.root + QStringLiteral("/nodeB"));
-    QVERIFY(b->start());
+    QVERIFY(listening(*b));
     env.engineUp(b->be, b->plugin.get());
     struct Down { Env &e; ~Down() { e.engineDown(true); } } down{env};   // before the plugin goes, also on a failure
     const QStringList ids = downloadAll(env, a, *b, s);
@@ -362,7 +462,7 @@ void TstEngineSeedPause::verifyFinishedTorrents()
     env.engineDown(true);
     b.reset();
     b = std::make_unique<BtNode>(env.root + QStringLiteral("/nodeB"));
-    QVERIFY(b->start());
+    QVERIFY(listening(*b));
     env.engineUp(b->be, b->plugin.get());
     for (const QString &id : ids) qInfo("after a restart: %s: %s", qPrintable(env.info(id).name), qPrintable(why(env, id)));
     QTest::qWait(3000);
@@ -392,7 +492,7 @@ void TstEngineSeedPause::verifyFinishedTorrents()
     }
     b = std::make_unique<BtNode>(env.root + QStringLiteral("/nodeB"));
     b->ctl->setRateLimits(0, 0);
-    QVERIFY(b->start());
+    QVERIFY(listening(*b));
     env.engineUp(b->be, b->plugin.get());
     QStringList seen;
     QElapsedTimer clock;
@@ -465,12 +565,14 @@ void TstEngineSeedPause::concurrentChecks()
     struct Unset { ~Unset() { qunsetenv("MX_BT_TEST_FLUSH_DELAY_MS"); } } unset;
     Env env(QStringLiteral("seedpause-checks"));
     auto a = std::make_unique<BtNode>(env.root + QStringLiteral("/nodeA"));
-    QVERIFY(a->start());
+    QVERIFY(listening(*a));
     const int n = qEnvironmentVariableIntValue("MX_ISS5_CHECKS") > 0 ? qEnvironmentVariableIntValue("MX_ISS5_CHECKS") : 6;
     const int rounds = qEnvironmentVariableIntValue("MX_ISS5_ROUNDS") > 0 ? qEnvironmentVariableIntValue("MX_ISS5_ROUNDS") : 8;
     const Swarm s = makeSwarm(env, *a, n, 8 * 1024 * 1024, QString());
     int bad = 0, seen = 0;
     QStringList lines;
+    QElapsedTimer all;
+    all.start();
     for (int r = 0; r < rounds; ++r) {
         QHash<QString, int> before;
         for (const QString &id : s.ids) before.insert(id, a->be->snapshot(id).checksDone);
@@ -499,11 +601,12 @@ void TstEngineSeedPause::concurrentChecks()
         }
         QCOMPARE(done.size(), s.ids.size());
     }
+    qInfo("%d rounds of %d checks in %lld ms", rounds, n, all.elapsed());
     // the check libtorrent does by itself when a torrent comes without resume data: when it is over, every piece
     a.reset();
     for (const QString &id : s.ids) QVERIFY(QFile::remove(env.root + QStringLiteral("/nodeA/bt/torrents/") + id + QStringLiteral(".fastresume")));
     a = std::make_unique<BtNode>(env.root + QStringLiteral("/nodeA"));
-    QVERIFY(a->start());
+    QVERIFY(listening(*a));
     QSet<QString> started;
     QElapsedTimer clock;
     clock.start();
@@ -524,6 +627,7 @@ void TstEngineSeedPause::concurrentChecks()
         QTest::qWait(5);
     }
     QCOMPARE(started.size(), s.ids.size());
+    qInfo("the start without resume data checked in %lld ms", clock.elapsed());
     for (const QString &l : std::as_const(lines)) qInfo("lost: %s", qPrintable(l));
     qInfo("%d checks of intact files, %d reported pieces lost", seen, bad);
     QCOMPARE(bad, 0);

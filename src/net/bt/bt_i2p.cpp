@@ -207,7 +207,9 @@ bool BtPlugin::setTorrentI2pMode(const QString &id, I2pMode mode)
     rec.name = sn.name;
     rec.savePath = sn.savePath;
     rec.priority = old.priority;
-    rec.trackers = old.trackers;   // [trk-1] what the user changed goes along (the hidden session keeps only trackers inside I2P)
+    // [trk-1] what the user changed goes along (the hidden session keeps only trackers inside I2P). [flaky-1] The last edit
+    // sent to the worker first: the record holds it only once the worker got to it
+    rec.trackers = from->m_editsSent.contains(id) ? from->m_editsSent.take(id) : old.trackers;
     rec.startAfter = QDateTime::currentMSecsSinceEpoch() + m_switchMinMs
                      + QRandomGenerator::system()->bounded(qMax(1, m_switchMaxMs - m_switchMinMs));
     QList<int> wanted;

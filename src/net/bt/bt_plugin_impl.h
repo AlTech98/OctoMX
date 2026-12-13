@@ -196,6 +196,12 @@ private:
     QHash<QString, QByteArray> m_pieceHashes;
     QHash<QString, std::shared_ptr<const lt::torrent_info>> m_seedTi;   // [iss-9] library seeds: no copy of their hashes
     QHash<QString, TrackerEdit> m_trackerEdits;   // [trk-1] for torrents that are not added yet
+    // [flaky-1] the last edit sent to the worker, per torrent: a move to the other session ([i2p-1]) takes it along. The
+    // worker writes it into the record only when it gets to it (seconds later behind synced writes, or once the torrent
+    // is in libtorrent), and the move read the record before that: the edit was lost
+    QHash<QString, TrackerEdit> m_editsSent;
+    QSet<QString> m_resumedHere;   // [flaky-1] resumed in the normal session, the worker has not said "ran openly" yet
+    void keepRanOpenly(TorrentSnapshot &s);
     // the library files seeded as torrents: canonical path → id, and [iss-9] the other way (one lookup per id).
     // Every entry looked at is counted, so a test sees when something goes through all of them per file again
     class SeedIndex

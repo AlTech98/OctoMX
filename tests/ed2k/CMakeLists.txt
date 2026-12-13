@@ -14,7 +14,10 @@ set_tests_properties(ed2k_unit PROPERTIES TIMEOUT 600)
 add_executable(tst_kad tst_kad.cpp)
 target_link_libraries(tst_kad PRIVATE mxnet_ed2k ed2k_test_support Qt6::Test Qt6::Network ZLIB::ZLIB)
 add_test(NAME kad_unit COMMAND tst_kad)
-set_tests_properties(kad_unit PROPERTIES TIMEOUT 900)
+# [flaky-1] simulatedNetwork took 294 s of QtTest's 300 s per function under a load average of 25 (17 s alone): its own
+# limit, added to the environment the root CMakeLists appends to (MX_LOOPBACK_ONLY) and the netguard below
+set_tests_properties(kad_unit PROPERTIES TIMEOUT 1500)
+set_property(TEST kad_unit APPEND PROPERTY ENVIRONMENT "QTEST_FUNCTION_TIMEOUT=900000")
 
 # [glue-3] upload queue control + bandwidth accounting over loopback (uses the core RateLimiter)
 if(TARGET mxcore)

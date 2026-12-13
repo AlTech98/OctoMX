@@ -695,6 +695,8 @@ void BtPlugin::removeTorrent(const QString &id, bool deleteFiles)
     m_confirmed.remove(id);
     m_dirty.remove(id);
     m_seeds.forgetId(id);
+    m_editsSent.remove(id);   // [flaky-1]
+    m_resumedHere.remove(id);   // [flaky-1]
     Worker *w = m_worker;
     const bool quiet = m_moving.contains(id);   // [i2p-1] to the other session: nobody is told that it stopped
     toWorker([w, id, deleteFiles, quiet] { w->removeTorrent(id, deleteFiles, quiet); });
@@ -726,7 +728,10 @@ void BtPlugin::resumeTorrent(const QString &id)
     if (it == m_snap.end())
         return;
     it->paused = false;
-    if (!m_isHidden) it->ranOpenly = true;   // [i2p-1] it announces as soon as it runs: from now on it cannot become "only"
+    if (!m_isHidden) {   // [i2p-1] it announces as soon as it runs: from now on it cannot become "only"
+        it->ranOpenly = true;
+        m_resumedHere.insert(id);   // [flaky-1] keepRanOpenly()
+    }
     if (it->state == TransferState::Paused || it->state == TransferState::Error) {
         it->state = TransferState::FindingSources;
         it->statusText = QStringLiteral("Resuming");
@@ -843,6 +848,7 @@ bool BtPlugin::editTrackers(const QString &id, const TrackerEdit &edit)
     }
     Worker *w = m_worker;
     toWorker([w, id, edit] { w->editTrackers(id, edit); });
+    m_editsSent.insert(id, edit);   // [flaky-1]
     return true;
 }
 
@@ -1185,6 +1191,7 @@ void BtPlugin::wTorrentAdded(const TorrentSnapshot &snap, const QString &seededP
     }
     TorrentSnapshot &s = m_snap[snap.id];
     s = snap;
+    keepRanOpenly(s);   // [flaky-1]
     showI2pWait(s);
     if (!seededPath.isEmpty())
         m_seeds.note(seededPath, snap.id);
@@ -1233,6 +1240,7 @@ void BtPlugin::forgetQuietly(const QString &id)
     m_metaEmitted.remove(id);
     m_dirty.remove(id);
     m_seeds.forgetId(id);
+    m_resumedHere.remove(id);   // [flaky-1]
 }
 
 void BtPlugin::wTorrentMetadata(const QString &id, const QByteArray &pieceHashes, const TorrentSnapshot &snap,
@@ -1246,12 +1254,24 @@ void BtPlugin::wTorrentMetadata(const QString &id, const QByteArray &pieceHashes
     } else {
         m_pieceHashes.insert(id, pieceHashes);
     }
-    showI2pWait(*m_snap.insert(id, snap));
+    const auto it = m_snap.insert(id, snap);
+    keepRanOpenly(*it);   // [flaky-1]
+    showI2pWait(*it);
     if (!m_metaEmitted.contains(id)) {
         m_metaEmitted.insert(id);
         emit m_events->torrentMetadata(id);
     }
     noteChanged(id);
+}
+
+// [flaky-1] resumed here, it ran openly from that moment on (resumeTorrent()). A snapshot the worker took before it got
+// to the resume said "never ran", and the torrent could be made "only" (resumed, then "only" a second later): until the
+// worker says so itself, the resume's word holds
+void BtPlugin::keepRanOpenly(TorrentSnapshot &s)
+{
+    if (!m_resumedHere.contains(s.id)) return;
+    if (s.ranOpenly) m_resumedHere.remove(s.id);
+    else s.ranOpenly = true;
 }
 
 void BtPlugin::wSnapshots(const QList<TorrentSnapshot> &snaps)
@@ -1261,6 +1281,7 @@ void BtPlugin::wSnapshots(const QList<TorrentSnapshot> &snaps)
         if (it == m_snap.end())
             continue;
         *it = s;
+        keepRanOpenly(*it);   // [flaky-1]
         showI2pWait(*it);
         noteChanged(s.id);
     }
@@ -1296,6 +1317,7 @@ void BtPlugin::wTorrentFinished(const TorrentSnapshot &snap)
     if (it == m_snap.end())
         return;
     *it = snap;
+    keepRanOpenly(*it);   // [flaky-1]
     showI2pWait(*it);
     it->finished = true;
     emit m_events->torrentFinished(snap.id);

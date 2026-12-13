@@ -190,6 +190,7 @@ private:
     DownloadEngine *m_engine;
     NetworkService *m_network;
     TorrentBackend *m_torrents;
+    QSet<QString> m_cachesLeaving;   // [flaky-1] caches whose torrent is still leaving libtorrent's session (deleteCacheLater)
     QString m_profile;
     Tuning m_tune;
     HttpServer m_http;

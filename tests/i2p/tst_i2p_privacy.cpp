@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // [i2p-1] What the open side may learn about the hidden one: nothing. The engine and the real plugins
 // (BitTorrent, HTTP, the OctoMX network) on a fake SAM bridge; every case is one a review found open.
+#include <algorithm>
+
 #include <QtCore/QDirIterator>
 #include <QtCore/QElapsedTimer>
 #include <QtCore/QProcess>
@@ -23,6 +25,8 @@
 #include <libtorrent/bencode.hpp>
 #include <libtorrent/create_torrent.hpp>
 #include <libtorrent/load_torrent.hpp>
+#include <libtorrent/read_resume_data.hpp>
+#include <libtorrent/write_resume_data.hpp>
 
 using namespace mx;
 using namespace mx::etest;
@@ -798,7 +802,7 @@ private slots:
         w.up(false);
         QCOMPARE(w.be->addTorrent(QString(), tr, w.env.root + QStringLiteral("/seed"), false, {}, &err), ranId);
         QCOMPARE(w.be->addTorrent(QString(), tn, w.env.root + QStringLiteral("/seed"), true, {}, &err), neverId);
-        QTRY_VERIFY_WITH_TIMEOUT(!tracker.asked.isEmpty(), 15000);
+        QTRY_VERIFY_WITH_TIMEOUT(!tracker.asked.isEmpty(), 60000);   // [flaky-1] the announce comes after synced writes
         QTest::qWait(1500);
         QVERIFY2(!w.be->setTorrentI2pMode(ranId, I2pMode::Only), "a torrent that ran openly became \"only\"");
         QCOMPARE(w.be->torrentI2pMode(ranId), I2pMode::Off);
@@ -809,12 +813,13 @@ private slots:
         QTRY_VERIFY(w.be->torrents().contains(neverId));
         tracker.asked.clear();
         w.be->resumeTorrent(neverId);
-        QTRY_VERIFY_WITH_TIMEOUT(!tracker.asked.isEmpty(), 15000);
+        QTRY_VERIFY_WITH_TIMEOUT(!tracker.asked.isEmpty(), 60000);   // [flaky-1] the announce comes after synced writes
         QTest::qWait(1500);
         QVERIFY(!w.be->setTorrentI2pMode(neverId, I2pMode::Only));
         w.down();
         w.up(false);
-        QTest::qWait(1500);
+        // [flaky-1] restored first: before, a fixed 1.5 s, and a torrent not restored yet was refused for not being known
+        QTRY_VERIFY_WITH_TIMEOUT(w.be->torrents().contains(ranId), 60000);
         QVERIFY(!w.be->setTorrentI2pMode(ranId, I2pMode::Only));
         QCOMPARE(w.be->torrentI2pMode(ranId), I2pMode::Off);
     }
@@ -925,12 +930,24 @@ private slots:
         std::unique_ptr<QSignalSpy> told;
         const auto listen = [&] { told = std::make_unique<QSignalSpy>(qobject_cast<TorrentEvents *>(w.be->torrentEvents()), &TorrentEvents::torrentTrackers); };
         listen();
+        // [flaky-1] the answer for this torrent: an edit is answered too, by itself, and other torrents are told as well.
+        // An answer that arrives after an edit's own answer tells the list after the edit (the worker answers in order).
+        // On a busy machine the worker answered after more than 5 s (held by synced writes)
+        const auto answerFor = [&](const QString &id) {
+            for (qsizetype i = 0; i < told->size(); ++i)
+                if (told->at(i).at(0).toString() == id) return i;
+            return qsizetype(-1);
+        };
+        const auto edited = [&](const QString &id, const TrackerEdit &e) {   // edits, and waits for the edit's own answer
+            told->clear();
+            return w.be->editTrackers(id, e) && QTest::qWaitFor([&] { return answerFor(id) >= 0; }, 60000);
+        };
         const auto check = [&](const QString &id, const char *what) {
             told->clear();
             if (!w.be->requestTrackers(id)) return QStringLiteral("%1: not known").arg(QLatin1String(what));
-            if (!told->wait(5000)) return QStringLiteral("%1: no answer").arg(QLatin1String(what));
+            if (!QTest::qWaitFor([&] { return answerFor(id) >= 0; }, 60000)) return QStringLiteral("%1: no answer").arg(QLatin1String(what));
             QStringList urls, outside;
-            for (const Tracker &t : told->last().at(1).value<TorrentTrackers>().list) urls << t.url;
+            for (const Tracker &t : told->at(answerFor(id)).at(1).value<TorrentTrackers>().list) urls << t.url;
             for (const TrackerDiag &t : w.be->torrentDiagnostics(id).trackers) urls << t.url;
             for (const QString &u : std::as_const(urls))
                 if (!QUrl(u).host().endsWith(QLatin1String(".i2p"))) outside << u;
@@ -943,8 +960,7 @@ private slots:
         QTest::qWait(1000);
         TorrentTrackers now;
         now.list = {Tracker(sam.tracker())};
-        QVERIFY(w.be->editTrackers(runId, trackerEdit(now, now.list + mixed)));
-        QTest::qWait(1000);
+        QVERIFY(edited(runId, trackerEdit(now, now.list + mixed)));
         QString why = check(runId, "edited while running");
         QVERIFY2(why.isEmpty(), qPrintable(why));
         // edited before it was added, then added only over I2P
@@ -958,8 +974,9 @@ private slots:
         QCOMPARE(w.be->addTorrent(QString(), tMoved, w.env.root + QStringLiteral("/seed"), true, {}, &err), movedId);
         QTRY_VERIFY(w.be->torrents().contains(movedId));
         QTest::qWait(1000);
+        // [flaky-1] moved at once: the move takes the edit along also before the worker wrote it down (it read the
+        // record, and on a busy machine the worker had not got to the edit 0.5 s later: the edit was lost)
         QVERIFY(w.be->editTrackers(movedId, trackerEdit(TorrentTrackers(), mixed)));
-        QTest::qWait(500);
         QVERIFY(w.be->setTorrentI2pMode(movedId, I2pMode::Only));
         QTRY_VERIFY(w.be->torrents().contains(movedId) && w.be->torrentI2pMode(movedId) == I2pMode::Only);
         QTest::qWait(1500);
@@ -997,12 +1014,22 @@ private slots:
         QTRY_VERIFY(w.be->torrents().contains(hiddenId));
         QCOMPARE(w.be->addTorrentI2p(QStringLiteral("magnet:?xt=urn:btih:%1&tr=http://merged.example.com/announce").arg(hiddenId), QByteArray(),
                                      w.env.root + QStringLiteral("/seed"), true, {}, I2pMode::Only, &err), hiddenId);
-        QTest::qWait(3000);
+        // [flaky-1] the hidden session's worker has merged the magnet's tracker, or dropped it: its answer to a question
+        // asked after the merge comes after it. And the open torrent's trackers are known (a fixed 3 s before: on a
+        // busy machine the open torrent was not reported yet, and its host was missing from the lookups)
+        QSignalSpy told(qobject_cast<TorrentEvents *>(w.be->torrentEvents()), &TorrentEvents::torrentTrackers);
+        QVERIFY(w.be->requestTrackers(hiddenId));
+        QTRY_VERIFY_WITH_TIMEOUT(std::any_of(told.cbegin(), told.cend(), [&](const QList<QVariant> &a) { return a.at(0).toString() == hiddenId; }), 60000);
+        for (const QList<QVariant> &a : std::as_const(told))
+            if (a.at(0).toString() == hiddenId)
+                for (const Tracker &t : a.at(1).value<TorrentTrackers>().list)
+                    QVERIFY2(!t.url.contains(QLatin1String("example")), qPrintable(t.url));
+        DiagnosticsManager diag(&w.env.settings, nullptr, nullptr, nullptr, w.env.root);
+        diag.setTorrentBackend(w.be);
+        QTRY_VERIFY_WITH_TIMEOUT(diag.hostsToLookUp(w.bt.get()).contains(QStringLiteral("open.example.org")), 60000);
         QStringList urls;
         for (const TrackerDiag &t : w.be->torrentDiagnostics(hiddenId).trackers) urls << t.url;
         QVERIFY2(urls.filter(QStringLiteral("example")).isEmpty(), qPrintable(urls.join(QLatin1Char(' '))));
-        DiagnosticsManager diag(&w.env.settings, nullptr, nullptr, nullptr, w.env.root);
-        diag.setTorrentBackend(w.be);
         const QStringList hosts = diag.hostsToLookUp(w.bt.get());
         QVERIFY2(hosts.contains(QStringLiteral("open.example.org")), qPrintable(hosts.join(QLatin1Char(' '))));
         QVERIFY2(hosts.filter(QStringLiteral(".net")).isEmpty() && hosts.filter(QStringLiteral(".com")).isEmpty(), qPrintable(hosts.join(QLatin1Char(' '))));
@@ -1021,7 +1048,9 @@ private slots:
         w.up();
         const QString unfinished = w.env.engine->downloadUri(QStringLiteral("magnet:?xt=urn:btih:") + QString(40, QLatin1Char('c')));
         const QString done = w.env.engine->downloadUri(w.env.root + QStringLiteral("/b.torrent"));
-        QTRY_VERIFY_WITH_TIMEOUT(w.env.info(done).state == TransferState::Completed || w.env.info(done).state == TransferState::Seeding, 15000);
+        // [flaky-1] the file is checked and the torrent added: on a busy machine that took 20 s (synced writes); the time is not
+        // what this test is about
+        QTRY_VERIFY_WITH_TIMEOUT(w.env.info(done).state == TransferState::Completed || w.env.info(done).state == TransferState::Seeding, 60000);
         // 12: asked for again, now only over I2P
         QSignalSpy note(w.env.engine.get(), &TransferService::downloadNotice);
         w.only(QStringLiteral("magnet:?xt=urn:btih:") + id);
@@ -1033,6 +1062,17 @@ private slots:
             QJsonObject o = QJsonDocument::fromJson(readFile(rec)).object();
             o.insert(QStringLiteral("notRun"), true);
             writeFile(rec, QJsonDocument(o).toJson());
+            // [flaky-1] and paused, as one added paused: running, it announces on the normal network, and the worker
+            // notes at its first look that it ran openly (rightly). On a busy machine that look came before the
+            // change below (1 of 13 runs)
+            const QString fr = w.env.root + QStringLiteral("/bt/torrents/") + QString(40, QLatin1Char('c')) + QStringLiteral(".fastresume");
+            const QByteArray data = readFile(fr);
+            lt::error_code ec;
+            lt::add_torrent_params p = lt::read_resume_data(lt::span<char const>(data.constData(), data.size()), ec);
+            QVERIFY2(!ec, ec.message().c_str());
+            p.flags = (p.flags | lt::torrent_flags::paused) & ~lt::torrent_flags::auto_managed;
+            const std::vector<char> out = lt::write_resume_data_buf(p);
+            writeFile(fr, QByteArray(out.data(), qsizetype(out.size())));
         }
         // the session was changed, the engine's database does not know
         w.up(false);

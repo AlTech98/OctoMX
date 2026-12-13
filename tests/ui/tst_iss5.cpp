@@ -63,7 +63,6 @@ class TstIss5 : public QObject {
     {
         edit()->setText(text);
         QTRY_VERIFY(!downs()->filterPending() && !ups()->filterPending());
-        QTest::qWait(600);   // the summary line follows within half a second
     }
     // the top rows the list shows (MxListView::visibleRow starts at row 0 even when the filter hides it)
     QStringList shownNames(MxListView *l) const
@@ -149,8 +148,10 @@ private slots:
         QCOMPARE(shownNames(downs()), QStringList{QStringLiteral("Big Buck Bunny 1080p.mkv")});
         qInfo("shown: %s / %s", qPrintable(shownNames(downs()).join(QStringLiteral(" | "))), qPrintable(shownNames(ups()).join(QStringLiteral(" | "))));
         QCOMPARE(shownNames(ups()), QStringList{QStringLiteral("Big Buck Bunny 1080p.mkv")});
-        QVERIFY2(summary().startsWith(QStringLiteral("1 of %1 downloads shown; ").arg(allDown)), qPrintable(summary()));
-        QVERIFY2(page()->statusFields().first().startsWith(QStringLiteral("1 of %1 uploads shown; ").arg(allUp)), qPrintable(page()->statusFields().first()));
+        // [flaky-1] the summary line follows a 500 ms timer started when the filter changed: waited for, not 600 ms
+        QTRY_VERIFY2_WITH_TIMEOUT(summary().startsWith(QStringLiteral("1 of %1 downloads shown; ").arg(allDown)), qPrintable(summary()), 5000);
+        QTRY_VERIFY2_WITH_TIMEOUT(page()->statusFields().first().startsWith(QStringLiteral("1 of %1 uploads shown; ").arg(allUp)),
+                                  qPrintable(page()->statusFields().first()), 5000);
         // the status column too, and an excluded word
         setFilter(QStringLiteral("complete"));
         QVERIFY(shownNames(downs()).contains(QStringLiteral("Big Buck Bunny 1080p.mkv")));
@@ -160,9 +161,8 @@ private slots:
         // Clear empties it, Esc too, Ctrl+F comes to it
         page()->filterRow()->findChild<QPushButton *>(QStringLiteral("transfersFilterClear"))->click();
         QTRY_VERIFY(!downs()->filterPending());
-        QTest::qWait(600);
         QCOMPARE(shownNames(downs()).size(), allDown);
-        QVERIFY2(!summary().contains(QStringLiteral(" shown")), qPrintable(summary()));
+        QTRY_VERIFY2_WITH_TIMEOUT(!summary().contains(QStringLiteral(" shown")), qPrintable(summary()), 5000);
         setFilter(QStringLiteral("Bunny"));
         edit()->setFocus();
         QTest::keyClick(edit(), Qt::Key_Escape);

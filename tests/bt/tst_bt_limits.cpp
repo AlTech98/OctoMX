@@ -16,6 +16,7 @@
 #include <memory>
 
 #include "bt_test_util.h"
+#include "fresh_report.h"   // [flaky-1]
 #include "core/rate_limiter.h"
 #ifdef MX_HAVE_HTTP
 #include "http_plugin.h"
@@ -127,14 +128,22 @@ void TstBtLimits::seederObeysSharedUploadLimit()
     b.ctl->addPeer(id, a.endpoint());
     QVERIFY(QTest::qWaitFor([&] { return b.snap(id).totalDone > 0; }, 20000));
 
-    // the downloader's progress over `ms` = the seeder's upload rate
+    // the downloader's progress over `ms` = the seeder's upload rate. [flaky-1] Read from the downloader's snapshot as it
+    // is at both ends (fresh_report.h): on a busy machine the snapshot at the end was seconds old, and the rate after a
+    // change to 600 KB/s came out at 350 KB/s, unlimited at 0
+    qint64 other = 0, otherAtStart = 0, otherAtEnd = 0, windowMs = 1;   // another network's upload (below), over the same window
     auto rate = [&](int ms) {
         QTest::qWait(1000);   // let a change settle (budget polled once per second)
+        if (!freshreport::reported(b)) return -1.0;
         const qint64 d0 = b.snap(id).totalDone;
+        otherAtStart = other;
         QElapsedTimer t;
         t.start();
         QTest::qWait(ms);
-        return double(b.snap(id).totalDone - d0) * 1000.0 / double(t.elapsed());
+        if (!freshreport::reported(b)) return -1.0;
+        otherAtEnd = other;
+        windowMs = qMax<qint64>(1, t.elapsed());
+        return double(b.snap(id).totalDone - d0) * 1000.0 / double(windowMs);
     };
     // 16 s: the downloader's progress moves in whole pieces, over 8 s one piece more or less was a
     // fifth of the expected amount and the check sat on its own edge
@@ -152,7 +161,6 @@ void TstBtLimits::seederObeysSharedUploadLimit()
     // another network uploads through the same budget (greedy, like an eD2k upload): the total
     // stays at the limit and BitTorrent keeps about half of it
     limiter.setLimits(0, limit);
-    qint64 other = 0;
     QTimer otherUp;
     otherUp.setInterval(10);
     connect(&otherUp, &QTimer::timeout, this, [&] {
@@ -164,11 +172,8 @@ void TstBtLimits::seederObeysSharedUploadLimit()
     });
     otherUp.start();
     QTest::qWait(6000);   // libtorrent gives way: a fifth of the limit per second, down to half
-    const qint64 o0 = other;
-    QElapsedTimer t;
-    t.start();
     const double bt = rate(8000);
-    const double ed = double(other - o0) * 1000.0 / double(t.elapsed());
+    const double ed = double(otherAtEnd - otherAtStart) * 1000.0 / double(windowMs);
     otherUp.stop();
     qInfo("shared upload budget %d B/s: BitTorrent %.0f B/s + other network %.0f B/s = %.0f B/s", limit, bt, ed, bt + ed);
     QVERIFY2(bt + ed < limit * 1.15 && bt + ed > limit * 0.8, qPrintable(QStringLiteral("%1 + %2").arg(bt).arg(ed)));
@@ -258,10 +263,11 @@ void TstBtLimits::bitTorrentPlusHttpEverySecond()
     QTest::qWait(6000);   // both running, shares settled, libtorrent's peer out of its slow start
 
     // the limiter's totals every 100 ms for 14 s
-    QList<qint64> all, bt, ht;
+    QList<qint64> all, bt, ht, at;
     QElapsedTimer t;
     t.start();
     for (int i = 0; i <= 140; ++i) {
+        at << t.elapsed();
         all << limiter.total(mx::RateLimiter::Down);
         bt << limiter.total(mx::RateLimiter::Down, mx::Net::BitTorrent);
         ht << limiter.total(mx::RateLimiter::Down, mx::Net::Http);
@@ -272,15 +278,25 @@ void TstBtLimits::bitTorrentPlusHttpEverySecond()
         QTest::qWait(int(qMax<qint64>(1, (i + 1) * 100 - t.elapsed())));
     }
     const double secs = t.elapsed() / 1000.0;
-    QList<double> win;   // every one-second window, in 100 ms steps
-    for (int i = 0; i + 10 < all.size(); ++i) win << double(all[i + 10] - all[i]) / limit;
+    // every one-second window, in 100 ms steps. [flaky-1] Its length as the clock says: on a busy machine a sample
+    // came late (the test program did not run for a moment), ten steps were 1.3 s and more, and a window with the
+    // bytes of 1.3 s counted as one second was 130 % of the limit
+    QList<double> win;
+    qint64 longestStep = 0;
+    for (int i = 0; i + 1 < at.size(); ++i) longestStep = qMax(longestStep, at[i + 1] - at[i]);
+    for (int i = 0; i + 10 < all.size(); ++i) {
+        int j = i + 10;
+        while (j > i + 1 && at[j - 1] - at[i] >= 1000) --j;   // the shortest window of at least one second
+        win << double(all[j] - all[i]) * 1000.0 / double(at[j] - at[i]) / limit;
+    }
     std::sort(win.begin(), win.end());
     const double mean = double(all.last() - all.first()) / secs / limit;
     const double p90 = win[int(win.size() * 0.9)], top = win.last(), mn = win.first();
     const double btShare = double(bt.last() - bt.first()) / secs / limit, httpShare = double(ht.last() - ht.first()) / secs / limit;
-    const QString msg = QStringLiteral("limit %1 KiB/s: mean %2 %, one-second windows min %3 % p90 %4 % max %5 %; BitTorrent %6 %, HTTP %7 %")
+    const QString msg = QStringLiteral("limit %1 KiB/s: mean %2 %, one-second windows min %3 % p90 %4 % max %5 %; BitTorrent %6 %, HTTP %7 %; "
+                                       "longest step between two samples %8 ms")
                             .arg(limit / 1024).arg(mean * 100, 0, 'f', 1).arg(mn * 100, 0, 'f', 1).arg(p90 * 100, 0, 'f', 1)
-                            .arg(top * 100, 0, 'f', 1).arg(btShare * 100, 0, 'f', 1).arg(httpShare * 100, 0, 'f', 1);
+                            .arg(top * 100, 0, 'f', 1).arg(btShare * 100, 0, 'f', 1).arg(httpShare * 100, 0, 'f', 1).arg(longestStep);
     qInfo("BitTorrent + HTTP through one budget, %s", qPrintable(msg));
     QVERIFY2(mean > 0.9 && mean < 1.05, qPrintable(msg));
     QVERIFY2(p90 < 1.12 && top < 1.25, qPrintable(msg));   // before bw-2: max about 2.1 (a comb)

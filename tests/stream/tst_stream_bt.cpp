@@ -143,6 +143,19 @@ void TstStreamBt::secondFileOfABundle()
     auto *btCtl = dynamic_cast<BitTorrentControl *>(bt);
     env.configure = [](Settings *s) { localBt(s); };
     env.up({bt});
+    // [flaky-1] when each piece was verified and when it was found in its file (the seeks below)
+    QElapsedTimer pieceClock;
+    pieceClock.start();
+    QHash<int, qint64> verifiedAt, inFileAt;
+    QObject pieceCtx;
+    auto *btEv = qobject_cast<TorrentEvents *>(btBe->torrentEvents());
+    QVERIFY(btEv);
+    QObject::connect(btEv, &TorrentEvents::torrentPieceFinished, &pieceCtx, [&](const QString &id, int pc) {
+        if (id == tid && !verifiedAt.contains(pc)) verifiedAt.insert(pc, pieceClock.elapsed());
+    });
+    QObject::connect(btEv, &TorrentEvents::torrentPieceOnDisk, &pieceCtx, [&](const QString &id, int pc) {
+        if (id == tid && !inFileAt.contains(pc)) inFileAt.insert(pc, pieceClock.elapsed());
+    });
     {
         // the seed is found again after the connection policy restarted the session, which can take
         // longer than the 8 s the other tests give a player without a source
@@ -194,13 +207,32 @@ void TstStreamBt::secondFileOfABundle()
         read.add(r.from, r.to);
     }
     // seeks to places nothing was fetched of: the time to the first byte, 8 times
+    // [flaky-1] libtorrent fetches more than the reads ask for (the pieces it had requested when a read
+    // ended, the deadlines ahead of the player): a seek can find its piece verified, or already in its
+    // file. What the test holds is the order: the first byte of a seek never comes before its piece was
+    // found in its file; a piece that was not even verified when the seek began waits for the 600 ms
+    // of the seam. Before, every seek was taken as fresh: 51 ms for a piece in its file long before failed
     QList<qint64> seeks;
+    QStringList fresh;
     for (qint64 at : {33 * MiB, 10 * MiB, 24 * MiB, 36 * MiB + 77, 8 * MiB + 5, 21 * MiB, 13 * MiB, 38 * MiB}) {
+        const int piece = int((f0.size() + at) / (256 * 1024));   // of the first byte
+        const qint64 begin = pieceClock.elapsed();
         Player p(env.port, path, at, at + 256 * 1024);
+        const qint64 started = pieceClock.elapsed();   // the player's clock starts in between
         QVERIFY(p.waitDone(60000));
         QVERIFY(p.data() == f1.mid(int(at), 256 * 1024));
         seeks << p.firstByteMs();
         read.add(at, at + 256 * 1024);
+        if (!late || (inFileAt.contains(piece) && inFileAt.value(piece) < begin)) continue;   // served from the file
+        QVERIFY2(inFileAt.contains(piece), qPrintable(QStringLiteral("seek to %1: served, its piece %2 never found in its file").arg(QString::number(at), QString::number(piece))));
+        const qint64 firstByte = started + p.firstByteMs();   // at the latest
+        QVERIFY2(firstByte >= inFileAt.value(piece),
+                 qPrintable(QStringLiteral("seek to %1: first byte at %2 ms, its piece in its file at %3 ms")
+                                .arg(QString::number(at), QString::number(firstByte - begin), QString::number(inFileAt.value(piece) - begin))));
+        if (!verifiedAt.contains(piece) || verifiedAt.value(piece) >= begin) {
+            fresh << QString::number(p.firstByteMs());
+            QVERIFY2(p.firstByteMs() >= 600, qPrintable(QStringLiteral("seek to %1: first byte after %2 ms").arg(QString::number(at), QString::number(p.firstByteMs()))));
+        }
     }
     QList<qint64> sorted = seeks;
     std::sort(sorted.begin(), sorted.end());
@@ -209,8 +241,12 @@ void TstStreamBt::secondFileOfABundle()
     qInfo("NUMBERS BitTorrent mode %d (%s%s): 8 seeks to fresh places, first byte %s ms (median %lld, most %lld)", mode,
           mode == 0 ? "piece deadlines" : "piece priorities", late ? ", pieces in their file 600 ms after they are verified" : "",
           qPrintable(sl.join(QStringLiteral(" / "))), sorted.at(4), sorted.last());
-    // nothing was served before the files were looked at (and every byte was right, above)
-    if (late) QVERIFY2(sorted.first() >= 600, qPrintable(sl.join(QStringLiteral(" / "))));
+    // nothing was served before the files were looked at (and every byte was right, above); at least one
+    // seek found its piece not yet verified, so the seam was crossed
+    if (late) {
+        qInfo("seeks whose piece was not verified when they began: %s ms", qPrintable(fresh.join(QStringLiteral(" / "))));
+        QVERIFY2(!fresh.isEmpty(), qPrintable(sl.join(QStringLiteral(" / "))));
+    }
     QTest::qWait(1500);   // the snapshot is refreshed about once a second
     const TorrentSnapshot sn = btBe->snapshot(tid);
     qint64 doneOther = 0, doneMine = 0;
@@ -232,9 +268,24 @@ void TstStreamBt::secondFileOfABundle()
     // stop: out of the session, the cache folder gone, no record of it in the plugin's folder
     const QString cache = QFileInfo(btBe->snapshot(tid).savePath).absoluteFilePath();
     QVERIFY(QFileInfo::exists(cache));
+    // [flaky-1] the cache goes after the torrent has left libtorrent's session, not while it still runs in it
+    // (the plugin's worker can be seconds late with it, held by synced writes on a busy disk)
+    bool leftSession = false, goneEarly = false;
+    QObject removalCtx;
+    QObject::connect(btEv, &TorrentEvents::torrentRemoved, &removalCtx, [&](const QString &id) {
+        if (id == tid) leftSession = true;
+    });
+    QTimer cacheWatch;
+    cacheWatch.setInterval(1);
+    QObject::connect(&cacheWatch, &QTimer::timeout, &removalCtx, [&] {
+        if (!leftSession && !QFileInfo::exists(cache)) goneEarly = true;
+    });
+    cacheWatch.start();
     QCOMPARE(env.api("DELETE", "/api/v1/streams/" + so.value(QStringLiteral("id")).toString().toLatin1()).status, 200);
     QVERIFY(QTest::qWaitFor([&] { return !btBe->torrents().contains(tid); }, 10000));
     QVERIFY(QTest::qWaitFor([&] { return !QFileInfo::exists(cache); }, 15000));
+    QVERIFY2(!goneEarly, "the cache went while its torrent was still in libtorrent's session");
+    QVERIFY(leftSession);
     QVERIFY(!QFileInfo::exists(env.profile + QStringLiteral("/bt/torrents/") + tid + QStringLiteral(".json")));
     QVERIFY(!QFileInfo::exists(env.profile + QStringLiteral("/bt/torrents/") + tid + QStringLiteral(".fastresume")));
     qunsetenv("MX_STREAM_BT_MODE");

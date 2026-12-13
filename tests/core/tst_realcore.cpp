@@ -13,6 +13,8 @@
 #include <QtCore/QElapsedTimer>
 #include <QtCore/QTemporaryDir>
 
+#include "../bt/sync_waits.h"   // [flaky-1]
+
 using namespace mx;
 using mx::test::FakeChatPlugin;
 using mx::test::FakePlugin;
@@ -28,14 +30,19 @@ class TestRealCore : public QObject {
     QString m_profile, m_share, m_incoming;
     QString m_screenName;
 
+    // [flaky-1] the shutdown syncs what it records ([safe-1]: the database, the settings, the session mark) and waits
+    // for the disk as long as it takes (5 to 7 s on a busy disk in tst_stream_play): the 5 s hold for the rest of it
+    // (sync_waits.h; on other systems nothing is counted and the bound is as before)
     static void shutdownAndDelete(Core *core)
     {
         QSignalSpy done(core, &Core::shutdownFinished);
+        const syncwaits::Count syncsBefore = syncwaits::now();
         QElapsedTimer t;
         t.start();
         core->shutdown();
-        QVERIFY(done.count() == 1 || done.wait(5000));
-        QVERIFY2(t.elapsed() < 5000, qPrintable(QString::number(t.elapsed())));
+        QVERIFY(done.count() == 1 || done.wait(60000));
+        const qint64 ms = t.elapsed(), diskMs = syncwaits::mostOneThreadMs(syncsBefore, syncwaits::now());
+        QVERIFY2(ms - diskMs < 5000, qPrintable(QStringLiteral("%1 ms, %2 ms of it waiting for synced writes").arg(QString::number(ms), QString::number(diskMs))));
         delete core;
     }
 
@@ -154,7 +161,7 @@ private slots:
         SearchQuery q;
         q.text = QStringLiteral("song");
         const quint32 sid = core->search()->startSearch(q);
-        QVERIFY(done.wait(3000));
+        QVERIFY(done.count() > 0 || done.wait(30000));   // [flaky-1] was 3 s: a wait for the event, not a bound
         QCOMPARE(core->search()->hits(sid).size(), 1);
         QVERIFY(core->search()->hits(sid).at(0).alreadyInLibrary);
 
@@ -178,7 +185,7 @@ private slots:
         ed->emitUpload(up);
         ed->emitUploadFinished(QStringLiteral("u1"));
         QCOMPARE(core->transfers()->transfer(upId).state, TransferState::Completed);
-        QTRY_COMPARE_WITH_TIMEOUT(core->library()->files().at(0).uploadedBytes, 300000, 3000);
+        QTRY_COMPARE_WITH_TIMEOUT(core->library()->files().at(0).uploadedBytes, 300000, 30000);   // [flaky-1] was 3 s
         core->transfers()->cancelUpload(upId);
         QCOMPARE(core->transfers()->uploads().size(), 0);
 
@@ -237,7 +244,7 @@ private slots:
         // all-time statistics
         QCOMPARE(core->bandwidth()->allTimeDownloaded(), 123456);
         // the overlay plugin is connected → favourite room auto-joined
-        QTRY_COMPARE_WITH_TIMEOUT(ov->joinCalls, QStringList{QStringLiteral("Lobby")}, 2000);
+        QTRY_COMPARE_WITH_TIMEOUT(ov->joinCalls, QStringList{QStringLiteral("Lobby")}, 30000);   // [flaky-1] was 2 s
         shutdownAndDelete(core);
     }
 

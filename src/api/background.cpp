@@ -125,6 +125,14 @@ void Reader::close()
     dropCached();
 #if defined(Q_OS_LINUX)
     if (m_nextFrom >= 0) {   // read ahead, never used
+        // [flaky-1] it may still be on its way from the disk: a page under I/O is not dropped, and it stays in the cache
+        // once it arrives (a pause right after a read left up to a whole block). Reading a byte of each page waits for it;
+        // the pages were asked for already, and with POSIX_FADV_RANDOM the kernel reads nothing more
+        const qint64 page = sysconf(_SC_PAGESIZE);
+        char byte;
+        for (size_t i = 0; i < m_next.size(); ++i)
+            if (!(m_next[i] & 1) && pread(m_file.handle(), &byte, 1, off_t(m_nextFrom + qint64(i) * page)) < 0)
+                break;   // the file cannot be read: nothing of it is on its way either
         m_dropFrom = m_nextFrom;
         m_now.swap(m_next);
         dropCached();
