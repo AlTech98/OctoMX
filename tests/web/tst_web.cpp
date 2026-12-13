@@ -1264,7 +1264,7 @@ private slots:
         p2.search(q);
         QVERIFY(done.wait(5000));
         QCOMPARE(p2.backend(QStringLiteral("s"))->health().state, BackendState::Ok);
-        QCOMPARE(p2.status().statusText, QStringLiteral("1 of 1 indexes responding"));
+        QCOMPARE(p2.status().statusText, QStringLiteral("1 of 1 index responding"));
         QCOMPARE(http.heads.size(), 1);
         QVERIFY(http.heads.first().contains("User-Agent: TestAgent/1"));
     }
