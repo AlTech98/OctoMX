@@ -8022,24 +8022,32 @@
 <context>
     <name>OsIntegration</name>
     <message>
-        <source>Windows lets only you change this: click Default apps..., then under OctoMX click %1 and choose OctoMX.</source>
-        <translation>O Windows só deixa você mesmo alterar isso: clique em Aplicativos padrão..., depois, abaixo de OctoMX, clique em %1 e escolha o OctoMX.</translation>
-    </message>
-    <message>
-        <source>Windows lets only you change this: click Default apps..., then &quot;Choose default apps by file type&quot;, %1, and choose OctoMX.</source>
-        <translation>O Windows só deixa você mesmo alterar isso: clique em Aplicativos padrão..., depois em &quot;Escolher aplicativos padrão por tipo de arquivo&quot;, %1, e escolha o OctoMX.</translation>
-    </message>
-    <message>
-        <source>Windows lets only you change this: click Default apps..., then &quot;Choose default apps by protocol&quot;, %1, and choose OctoMX.</source>
-        <translation>O Windows só deixa você mesmo alterar isso: clique em Aplicativos padrão..., depois em &quot;Escolher aplicativos padrão por protocolo&quot;, %1, e escolha o OctoMX.</translation>
-    </message>
-    <message>
         <source>Only you can change this in the system settings.</source>
         <translation>Só você pode alterar isso nas configurações do sistema.</translation>
     </message>
     <message>
+        <source>Opened the system settings: choose OctoMX there.</source>
+        <translation>Configurações do sistema abertas: escolha o OctoMX lá.</translation>
+    </message>
+    <message>
         <source>If it does not change: in Finder, Get Info on a .torrent file, Open with: OctoMX, Change All.</source>
         <translation>Se não mudar: no Finder, Obter Informações de um arquivo .torrent, Abrir com: OctoMX, Alterar Tudo.</translation>
+    </message>
+    <message>
+        <source>Windows lets only you change this: check the box to open Windows Settings and choose OctoMX there.</source>
+        <translation>O Windows só deixa você mesmo alterar isso: marque a caixa para abrir as Configurações do Windows e escolha o OctoMX lá.</translation>
+    </message>
+    <message>
+        <source>Opened Windows Settings: click %1 under OctoMX and choose OctoMX.</source>
+        <translation>Configurações do Windows abertas: abaixo de OctoMX, clique em %1 e escolha o OctoMX.</translation>
+    </message>
+    <message>
+        <source>Opened Windows Settings: click &quot;Choose default apps by file type&quot;, %1, and choose OctoMX.</source>
+        <translation>Configurações do Windows abertas: clique em &quot;Escolher aplicativos padrão por tipo de arquivo&quot;, %1, e escolha o OctoMX.</translation>
+    </message>
+    <message>
+        <source>Opened Windows Settings: click &quot;Choose default apps by protocol&quot;, %1, and choose OctoMX.</source>
+        <translation>Configurações do Windows abertas: clique em &quot;Escolher aplicativos padrão por protocolo&quot;, %1, e escolha o OctoMX.</translation>
     </message>
 </context>
 <context>

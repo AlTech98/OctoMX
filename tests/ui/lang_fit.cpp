@@ -38,6 +38,7 @@
 #include <QtCore/QFile>
 #include <QtCore/QPointer>
 #include <QtCore/QRegularExpression>
+#include <QtCore/QSettings>
 #include <QtCore/QTemporaryDir>
 #include <QtCore/QTranslator>
 #include <atomic>
@@ -407,6 +408,42 @@ void runAll(Core *core, MainWindow *mw)
         closeOthers(mw);
         delete os;
         UpdateController::resetLayout();
+    }
+    // [links-1] Windows: another program holds magnet: and .torrent by the user's choice (UserChoice): the rows'
+    // notes (check the box...), then after a click on each box the notes of the opened Windows Settings, in
+    // the wording of Windows 10 and of Windows 11 (each row's state has room for three lines)
+    for (int release : {10, 11}) {
+        static QTemporaryDir regDir;
+        OsIntegration::Options o;
+        o.exePath = QStringLiteral("C:/Users/demo/OctoMX/octomx.exe");
+        o.registryIni = regDir.filePath(QStringLiteral("registry-%1.ini").arg(release));
+        o.windowsRelease = release;
+        {
+            QSettings u(o.registryIni, QSettings::IniFormat);
+            u.setValue(QStringLiteral("Classes/qBittorrent.Url.Magnet/shell/open/command/."), QStringLiteral("\"C:\\qBittorrent\\qbittorrent.exe\" \"%1\""));
+            u.setValue(QStringLiteral("Classes/qBittorrent.File.Torrent/shell/open/command/."), QStringLiteral("\"C:\\qBittorrent\\qbittorrent.exe\" \"%1\""));
+            u.setValue(QStringLiteral("Microsoft/Windows/Shell/Associations/UrlAssociations/magnet/UserChoice/ProgId"), QStringLiteral("qBittorrent.Url.Magnet"));
+            u.setValue(QStringLiteral("Microsoft/Windows/CurrentVersion/Explorer/FileExts/.torrent/UserChoice/ProgId"), QStringLiteral("qBittorrent.File.Torrent"));
+        }
+        OsIntegration *os = OsIntegration::createRegistry(o);
+        os->attach(core->settings());
+        OsIntegration::setOpenUrlHook([](const QString &) { return true; });
+        mw->openSettings(QStringLiteral("misc/links"));
+        settle(200);
+        if (auto *d = mw->findChild<SettingsDialog *>()) {
+            const QString base = QStringLiteral("settings-misc-links-windows%1").arg(release);
+            inspect(d, base + QStringLiteral("-choice"));
+            for (const char *box : {"set_misc_associateMagnet", "set_misc_associateTorrent"})
+                if (auto *b = d->findChild<QAbstractButton *>(QLatin1String(box)))
+                    b->click();
+            settle(40);
+            inspect(d, base + QStringLiteral("-opened"));
+            d->close();
+            settle(100);
+        }
+        closeOthers(mw);
+        OsIntegration::setOpenUrlHook(nullptr);
+        delete os;
     }
 
     // ---- Setup Wizard: every page (the custom path)

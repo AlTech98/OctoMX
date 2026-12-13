@@ -320,11 +320,34 @@ private slots:
         QVERIFY(!m.ours && !os->isHandler(A::Magnet));
         QCOMPARE(m.holder, QStringLiteral("qBittorrent"));
         QVERIFY(m.userOnly);
-        QVERIFY2(m.note.contains(QStringLiteral("Default apps")), qPrintable(m.note));
+        // [links-1] the box opens Windows Settings: the note says to check it, pageNote what to do there
+        QVERIFY2(m.note.contains(QStringLiteral("check the box to open Windows Settings")), qPrintable(m.note));
+        QVERIFY2(m.pageNote.startsWith(QStringLiteral("Opened Windows Settings: click ")) && m.pageNote.contains(QStringLiteral("MAGNET")),
+                 qPrintable(m.pageNote));
+        QVERIFY(os->handlerState(A::Ed2k).pageNote.isEmpty());   // not the user's alone: no page needed
+        {
+            // [links-1] Windows 11: OctoMX's own page in Settings, by the name it has under HKCU's
+            // RegisteredApplications (registeredAppUser; registeredAppMachine would be HKLM's)
+            OsIntegration::Options o11 = o;
+            o11.windowsRelease = 11;
+            std::unique_ptr<OsIntegration> w11(OsIntegration::createRegistry(o11));
+            QCOMPARE(w11->systemPageUrl(A::Magnet), QStringLiteral("ms-settings:defaultapps?registeredAppUser=OctoMX"));
+            QSettings reg(o.registryIni, QSettings::IniFormat);
+            reg.beginGroup(QStringLiteral("RegisteredApplications"));
+            QCOMPARE(reg.childKeys(), QStringList{QStringLiteral("OctoMX")});
+            reg.endGroup();
+            const OsIntegration::HandlerState m11 = w11->handlerState(A::Magnet);
+            QCOMPARE(m11.note, QStringLiteral("Windows lets only you change this: check the box to open Windows Settings and choose OctoMX there."));
+            QCOMPARE(m11.pageNote, QStringLiteral("Opened Windows Settings: click MAGNET under OctoMX and choose OctoMX."));
+            QVERIFY(w11->handlerState(A::Torrent).pageNote.contains(QStringLiteral(".torrent under OctoMX")));
+            o11.windowsRelease = 10;
+            std::unique_ptr<OsIntegration> w10(OsIntegration::createRegistry(o11));
+            QCOMPARE(w10->systemPageUrl(A::Magnet), QStringLiteral("ms-settings:defaultapps"));
+        }
         const OsIntegration::HandlerState t = os->handlerState(A::Torrent);
         QVERIFY(!t.ours && t.userOnly);
         QCOMPARE(t.holder, QStringLiteral("qbittorrent"));   // no Capabilities entry: the program file's name
-        QVERIFY(t.note.contains(QStringLiteral(".torrent")));
+        QVERIFY(t.pageNote.contains(QStringLiteral(".torrent")));   // [links-1] the steps in Windows Settings name it
         QVERIFY(os->isHandler(A::Ed2k));   // no choice of the user: the scheme key decides
         // the system page
         QVERIFY(os->hasSystemPage());
@@ -357,6 +380,58 @@ private slots:
         // without a choice and without our key: HKLM's scheme key, qBittorrent's program
         QCOMPARE(os->handlerState(A::Magnet).holder, QStringLiteral("qbittorrent"));
         QVERIFY(!os->handlerState(A::Magnet).userOnly);
+    }
+
+    // [links-1] "Check these associations at every start" while the user gave magnet: to another program
+    // (UserChoice): each start registers OctoMX for it again (ProgID, Capabilities, RegisteredApplications:
+    // what Windows Settings needs to offer OctoMX for MAGNET), changes nothing else, opens no page and asks
+    // nothing; the setting stays on. With the setting off nothing is registered for the type.
+    void registryStartupWithUserChoice()
+    {
+        const OsIntegration::Options o = opts(QStringLiteral("regstart"), false);
+        const QString choice = QStringLiteral("Microsoft/Windows/Shell/Associations/UrlAssociations/magnet/UserChoice/ProgId");
+        {
+            QSettings u(o.registryIni, QSettings::IniFormat);
+            u.setValue(choice, QStringLiteral("qBittorrent.Url.Magnet"));
+            u.setValue(QStringLiteral("Classes/qBittorrent.Url.Magnet/shell/open/command/."), QStringLiteral("\"C:\\qbt\\qbittorrent.exe\" \"%1\""));
+        }
+        MockOptions mo;
+        mo.frozen = true;
+        std::unique_ptr<Core> core(createMockCoreWithOptions(QString(), mo));
+        Settings *s = core->settings();
+        QVERIFY(s->b(keys::misc::CheckAssociations) && s->b(keys::misc::AssociateMagnet));
+        OsIntegration::setOpenUrlHook(&TstOsIntegration::recordUrl);
+        lastUrl.clear();
+        auto registered = [&o] {
+            QSettings u(o.registryIni, QSettings::IniFormat);
+            return u.value(QStringLiteral("OctoMX/Capabilities/URLAssociations/magnet")).toString() == QLatin1String("OctoMX.magnet") &&
+                   u.contains(QStringLiteral("RegisteredApplications/OctoMX")) &&
+                   u.contains(QStringLiteral("Classes/OctoMX.magnet/shell/open/command/."));
+        };
+        for (int start = 0; start < 2; ++start) {
+            std::unique_ptr<OsIntegration> os(OsIntegration::createRegistry(o));
+            os->attach(s);
+            QVERIFY(registered());
+            const OsIntegration::HandlerState st = os->handlerState(OsIntegration::Assoc::Magnet);
+            QVERIFY(!st.ours && st.userOnly);
+            QVERIFY(os->isHandler(OsIntegration::Assoc::Ed2k));
+            QSettings u(o.registryIni, QSettings::IniFormat);
+            QCOMPARE(u.value(choice).toString(), QStringLiteral("qBittorrent.Url.Magnet"));   // the user's choice is untouched
+        }
+        QVERIFY(lastUrl.isEmpty());   // no page at start
+        QVERIFY(s->b(keys::misc::AssociateMagnet));
+        // the setting off: the registration for magnet: goes (and is not made at the next start)
+        s->setValue(keys::misc::AssociateMagnet, false);
+        {
+            std::unique_ptr<OsIntegration> os(OsIntegration::createRegistry(o));
+            os->attach(s);
+            QVERIFY(os->setHandler(OsIntegration::Assoc::Magnet, false));
+            QVERIFY(!registered());
+            std::unique_ptr<OsIntegration> again(OsIntegration::createRegistry(o));
+            again->attach(s);
+            QVERIFY(!registered());
+        }
+        OsIntegration::setOpenUrlHook(nullptr);
     }
 
     // [iss-7] Linux: the lookup of xdg-mime; a desktop-specific list wins over mimeapps.list (the

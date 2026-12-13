@@ -14,6 +14,7 @@
 #include <QtCore/QDir>
 #include <QtCore/QSignalBlocker>
 #include <QtCore/QTimer>
+#include <QtGui/QGuiApplication>
 #include <QtWidgets/QCheckBox>
 #include <QtWidgets/QComboBox>
 #include <QtWidgets/QGroupBox>
@@ -25,6 +26,7 @@
 #include <QtWidgets/QStyle>
 #include <QtWidgets/QTreeWidget>
 
+#include <functional>
 #include <memory>
 
 #include "mx/services.h"
@@ -937,11 +939,31 @@ void buildTransferPages(SettingsDialog *d)
 
 namespace {
 
+// [links-1] calls `f` each time a window is activated (the user comes back from another program)
+class ActivationWatch : public QObject {
+public:
+    ActivationWatch(QObject *parent, std::function<void()> f) : QObject(parent), m_f(std::move(f)) {}
+    bool eventFilter(QObject *o, QEvent *e) override
+    {
+        if (e->type() == QEvent::WindowActivate)
+            m_f();
+        return QObject::eventFilter(o, e);
+    }
+
+private:
+    std::function<void()> m_f;
+};
+
 // [iss-7] Settings > Miscellaneous > Links and Files: each box shows what the system really does
-// (OsIntegration::handlerState, read again when the page is shown and after every change), names
-// the program that has the type otherwise, and says what to do where only the user can change it
-// (Windows: Default apps, with a button to that page). Without OS integration (demo, tests without
-// a backend) the boxes show the settings.
+// (OsIntegration::handlerState, read again when the page is shown, after every change and [links-1]
+// whenever the dialog is activated again), names the program that has the type otherwise, and says
+// what to do where only the user can change it (Windows: Default apps, with a button to that page).
+// Without OS integration (demo, tests without a backend) the boxes show the settings.
+// [links-1] A check where only the user can give the type to OctoMX (Windows: a choice made in Default
+// apps) cannot take effect: the box shows the system's state and stays unchecked. The click still
+// registers OctoMX for the type (so that the system's page offers it), then opens that page for the
+// type at once and the row says what to do there (HandlerState::pageNote); coming back to the dialog
+// reads the state again, so the box is checked once the user chose OctoMX there.
 void buildLinksPage(SettingsDialog *d)
 {
     PageKit k(d, d->addPage(QStringLiteral("misc/links"), QObject::tr("Links and Files"), QStringLiteral("misc")));
@@ -954,6 +976,7 @@ void buildLinksPage(SettingsDialog *d)
         QString what;
         QCheckBox *box = nullptr;
         WrapLabel *state = nullptr;
+        bool opened = false;   // [links-1] the system's page was opened for this type (pageNote shown)
     };
     auto rows = std::make_shared<QList<Row>>(QList<Row>{
         {Assoc::Magnet, QString(misc::AssociateMagnet), QObject::tr("OctoMX opens magnet: links"), QObject::tr("magnet: links")},
@@ -1008,7 +1031,7 @@ void buildLinksPage(SettingsDialog *d)
 
     Settings *s = k.s;
     QWidget *page = k.page;
-    auto refreshRow = [s](const Row &r) {
+    auto refreshRow = [s](Row &r) {
         OsIntegration *os = OsIntegration::active();
         QSignalBlocker b(r.box);
         if (!os) {
@@ -1018,6 +1041,8 @@ void buildLinksPage(SettingsDialog *d)
         }
         const OsIntegration::HandlerState st = os->handlerState(r.a);
         r.box->setChecked(st.ours);
+        if (!st.userOnly)
+            r.opened = false;   // [links-1] ours now, or no longer the user's alone: back to the plain text
         QString text;
         if (st.ours)
             text = QObject::tr("The system opens them with OctoMX.");
@@ -1025,34 +1050,43 @@ void buildLinksPage(SettingsDialog *d)
             text = QObject::tr("Now opened by %1.").arg(st.holder);
         else
             text = QObject::tr("No program opens them now.");
-        if (!st.ours && !st.note.isEmpty())
-            text += QLatin1Char(' ') + st.note;
+        const QString note = r.opened && !st.pageNote.isEmpty() ? st.pageNote : st.note;
+        if (!st.ours && !note.isEmpty())
+            text += QLatin1Char(' ') + note;
         r.state->setText(text);
         return st.userOnly;
     };
     auto refreshAll = [rows, refreshRow, sys] {
         bool userOnly = false;
-        for (const Row &r : *rows)
+        for (Row &r : *rows)
             userOnly = refreshRow(r) || userOnly;
         OsIntegration *os = OsIntegration::active();
         sys->setVisible(os && os->hasSystemPage());
         sys->setDefault(userOnly);
     };
-    for (Row &r : *rows) {
-        const Row row = r;
-        k.b->bindCustom({r.box}, {r.key}, [refreshRow, row] { refreshRow(row); });
-        QObject::connect(r.box, &QCheckBox::toggled, page, [s, row, refreshAll, b = k.b](bool on) {
+    for (int i = 0; i < rows->size(); ++i) {
+        Row &r = (*rows)[i];
+        k.b->bindCustom({r.box}, {r.key}, [refreshRow, rows, i] { refreshRow((*rows)[i]); });
+        QObject::connect(r.box, &QCheckBox::toggled, page, [s, rows, i, refreshAll, b = k.b](bool on) {
             OsIntegration *os = OsIntegration::active();
+            Row &row = (*rows)[i];
             // a change of the setting reaches the backend (OsIntegration::apply); the same value
             // again (the box showed the system's state, not the setting) goes to it directly
             if (s->b(row.key) != on)
                 b->commit(row.key, on, row.box);
             else if (os)
                 os->setHandler(row.a, on);
+            // [links-1] registered, but only the user can give it to OctoMX: the system's page for it
+            // now (as a browser's "Make default" does), and the row says what to do there
+            if (on && os) {
+                const OsIntegration::HandlerState st = os->handlerState(row.a);
+                if (!st.ours && st.userOnly && os->hasSystemPage() && !st.pageNote.isEmpty() && os->openSystemPage(row.a))
+                    row.opened = true;
+            }
             refreshAll();
         });
     }
-    QObject::connect(sys, &QPushButton::clicked, page, [rows] {
+    QObject::connect(sys, &QPushButton::clicked, page, [rows, s, refreshAll] {
         if (OsIntegration *os = OsIntegration::active()) {
             // the first type only the user can change, else the first that is not ours
             int userOnly = -1, notOurs = -1;
@@ -1064,13 +1098,26 @@ void buildLinksPage(SettingsDialog *d)
                     notOurs = i;
             }
             const int i = userOnly >= 0 ? userOnly : notOurs >= 0 ? notOurs : 0;
-            os->openSystemPage(rows->at(i).a);
+            Row &row = (*rows)[i];
+            // [links-1] the page names what to do there only when OctoMX is registered for the type
+            // (its setting is on): otherwise the system's page does not offer OctoMX for it
+            if (os->openSystemPage(row.a) && userOnly >= 0 && s->b(row.key)) {
+                row.opened = true;
+                refreshAll();
+            }
         }
     });
     if (OsIntegration *os = OsIntegration::active())
         QObject::connect(os, &OsIntegration::changed, page, refreshAll);
     QObject::connect(d, &SettingsDialog::pageShown, page, [refreshAll](const QString &id) {
         if (id == QLatin1String("misc/links"))
+            refreshAll();
+    });
+    // [links-1] back from the system's settings (or any other program): read the system again
+    // (the dialog itself, or the program again while the dialog is open: the main window)
+    d->installEventFilter(new ActivationWatch(page, refreshAll));
+    QObject::connect(qGuiApp, &QGuiApplication::applicationStateChanged, page, [refreshAll](Qt::ApplicationState st) {
+        if (st == Qt::ApplicationActive)
             refreshAll();
     });
     refreshAll();

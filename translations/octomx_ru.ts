@@ -8166,24 +8166,32 @@
 <context>
     <name>OsIntegration</name>
     <message>
-        <source>Windows lets only you change this: click Default apps..., then under OctoMX click %1 and choose OctoMX.</source>
-        <translation>Windows разрешает изменить это только вам: нажмите «Приложения по умолчанию...», затем в разделе OctoMX нажмите %1 и выберите OctoMX.</translation>
-    </message>
-    <message>
-        <source>Windows lets only you change this: click Default apps..., then &quot;Choose default apps by file type&quot;, %1, and choose OctoMX.</source>
-        <translation>Windows разрешает изменить это только вам: нажмите «Приложения по умолчанию...», затем «Выбор стандартных приложений для типов файлов», %1 и выберите OctoMX.</translation>
-    </message>
-    <message>
-        <source>Windows lets only you change this: click Default apps..., then &quot;Choose default apps by protocol&quot;, %1, and choose OctoMX.</source>
-        <translation>Windows разрешает изменить это только вам: нажмите «Приложения по умолчанию...», затем «Выбор стандартных приложений для протоколов», %1 и выберите OctoMX.</translation>
-    </message>
-    <message>
         <source>Only you can change this in the system settings.</source>
         <translation>Изменить это можете только вы, в настройках системы.</translation>
     </message>
     <message>
+        <source>Opened the system settings: choose OctoMX there.</source>
+        <translation>Настройки системы открыты: выберите там OctoMX.</translation>
+    </message>
+    <message>
         <source>If it does not change: in Finder, Get Info on a .torrent file, Open with: OctoMX, Change All.</source>
         <translation>Если не изменится: в Finder откройте «Свойства» файла .torrent, в пункте «Открывать в программе» выберите OctoMX и нажмите «Изменить все».</translation>
+    </message>
+    <message>
+        <source>Windows lets only you change this: check the box to open Windows Settings and choose OctoMX there.</source>
+        <translation>Windows разрешает изменить это только вам: установите флажок, чтобы открыть «Параметры Windows», и выберите там OctoMX.</translation>
+    </message>
+    <message>
+        <source>Opened Windows Settings: click %1 under OctoMX and choose OctoMX.</source>
+        <translation>«Параметры Windows» открыты: в разделе OctoMX нажмите %1 и выберите OctoMX.</translation>
+    </message>
+    <message>
+        <source>Opened Windows Settings: click &quot;Choose default apps by file type&quot;, %1, and choose OctoMX.</source>
+        <translation>«Параметры Windows» открыты: нажмите «Выбор стандартных приложений для типов файлов», %1 и выберите OctoMX.</translation>
+    </message>
+    <message>
+        <source>Opened Windows Settings: click &quot;Choose default apps by protocol&quot;, %1, and choose OctoMX.</source>
+        <translation>«Параметры Windows» открыты: нажмите «Выбор стандартных приложений для протоколов», %1 и выберите OctoMX.</translation>
     </message>
 </context>
 <context>

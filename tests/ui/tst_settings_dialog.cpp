@@ -3,6 +3,7 @@
 // UI -> Settings -> reopen round trip for every bound control, validation, restart notice,
 // openSettings(page) mapping, Reset Defaults, live colours, the Setup Wizard paths.
 #include <QtCore/QDir>
+#include <QtCore/QSettings>
 #include <QtCore/QTemporaryDir>
 #include <QtTest/QtTest>
 #include <QtWidgets/QAbstractButton>
@@ -99,6 +100,43 @@ private:
         d->close();
         QTRY_VERIFY(p.isNull());   // deleted (deleteLater) -> the next open is a fresh dialog
     }
+
+    // [links-1] Windows (the registry layout over an INI file): qBittorrent holds magnet: by the user's choice
+    // (UserChoice, which only Windows writes); the backend of the running program is made over it
+    static const QString &userChoiceKey()
+    {
+        static const QString k = QStringLiteral("Microsoft/Windows/Shell/Associations/UrlAssociations/magnet/UserChoice/ProgId");
+        return k;
+    }
+    std::unique_ptr<OsIntegration> windowsWithUserChoice(const QString &sub)
+    {
+        OsIntegration::Options o;
+        o.exePath = QStringLiteral("C:/Users/demo/OctoMX/octomx.exe");
+        o.registryIni = m_dir.filePath(sub + QStringLiteral("/registry.ini"));
+        o.registryMachineIni = m_dir.filePath(sub + QStringLiteral("/registry-machine.ini"));
+        const QString qbt = QStringLiteral("\"C:\\Program Files\\qBittorrent\\qbittorrent.exe\" \"%1\"");
+        QSettings m(o.registryMachineIni, QSettings::IniFormat);
+        m.setValue(QStringLiteral("Classes/qBittorrent.Url.Magnet/shell/open/command/."), qbt);
+        m.setValue(QStringLiteral("RegisteredApplications/qBittorrent"), QStringLiteral("Software\\qBittorrent\\Capabilities"));
+        m.setValue(QStringLiteral("qBittorrent/Capabilities/ApplicationName"), QStringLiteral("qBittorrent"));
+        m.setValue(QStringLiteral("qBittorrent/Capabilities/UrlAssociations/magnet"), QStringLiteral("qBittorrent.Url.Magnet"));
+        QSettings u(o.registryIni, QSettings::IniFormat);
+        u.setValue(userChoiceKey(), QStringLiteral("qBittorrent.Url.Magnet"));
+        return std::unique_ptr<OsIntegration>(OsIntegration::createRegistry(o));
+    }
+    static void setUserChoice(OsIntegration *os, const QString &progId)
+    {
+        QSettings u(os->options.registryIni, QSettings::IniFormat);
+        u.setValue(userChoiceKey(), progId);
+    }
+    static bool magnetRegistered(OsIntegration *os)
+    {
+        QSettings u(os->options.registryIni, QSettings::IniFormat);
+        return u.value(QStringLiteral("OctoMX/Capabilities/URLAssociations/magnet")).toString() == QLatin1String("OctoMX.magnet") &&
+               u.value(QStringLiteral("RegisteredApplications/OctoMX")).toString() == QLatin1String("Software\\OctoMX\\Capabilities") &&
+               u.value(QStringLiteral("Classes/OctoMX.magnet/shell/open/command/.")).toString().contains(QStringLiteral("octomx.exe"));
+    }
+    static QStringList s_opened;
 
 private slots:
     void initTestCase()
@@ -683,11 +721,16 @@ private slots:
         QVERIFY(d->findChild<WrapLabel *>(QStringLiteral("assocState_torrent"))->text().contains(QStringLiteral("OctoMX")));
         QVERIFY(sys->isVisibleTo(d));
         QVERIFY(!d->findChild<QWidget *>(QStringLiteral("assocSystemPackageNote")));   // [pkg-1] no system package
-        // checking: the backend is asked (the setting was on already) and the box still tells the truth
+        // checking: the backend is asked (the setting was on already) and the box still tells the truth;
+        // [links-1] only the user can give it to OctoMX: the system's page opens at once, the row says so
         os->log.clear();
+        opened.clear();
         magnet->click();
         QCOMPARE(os->log, QStringList{QStringLiteral("magnet=1")});
         QVERIFY(!magnet->isChecked());
+        QCOMPARE(opened, QStringLiteral("fake-settings:magnet"));
+        QVERIFY2(state->text().contains(QStringLiteral("Opened the system settings: choose OctoMX there.")), qPrintable(state->text()));
+        opened.clear();
         sys->click();
         QCOMPARE(opened, QStringLiteral("fake-settings:magnet"));
         // the user gave it to OctoMX in the system's page: shown when the page is shown again
@@ -706,6 +749,86 @@ private slots:
         closeDialog(d);
         delete os;
         QVERIFY(!OsIntegration::active());
+    }
+
+
+    // [links-1] Windows, qBittorrent holds magnet: by the user's choice, and the setting is off (OctoMX not
+    // registered for magnet:, so Windows Settings would not offer it). One click on the box registers OctoMX
+    // for magnet:, opens the system's page for it exactly once (as a browser's "Make default" does) and says
+    // what to do there; the box keeps showing the system
+    void linksPageUserOnlyClickOpensWindowsSettings()
+    {
+        Settings *s = m_core->settings();
+        s->setValue(keys::misc::AssociateMagnet, false);
+        std::unique_ptr<OsIntegration> os = windowsWithUserChoice(QStringLiteral("links1click"));
+        QVERIFY(os->hasSystemPage());
+        os->attach(s);
+        s_opened.clear();
+        OsIntegration::setOpenUrlHook([](const QString &url) { s_opened << url; return true; });
+        QVERIFY(!magnetRegistered(os.get()));   // the setting is off: not registered (6.00 too)
+        SettingsDialog *d = open(QStringLiteral("misc/links"));
+        QVERIFY(d);
+        auto *magnet = d->findChild<QCheckBox *>(QStringLiteral("set_misc_associateMagnet"));
+        auto *state = d->findChild<WrapLabel *>(QStringLiteral("assocState_magnet"));
+        QVERIFY(magnet && state);
+        QVERIFY(!magnet->isChecked());
+        QVERIFY2(state->text().startsWith(QStringLiteral("Now opened by qBittorrent. ")), qPrintable(state->text()));
+        QVERIFY(s_opened.isEmpty());
+        magnet->click();
+        // the click was taken: the setting, the registration Windows Settings needs, the page, the text
+        QVERIFY(s->b(keys::misc::AssociateMagnet));
+        QVERIFY(magnetRegistered(os.get()));
+        QCOMPARE(s_opened, QStringList{os->systemPageUrl(OsIntegration::Assoc::Magnet)});
+        QVERIFY(!magnet->isChecked());   // the system's truth: not yet
+        QVERIFY2(state->text().startsWith(QStringLiteral("Now opened by qBittorrent. Opened Windows Settings: click ")), qPrintable(state->text()));
+        QVERIFY(state->text().contains(QStringLiteral("MAGNET")));
+        // only one page per click; ed2k and .torrent (no choice of the user) are taken without a page
+        for (const char *name : {"set_misc_associateEd2k", "set_misc_associateTorrent"}) {
+            auto *b = d->findChild<QCheckBox *>(QLatin1String(name));
+            if (!b->isChecked())
+                b->click();
+            QVERIFY(b->isChecked());
+        }
+        QCOMPARE(s_opened.size(), 1);
+        // a second click on magnet: opens it again (the user may have closed Windows Settings)
+        magnet->click();
+        QCOMPARE(s_opened.size(), 2);
+        OsIntegration::setOpenUrlHook(nullptr);
+        closeDialog(d);
+        os.reset();
+        QVERIFY(!OsIntegration::active());
+    }
+
+    // [links-1] coming back from Windows Settings (the dialog is activated again): the rows read the system
+    // again, so the box is checked once the user chose OctoMX there, and unchecked when the choice goes
+    // back to the other program; the row then says to check the box
+    void linksPageRefreshesWhenActivated()
+    {
+        Settings *s = m_core->settings();
+        s->setValue(keys::misc::AssociateMagnet, true);
+        std::unique_ptr<OsIntegration> os = windowsWithUserChoice(QStringLiteral("links1activate"));
+        os->attach(s);
+        SettingsDialog *d = open(QStringLiteral("misc/links"));
+        QVERIFY(d);
+        auto *magnet = d->findChild<QCheckBox *>(QStringLiteral("set_misc_associateMagnet"));
+        auto *state = d->findChild<WrapLabel *>(QStringLiteral("assocState_magnet"));
+        QVERIFY(magnet && state && !magnet->isChecked());
+        // the user chooses OctoMX in Windows Settings (Windows writes our ProgID), then comes back
+        setUserChoice(os.get(), QStringLiteral("OctoMX.magnet"));
+        QVERIFY(!magnet->isChecked());
+        QEvent activate(QEvent::WindowActivate);
+        QCoreApplication::sendEvent(d, &activate);
+        QVERIFY(magnet->isChecked());
+        QCOMPARE(state->text(), QStringLiteral("The system opens them with OctoMX."));
+        // and gives it back to qBittorrent there
+        setUserChoice(os.get(), QStringLiteral("qBittorrent.Url.Magnet"));
+        QCoreApplication::sendEvent(d, &activate);
+        QVERIFY(!magnet->isChecked());
+        QVERIFY2(state->text() == QStringLiteral("Now opened by qBittorrent. Windows lets only you change this: check the box to open "
+                                                  "Windows Settings and choose OctoMX there."),
+                 qPrintable(state->text()));
+        closeDialog(d);
+        os.reset();
     }
 
     // [pkg-1] installed by a system package: the page says that OctoMX is registered for all users and
@@ -751,6 +874,8 @@ private slots:
         delete m_core;
     }
 };
+
+QStringList TstSettingsDialog::s_opened;
 
 QTEST_MAIN(TstSettingsDialog)
 #include "tst_settings_dialog.moc"

@@ -8019,23 +8019,31 @@
 <context>
     <name>OsIntegration</name>
     <message>
-        <source>Windows lets only you change this: click Default apps..., then under OctoMX click %1 and choose OctoMX.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Windows lets only you change this: click Default apps..., then &quot;Choose default apps by file type&quot;, %1, and choose OctoMX.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Windows lets only you change this: click Default apps..., then &quot;Choose default apps by protocol&quot;, %1, and choose OctoMX.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>Only you can change this in the system settings.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>Opened the system settings: choose OctoMX there.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>If it does not change: in Finder, Get Info on a .torrent file, Open with: OctoMX, Change All.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Windows lets only you change this: check the box to open Windows Settings and choose OctoMX there.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Opened Windows Settings: click %1 under OctoMX and choose OctoMX.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Opened Windows Settings: click &quot;Choose default apps by file type&quot;, %1, and choose OctoMX.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Opened Windows Settings: click &quot;Choose default apps by protocol&quot;, %1, and choose OctoMX.</source>
         <translation type="unfinished"></translation>
     </message>
 </context>

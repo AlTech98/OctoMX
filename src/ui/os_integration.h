@@ -68,6 +68,9 @@ public:
         QString registryIni;
         // [iss-7] and one instead of HKLM\Software (read only; empty with registryIni = none)
         QString registryMachineIni;
+        // [links-1] tests: the Windows release whose texts and Settings address the registry backend uses
+        // (10 or 11; 0 = the running system's)
+        int windowsRelease = 0;
         // [mac-1] macOS backend: the LaunchAgents folder (default ~/Library/LaunchAgents) and an INI
         // file in place of Launch Services (tests / sandboxes; empty = the real Launch Services)
         QString launchAgentsDir;
@@ -92,6 +95,9 @@ public:
         QString holder;          // otherwise: the program that has it ("qBittorrent"); empty = none or unknown
         bool userOnly = false;   // only the user can give it to OctoMX (in the system's settings page)
         QString note;            // one line: what to do (shown under the box), may be empty
+        // [links-1] with userOnly: what to do in the system's page once a click on the box opened it
+        // (shown instead of `note` until the type is ours); empty = the page is not opened by the box
+        QString pageNote;
         // [pkg-1] a menu entry of this copy for all users (a system package, /usr/share/applications)
         // lists the type: OctoMX is offered for it to every user, whether it opens it is each user's choice
         bool systemWide = false;
@@ -177,8 +183,11 @@ public:
         if (!st.ours)
             st.holder = holders[int(a)];
         st.userOnly = blocked[int(a)];
-        if (st.userOnly)
+        if (st.userOnly) {
             st.note = QCoreApplication::translate("OsIntegration", "Only you can change this in the system settings.");
+            if (systemPage)
+                st.pageNote = QCoreApplication::translate("OsIntegration", "Opened the system settings: choose OctoMX there.");
+        }
         st.systemWide = systemWide[int(a)];
         return st;
     }

@@ -1134,13 +1134,19 @@ public:
         // a choice of the user for a ProgID that is not ours (the scheme key itself we can write)
         st.userOnly = fromUser && pid.compare(progIdOf(a), Qt::CaseInsensitive) != 0 && pid.compare(typeName(a), Qt::CaseInsensitive) != 0;
         if (st.userOnly) {
-            const bool win11 = QOperatingSystemVersion::current() >= QOperatingSystemVersion::Windows11;
+            const bool win11 = windows11();
             const QString t = a == Assoc::Torrent ? QStringLiteral(".torrent") : typeName(a).toUpper();
             // [lang-1] review 3: shown in Settings, so translated
-            st.note = win11 ? QCoreApplication::translate("OsIntegration", "Windows lets only you change this: click Default apps..., then under OctoMX click %1 and choose OctoMX.").arg(t)
-                      : a == Assoc::Torrent
-                          ? QCoreApplication::translate("OsIntegration", "Windows lets only you change this: click Default apps..., then \"Choose default apps by file type\", %1, and choose OctoMX.").arg(t)
-                          : QCoreApplication::translate("OsIntegration", "Windows lets only you change this: click Default apps..., then \"Choose default apps by protocol\", %1, and choose OctoMX.").arg(t);
+            // [links-1] a click on the box opens Windows Settings (systemPageUrl) after registering OctoMX
+            // for the type, so the note tells to check the box; pageNote names the steps there (each row has
+            // room for three lines)
+            st.note = QCoreApplication::translate("OsIntegration", "Windows lets only you change this: check the box to open Windows Settings and choose OctoMX there.");
+            if (win11)
+                st.pageNote = QCoreApplication::translate("OsIntegration", "Opened Windows Settings: click %1 under OctoMX and choose OctoMX.").arg(t);
+            else if (a == Assoc::Torrent)
+                st.pageNote = QCoreApplication::translate("OsIntegration", "Opened Windows Settings: click \"Choose default apps by file type\", %1, and choose OctoMX.").arg(t);
+            else
+                st.pageNote = QCoreApplication::translate("OsIntegration", "Opened Windows Settings: click \"Choose default apps by protocol\", %1, and choose OctoMX.").arg(t);
         }
         return st;
     }
@@ -1155,9 +1161,16 @@ public:
     // Settings > Apps > Default apps; on Windows 11 the page of OctoMX itself (registeredAppUser, the
     // name under RegisteredApplications: "Windows 11, version 21H2 (with 2023-04 Cumulative Update)
     // or 22H2" and later, Microsoft's "Launch the Windows Settings app")
+    // [links-1] Windows 11 or later (Options::windowsRelease in tests)
+    bool windows11() const
+    {
+        if (options.windowsRelease)
+            return options.windowsRelease >= 11;
+        return QOperatingSystemVersion::current() >= QOperatingSystemVersion::Windows11;
+    }
     QString systemPageUrl(Assoc) const override
     {
-        if (QOperatingSystemVersion::current() >= QOperatingSystemVersion::Windows11)
+        if (windows11())
             return QStringLiteral("ms-settings:defaultapps?registeredAppUser=") + QLatin1String(kAppName);
         return QStringLiteral("ms-settings:defaultapps");
     }
