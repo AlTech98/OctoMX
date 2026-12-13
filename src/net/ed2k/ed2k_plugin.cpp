@@ -168,17 +168,12 @@ mx::RangeSource *openEd2kSource(Ed2kCore *core, const QString &downloadId, const
     if (h.ed2k.size() != 16 || size <= 0 || size > MAX_FILE_SIZE) return nullptr;
     PeerDescriptor d;
     if (!parsePeerUri(src.uri, &d)) {
-        // ed2k:// link (search hit) with a peer address
-        const QString a = src.user.address;
-        const int c = int(a.lastIndexOf(QLatin1Char(':')));
-        if (c <= 0) return nullptr;
-        bool ok = false;
-        d.ip = ipFromString(a.left(c), &ok);
-        const uint port = a.mid(c + 1).toUInt();
-        if (!ok || port == 0 || port > 65535) return nullptr;
-        d.port = quint16(port);
-        const QByteArray uh = fromHex(src.user.id, 16);
-        if (uh.size() == 16) d.userHash = uh;
+        // ed2k:// link (search hit or a link's "sources," entry): ip:port[:cryptoptions[:userhash]]
+        if (!parseLinkSource(src.user.address, &d)) return nullptr;
+        if (d.userHash.size() != 16) {
+            const QByteArray uh = fromHex(src.user.id, 16);
+            if (uh.size() == 16) d.userHash = uh;
+        }
     }
     if (d.fileHash.size() == 16 && d.fileHash != h.ed2k) return nullptr;
     if (!d.isLowId() && !d.needsKadCallback() && !core->acceptableSourceIp(d.ip)) return nullptr;

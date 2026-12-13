@@ -55,6 +55,7 @@ private slots:
     void planBlocks();
     void hashset();
     void peerUri();
+    void linkSourceGrammar();
     void helloRoundTrip();
     void fuzzParsers();
     void loopbackTransfer_data();
@@ -612,6 +613,42 @@ void TstEd2k::peerUri()
     QVERIFY(!parsePeerUri(QStringLiteral("ed2k-peer://0.0.0.0:4662"), &e));
     QVERIFY(!parsePeerUri(QStringLiteral("ed2k-peer://1.2.3.4:0"), &e));
     QVERIFY(!parsePeerUri(QStringLiteral("http://1.2.3.4:5"), &e));
+}
+
+// [interop-2] the entries of an ed2k link's "sources," list as aMule 2.3.3 reads them (ED2KLink.cpp:
+// ip:port[:cryptoptions[:userhash]], the hash only with bit 0x80) and as eMule reads them (ip:port only)
+void TstEd2k::linkSourceGrammar()
+{
+    PeerDescriptor d;
+    QVERIFY(parseLinkSource(QStringLiteral("198.51.100.1:4662"), &d));
+    QCOMPARE(d.ip, ipFromString(QStringLiteral("198.51.100.1")));
+    QCOMPARE(d.port, quint16(4662));
+    QVERIFY(d.userHash.isEmpty());
+    QCOMPARE(d.cryptOptions, quint8(0));
+    // supported + requested, hash included (0x83 = 131), lower and upper case hex
+    QVERIFY(parseLinkSource(QStringLiteral("198.51.100.1:4662:131:b119c658540edfb9a92fd007aa096ff4"), &d));
+    QCOMPARE(d.port, quint16(4662));
+    QCOMPARE(d.cryptOptions, quint8(3));
+    QCOMPARE(d.userHash, hx("b119c658540edfb9a92fd007aa096ff4"));
+    QVERIFY(parseLinkSource(QStringLiteral(" 198.51.100.1:4662:135:B119C658540EDFB9A92FD007AA096FF4 "), &d));
+    QCOMPARE(d.cryptOptions, quint8(7));
+    QCOMPARE(d.userHash, hx("b119c658540edfb9a92fd007aa096ff4"));
+    // crypt options without the hash flag: no hash read, as aMule (a trailing field is ignored)
+    QVERIFY(parseLinkSource(QStringLiteral("198.51.100.1:4662:3"), &d));
+    QCOMPARE(d.cryptOptions, quint8(3));
+    QVERIFY(d.userHash.isEmpty());
+    // what cannot be read after the port leaves the plain source (eMule reads only ip:port)
+    for (const char *bad : {"198.51.100.1:4662:131", "198.51.100.1:4662:131:abc", "198.51.100.1:4662:x:y",
+                            "198.51.100.1:4662:300:b119c658540edfb9a92fd007aa096ff4"}) {
+        QVERIFY2(parseLinkSource(QString::fromLatin1(bad), &d), bad);
+        QCOMPARE(d.port, quint16(4662));
+        QVERIFY(d.userHash.isEmpty());
+        QCOMPARE(d.cryptOptions, quint8(0));
+    }
+    QVERIFY(!parseLinkSource(QStringLiteral("198.51.100.1"), &d));
+    QVERIFY(!parseLinkSource(QStringLiteral("198.51.100.1:0"), &d));
+    QVERIFY(!parseLinkSource(QStringLiteral("198.51.100.1:70000"), &d));
+    QVERIFY(!parseLinkSource(QStringLiteral("host.example:4662"), &d));   // hostnames: not resolved (eMule does)
 }
 
 void TstEd2k::helloRoundTrip()

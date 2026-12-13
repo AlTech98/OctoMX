@@ -60,6 +60,11 @@ struct PeerDescriptor {
 };
 QString formatPeerUri(const PeerDescriptor &d);
 bool parsePeerUri(const QString &uri, PeerDescriptor *out);
+// [interop-2] one entry of an ed2k link's "sources," list: ip:port[:cryptoptions[:userhash]], the grammar of
+// aMule (ED2KLink.cpp: decimal crypt options, the user hash follows only when bit 0x80 is set). eMule reads
+// only ip:port of the same entry, so a suffix it cannot use is dropped here too: what cannot be read in it
+// leaves a plain ip:port source.
+bool parseLinkSource(const QString &entry, PeerDescriptor *out);
 
 // ---------------------------------------------------------------- parts / blocks
 inline int dataPartCount(qint64 size) { return size <= 0 ? 0 : int((size + 9728000 - 1) / 9728000); }

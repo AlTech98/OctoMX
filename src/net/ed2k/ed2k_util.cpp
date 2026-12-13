@@ -69,6 +69,26 @@ static bool parseHostPort(const QString &hp, quint32 *ip, quint16 *port)
     return true;
 }
 
+bool parseLinkSource(const QString &entry, PeerDescriptor *out)
+{
+    const QStringList f = entry.trimmed().split(QLatin1Char(':'));
+    if (f.size() < 2) return false;
+    PeerDescriptor d;
+    if (!parseHostPort(f.at(0) + QLatin1Char(':') + f.at(1), &d.ip, &d.port)) return false;
+    if (f.size() >= 3) {
+        bool ok = false;
+        const uint o = f.at(2).toUInt(&ok);
+        const QByteArray uh = f.size() >= 4 ? fromHex(f.at(3), 16) : QByteArray();
+        if (ok && o <= 0xFF && (!(o & 0x80) || uh.size() == 16)) {
+            d.cryptOptions = quint8(o & 0x7F);
+            if (o & 0x80) d.userHash = uh;
+        }
+    }
+    if (!d.isValid()) return false;
+    if (out) *out = d;
+    return true;
+}
+
 bool parsePeerUri(const QString &uri, PeerDescriptor *out)
 {
     if (!uri.startsWith(QLatin1String("ed2k-peer://"), Qt::CaseInsensitive)) return false;
