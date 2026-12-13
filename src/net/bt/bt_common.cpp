@@ -423,7 +423,19 @@ lt::settings_pack makeSettingsPack(const Config &c, bool online, int port, const
     p.set_int(sp::file_pool_size, 200);
     // [lt-1] libtorrent 2.1 keeps a piece in memory until it is hashed and written: room for a few large ones
     p.set_int(sp::max_queued_disk_bytes, 64 * 1024 * 1024);
-    p.set_int(sp::send_buffer_watermark, 1024);   // KiB
+    // [bt-2] bytes, not KiB: up to 6.00 it was 1024 BYTES. A peer's send buffer is refilled (the next block read
+    // from the disk) when it holds less than this; libtorrent's own rule makes it half a second of the peer's
+    // speed, at least 10 KiB (send_buffer_low_watermark, send_buffer_watermark_factor 50 %, both left as they
+    // are), at most this. Measured with one seed and 1, 4, 16 peers (4 slots per torrent), TCP and uTP:
+    //   - a 120 Mbit/s line with 40 or 160 ms RTT: the same speed for 1, 64, 256 and 500 KiB (13.7 MiB/s at
+    //     40 ms; at 160 ms TCP 12.0 to 13.1, uTP 1 peer 5.8 for all four), the same CPU;
+    //   - uTP, 160 ms, 4 and 16 peers: 1 KiB 9.1 to 11.8 MiB/s, 64 KiB 10.9 to 11.6 (4 runs each);
+    //   - the loopback without a limit (what one peer can take): TCP 1 peer 581 to 605 MiB/s with 1 KiB,
+    //     1,066 to 1,174 with 64 KiB, 4 peers 1,077 to 1,207 against 1,566 to 1,687; uTP 1 peer 193 to 197
+    //     against 272 to 273, 4 peers 234 to 238 against 291 to 318. 256 and 500 KiB were no better than 64
+    //     and once stalled a uTP peer for a second.
+    // So a line up to at least 120 Mbit/s never felt it; 64 KiB costs at most 64 KiB per unchoked peer.
+    p.set_int(sp::send_buffer_watermark, 64 * 1024);
     p.set_int(sp::checking_mem_usage, 1024);      // 16 KiB blocks = 16 MiB read ahead by a hash check
     applyI2pSettings(p, c);   // [i2p-1]
     return p;

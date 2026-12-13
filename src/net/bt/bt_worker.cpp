@@ -2531,6 +2531,14 @@ void Worker::handleAlert(lt::alert *a)
         }
         if (t->rec.i2p == 1)   // [i2p-1] "also": the .torrent or the resume data may have set it
             t->h.unset_flags(lt::torrent_flags::i2p_torrent);
+        // [bt-2] a shared file offered as a torrent is not announced on the LAN (Local Service Discovery): libtorrent
+        // announces the running torrents in turn, all of them every 5 minutes, one packet each, so 5,000 shared
+        // files sent 17 multicast packets a second to every machine of the LAN (measured), for info hashes nobody
+        // there knows. A LAN peer that downloads one still finds this seed: its own announce reaches the session,
+        // which connects to it whatever this flag says (librarySeedsQuietOnTheLan). Also a seed added before 6.01,
+        // whose resume data has no such flag
+        if (librarySeed(*t))
+            t->h.set_flags(lt::torrent_flags::disable_lsd);
         t->st = t->h.status(kStatusFlags);
         t->haveStatus = true;
         if (t->rec.priority > 0)
