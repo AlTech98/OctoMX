@@ -1,0 +1,54 @@
+# [pkg-2] lintian overrides of the octomx package, installed as /usr/share/lintian/overrides/octomx by
+# tools/release/pack-deb.sh and checked by tests/deb/lintian.sh (which fails on an override that no
+# longer matches). Each one says why the tag does not apply to this package: OctoMX's own package,
+# published in its own repository, not a package of Debian or Ubuntu. The comment above an override
+# is what lintian shows next to the tags it covers.
+
+# The release for Linux is installed as one folder in /opt, byte for byte the files of the tar.xz:
+# /opt is the place the FHS gives to add-on software that is not part of the distribution.
+octomx: dir-or-file-in-opt [opt/octomx/*]
+octomx: dir-or-file-in-opt [opt/octomx/]
+
+# The package adds OctoMX's own repository on purpose (that is how "apt upgrade" brings the next
+# release), as packages of other vendors do; octomx.pref lets that repository give only the
+# octomx package, and both files are conffiles ("Enabled: no" turns the repository off).
+octomx: package-installs-apt-sources [etc/apt/sources.list.d/octomx.sources]
+octomx: package-installs-apt-preferences [etc/apt/preferences.d/octomx.pref]
+
+# zlib is linked statically into the program and the I2P router (tools/build-third-party.sh builds it
+# from zlib's source, as for the tar.xz and Windows); a zlib fix comes with a new OctoMX release, like
+# the Qt in /opt/octomx/lib.
+octomx: embedded-library zlib [opt/octomx/bin/octomx]
+octomx: embedded-library zlib [opt/octomx/bin/octomx-i2p]
+
+# The project publishes no mail address: reports go to the issue tracker, which the Maintainer field
+# names. With a mail address in MX_DEB_MAINTAINER ("Name <address>") these two tags go away, and
+# tests/deb/lintian.sh then asks to remove them here.
+octomx: malformed-contact Maintainer OctoMX project <https*
+octomx: bogus-mail-host-in-debian-changelog OctoMX project <https://github.com/robtacconelli/OctoMX/issues> * [usr/share/doc/octomx/changelog.gz:*]
+
+# The copyright file gives the licence texts exactly as the bundled projects ship them (Qt, OpenSSL,
+# libtorrent and the others in /opt/octomx/licenses); where a text is byte for byte one of
+# /usr/share/common-licenses the file names it instead. These differ from those in wording or
+# layout, so they are given in full.
+octomx: copyright-file-contains-full-gpl-license
+octomx: copyright-file-contains-full-apache-2-license
+# ICU's licence file, quoted as ICU ships it (with the FSF's address of that time)
+octomx: old-fsf-address-in-copyright-file
+
+# fonts/tahoma*.ttf are OctoMX's own derivative of Wine's Tahoma (other line metrics, the family
+# "OctoMX Tahoma" and two glyphs redrawn, see licenses/fonts/patch_tahoma.py), not the fonts of
+# fonts-wine; the original files next to the licence are the source of that change.
+octomx: duplicate-font-file also in (fonts-wine) [opt/octomx/fonts/tahoma.ttf]
+octomx: duplicate-font-file also in (fonts-wine) [opt/octomx/fonts/tahomabd.ttf]
+octomx: duplicate-font-file also in (fonts-wine) [opt/octomx/licenses/fonts/original-wine-10.0/tahoma.ttf]
+octomx: duplicate-font-file also in (fonts-wine) [opt/octomx/licenses/fonts/original-wine-10.0/tahomabd.ttf]
+# the script that made that derivative, kept with the licence as its source; it is not run from there
+octomx: script-not-executable [opt/octomx/licenses/fonts/patch_tahoma.py]
+
+# ICU's data library holds data only, no code, so it needs no other library
+octomx: shared-library-lacks-prerequisites [opt/octomx/lib/libicudata.so.*]
+
+# The command line switches are listed by "octomx --help" (and README.txt says so); the program is a
+# desktop application started from the menu.
+octomx: no-manual-page [usr/bin/octomx]

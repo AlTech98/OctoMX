@@ -13,6 +13,10 @@
 #   APT_PROOF_EXTRA="gpgv-sq"  more packages for the base system (Ubuntu 26.04, apt 3.2.0: apt runs
 #                /usr/bin/gpgv-sq, Sequoia, before gpgv when it is there; it did not run sqv. The line
 #                "signatures checked by" says which one apt ran)
+#   APT_PROOF_REFUSE=1  [pkg-2] for a release the package is not for (Debian 12, Ubuntu 22.04): step 1
+#                installs only wget, then way (b) and way (a) must be refused by apt with its message
+#                about the dependencies, before anything is downloaded or changed (no package of the
+#                base system installed, removed or changed, no /opt/octomx); the rest is not run
 #
 # 1. with the internet (the base system's own sources): installs what the package depends on, wget
 #    and ca-certificates, so that the test needs nothing else; a test CA for the fake hosts
@@ -31,7 +35,7 @@
 set -uo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
-[ $# = 5 ] || { sed -n '3,30p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+[ $# = 5 ] || { sed -n '3,34p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 R=$(realpath "$1"); LOW=$(realpath "$2"); HIGH=$(realpath "$3"); GH=$(realpath "$4"); W=$(realpath -m "$5")
 case "$R" in "$ROOT"/build/*) ;; *) echo "the base system must be under $ROOT/build" >&2; exit 2;; esac
 case "$W" in "$ROOT"/build/*) ;; *) echo "the work dir must be under $ROOT/build" >&2; exit 2;; esac
@@ -65,7 +69,9 @@ if [ "${1:-}" != --inner ] && [ -z "${APT_PROOF_INNER:-}" ]; then
     || { echo "openssl failed" >&2; exit 1; }
   # ---- 1. the base system: dependencies, wget, the CA (with the internet, from its own sources)
   DEPS=$(dpkg-deb -f "$HIGH" Depends | sed 's/([^)]*)//g; s/,/ /g')
-  echo "== installing in the base system: $DEPS wget"
+  INST="$DEPS wget desktop-file-utils shared-mime-info gtk-update-icon-cache hicolor-icon-theme ${APT_PROOF_EXTRA:-}"
+  [ -n "${APT_PROOF_REFUSE:-}" ] && INST="wget ca-certificates"   # the package's dependencies are what is tested
+  echo "== installing in the base system: $INST"
   # everything step 1 changes in the base system is undone when this part ends, also after a failure
   cp "$R/etc/hosts" "$W/chroot-hosts.saved" 2>/dev/null || : > "$W/chroot-hosts.saved"
   cp "$R/etc/resolv.conf" "$W/chroot-resolv.saved" 2>/dev/null || : > "$W/chroot-resolv.saved"
@@ -93,15 +99,18 @@ if [ "${1:-}" != --inner ] && [ -z "${APT_PROOF_INNER:-}" ]; then
   [ -s "$R/etc/resolv.conf" ] || { rm -f "$R/etc/resolv.conf"; cat /etc/resolv.conf > "$R/etc/resolv.conf"; }
   "$HERE/chroot.sh" "$R" apt-get update > "$W/logs/0-update-base.log" 2>&1
   "$HERE/chroot.sh" "$R" dpkg --configure -a > "$W/logs/0-configure.log" 2>&1
-  "$HERE/chroot.sh" "$R" apt-get install -y --no-install-recommends $DEPS wget desktop-file-utils shared-mime-info \
-      gtk-update-icon-cache hicolor-icon-theme ${APT_PROOF_EXTRA:-} > "$W/logs/0-deps.log" 2>&1 || { tail "$W/logs/0-deps.log"; exit 1; }
+  "$HERE/chroot.sh" "$R" apt-get install -y --no-install-recommends $INST > "$W/logs/0-deps.log" 2>&1 || { tail "$W/logs/0-deps.log"; exit 1; }
   echo "   $(grep -c '^Setting up' "$W/logs/0-deps.log") packages set up ($(du -sh "$R" | cut -f1) base system)"
   cp "$W/ca/ca.crt" "$R/usr/local/share/ca-certificates/apt-proof-test-ca.crt"
   "$HERE/chroot.sh" "$R" update-ca-certificates > "$W/logs/0-ca.log" 2>&1
   printf '127.0.0.1 localhost octomx.com github.com release-assets.githubusercontent.com\n' > "$R/etc/hosts"
-  # the distribution's sources are off during the test (no internet in the namespace)
-  for f in "$R"/etc/apt/sources.list.d/*.sources "$R"/etc/apt/sources.list; do [ -f "$f" ] && mv "$f" "$f.apt-proof-off"; done
-  rm -rf "$R"/var/lib/apt/lists/*_dists_* 2>/dev/null
+  # the distribution's sources are off during the test (no internet in the namespace); with
+  # APT_PROOF_REFUSE they stay with the indexes of step 1, so that apt decides with the whole archive
+  # of the release as a user's apt does (only the OctoMX repository is updated in the test)
+  if [ -z "${APT_PROOF_REFUSE:-}" ]; then
+    for f in "$R"/etc/apt/sources.list.d/*.sources "$R"/etc/apt/sources.list; do [ -f "$f" ] && mv "$f" "$f.apt-proof-off"; done
+    rm -rf "$R"/var/lib/apt/lists/*_dists_* 2>/dev/null
+  fi
   # a base system used before has the octomx packages of that run in apt's cache: apt would take them
   # from there (no download, so neither the redirects nor the wrong bytes would be tried)
   rm -f "$R"/var/cache/apt/archives/octomx_*.deb "$R"/var/cache/apt/archives/partial/octomx_*
@@ -132,12 +141,44 @@ mark() { echo "---- $*" >> "$L/hosts.log"; }
 step "way (b): the repository by hand, then apt install octomx ($LV)"
 mark "way b"
 c wget -qO /etc/apt/sources.list.d/octomx.sources https://octomx.com/apt/octomx.sources && pass "wget octomx.sources over https (test CA)" || fail "wget octomx.sources"
-c apt-get update -o Debug::Acquire::gpgv=1 > "$L/1-update.log" 2>&1 && pass "apt-get update: $(grep -E '^(Get|Hit)' "$L/1-update.log" | tr '\n' ' ' | cut -c1-200)" || fail "apt-get update: $(tail -3 "$L/1-update.log")"
+UPD=(); [ -n "${APT_PROOF_REFUSE:-}" ] && UPD=(-o Dir::Etc::SourceList=/etc/apt/sources.list.d/octomx.sources -o Dir::Etc::SourceParts=/nonexistent -o APT::Get::List-Cleanup=0)
+c apt-get update "${UPD[@]}" -o Debug::Acquire::gpgv=1 -o Debug::Acquire::sqv=1 > "$L/1-update.log" 2>&1 && pass "apt-get update: $(grep -E '^(Get|Hit)' "$L/1-update.log" | tr '\n' ' ' | cut -c1-200)" || fail "apt-get update: $(tail -3 "$L/1-update.log")"
 grep -E '^(W|E):' "$L/1-update.log" && fail "apt-get update printed warnings or errors" || pass "apt-get update: no warning, no error"
-echo "   $(c apt-get --version | head -1); signatures checked by: $(grep -oE '^Preparing to exec: +[^ ]+' "$L/1-update.log" | awk '{print $NF}' | sort -u | tr '\n' ' ')"
+# gpgv or apt-key: "Preparing to exec: <program>"; [pkg-2] sqv (apt 3.0 of Debian 13 depends on it): "Executing <program>"
+echo "   $(c apt-get --version | head -1); signatures checked by: $(grep -oE '^(Preparing to exec: +|Executing )[^ ]+' "$L/1-update.log" | awk '{print $NF}' | sort -u | tr '\n' ' ')"
 grep -E 'VALIDSIG|GOODSIG|Good signature|Signing key|sqv|Preparing' "$L/1-update.log" | head -6 | sed 's/^/   | /'
 c apt-cache policy octomx base-files > "$L/1-policy.log" 2>&1
 sed 's/^/   /' "$L/1-policy.log"
+
+if [ -n "${APT_PROOF_REFUSE:-}" ]; then
+  # [pkg-2] a release the package is not for: apt says why and changes nothing ("apt", as the website
+  # tells users; its warning about the command line interface of scripts goes to the log only)
+  refused() { # <name> <log> <command...>
+    local name=$1 log=$2; shift 2
+    c dpkg-query -W -f '${Package} ${Version} ${Status}\n' > "$L/r-before.txt"
+    mark "$name"
+    c "$@" > "$log" 2>&1; local rc=$?
+    grep -v '^WARNING: apt does not have a stable CLI' "$log" | grep -v '^$' | sed 's/^/   | /'
+    [ $rc != 0 ] && pass "$name: apt refused (exit $rc)" || fail "$name: apt installed it (exit 0)"
+    grep -qE 'unmet dependencies|Unsatisfied dependencies|Depends: ' "$log" && pass "$name: apt names the dependencies that this release cannot give" || fail "$name: no dependency message"
+    c dpkg-query -W -f '${Package} ${Version} ${Status}\n' > "$L/r-after.txt"
+    cmp -s "$L/r-before.txt" "$L/r-after.txt" && [ ! -e "$R/opt/octomx" ] && [ ! -e "$R/usr/bin/octomx" ] \
+      && pass "$name: nothing installed, removed or changed (dpkg's list is the same, no /opt/octomx)" \
+      || fail "$name: the system changed: $(diff "$L/r-before.txt" "$L/r-after.txt" | head -5 | tr '\n' ' ')"
+  }
+  echo "   the release's own indexes (from step 1) are used as well: $(ls "$R"/var/lib/apt/lists/ | grep -c '_Packages$') Packages files"
+  step "this release must refuse the package: apt install octomx (way (b))"
+  refused "way (b)" "$L/r-b.log" apt install -y octomx
+  sed -n '/^---- way (b)/,$p' "$L/hosts.log" | grep -q 'release-assets' && fail "way (b): the .deb was downloaded" || pass "way (b): nothing downloaded (apt stopped before)"
+  step "this release must refuse the package: apt install ./$(basename "$LOW") (way (a))"
+  refused "way (a)" "$L/r-a.log" sh -c "cd /root && apt install -y ./$(basename "$LOW")"
+  [ ! -e "$R/etc/apt/preferences.d/octomx.pref" ] && pass "way (a): octomx.pref not installed (the package was not unpacked)" || fail "octomx.pref is there"
+  c apt-get purge -y octomx > /dev/null 2>&1; rm -f "$R/etc/apt/sources.list.d/octomx.sources"
+  echo
+  echo "apt-proof (refusal): $PASS passed, $FAILN failed (logs in $L)"
+  umount -l "$R/proc" 2>/dev/null; umount -l "$R/dev" 2>/dev/null
+  [ $FAILN = 0 ]; exit $?
+fi
 grep -A1 'Candidate' "$L/1-policy.log" | head -1 | grep -q "$LV" && pass "candidate octomx $LV" || fail "octomx candidate"
 awk '/^base-files:/{f=1} f&&/Candidate:/{print; exit}' "$L/1-policy.log" | grep -q ' 99$' && \
   echo "   (before the package is installed there is no pin yet: base-files 99 of the test repository is a candidate)"

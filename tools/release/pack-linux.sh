@@ -57,8 +57,10 @@ copy_from_ldd() { # elf
 copy_from_ldd "$BIN"
 for p in "${PLUGINS[@]}"; do copy_from_ldd "$QP/$p"; done
 
-# Qt libraries / plugins: drop debug sections (dynamic symbols stay)
-find "$DEST/lib" "$DEST/plugins" -name '*.so*' -type f -exec strip --strip-debug {} \;
+# Qt libraries / plugins: drop debug sections and the static symbol table (the dynamic symbols stay).
+# [pkg-2] --strip-unneeded, as Debian strips shared libraries: --strip-debug kept the .symtab of the
+# ICU libraries (1.4 MB; lintian: unstripped-binary-or-object)
+find "$DEST/lib" "$DEST/plugins" -name '*.so*' -type f -exec strip --strip-unneeded {} \;
 chmod 0644 "$DEST"/lib/* ; find "$DEST/plugins" -name '*.so' -exec chmod 0755 {} \;
 
 cat > "$DEST/bin/qt.conf" <<'EOF'

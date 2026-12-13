@@ -18,6 +18,9 @@
 #   /usr/share/icons/hicolor/{48x48,256x256}/apps/octomx.png
 #   /usr/share/metainfo/io.github.robtacconelli.octomx.metainfo.xml   AppStream (software centres)
 #   /usr/share/doc/octomx/copyright, changelog.gz
+#   /usr/share/lintian/overrides/octomx  [pkg-2] the lintian tags that do not apply to a package outside
+#                                        the distributions, each with its reason (tools/release/files/deb/
+#                                        lintian-overrides; tests/deb/lintian.sh checks the package)
 #   and, when the repository key is there (tools/release/files/deb/octomx-archive-keyring.asc, or
 #   --keyring; --no-repo leaves them out), the OctoMX APT repository:
 #   /etc/apt/sources.list.d/octomx.sources   conffile, "Enabled: no" turns it off; the public key is
@@ -182,7 +185,8 @@ EOF
   (cd "$BUNDLE" && find licenses -type f \( -name '*.txt' -o -name '*.md' -o -name 'COPYING*' \) | sort) | while IFS= read -r l; do
     same=""
     for c in /usr/share/common-licenses/*; do
-      [ -f "$c" ] && cmp -s "$BUNDLE/$l" "$c" && { same=$c; break; }
+      # [pkg-2] the file itself, not a link to it (GPL -> GPL-3): the name says the version
+      [ -f "$c" ] && [ ! -L "$c" ] && cmp -s "$BUNDLE/$l" "$c" && { same=$c; break; }
     done
     echo
     if [ -n "$same" ]; then
@@ -195,9 +199,12 @@ EOF
 # changelog of a native package (no Debian revision): changelog.gz
 {
   printf 'octomx (%s) stable; urgency=medium\n\n' "$DEBV"
-  printf '  * OctoMX %s. What is new: https://github.com/robtacconelli/OctoMX/releases/tag/v%s\n\n' "$DEBV" "$FULL"
+  # [pkg-2] the address on a line of its own: a changelog line has at most 80 characters
+  printf '  * OctoMX %s. What is new:\n    https://github.com/robtacconelli/OctoMX/releases/tag/v%s\n\n' "$DEBV" "$FULL"
   printf ' -- %s  %s\n' "$MAINT" "$(date -u -R -d "@$SDE")"
 } | gzip -9n > "$S/usr/share/doc/octomx/changelog.gz"
+mkdir -p "$S/usr/share/lintian/overrides"
+cp "$F/lintian-overrides" "$S/usr/share/lintian/overrides/octomx"
 
 # ---- the repository (sources, pin, keyring): only with the repository's public key
 CONFFILES=()

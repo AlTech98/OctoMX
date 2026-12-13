@@ -231,7 +231,7 @@ Updates" and the automatic check say that the package manager installs them, not
 the self-updater settings are disabled with that reason), `/usr/bin/octomx`, the menu entry with the
 three link and file types, [ver-1] the theme file type `application/x-octomx-theme`
 (`/usr/share/mime/packages/octomx-theme.xml`) with its hidden entry `octomx-theme.desktop` (the
-program then writes no copy of either for the user, `OsIntegration::registerThemeFiles()`), the icons, AppStream metainfo, `copyright` and `changelog.gz`, and the
+program then writes no copy of either for the user, `OsIntegration::registerThemeFiles()`), the icons, AppStream metainfo, `copyright` and `changelog.gz`, [pkg-2] the lintian overrides with their reasons, and the
 repository: `/etc/apt/sources.list.d/octomx.sources` (with the repository key in `Signed-By`) and
 `/etc/apt/preferences.d/octomx.pref` (the repository may give the `octomx` package only), both
 conffiles. Depends comes from the ELF files: every `NEEDED` library not in the bundle, mapped to its
@@ -287,7 +287,21 @@ hold both keys, one block after the other), then sign with the new one.
      "Debian 12!=$I/bookworm/Packages.xz,$I/bookworm-updates/Packages.xz"
    ```
    (the releases with `!=` must refuse the package). Exit 0, or fix `depends.txt`.
-3. Optionally the whole user path in a base system: `tests/deb/apt-proof.sh` (see there).
+
+   [pkg-2] And Debian's lintian, run in a Debian 13 base system (no root; `tests/deb/debian-base.sh`
+   makes it from Debian's official cloud image and checks its SHA512SUMS, lintian.sh installs lintian
+   in it with apt the first time):
+   ```bash
+   tests/deb/debian-base.sh 13 build/debian13      # once
+   tests/deb/lintian.sh build/debian13 dist/octomx_<v>_amd64.deb
+   ```
+   It fails on an error or warning that is not in `tools/release/files/deb/lintian-overrides` (the
+   package ships that file as `/usr/share/lintian/overrides/octomx`, each override with its reason)
+   and on an override that no longer matches anything. Exit 0, or fix the package or (only for a tag
+   that does not apply to a package outside the distributions) add an override with its reason.
+3. Optionally the whole user path in a base system: `tests/deb/apt-proof.sh` (see there), on Ubuntu
+   and on Debian 13 (`tests/deb/debian-base.sh 13`); with `APT_PROOF_REFUSE=1` on Debian 12
+   (`tests/deb/debian-base.sh 12`) it checks that apt refuses the package there and changes nothing.
 4. Publish the GitHub release with all assets (above), the `.deb` included. The repository's pool
    points there, so the release must exist before the next step.
 5. The repository, signed with the repository key:
