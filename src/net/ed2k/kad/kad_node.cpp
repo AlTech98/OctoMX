@@ -256,6 +256,13 @@ int KadNode::publishedFileCount() const
     return n;
 }
 
+bool KadNode::filePublished(const QByteArray &ed2kHash) const
+{
+    if (!m_shared.contains(ed2kHash)) return false;
+    auto s = m_storedSources.constFind(KadId::fromHash(ed2kHash));
+    return s != m_storedSources.cend() && m_host->kadNowSecs() - s.value() < KADEMLIAREPUBLISHTIMES;
+}
+
 QString KadNode::statusText() const
 {
     return statusTyped().english();

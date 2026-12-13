@@ -166,6 +166,7 @@ public:
     // [iss-11] shared files that nodes stored as sources in this session, of sharedFileCount(); and
     // whether publishing waits: firewalled, no buddy, no direct callback (eMule publishes nothing then)
     int publishedFileCount() const;
+    bool filePublished(const QByteArray &ed2kHash) const;   // [iss-15] #41 counted by publishedFileCount()
     int storedKeywordCount() const;
     QString lookupSummary() const;
     int sharedFileCount() const { return int(m_shared.size()); }

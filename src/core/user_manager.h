@@ -31,6 +31,7 @@ public:
     UserRef findByName(const QString &name) const;
     bool isOnHotlist(const UserRef &u) const;
     bool isSelf(const UserRef &u) const override;   // [ovl-2] by user id (NetworkPlugin::localUser)
+    int userActions(const UserRef &u) const override;   // [iss-15]
 
     QList<HotlistEntry> hotlist() const override;
     void addToHotlist(const UserRef &u) override;

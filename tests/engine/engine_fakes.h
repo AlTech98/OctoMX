@@ -277,6 +277,8 @@ public:
     QString hashSetKind = QStringLiteral("ed2k-parts");
     int findDelayMs = 10;
     std::function<bool(const FileHashes &)> findFilter;   // answer only lookups it can use
+    std::function<bool(const SharedFile &)> offered;      // [iss-15] #41 per file (unset: every shared file)
+    bool fileOffered(const SharedFile &f) const override { return !offered || offered(f); }
 
     SearchSource addSource(const QString &uri, const SourceConfig &c, const QString &user = QString())
     {

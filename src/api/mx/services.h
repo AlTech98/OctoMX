@@ -448,6 +448,10 @@ public:
     virtual quint32 requestWhois(const UserRef &u) { whois(u); return 0; }
     // [added by ovl-2] the user is us (our own row in a room, a search result, a Hotlist entry), by id
     virtual bool isSelf(const UserRef &u) const { Q_UNUSED(u) return false; }
+    // [iss-15] what the user's own network offers for them: the Browse / Send Message / Whois entries are greyed
+    // for the others (eD2k offers none of them, Gnutella only Browse). Default: everything.
+    enum UserAction { CanBrowseUser = 0x1, CanMessageUser = 0x2, CanWhoisUser = 0x4 };
+    virtual int userActions(const UserRef &u) const { Q_UNUSED(u) return CanBrowseUser | CanMessageUser | CanWhoisUser; }
 signals:
     void hotlistChanged();
     void ignoredChanged();

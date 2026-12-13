@@ -120,6 +120,8 @@ public:
     const QList<ServerInfo> &list() const { return m_servers; }
 
     ServerConnection *current() const;   // logged-in connection or nullptr
+    // [iss-15] #41 offered to the server we are logged in to (cleared at every login, switch and disconnect)
+    bool offered(const QByteArray &ed2kHash) const { return current() && m_offered.contains(ed2kHash); }
     bool isConnecting() const { return !m_attempts.isEmpty(); }
     mx::TypedText statusText() const;   // [lang-1] review 3: typed
 

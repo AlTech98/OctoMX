@@ -102,6 +102,7 @@ include(${CMAKE_CURRENT_SOURCE_DIR}/iss5_tests.cmake OPTIONAL)   # [iss-5]
 include(${CMAKE_CURRENT_SOURCE_DIR}/iss10_tests.cmake OPTIONAL)   # [iss-10]
 include(${CMAKE_CURRENT_SOURCE_DIR}/iss12_tests.cmake OPTIONAL)   # [iss-12]
 include(${CMAKE_CURRENT_SOURCE_DIR}/iss13_tests.cmake OPTIONAL)   # [iss-13]
+include(${CMAKE_CURRENT_SOURCE_DIR}/iss15_tests.cmake OPTIONAL)   # [iss-15]
 
 # [lang-1] 6.00: OctoMX in several languages (fit detector, language choice, translation checks)
 include(${CMAKE_CURRENT_SOURCE_DIR}/lang1_tests.cmake OPTIONAL)

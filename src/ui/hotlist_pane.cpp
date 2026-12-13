@@ -154,11 +154,15 @@ void HotlistPane::showContextMenu(int row, const QPoint &globalPos)
     auto *menu = new QMenu(this);
     menu->setObjectName(QStringLiteral("hotlistMenu"));
     menu->setAttribute(Qt::WA_DeleteOnClose);
+    const int ua = m_core->users()->userActions(u);   // [iss-15] what the user's network offers
     QAction *send = menu->addAction(tr("Send Message"), this, [this, u] { m_main->openPrivateMessage(u); });
+    send->setEnabled(ua & UserService::CanMessageUser);
     selmenu::oneRow(send, n);
-    if (n == 1)
+    if (n == 1 && send->isEnabled())
         menu->setDefaultAction(send);
-    selmenu::oneRow(menu->addAction(tr("Chat"), this, [this, u] { m_main->openChat(u); }), n);
+    QAction *chat = menu->addAction(tr("Chat"), this, [this, u] { m_main->openChat(u); });
+    chat->setEnabled(ua & UserService::CanMessageUser);
+    selmenu::oneRow(chat, n);
     menu->addSeparator();
     QAction *perm = menu->addAction(tr("Perm add to list"), this, [this, temps] {
         for (const UserRef &x : temps)
@@ -167,8 +171,12 @@ void HotlistPane::showContextMenu(int row, const QPoint &globalPos)
     perm->setEnabled(!temps.isEmpty());
     selmenu::targets(perm, tempKeys);
     menu->addSeparator();
-    selmenu::oneRow(menu->addAction(tr("Browse"), this, [this, u] { m_main->openBrowse(u); }), n);
-    selmenu::oneRow(menu->addAction(tr("Whois"), this, [this, u] { m_main->openWhois(u); }), n);
+    QAction *browse = menu->addAction(tr("Browse"), this, [this, u] { m_main->openBrowse(u); });
+    browse->setEnabled(ua & UserService::CanBrowseUser);
+    selmenu::oneRow(browse, n);
+    QAction *whois = menu->addAction(tr("Whois"), this, [this, u] { m_main->openWhois(u); });
+    whois->setEnabled(ua & UserService::CanWhoisUser);
+    selmenu::oneRow(whois, n);
     menu->addSeparator();
     selmenu::targets(menu->addAction(tr("Ignore"), this, [this, toIgnore] {
         for (const UserRef &x : toIgnore)

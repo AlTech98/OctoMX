@@ -7,8 +7,10 @@
 //    are on and connected, and have the file from Shared Files (eD2k and Kad only with its eD2k hash, the OctoMX
 //    network not while it is only there over I2P); BitTorrent while its torrent seeds, or while the library seeds
 //    the file as a torrent (bt/seedLibrary). Offered nowhere: none (the list says "Not shared").
+//    [iss-15] eD2k and Kad only once the plugin says this file is offered there (NetworkPlugin::fileOffered).
 // Round 2: the networks the file really came over come first (most bytes first), then the others in the usual order.
 #include <QtCore/QDir>
+#include <memory>
 #include <QtTest/QTest>
 
 #include "core/library.h"
@@ -44,6 +46,7 @@ private slots:
     void initTestCase() { registerMetaTypes(); }
     void downloadRows();
     void finishedRows();
+    void perFileOffer();   // [iss-15]
     void seedRows();
 };
 
@@ -133,6 +136,45 @@ void TstEngineNetCol::finishedRows()
     const QString came = env.engine->download(req(QStringLiteral("zibble.bin"), more, hashesOf(more, 1), {gs}));
     QVERIFY2(env.waitDone(came, 20000), qPrintable(env.info(came).statusText));
     QTRY_COMPARE_WITH_TIMEOUT(env.info(came).networks, (QList<Net>{Net::Gnutella, Net::ED2K, Net::Kad}), 15000);
+}
+
+// [iss-15] #41 eD2k and Kad list a finished file only once the plugin says this file is offered there (eD2k: to the
+// server we are logged in to; Kad: its source publish acknowledged; tests/ed2k tst_ed2k_publish fileOfferedPerServer
+// and tst_kad loopbackPlugins check the plugins): connected is not enough. A server change takes eD2k off until the
+// file is offered there.
+void TstEngineNetCol::perFileOffer()
+{
+    Env env(QStringLiteral("netcol-offer"), true);
+    env.settings.setValue(QString(keys::transfers::ShareCompleted), true);
+    auto *http = env.addPlugin(Net::Http, NetworkPlugin::CanFetchRanges);
+    auto *ed2k = env.addPlugin(Net::ED2K, kServe | NetworkPlugin::CanFindSources);
+    auto *kad = env.addPlugin(Net::Kad, kServe);
+    env.addPlugin(Net::Gnutella, kServe);
+    // owned with the plugins: the engine may still ask while the test ends
+    auto ed2kOffered = std::make_shared<bool>(false), kadPublished = std::make_shared<bool>(false);
+    auto seen = std::make_shared<QByteArray>();   // the eD2k hash the plugin was asked about
+    ed2k->offered = [ed2kOffered, seen](const SharedFile &f) { *seen = f.hashes.ed2k; return *ed2kOffered; };
+    kad->offered = [kadPublished](const SharedFile &) { return *kadPublished; };
+    const QByteArray data = randomBytes(1024 * 1024 + 11, 46);
+    SourceConfig c;
+    c.data = data;
+    const SearchSource s = http->addSource(QStringLiteral("http://198.51.100.21/quandril.bin"), c);
+    env.engineUp();
+    const QString id = env.engine->download(req(QStringLiteral("quandril.bin"), data, hashesOf(data, 1), {s}));
+    QVERIFY2(env.waitDone(id, 20000), qPrintable(env.info(id).statusText));
+    // hashed and shared, eD2k and Kad connected: only Gnutella, until the file is offered / published
+    QTRY_COMPARE_WITH_TIMEOUT(env.info(id).networks, (QList<Net>{Net::Gnutella}), 15000);
+    QTest::qWait(3000);   // a few checks later (every 2.5 s): still not
+    QCOMPARE(env.info(id).networks, (QList<Net>{Net::Gnutella}));
+    QCOMPARE(seen->size(), 16);
+    *ed2kOffered = true;   // offered to the server
+    QTRY_COMPARE_WITH_TIMEOUT(env.info(id).networks, (QList<Net>{Net::ED2K, Net::Gnutella}), 8000);
+    *kadPublished = true;   // its source publish acknowledged
+    QTRY_COMPARE_WITH_TIMEOUT(env.info(id).networks, (QList<Net>{Net::ED2K, Net::Kad, Net::Gnutella}), 8000);
+    *ed2kOffered = false;   // another server, not offered there yet
+    QTRY_COMPARE_WITH_TIMEOUT(env.info(id).networks, (QList<Net>{Net::Kad, Net::Gnutella}), 8000);
+    *ed2kOffered = true;
+    QTRY_COMPARE_WITH_TIMEOUT(env.info(id).networks, (QList<Net>{Net::ED2K, Net::Kad, Net::Gnutella}), 8000);
 }
 
 // Finished torrents: the download's own torrent while it seeds and not while its seeding is paused; a file

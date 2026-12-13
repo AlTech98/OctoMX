@@ -795,7 +795,7 @@ QList<Net> Download::offeredNetworks() const
                 continue;
             if (n == Net::Overlay && overlayHidden) continue;   // shares nothing there (OverlayPlugin::applyShared)
             for (const SharedFile &f : std::as_const(shared))
-                if ((n != Net::ED2K && n != Net::Kad) || f.hashes.ed2k.size() == 16) {
+                if (((n != Net::ED2K && n != Net::Kad) || f.hashes.ed2k.size() == 16) && p->fileOffered(f)) {   // [iss-15] really offered
                     nets.insert(int(n));
                     break;
                 }

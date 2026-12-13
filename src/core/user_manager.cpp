@@ -226,6 +226,20 @@ bool UserManager::isIgnored(const UserRef &u) const
     return false;
 }
 
+// [iss-15] from the user's own network's plugin, on or off (a network that is off says so when asked): Browse where
+// it can browse (CanBrowse: the OctoMX network, Gnutella's browse host, Soulseek); private messages and Whois where it
+// is a chat backend (the OctoMX network, Soulseek: the only plugins that answer both). eD2k and Gnutella users are
+// not reached by the OctoMX network's fallback (it knows its own users only).
+int UserManager::userActions(const UserRef &u) const
+{
+    NetworkPlugin *p = m_network && u.isValid() ? m_network->plugin(u.net) : nullptr;
+    if (!p) return 0;
+    int a = 0;
+    if (p->capabilities() & NetworkPlugin::CanBrowse) a |= CanBrowseUser;
+    if (dynamic_cast<ChatBackend *>(p)) a |= CanMessageUser | CanWhoisUser;
+    return a;
+}
+
 NetworkPlugin *UserManager::pluginFor(const UserRef &u, int capability) const
 {
     if (!m_network) return nullptr;

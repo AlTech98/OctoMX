@@ -282,6 +282,10 @@ public:
 
     // --- serving (CanServe): the library changed; (re)publish. Data is read via ctx.library.
     virtual void setSharedFiles(const QList<SharedFile> &files) { Q_UNUSED(files) }
+    // [iss-15] #41 whether this shared file is offered on this network now (the Network column of a finished
+    // download). eD2k: offered to the server we are logged in to; Kad: its source publish was acknowledged and
+    // has not expired. Default: every file it shares (while connected).
+    virtual bool fileOffered(const SharedFile &f) const { Q_UNUSED(f) return true; }
 
     // --- hash links (CanHashLinks): "which other hashes does the file with these hashes have?"
     virtual void lookupHashLinks(const FileHashes &known, qint64 size) { Q_UNUSED(known) Q_UNUSED(size) }

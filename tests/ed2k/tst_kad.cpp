@@ -902,10 +902,12 @@ void TstKad::loopbackPlugins()
     const mx::SharedFile sf = inst[SHARER]->lib.addFile(path);
     QVERIFY(sf.hashes.ed2k.size() == 16);
     inst[SHARER]->kad->setSharedFiles(inst[SHARER]->lib.sharedFiles());
+    QVERIFY(!inst[SHARER]->kad->fileOffered(sf));   // [iss-15] #41 not before its source publish was acknowledged
     QVERIFY2(waitUntil([&] { return sharer->counters().keywordsPublished >= 2 && sharer->counters().filesPublished >= 1; }, 180000),
              qPrintable(sharer->statusText()));
     // [iss-11] the status line says how far the shared files are
     QCOMPARE(sharer->publishedFileCount(), 1);
+    QVERIFY(inst[SHARER]->kad->fileOffered(sf));    // [iss-15] #41 published: the Network column lists Kad
     QVERIFY2(inst[SHARER]->kad->status().statusText.contains(QLatin1String(", 1 of 1 shared file published")),
              qPrintable(inst[SHARER]->kad->status().statusText));
     // keyword search
@@ -991,12 +993,14 @@ void TstKad::firewalledWithoutBuddyPublishesNothing()
     QVERIFY(waitUntil([&] { return sharer->connected() && sharer->contacts() >= N - 2; }, 60000));
     QVERIFY(sharer->firewalled() && !sharer->hasBuddy() && !sharer->directCallbackPossible());
     const QString path = makeRandomFile(QDir(inst[SHARER]->dir.path()).filePath(QStringLiteral("OctoMX Kad Hidden Sample.bin")), 300000);
-    QVERIFY(inst[SHARER]->lib.addFile(path).hashes.ed2k.size() == 16);
+    const mx::SharedFile hiddenFile = inst[SHARER]->lib.addFile(path);
+    QVERIFY(hiddenFile.hashes.ed2k.size() == 16);
     inst[SHARER]->kad->setSharedFiles(inst[SHARER]->lib.sharedFiles());
     QTest::qWait(8000);   // several publish rounds (one every second)
     QCOMPARE(sharer->counters().keywordsPublished, quint64(0));
     QCOMPARE(sharer->counters().filesPublished, quint64(0));
     QCOMPARE(sharer->publishedFileCount(), 0);
+    QVERIFY(!inst[SHARER]->kad->fileOffered(hiddenFile));   // [iss-15] #41 connected, but not published
     QVERIFY(sharer->publishWaitsForBuddy());
     const QString st = inst[SHARER]->kad->status().statusText;
     // [iss-11] L-c no buddy search yet (the first one is an hour away here): it does not say "no buddy found"

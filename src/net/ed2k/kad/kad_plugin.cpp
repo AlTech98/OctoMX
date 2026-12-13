@@ -363,6 +363,11 @@ void KadPlugin::portMappingChanged(const mx::PortMapping &m)
 }
 
 // ---------------------------------------------------------------- status / nodes list
+bool KadPlugin::fileOffered(const mx::SharedFile &f) const   // [iss-15] #41
+{
+    return m_started && m_node && m_node->running() && m_node->filePublished(f.hashes.ed2k);
+}
+
 mx::NetworkStatus KadPlugin::status() const
 {
     mx::NetworkStatus st;

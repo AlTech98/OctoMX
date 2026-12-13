@@ -30,6 +30,7 @@ public:
     void start() override;
     void stop() override;
     mx::NetworkStatus status() const override;
+    bool fileOffered(const mx::SharedFile &f) const override;   // [iss-15] #41
 
     QList<mx::ServerEntry> servers() const override;
     void addServer(const QString &address, const QString &name) override;

@@ -1631,14 +1631,15 @@ void TransfersPage::showSourceMenu(QMenu *menu, const QModelIndex &viewIndex, bo
     selmenu::targetsAll(bp, addressable);
     menu->addSeparator();
     const bool hasUser = u.isValid() && s.net != Net::BitTorrent && s.net != Net::Http;
+    const int ua = hasUser ? core()->users()->userActions(u) : 0;   // [iss-15] what the user's network offers
     QAction *b = menu->addAction(tr("Browse"), this, [this, u] { mainWindow()->openBrowse(u); });
-    b->setEnabled(hasUser);
+    b->setEnabled(ua & UserService::CanBrowseUser);
     selmenu::oneRow(b, n);
     QAction *m = menu->addAction(tr("Send Message"), this, [this, u] { mainWindow()->openPrivateMessage(u); });
-    m->setEnabled(hasUser);
+    m->setEnabled(ua & UserService::CanMessageUser);
     selmenu::oneRow(m, n);
     QAction *w = menu->addAction(tr("Whois"), this, [this, u] { mainWindow()->openWhois(u); });
-    w->setEnabled(hasUser);
+    w->setEnabled(ua & UserService::CanWhoisUser);
     selmenu::oneRow(w, n);
     QAction *h = menu->addAction(tr("Add To Hotlist"), this, [this, users] {
         for (const UserRef &x : users)
@@ -1920,15 +1921,15 @@ void TransfersPage::showUploadMenu(const QModelIndex &viewIndex, const QPoint &g
     bp->setEnabled(!active.isEmpty());
     selmenu::targetsAll(bp, active);
     menu->addSeparator();
-    const bool hasUser = u.isValid();
+    const int ua = u.isValid() ? core()->users()->userActions(u) : 0;   // [iss-15] what the user's network offers
     QAction *b = menu->addAction(tr("Browse"), this, [this, u] { mainWindow()->openBrowse(u); });
-    b->setEnabled(hasUser);
+    b->setEnabled(ua & UserService::CanBrowseUser);
     selmenu::oneRow(b, n);
     QAction *m = menu->addAction(tr("Send Message"), this, [this, u] { mainWindow()->openPrivateMessage(u); });
-    m->setEnabled(hasUser);
+    m->setEnabled(ua & UserService::CanMessageUser);
     selmenu::oneRow(m, n);
     QAction *w = menu->addAction(tr("Whois"), this, [this, u] { mainWindow()->openWhois(u); });
-    w->setEnabled(hasUser);
+    w->setEnabled(ua & UserService::CanWhoisUser);
     selmenu::oneRow(w, n);
     QAction *h = menu->addAction(tr("Add To Hotlist"), this, [this, users] {
         for (const UserRef &x : users)

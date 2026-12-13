@@ -175,8 +175,13 @@ def main():
     for rel, line, a in new:
         print(f'{rel}:{line}: .arg({a}).arg(...): write it as one .arg(a, b) call (QString::number for a number), '
               f'or add "{rel}|{a}" to tools/arg-chains-reviewed.txt when the value can never hold outside text')
+    # [iss-15] a reviewed key whose chain is gone would let a later chain with the same value pass unseen: named here
+    live = {f'{rel}|{a}' for rel, _, a in found}
+    gone = sorted(reviewed - live)
+    for key in gone:
+        print(f'note: "{key}" in tools/arg-chains-reviewed.txt has no chain any more: remove it')
     print(f'check-arg-chains: {len(found)} chains with a first value that is not plainly a number, {len(found) - len(new)} reviewed, '
-          f'{len(new)} new')
+          f'{len(new)} new, {len(gone)} reviewed keys without a chain')
     return 1 if new else 0
 
 

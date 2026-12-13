@@ -182,6 +182,11 @@ WhoisWindow::WhoisWindow(mx::Core *core, MainWindow *mw, const UserRef &user, QW
     connect(m_browse, &QPushButton::clicked, this, [this] { m_main->openBrowse(m_user); });
     connect(m_message, &QPushButton::clicked, this, [this] { m_main->openPrivateMessage(m_user); });
     connect(m_close, &QPushButton::clicked, this, &QWidget::close);
+    {   // [iss-15] what the user's network offers
+        const int ua = core->users()->userActions(user);
+        m_browse->setEnabled(ua & UserService::CanBrowseUser);
+        m_message->setEnabled(ua & UserService::CanMessageUser);
+    }
     // the answer to our request id (whoisReply); a core without ids answers with whoisResult only
     connect(core->users(), &UserService::whoisReply, this, [this](quint32 id, const UserRef &, const QVariantMap &info) {
         if (id == 0 || id != m_requestId)

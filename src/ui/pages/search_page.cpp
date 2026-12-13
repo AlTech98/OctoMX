@@ -1353,8 +1353,9 @@ void SearchTab::showContextMenu(const QModelIndex &viewIndex, const QPoint &glob
                 users << x.sources.first().user;
             }
         }
+    const int ua = hasUser ? m_core->users()->userActions(u) : 0;   // [iss-15] what the user's network offers
     QAction *b = menu->addAction(tr("Browse"), this, [this, u] { m_main->openBrowse(u); });
-    b->setEnabled(hasUser);
+    b->setEnabled(ua & UserService::CanBrowseUser);
     selmenu::oneRow(b, n);
     QAction *hot = menu->addAction(tr("Add To Hotlist"), this, [this, users] {
         for (const UserRef &x : users)
@@ -1363,13 +1364,13 @@ void SearchTab::showContextMenu(const QModelIndex &viewIndex, const QPoint &glob
     hot->setEnabled(!users.isEmpty());
     selmenu::targets(hot, userRows);
     QAction *w = menu->addAction(tr("Whois"), this, [this, u] { m_main->openWhois(u); });
-    w->setEnabled(hasUser);
+    w->setEnabled(ua & UserService::CanWhoisUser);
     selmenu::oneRow(w, n);
     QAction *pm = menu->addAction(tr("Send Message"), this, [this, u] { m_main->openPrivateMessage(u); });
-    pm->setEnabled(hasUser);
+    pm->setEnabled(ua & UserService::CanMessageUser);
     selmenu::oneRow(pm, n);
-    QAction *chat = menu->addAction(tr("Chat"), this, [this, u] { m_main->openChat(u); });
-    chat->setEnabled(hasUser);
+    QAction *chat = menu->addAction(tr("Chat"), this, [this, u] { m_main->openChat(u); });   // a shared room, else a message
+    chat->setEnabled(ua & UserService::CanMessageUser);
     selmenu::oneRow(chat, n);
     // [ui-e] links and name for the clipboard ([iss-3] of every result, one per line); a result that is
     // already on this computer opens

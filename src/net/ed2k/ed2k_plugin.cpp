@@ -114,6 +114,11 @@ mx::NetworkStatus Ed2kPlugin::status() const
     return st;
 }
 
+bool Ed2kPlugin::fileOffered(const mx::SharedFile &f) const
+{
+    return m_started && m_core->servers() && m_core->servers()->offered(f.hashes.ed2k);
+}
+
 QList<mx::ServerEntry> Ed2kPlugin::servers() const { return m_core->servers() ? m_core->servers()->entries() : QList<mx::ServerEntry>{}; }
 void Ed2kPlugin::addServer(const QString &address, const QString &name) { if (m_core->servers()) m_core->servers()->addServer(address, name, true); }
 void Ed2kPlugin::removeServer(const QString &id) { if (m_core->servers()) m_core->servers()->removeServer(id); }

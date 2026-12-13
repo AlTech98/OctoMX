@@ -258,6 +258,7 @@ private slots:
     void newServerFlagsCompleteId();
     void highIdOffersItsAddress();
     void offeredAgainAfterReconnect();
+    void fileOfferedPerServer();           // [iss-15] #41 the Network column's eD2k fact
     void biggerServerReplacesFasterOne();
     void chosenServerWinsOrSaysWhy();      // [iss-11] #42
     void hostileRefusalStaysPlain();       // [iss-13]
@@ -380,6 +381,40 @@ void TstEd2kPublish::offeredAgainAfterReconnect()
     QTest::qWait(31000);   // [iss-11] a session of more than 30 s: a drop then is no refusal (no back-off)
     a.dropAll();   // the server goes away; the client reconnects and offers the whole list again
     QVERIFY2(waitFor([&] { return a.logins >= 2 && a.offeredFiles() >= 60; }, 40000), qPrintable(x.log.join(QLatin1Char('\n'))));
+}
+
+// [iss-15] #41 a file counts as offered on eD2k only once it was offered to the server we are logged in to: not
+// in the 2 s after the login before the first offer, and after a change of server not until offered there
+void TstEd2kPublish::fileOfferedPerServer()
+{
+    FakeServer first, second, spare;
+    QVERIFY(first.listen() && second.listen() && spare.listen());
+    spare.delayMs = 60000;
+    Instance x;
+    x.start({serverAt(first.port(), QStringLiteral("first"), 1000), serverAt(second.port(), QStringLiteral("second"), 10),
+             serverAt(spare.port(), QStringLiteral("spare"), 10)});
+    const QList<mx::SharedFile> files = makeFiles(3);
+    x.plugin->setSharedFiles(files);
+    QVERIFY(waitFor([&] { return x.plugin->status().statusText.startsWith(QStringLiteral("Connected to first")); }, 20000));
+    QVERIFY(!x.plugin->fileOffered(files[0]));   // logged in, offered 2 s after the login
+    QVERIFY(waitFor([&] { return first.offeredFiles() >= 3; }, 20000));
+    for (const mx::SharedFile &f : files) QVERIFY(x.plugin->fileOffered(f));
+    mx::SharedFile other = files[0];   // never shared
+    other.hashes.ed2k = QByteArray(16, '\x7e');
+    QVERIFY(!x.plugin->fileOffered(other));
+    // the user picks the other server
+    QString secondId;
+    for (const mx::ServerEntry &e : x.plugin->servers())
+        if (e.name == QLatin1String("second")) secondId = e.id;
+    QVERIFY(!secondId.isEmpty());
+    x.plugin->connectServer(secondId);
+    QVERIFY(waitFor([&] { return x.plugin->status().statusText.startsWith(QStringLiteral("Connected to second")); }, 20000));
+    QVERIFY(!x.plugin->fileOffered(files[0]));   // not offered there yet
+    QVERIFY(waitFor([&] { return second.offeredFiles() >= 3; }, 20000));
+    for (const mx::SharedFile &f : files) QVERIFY(x.plugin->fileOffered(f));
+    // off line: offered nowhere
+    x.plugin->stop();
+    QVERIFY(!x.plugin->fileOffered(files[0]));
 }
 
 void TstEd2kPublish::biggerServerReplacesFasterOne()

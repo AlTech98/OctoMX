@@ -172,6 +172,11 @@ BrowseWindow::BrowseWindow(mx::Core *core, MainWindow *mw, const UserRef &user, 
     connect(m_row1[0], &QPushButton::clicked, this, &BrowseWindow::refresh);
     connect(m_row1[1], &QPushButton::clicked, this, [this] { m_main->openPrivateMessage(m_user); });
     connect(m_row1[2], &QPushButton::clicked, this, [this] { m_main->openWhois(m_user); });
+    {   // [iss-15] what the user's network offers (a Gnutella user can be browsed, not messaged or asked)
+        const int ua = core->users()->userActions(user);
+        m_row1[1]->setEnabled(ua & UserService::CanMessageUser);
+        m_row1[2]->setEnabled(ua & UserService::CanWhoisUser);
+    }
     connect(m_row1[3], &QPushButton::clicked, this, [this] { m_core->users()->addToHotlist(m_user); });
     connect(m_row1[4], &QPushButton::toggled, this, [this](bool on) {
         m_model->setShowFullPaths(on);
@@ -414,8 +419,12 @@ void BrowseWindow::showContextMenu(const QModelIndex &vi, const QPoint &globalPo
     }
     menu->addSeparator();
     // the browsed user: one user, whatever rows are selected
-    selmenu::notRows(menu->addAction(tr("Send Message"), this, [this] { m_main->openPrivateMessage(m_user); }));
-    selmenu::notRows(menu->addAction(tr("Whois"), this, [this] { m_main->openWhois(m_user); }));
+    QAction *pm = menu->addAction(tr("Send Message"), this, [this] { m_main->openPrivateMessage(m_user); });
+    pm->setEnabled(m_row1[1]->isEnabled());   // [iss-15]
+    selmenu::notRows(pm);
+    QAction *wh = menu->addAction(tr("Whois"), this, [this] { m_main->openWhois(m_user); });
+    wh->setEnabled(m_row1[2]->isEnabled());
+    selmenu::notRows(wh);
     QAction *hot = menu->addAction(tr("Add To Hotlist"), this, [this] { m_core->users()->addToHotlist(m_user); });
     hot->setToolTip(m_row1[3]->toolTip());
     hot->setStatusTip(hot->toolTip());

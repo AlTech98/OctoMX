@@ -2339,6 +2339,13 @@ private:
 // ----------------------------------------------------------------------------------- users
 class MockUsers : public UserService {
 public:
+    // [iss-15] as the real plugins: the OctoMX network and Soulseek offer all three, Gnutella browsing only
+    int userActions(const UserRef &u) const override
+    {
+        if (!u.isValid()) return 0;
+        if (u.net == Net::Overlay || u.net == Net::Soulseek) return CanBrowseUser | CanMessageUser | CanWhoisUser;
+        return u.net == Net::Gnutella ? int(CanBrowseUser) : 0;
+    }
     MockUsers(Settings *s, bool frozen, QObject *parent) : UserService(parent), m_settings(s), m_frozen(frozen)
     {
         m_hotlist = mock::hotlist();
