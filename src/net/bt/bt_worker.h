@@ -227,6 +227,11 @@ private:
         bool saveAfterFlush = false;     // [lt-1] quit: everything is written first, then the resume data
         std::set<int> unsynced;          // [lt-1] finished since the files holding them were last synced
         bool syncAll = true;             // ... or not known: every file is synced with the next resume data
+        // [eng-1] the files synced for syncAll during this check: a save in the middle of a check synced them, the save
+        // after it (torrent_checked raises syncAll again) syncs only the others; emptied when the check is over and
+        // whenever syncAll is raised for another reason (the files may hold data not synced since)
+        QSet<QString> syncedInCheck;
+        bool inCheck = true;             // [eng-1] from the add (a recheck, a check of libtorrent's own) to torrent_checked
         // [eng-1] restored from resume data libtorrent accepted: the pieces it claims were synced before it was
         // written ([safe-1], writeResume()), so the check at the add finds nothing to sync (no syncAll then)
         bool resumeTrusted = false;

@@ -85,6 +85,7 @@ private slots:
     void crashLosesAtMostOneSaveInterval();
     void updateFromLibtorrent2015();
     void restoredSeedSyncsNoPayload();
+    void midCheckSaveSyncsOnce();
 };
 
 void TstBtRestart::stopMidDownloadAndRestore()
@@ -463,6 +464,44 @@ void TstBtRestart::restoredSeedSyncsNoPayload()
     QVERIFY2(olderVersion >= kFiles, qPrintable(QString::number(olderVersion)));
     QVERIFY2(afterOlder < kFiles / 4, qPrintable(QString::number(afterOlder)));
     QVERIFY2(noResume >= kFiles, qPrintable(QString::number(noResume)));   // the counter sees them: they are not lost
+#endif
+}
+
+// [eng-1] the save asked for at the add, taken by libtorrent in the middle of the check (a busy machine; forced by the
+// seam MX_TEST_RESUME_MID_CHECK): it claims the pieces checked so far. Every file is synced once all the same, not again
+// after the check; the resume data written then is the whole one, with the mark
+void TstBtRestart::midCheckSaveSyncsOnce()
+{
+#ifndef Q_OS_LINUX
+    QSKIP("the syncs are counted on Linux (sync_waits.h)");
+#else
+    constexpr int kFiles = 300, kSmallPiece = 16 * 1024;
+    const QString root = freshDir(QStringLiteral("restart-midcheck"));
+    const QString dir = root + QStringLiteral("/share/many");
+    for (int i = 0; i < kFiles; ++i)
+        makeFile(dir + QStringLiteral("/f%1.bin").arg(i, 4, 10, QLatin1Char('0')), kSmallPiece + 7 * i, quint32(900 + i));
+    const QByteArray tor = makeTorrent(dir, kSmallPiece);
+    const QString id = infoHashOf(tor);
+    QVERIFY(!id.isEmpty());
+    const QString profile = root + QStringLiteral("/a");
+    qputenv("MX_TEST_RESUME_MID_CHECK", "3");
+    struct Unset { ~Unset() { qunsetenv("MX_TEST_RESUME_MID_CHECK"); } } unset;
+    const qint64 before = syncwaits::calls();
+    {
+        Node a(profile);
+        a.create();
+        QVERIFY(a.start());
+        QString err;
+        QCOMPARE(a.be->addTorrent(QString(), tor, root + QStringLiteral("/share"), false, {}, &err), id);
+        QVERIFY(QTest::qWaitFor([&] { return a.snap(id).finished; }, 120000));
+        a.plugin->stop();
+    }
+    const qint64 syncs = syncwaits::calls() - before;
+    qInfo("added over its files, a save in the middle of the check, checked and stopped: %lld syncs (%d files)", syncs, kFiles);
+    QVERIFY2(syncs >= kFiles && syncs < kFiles + kFiles / 4, qPrintable(QString::number(syncs)));
+    QFile f(profile + QStringLiteral("/bt/torrents/") + id + QStringLiteral(".fastresume"));
+    QVERIFY(f.open(QIODevice::ReadOnly));
+    QVERIFY(f.readAll().contains(QByteArray("13:octomx-syncedi1e")));
 #endif
 }
 

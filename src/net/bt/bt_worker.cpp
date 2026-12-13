@@ -750,6 +750,16 @@ void Worker::writeResume(const lt::add_torrent_params &p0)
     // [lt-1] only the files that got something since: a sync costs 10 ms and more on a hard disk, and a
     // torrent can have thousands of files
     if (const auto ti = t->ti ? t->ti : t->h.torrent_file(); ti && !librarySeed(*t)) {
+        // [eng-1] test seam (tst_bt_restart): MX_TEST_RESUME_MID_CHECK=k makes resume data that claims nothing while
+        // every file is still to be synced read as taken in the middle of a check that found its first k pieces: what
+        // libtorrent writes when it handles the save asked for at the add late, on a busy machine
+        if (Q_UNLIKELY(qEnvironmentVariableIsSet("MX_TEST_RESUME_MID_CHECK")) && t->syncAll && p.have_pieces.none_set()
+            && p.unfinished_pieces.empty() && !(p.flags & lt::torrent_flags::seed_mode)) {
+            const int k = qBound(1, qEnvironmentVariableIntValue("MX_TEST_RESUME_MID_CHECK"), qMax(1, ti->num_pieces() - 1));
+            p.have_pieces.clear();
+            p.have_pieces.resize(k, true);
+            qCWarning(lcBt) << "MX_TEST_RESUME_MID_CHECK: resume data taken as if" << k << "pieces were checked";
+        }
         // a piece that is finished but not written yet is not claimed: it stays for the next time
         std::set<int> claimed;
         for (const int i : t->unsynced)
@@ -760,9 +770,16 @@ void Worker::writeResume(const lt::add_torrent_params &p0)
             // synced with the first resume data that claims something. A torrent added over files already there
             // saved at its add, before its check found them, and synced every file then and again after the check
         } else if (t->syncAll) {
+            // [eng-1] each file once per check, whatever the order of the saves and the check: libtorrent takes a save
+            // asked for at the add after the check found some pieces when the machine is busy, and that save claims them
             for (const QString &f : payloadFiles(*ti, t->rec.names, p.save_path))
-                durable::syncPath(f);
+                if (!t->syncedInCheck.contains(f)) {
+                    durable::syncPath(f);
+                    t->syncedInCheck.insert(f);
+                }
             t->syncAll = false;
+            if (!t->inCheck)
+                t->syncedInCheck.clear();
         } else {
             std::set<int> pieces = claimed;
             for (const auto &u : p.unfinished_pieces)
@@ -780,9 +797,15 @@ void Worker::writeResume(const lt::add_torrent_params &p0)
         for (const int i : claimed)
             t->unsynced.erase(i);
     }
-    // [eng-1] the mark: the pieces it claims were synced above (a library seed syncs nothing: no mark)
+    // [eng-1] the mark: the pieces it claims were synced above (a library seed syncs nothing: no mark). Only resume data
+    // libtorrent takes as it is: a bitfield of every piece, or seed mode. Without one (it claims nothing) libtorrent checks
+    // every file at the next add and what it finds was not synced; a shorter one (taken in the middle of a check) makes
+    // it check the rest. Neither is trusted then: the pieces found are synced with the next resume data
+    const auto info = p.ti ? p.ti : (t->ti ? t->ti : t->h.torrent_file());   // the save does not always carry it
+    const bool whole = (p.flags & lt::torrent_flags::seed_mode)
+                       || (info && !p.have_pieces.empty() && p.have_pieces.size() >= info->num_pieces());
     lt::entry e = lt::write_resume_data(p);
-    if (!librarySeed(*t))
+    if (!librarySeed(*t) && whole)
         e[kSyncedKey] = lt::entry::integer_type(1);
     std::vector<char> buf;
     lt::bencode(std::back_inserter(buf), e);
@@ -1679,6 +1702,7 @@ void Worker::applyWanted(Torrent &t, const QList<int> &indexes)
     }
     t.h.prioritize_files(v);
     t.syncAll = true;   // [lt-1] data may leave the part file for the files
+    t.syncedInCheck.clear();
     t.filePrio = v;
     applyFirstLast(t);      // [dl-1] file priorities overwrite piece priorities: band pieces again
     applyReservations(t);   // file priorities overwrite piece priorities: re-assert reservations
@@ -1736,6 +1760,8 @@ void Worker::recheck(const QString &id)
         t->unwritten.clear();
         ++t->checksAsked;
         t->checkRunning = true;   // [iss-5] the pieces it finds are on disk (see piece_finished_alert)
+        t->syncedInCheck.clear();   // [eng-1] the user checks: the files may have changed since they were synced
+        t->inCheck = true;
         // [ver-1] libtorrent checks a paused torrent only once it runs: let it run for the check, it is
         // paused again as soon as the check has ended (torrent_checked_alert), before it fetches anything
         const lt::torrent_status st = t->h.status({});
@@ -2273,6 +2299,7 @@ void Worker::drainAlerts()
             for (auto &kv : m_t) {
                 Torrent &t = kv.second;
                 t.syncAll = true;
+                t.syncedInCheck.clear();
                 if (!t.ti || librarySeed(t))
                     continue;
                 for (int i = 0; i < t.ti->num_pieces(); ++i)   // told again by checkWritten()
@@ -2645,8 +2672,13 @@ void Worker::handleAlert(lt::alert *a)
     case lt::state_changed_alert::alert_type: {   // [iss-5] a check starts (also the one libtorrent does by itself)
         auto *sa = static_cast<lt::state_changed_alert *>(a);
         if (Torrent *t = find(sa->handle)) {
-            if (isChecking(sa->state))
+            if (isChecking(sa->state)) {
+                if (!isChecking(sa->prev_state) && !t->checkRunning && !t->inCheck) {
+                    t->syncedInCheck.clear();   // [eng-1] a check of its own starts
+                    t->inCheck = true;
+                }
                 t->checkRunning = true;
+            }
             else if (isChecking(sa->prev_state))   // out of a check (also one that did not end with torrent_checked)
                 t->checkRunning = false;
             // [iss-12] out of the finished state it was in while its names were decided: see namesApplied
@@ -2767,6 +2799,7 @@ void Worker::handleAlert(lt::alert *a)
             if (asked || !t->resumeTrusted)
                 t->syncAll = true;
             t->resumeTrusted = false;   // a later check is a recheck
+            t->inCheck = false;         // [eng-1] the next save with syncAll ends the files' once-per-check list
             t->checkRunning = false;   // [iss-5]
             if (asked) ++t->checksDone;   // [ver-1] a recheck() ended (not the check when it was added)
             if (t->recheckOfFinished) {
@@ -2886,6 +2919,7 @@ void Worker::handleAlert(lt::alert *a)
             const QString path = QString::fromUtf8(ma->storage_path());
             t->rec.savePath = path;
             t->syncAll = true;   // [lt-1] maybe a copy on another disk
+            t->syncedInCheck.clear();
             persistRecord(*t);
             t->resumeDirty = true;
             requestResume(*t);
@@ -2934,6 +2968,7 @@ void Worker::handleAlert(lt::alert *a)
         if (Torrent *t = find(static_cast<lt::torrent_alert *>(a)->handle)) {
             t->resumeTrusted = false;
             t->syncAll = true;
+            t->syncedInCheck.clear();
         }
         break;
     }
