@@ -2,3 +2,4 @@
 # (name<TAB>reason). Keep this list short; every line needs a reason.
 engine_engine_rename_race	Linux only (not built on macOS): race_shim.c is put into rename() / renameat2() with LD_PRELOAD
 netpolicy_netns	Linux only (not built on macOS): a user network namespace with dummy adapters (unshare -rn, ip)
+ed2k_netguard	Linux only (not built on macOS): the network guard is put into connect(), sendto() and the resolver with LD_PRELOAD

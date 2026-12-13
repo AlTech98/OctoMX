@@ -185,8 +185,6 @@ ui_langfit_pt_BR_125	2	25
 ui_langfit_ru_125	2	25
 
 # ---- part 3: about 22 min
-# [iss-14] ed2k_netguard: Linux only (LD_PRELOAD), a note on the Mac
-ed2k_netguard	3	0
 kad_unit	3	195
 i2p_bt	3	179
 engine_engine_seedpause	3	144

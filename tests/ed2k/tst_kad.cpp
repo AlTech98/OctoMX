@@ -52,6 +52,7 @@ private slots:
     void fuzzParsers();
     void simulatedNetwork();
     void udpTestTimesOutWithoutTester();   // [iss-17]
+    void udpTestLookupOncePerTest();   // [kad-3]
     void tcpAckOnOurConnectionNotCounted();   // [kad-2]
     void sparseNetworkLookupsBackOff();   // [kad-2]
     void sparseLookupsAfterOffline();   // [kad-2]
@@ -662,9 +663,23 @@ struct SimNet {
     quint64 delivered = 0, obfuscated = 0;
     QHash<quint32, QMap<qint64, int>> reqPerMinute;   // [kad-2] KADEMLIA2_REQ received: node IP -> minute -> count
     QSet<quint32> offline;                            // [kad-2] nodes whose datagrams are lost (both ways)
-    void countReq(quint32 toIp, const QByteArray &plain)
+    QHash<quint64, QMap<qint64, int>> reqFromTo;     // [kad-3] KADEMLIA2_REQ: (from IP << 32 | to IP) -> minute -> count
+    void countReq(quint32 fromIp, quint32 toIp, const QByteArray &plain)
     {
-        if (plain.size() >= 2 && quint8(plain[1]) == KADEMLIA2_REQ) ++reqPerMinute[toIp][nowMs / 60000];
+        if (plain.size() < 2 || quint8(plain[1]) != KADEMLIA2_REQ) return;
+        ++reqPerMinute[toIp][nowMs / 60000];
+        ++reqFromTo[(quint64(fromIp) << 32) | toIp][nowMs / 60000];
+    }
+    // the most KADEMLIA2_REQ one node got from `fromIp` in one minute, minutes [from, to)
+    int maxReqFrom(quint32 fromIp, qint64 from, qint64 to) const
+    {
+        int worst = 0;
+        for (auto it = reqFromTo.begin(); it != reqFromTo.end(); ++it) {
+            if (quint32(it.key() >> 32) != fromIp) continue;
+            for (auto m = it.value().begin(); m != it.value().end(); ++m)
+                if (m.key() >= from && m.key() < to) worst = qMax(worst, m.value());
+        }
+        return worst;
     }
     void deliver()
     {
@@ -677,14 +692,14 @@ struct SimNet {
             ++delivered;
             const quint8 b0 = quint8(m.data[0]);
             if (b0 == PROT_KAD || b0 == PROT_KADPACK) {
-                countReq(m.toIp, m.data);
+                countReq(m.fromIp, m.toIp, m.data);
                 n->node->handleDatagram(m.fromIp, m.fromPort, m.data, false, false, 0);
                 continue;
             }
             const Deobfuscated d = n->node->deobfuscate(m.fromIp, m.data);
             if (!d.obfuscated || !d.kad) continue;
             ++obfuscated;
-            countReq(m.toIp, d.plain);
+            countReq(m.fromIp, m.toIp, d.plain);
             const bool valid = d.receiverVerifyKey && d.receiverVerifyKey == n->node->verifyKeyFor(m.fromIp);
             n->node->handleDatagram(m.fromIp, m.fromPort, d.plain, true, valid, d.senderVerifyKey);
         }
@@ -1252,6 +1267,42 @@ void TstKad::sparseLookupsAfterOffline()
     const quint64 afterShort = quiet(3, 5, 29, &resets);
     qInfo("3 nodes, X offline from minute 3 for 5 min: %llu lookups in the 10 min after, %llu resets", afterShort, resets);
     QVERIFY2(resets >= 1, "the first answer after unanswered lookups: back to the short intervals");
+}
+
+// [kad-3] the lookup of the UDP firewall test (NodeFwCheckUdp) runs once per test, as in aMule and eMule
+// (UDPFirewallTester.cpp: ReCheckFirewallUDP, Connected), also when it finds no tester; the verdict comes from the
+// 6 minute timeout of 6548e6d. Before, it was started again every 18 to 45 s for the rest of the hour. Printed: the
+// same in a network of 200 nodes
+void TstKad::udpTestLookupOncePerTest()
+{
+    {
+        CheckNet c(2, true, 31);   // nobody can test: the two others are in the table of X
+        KadNode *xn = c.checker->node.get();
+        const quint32 x = c.checker->ip;
+        c.start();
+        c.net.run(30 * 60);
+        const int worst = c.net.maxReqFrom(x, 2, 30);
+        qInfo("3 nodes, UDP test without a tester: %llu test lookup(s) in 30 min, %llu lookups in all, at most %d "
+              "KADEMLIA2_REQ a minute from X to one node in minutes 2-30",
+              xn->counters().udpTestLookups, xn->counters().lookups, worst);
+        QVERIFY2(xn->udpFirewalled(), "the timeout gives the verdict");
+        QCOMPARE(xn->counters().udpTestLookups, quint64(1));
+        QVERIFY2(worst <= 3, qPrintable(QString::number(worst)));
+        c.net.run(35 * 60);   // the hourly recheck: a new test, one more lookup
+        QCOMPARE(xn->counters().udpTestLookups, quint64(2));
+    }
+    {
+        CheckNet c(199, true, 32);   // the testers it finds refuse (the simulated eD2k side opens no connection)
+        KadNode *xn = c.checker->node.get();
+        const quint32 x = c.checker->ip;
+        c.start();
+        c.net.run(15 * 60);
+        qInfo("200 nodes, UDP test without a tester: %llu test lookup(s) in 15 min, %llu lookups in all, at most %d "
+              "KADEMLIA2_REQ a minute from X to one node in minutes 2-15, %d contacts, UDP firewalled %d",
+              xn->counters().udpTestLookups, xn->counters().lookups, c.net.maxReqFrom(x, 2, 15), xn->contacts(),
+              int(xn->udpFirewalled()));
+        QVERIFY(xn->connected());
+    }
 }
 
 void TstKad::loopbackPlugins_data()

@@ -1318,10 +1318,10 @@ void KadNode::lookupFinished(Lookup *l)
                             .arg(mx::countNoun(l->answers(), QStringLiteral("node")), QString::number(m_ctr.buddyOffers),
                                  hasBuddy() ? QStringLiteral("buddy found") : QStringLiteral("no buddy yet")));
         break;
-    case LookupType::NodeFwCheckUdp:
-        if (m_udpChecksFinished < UDP_FIREWALLTEST_CLIENTSTOASK && m_udpCandidates.isEmpty() && m_udpChecksRunning == 0)
-            m_udpTestNeedsLookup = true;   // try another random target later
-        break;
+    // [kad-3] NodeFwCheckUdp: no new lookup when one ends without a tester. aMule and eMule start one per test
+    // (ReCheckFirewallUDP at the start and the hourly recheck, or Connected() at the first contact,
+    // UDPFirewallTester.cpp) and leave the verdict to the 6 minute timeout; repeating it every 18 to 45 s for the
+    // rest of the hour sent a small network about 3 KADEMLIA2_REQ a minute for nothing
     default:
         break;
     }
@@ -1674,7 +1674,8 @@ void KadNode::firewallTick(qint64 now)
             // out with no check answered, must not move it, or the 6 minute timeout below never comes (aMule sets it
             // in ReCheckFirewallUDP / Connected only, UDPFirewallTester.cpp)
             if (!m_udpTestStart) m_udpTestStart = now;
-            startLookup(LookupType::NodeFwCheckUdp, KadId::random());
+            if (startLookup(LookupType::NodeFwCheckUdp, KadId::random())) ++m_ctr.udpTestLookups;
+            else m_udpTestNeedsLookup = true;   // [kad-3] not started (no contact to ask yet): the next tick tries again
         }
         if (!m_udpTimedOut && !m_udpFirewalled && firewalled() && m_udpTestStart && now - m_udpTestStart > 6 * 60 && !m_udpVerified) {
             m_udpTimedOut = true;

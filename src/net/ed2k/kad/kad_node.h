@@ -64,6 +64,7 @@ struct KadCounters {
     quint64 keywordsPublished = 0, filesPublished = 0;   // keyword / file lookups that got ≥ 1 PUBLISH_RES
     quint64 buddyRequests = 0, buddyOffers = 0;          // FINDBUDDY_REQ sent / FINDBUDDY_RES received
     quint64 lookups = 0;                                 // [kad-2] lookups started (every kind)
+    quint64 udpTestLookups = 0;                          // [kad-3] lookups for UDP firewall testers started
     quint64 sparseResets = 0;                            // [kad-2] the sparse lookups back to 10 s / 60 s, not by a new contact
 };
 
