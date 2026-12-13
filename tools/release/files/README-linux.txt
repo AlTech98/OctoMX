@@ -14,7 +14,7 @@ the original WinMX.
 Starting
 --------
   tar xf OctoMX-@VERSION@-linux-x86_64.tar.xz
-  OctoMX-@VERSION@-linux-x86_64/octomx
+  OctoMX-@FOLDER@-linux-x86_64/octomx
 Nothing is installed and no root rights are needed; the folder can live anywhere. Qt does not
 have to be installed: the needed Qt 6 libraries are in lib/ and plugins/. To get a menu entry
 and icon, run ./install-desktop-entry.sh once (again after moving the folder).

@@ -15,7 +15,7 @@
 #      (--any-commit: only a warning); the archive must be the one package.sh recorded, and (runs
 #      since macci-1) the very archive the live test part of that kind of Mac ran (its SHA-256 in
 #      the part's logs); tests that passed only on the second try are listed
-#   4. the archive name must carry this checkout's version (OctoMX-<X.Y>-macos-universal.zip)
+#   4. the archive name must carry this checkout's version (OctoMX-<X.YY>-macos-universal.zip, 6.00)
 #   5. unpacks it (symbolic links kept), lists the structure, checks every file and link against
 #      MANIFEST.txt (tools/mac/check-manifest.py), reads Info.plist back and prints the
 #      signature lines that the run recorded (package-info.txt)
@@ -38,7 +38,7 @@ case "$FROM" in ''|arm64|x86_64) ;; *) echo "--from arm64 or x86_64" >&2; exit 2
 W=$ROOT/build/mac-fetch/$RUN
 rm -rf "$W"; mkdir -p "$W" "$DIST"
 VFULL=$(sed -n 's/^project(OctoMX VERSION \([0-9.]*\).*/\1/p' "$ROOT/CMakeLists.txt")
-VS=$(echo "$VFULL" | cut -d. -f1-2)
+VS=$(python3 -I "$ROOT/tools/release/mxversion.py" shown "$VFULL")   # [ver-1] the file name's version: 6.00
 HEAD=$(git -C "$ROOT" rev-parse HEAD)
 refuse() { echo "REFUSED: $*" >&2; exit 1; }
 
@@ -175,9 +175,12 @@ echo "bundle: $(cd "$P/OctoMX.app/Contents" && ls | tr '\n' ' ')"
 echo "frameworks: $(cd "$P/OctoMX.app/Contents/Frameworks" && ls | tr '\n' ' ')"
 echo "plugins: $(cd "$P/OctoMX.app/Contents/PlugIns" && find . -type f | sed 's|^\./||' | sort | tr '\n' ' ')"
 python3 -I "$ROOT/tools/mac/check-manifest.py" "$P"
-python3 -I - "$P/OctoMX.app/Contents/Info.plist" <<'PY'
+python3 -I - "$P/OctoMX.app/Contents/Info.plist" "$VS" "$VFULL" <<'PY' || refuse "Info.plist does not carry this version"
 import plistlib, sys
 d = plistlib.load(open(sys.argv[1], 'rb'))
+# [ver-1] the version people read (6.00) and the full one (6.0.0), as CMake writes them (src/app/res/Info.plist.in)
+if (d.get('CFBundleShortVersionString'), d.get('CFBundleVersion')) != (sys.argv[2], sys.argv[3]):
+    sys.exit('Info.plist versions %s / %s, this checkout %s / %s' % (d.get('CFBundleShortVersionString'), d.get('CFBundleVersion'), sys.argv[2], sys.argv[3]))
 for k in ('CFBundleIdentifier', 'CFBundleName', 'CFBundleExecutable', 'CFBundleShortVersionString', 'CFBundleVersion',
           'LSMinimumSystemVersion', 'NSHighResolutionCapable', 'NSLocalNetworkUsageDescription'):
     print('Info.plist %s = %s' % (k, d.get(k)))

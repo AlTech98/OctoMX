@@ -682,6 +682,7 @@ private slots:
         QVERIFY(torrent->isChecked());
         QVERIFY(d->findChild<WrapLabel *>(QStringLiteral("assocState_torrent"))->text().contains(QStringLiteral("OctoMX")));
         QVERIFY(sys->isVisibleTo(d));
+        QVERIFY(!d->findChild<QWidget *>(QStringLiteral("assocSystemPackageNote")));   // [pkg-1] no system package
         // checking: the backend is asked (the setting was on already) and the box still tells the truth
         os->log.clear();
         magnet->click();
@@ -705,6 +706,43 @@ private slots:
         closeDialog(d);
         delete os;
         QVERIFY(!OsIntegration::active());
+    }
+
+    // [pkg-1] installed by a system package: the page says that OctoMX is registered for all users and
+    // that the boxes are the user's own choice; the boxes still show what the system does
+    void linksPageSystemPackage()
+    {
+        Settings *s = m_core->settings();
+        auto *os = static_cast<FakeOsIntegration *>(OsIntegration::createFake());
+        os->attach(s);
+        for (bool &w : os->systemWide)
+            w = true;
+        os->setHandler(OsIntegration::Assoc::Torrent, false);
+        os->holders[2] = QStringLiteral("qBittorrent");
+        SettingsDialog *d = open(QStringLiteral("misc/links"));
+        QVERIFY(d);
+        auto *note = d->findChild<WrapLabel *>(QStringLiteral("assocSystemPackageNote"));
+        QVERIFY(note && note->isVisibleTo(d));
+        QCOMPARE(note->text(), QStringLiteral("Installed for all users by a system package, OctoMX is registered for these links and "
+                                              "files. Whether it opens them is each user's choice: the boxes above change it for you only."));
+        QVERIFY(!note->toolTip().isEmpty());
+        QFont f;
+        int pitch = 0;
+        QStringList lines;
+        QVERIFY(note->fitText(&f, &pitch, &lines));
+        // it sits between the boxes and the browser note, without overlapping either
+        auto *browser = d->findChild<QWidget *>(QStringLiteral("assocBrowserNote"));
+        auto *ed2kState = d->findChild<QWidget *>(QStringLiteral("assocState_ed2k"));
+        QVERIFY(browser && ed2kState);
+        QVERIFY(note->geometry().top() >= ed2kState->geometry().bottom());
+        QVERIFY(browser->geometry().top() >= note->geometry().bottom());
+        QVERIFY(d->findChild<QCheckBox *>(QStringLiteral("set_misc_associateMagnet"))->isChecked());
+        QVERIFY(!d->findChild<QCheckBox *>(QStringLiteral("set_misc_associateTorrent"))->isChecked());
+        QVERIFY(d->findChild<WrapLabel *>(QStringLiteral("assocState_torrent"))->text().contains(QStringLiteral("Now opened by qBittorrent.")));
+        if (!qEnvironmentVariableIsEmpty("MX_PKG_SHOT"))   // a picture of the page for the review
+            d->grab().save(qEnvironmentVariable("MX_PKG_SHOT"));
+        closeDialog(d);
+        delete os;
     }
 
     void cleanupTestCase()

@@ -16,17 +16,57 @@ free of :91-:99, started and stopped by the script).
 
 | step | script | output |
 |---|---|---|
-| version | `project(OctoMX VERSION x.y.z)` in `CMakeLists.txt` | package names use `x.y` |
+| version | `project(OctoMX VERSION x.y.z)` in `CMakeLists.txt` | names from `tools/release/mxversion.py` (see "Version names" below) |
+| translations [lang-1] | `tools/lang/check_all.sh` (a small Linux tree builds `mx_langdump` for it) | `build/release/translations.log`; fails while a shipped language is incomplete or stale; a source without the languages (`--src` of a 5.x) has nothing to check [pkg-1c] |
 | Linux build | `tools/configure-linux.sh build/release-linux` | `build/release/linux.{cmake,build}.log` |
 | Windows build | `tools/configure-win.sh build/release-win` | `build/release/win.{cmake,build}.log` |
-| Linux package | `tools/release/pack-linux.sh` | `dist/OctoMX-<v>-linux-x86_64/`, `.tar.xz` |
-| Windows package | `tools/release/pack-win.sh` | `dist/OctoMX-<v>-win64/`, `.zip` |
+| Linux package | `tools/release/pack-linux.sh` | `dist/OctoMX-<d>-linux-x86_64/`, `dist/OctoMX-<v>-linux-x86_64.tar.xz` |
+| Debian package [pkg-1] | `tools/release/pack-deb.sh` | `dist/octomx_<v>_amd64.deb` from the same bundle |
+| Windows package | `tools/release/pack-win.sh` | `dist/OctoMX-<d>-win64/`, `dist/OctoMX-<v>-win64.zip` |
 | notices, READMEs | `tools/release/notices.sh` (+ `qt_notices.py`) | `LICENSE.txt` (GPL-3.0), `SOURCE.txt` (source offer), `THIRD-PARTY-NOTICES.txt`, `licenses/`, `README.txt` in each package |
 | manifests [upd-1] | `tools/release/manifest.sh` | `MANIFEST.txt` in each package (sha256, size, path of every file) |
 | checksums | | `dist/SHA256SUMS` |
+| release assets [ver-1] | `tools/release/check-assets.py` | exactly one asset per platform of the 5.x pattern, with the folder a 5.x installs |
 | signature [upd-1] | `tools/release/sign.sh` | `dist/SHA256SUMS.sig` (Ed25519, the release key) |
 | Linux check | `tools/release/verify-linux.sh` | `build/release/verify-linux.log`, `build/release/verify-linux/` |
 | Windows check | `tools/release/verify-win.sh` | `build/release/verify-win.log`, `build/release/verify-win/` |
+
+### Version names [ver-1]
+
+One rule, computed by CMake for the program (`MX_VERSION_SHOWN` in `CMakeLists.txt`, the macro
+`MX_VERSION_STRING`) and by `tools/release/mxversion.py` for the scripts (ctest
+`mxversion_matches_cmake` holds the two together; `displayVersion()` shows any other version the same
+way):
+
+| | 6.0.0 | 6.0.1 | 6.1.0 | 6.12.0 | 5.15.0 |
+|---|---|---|---|---|---|
+| shown `<v>`: title bar, About, user agents, file names, website, release title | 6.00 | 6.00 | 6.01 | 6.12 | 5.15 |
+| `.deb` version (`mxversion.py deb`) | 6.00 | 6.00.1 | 6.01 | 6.12 | 5.15 |
+| folder `<d>` inside the Windows and Linux archives | 6.0 | 6.0 | 6.1 | 6.12 | 5.15 |
+| git tag | v6.0.0 | v6.0.1 | v6.1.0 | v6.12.0 | v5.15.0 |
+
+**The folder inside the archives keeps the plain numbers, in every release (a standing rule).** The
+updater of every 5.x (5.2 to 5.15, the same code) finds the archive of its platform by the exact name
+`OctoMX-<major>.<minor>-<platform>.<ext>` with plain numbers, and when there is none takes the first
+asset matching `^OctoMX-[0-9.]+-<platform>\.(zip|tar\.xz)$` (v5.15.0
+`src/api/update_download.cpp:80-88`, `src/api/update_install.cpp:645-651`); it then installs only an
+archive that holds exactly one folder `OctoMX-<major>.<minor>-<platform>` with plain numbers
+(v5.15.0 `src/api/update_install.cpp:637-643` and `:827-847`). So `OctoMX-6.00-win64.zip` holds
+`OctoMX-6.0-win64/`, and 6.1.0 will be `OctoMX-6.01-win64.zip` holding `OctoMX-6.1-win64/`: a 5.x
+copy may update straight to any later release. 6.00 and later accept both spellings of the folder
+(`checkStagedTree()`), so the rule can only be dropped once no 5.x has to be served. Because the 5.x
+takes the first matching asset, `tools/release.sh` checks (`tools/release/check-assets.py`, step
+"release assets") that exactly one asset per platform matches that pattern and holds that folder with
+the right `MANIFEST.txt`; the update e2e test runs it on package B too. The macOS zip holds the folder
+named as the file (`OctoMX-6.00-macos-universal/`): no 5.x installs on macOS (v5.15.0
+`src/ui/update_ui.cpp:577-583`). What 5.x shows of the new version ("OctoMX 6.0 is available") comes
+from its own `displayVersion()` and cannot be changed. Users who unpack by hand get the folder
+`OctoMX-6.0-...`: the release notes say so in one line.
+
+dpkg compares the `.deb` versions digit group by digit group as numbers: 5.15 < 6.00 < 6.00.1 < 6.01 <
+6.10 < 6.12 < 7.00, and 6.00 is equal to 6.0 (`dpkg --compare-versions` of dpkg 1.22.21). So a
+version is always written one way (`mxversion.py deb`); the APT index holds the `Version:` field of the
+package as written (`6.00`).
 
 Build configuration (both trees, always configured from scratch unless `--reuse`):
 `CMAKE_BUILD_TYPE=Release` with `-O2 -g -DNDEBUG`, `MX_BUILD_TESTS=OFF` (no Qt Test, no mxcli),
@@ -50,7 +90,7 @@ own messages in log lines.
 
 ## Package contents
 
-**Windows** (`OctoMX-<v>-win64/`): `octomx.exe`, `qt.conf`, the DLLs found by walking PE imports
+**Windows** (`OctoMX-<d>-win64/`): `octomx.exe`, `qt.conf`, the DLLs found by walking PE imports
 from the exe and the plugins (Qt6Core, Qt6Gui, Qt6Widgets, Qt6Network, Qt6Sql, libc++,
 libunwind), plugins `platforms/qwindows.dll`, `tls/qschannelbackend.dll`,
 `sqldrivers/qsqlite.dll`, `imageformats/qico.dll`, `fonts/` (the LGPL UI font as separate
@@ -59,7 +99,17 @@ files), the notices. Deliberately not shipped (the dev `tools/package-win.sh` sh
 other image formats, `networkinformation/`, `multimedia/`, `opengl32sw.dll`, translations,
 `Qt6Test.dll`.
 
-**Linux** (`OctoMX-<v>-linux-x86_64/`): launcher `octomx`, `bin/octomx` (+ `bin/qt.conf`:
+**Languages** [lang-1, pkg-1c]: nothing beside the program. Every `translations/octomx_<lang>.ts` is compiled
+by lrelease and embedded in the program, and so is Qt's own `qtbase_<lang>.qm` for each of them (the standard
+buttons and dialogs; the program uses only qtbase modules: Core, Gui, Widgets, Network, Sql, DBus, Concurrent),
+copied from the Qt installation's `translations/` at configure time (src/ui/CMakeLists.txt). So the Windows zip,
+the Linux archive, the `.deb` and the Mac bundle ship no translation files, and Qt's `translations/` folder is
+not shipped (above). When the Qt installation lacks `qtbase_<lang>.qm` for a language, the configure only
+warns; `tools/release.sh` then fails the build step. The Mac bundle lists the shipped languages in
+`CFBundleLocalizations` of its Info.plist (src/app/CMakeLists.txt), the key Qt's own `qt_add_translations`
+writes into a bundle; `tools/mac/verify.sh` checks it against `translations/`.
+
+**Linux** (`OctoMX-<d>-linux-x86_64/`): launcher `octomx`, `bin/octomx` (+ `bin/qt.conf`:
 `Prefix=..`, `Libraries=lib`, `Plugins=plugins`), `lib/` with every library `ldd` resolves inside
 the Qt tree (Qt6 Core/Gui/Widgets/Network/Sql/DBus/XcbQpa, ICU 73) plus the X11 helper
 libraries the xcb plugin needs and that desktops without Qt often lack (libxcb-cursor,
@@ -125,8 +175,14 @@ signature of its `SHA256SUMS`:
   `update_keys.cpp`. `MX_RELEASE_KEY=<file>` uses another key file. Without a key the release is
   built anyway and the summary says in capitals that it is UNSIGNED: such a release is never
   installed automatically (users get the download page), so do not publish one by accident.
-* **Upload** all four assets: `OctoMX-<v>-win64.zip`, `OctoMX-<v>-linux-x86_64.tar.xz`, `SHA256SUMS`,
-  `SHA256SUMS.sig`. A release without `SHA256SUMS.sig` is only offered as a download page.
+* **Upload** all assets, and nothing else that starts with `OctoMX-`: `OctoMX-<v>-win64.zip`,
+  `OctoMX-<v>-linux-x86_64.tar.xz`, `OctoMX-<v>-macos-universal.zip`, `octomx_<v>_amd64.deb`,
+  `SHA256SUMS`, `SHA256SUMS.sig` (exactly the files of `SHA256SUMS`, which `check-assets.py` checked:
+  a second `OctoMX-...-win64.zip` on the release, even an old one, could be the one a 5.x takes). A
+  release without `SHA256SUMS.sig` is only offered as a download page. The `.deb` is one more line
+  of `SHA256SUMS`: the updaters of 5.2 to 5.15 read that file line by line into a table and only
+  look up the name of their own archive, so they ignore it (`tests/update_e2e/e2e.sh` proves it with
+  the `.deb` in B's release).
 * **Verification.** `verify-linux.sh` / `verify-win.sh` run the packaged program's own verifier
   (`octomx --verify-update <dist dir>`, `octomx --verify-manifest <package dir>`; under wine with
   `--verify-report <file>`), so the shipped code itself checks the signature, every archive hash and
@@ -165,6 +221,111 @@ to A in `MX_UPDATE_TEST_PUBKEY`, which only builds with test hooks read.
 The real-core run of the verification has no update check (`updates/mode` off) and
 `MX_OVERLAY_DISCOVERY=0`: a release run contacts neither GitHub nor the live OctoMX network.
 
+## The Debian package and the APT repository [pkg-1]
+
+`tools/release.sh` makes `dist/octomx_<v>_amd64.deb` right after the Linux archive, with
+`tools/release/pack-deb.sh dist/OctoMX-<d>-linux-x86_64 dist`: the bundle as it is (checked against
+its `MANIFEST.txt`, so the binaries are the archive's byte for byte) in `/opt/octomx`, the marker
+`/opt/octomx/system-package.txt` (the updater then only tells about new versions: "Check for
+Updates" and the automatic check say that the package manager installs them, nothing is downloaded,
+the self-updater settings are disabled with that reason), `/usr/bin/octomx`, the menu entry with the
+three link and file types, [ver-1] the theme file type `application/x-octomx-theme`
+(`/usr/share/mime/packages/octomx-theme.xml`) with its hidden entry `octomx-theme.desktop` (the
+program then writes no copy of either for the user, `OsIntegration::registerThemeFiles()`), the icons, AppStream metainfo, `copyright` and `changelog.gz`, and the
+repository: `/etc/apt/sources.list.d/octomx.sources` (with the repository key in `Signed-By`) and
+`/etc/apt/preferences.d/octomx.pref` (the repository may give the `octomx` package only), both
+conffiles. Depends comes from the ELF files: every `NEEDED` library not in the bundle, mapped to its
+package by `tools/release/files/deb/depends.txt`, `libc6 (>=` the highest `GLIBC_` version`)`,
+`libstdc++6 (>=` the GCC of the highest `GLIBCXX_`/`CXXABI_` version`)`. No maintainer scripts: the
+menu, icon and MIME caches are refreshed by the triggers of desktop-file-utils, hicolor-icon-theme and
+shared-mime-info. The package is reproducible: every time stamp is the commit time
+(`SOURCE_DATE_EPOCH`), owners root, fixed modes and order. `tools/release/check-deb-depends.py`
+checks the Depends against the package indexes of the distributions (below).
+
+### The repository key (once)
+
+The repository is signed with its own OpenPGP key, never the release key. Ed25519 with an expiry is
+what apt accepts on Ubuntu 24.04 to 26.04 and Debian 13 (apt 3 refuses RSA under 2048 bits, DSA and
+SHA-1 signatures; Ed25519 with SHA-512 is fine for gpgv and sqv). On an offline computer, in an empty
+GnuPG folder kept with the release key:
+
+```bash
+export GNUPGHOME=/path/to/octomx-apt-gnupg; mkdir -m 700 -p "$GNUPGHOME"
+gpg --batch --passphrase '' --quick-gen-key "OctoMX APT repository <https://octomx.com/apt>" ed25519 sign 5y
+FPR=$(gpg --with-colons --list-secret-keys | awk -F: '$1=="fpr"{print $10; exit}')
+gpg --armor --export-options export-minimal --export "$FPR" > tools/release/files/deb/octomx-archive-keyring.asc
+gpg --armor --export-secret-keys "$FPR" > octomx-apt-secret.asc          # backup, offline
+cp "$GNUPGHOME/openpgp-revocs.d/$FPR.rev" octomx-apt-revocation.rev       # backup, offline
+```
+
+(Without `--passphrase ''` gpg asks for one: better, if the signing computer can ask.) Commit the
+`.asc` (the public key only; `pack-deb.sh` refuses a secret key). Back up the secret key, the
+revocation certificate and the passphrase like the release key. Five years: a month before the
+expiry, `gpg --quick-set-expire "$FPR" 5y`, export the `.asc` again and publish a release with it
+(the package's `octomx.sources` carries the new expiry to every user with the next upgrade; a user
+who never upgrades meanwhile gets "EXPKEYSIG" from apt update and installs the next `.deb` by hand).
+A new key: ship it in one release's `octomx.sources` while the old one still signs (`Signed-By` may
+hold both keys, one block after the other), then sign with the new one.
+
+### Steps of a release, in order
+
+1. `tools/release.sh` (with `tools/release/files/deb/octomx-archive-keyring.asc` in the checkout,
+   or `MX_APT_KEYRING=<file>`): `dist/` has the `.deb`, `SHA256SUMS` lists it, `SHA256SUMS.sig` signs it.
+2. Check the dependencies against the distributions, from their own servers, each in its own new folder:
+   ```bash
+   I=build/indexes-$(date +%Y%m%d); mkdir -p $I
+   for r in noble noble-updates questing questing-updates resolute resolute-updates jammy jammy-updates; do
+     mkdir -p $I/$r && curl -sSfo $I/$r/Packages.xz http://archive.ubuntu.com/ubuntu/dists/$r/main/binary-amd64/Packages.xz; done
+   for r in trixie trixie-updates bookworm bookworm-updates; do
+     mkdir -p $I/$r && curl -sSfo $I/$r/Packages.xz http://deb.debian.org/debian/dists/$r/main/binary-amd64/Packages.xz; done
+   python3 -I tools/release/check-deb-depends.py dist/octomx_<v>_amd64.deb \
+     "Ubuntu 24.04=$I/noble/Packages.xz,$I/noble-updates/Packages.xz" \
+     "Ubuntu 25.10=$I/questing/Packages.xz,$I/questing-updates/Packages.xz" \
+     "Ubuntu 26.04=$I/resolute/Packages.xz,$I/resolute-updates/Packages.xz" \
+     "Debian 13=$I/trixie/Packages.xz,$I/trixie-updates/Packages.xz" \
+     "Ubuntu 22.04!=$I/jammy/Packages.xz,$I/jammy-updates/Packages.xz" \
+     "Debian 12!=$I/bookworm/Packages.xz,$I/bookworm-updates/Packages.xz"
+   ```
+   (the releases with `!=` must refuse the package). Exit 0, or fix `depends.txt`.
+3. Optionally the whole user path in a base system: `tests/deb/apt-proof.sh` (see there).
+4. Publish the GitHub release with all assets (above), the `.deb` included. The repository's pool
+   points there, so the release must exist before the next step.
+5. The repository, signed with the repository key:
+   ```bash
+   python3 -I tools/release/apt-repo.py --deb dist/octomx_<v>_amd64.deb --out build/apt \
+     --gnupghome /path/to/octomx-apt-gnupg --keyring tools/release/files/deb/octomx-archive-keyring.asc
+   ```
+   It lists the given `.deb` only, takes `octomx.sources` and the key from it, signs `InRelease` and
+   `Release.gpg`, checks both with that key, and writes the redirect of the pool path to the GitHub
+   release file into `build/apt/.htaccess`.
+6. The site with the repository: `tools/site/build.sh dist --out build/site --apt build/apt`, then
+   `tools/site/check.sh build/site --release dist` (it checks the indexes against the files, the
+   package against `SHA256SUMS`, the redirect, and both signatures with gpgv) and
+   `tools/site/deploy.sh` (it uploads `InRelease`, `Release` and `Release.gpg` last and keeps the
+   by-hash files of earlier indexes).
+7. Check from outside: `curl -sI https://octomx.com/apt/pool/main/o/octomx/octomx_<v>_amd64.deb`
+   answers 302 with the GitHub address, `curl -s https://octomx.com/apt/dists/stable/InRelease |
+   gpgv --keyring <(gpg --dearmor < tools/release/files/deb/octomx-archive-keyring.asc) -` is a good
+   signature.
+
+Decisions:
+
+* **The .deb redirects to GitHub** (`Redirect 302` in `apt/.htaccess`): apt follows https redirects
+  (not https to http) and still checks the size and SHA-256 of the file against the signed
+  `Packages`, so the redirect gives nothing to trust. Fallback: `apt-repo.py --pool copy` puts the
+  newest `.deb` (about 30 MB) on the hosting instead; `check.py` allows exactly that file.
+* **Old versions:** the repository lists the newest version only; every older `.deb` stays on its
+  GitHub release (`apt install ./octomx_<old>_amd64.deb` to go back). apt never downgrades by itself.
+* **No Valid-Until:** the site is updated by hand at a release; a Valid-Until would break `apt update`
+  for every user whenever a re-signing is late. A replayed old index is still noticed: the program's
+  own check asks GitHub and tells about the newer version.
+* **Acquire-By-Hash:** an apt that read the previous `InRelease` while a deploy runs still gets the
+  `Packages` it names.
+* **The repository key in `octomx.sources`** (`Signed-By` with the key block): with a separate key
+  file in `/usr/share/keyrings`, `apt remove octomx` (without purge) would remove the key and keep
+  the conffile, and every `apt update` would end with "E: The repository ... is not signed" (measured
+  on Ubuntu 24.04). One file keeps both until purge.
+
 ## The macOS package [mac-1]
 
 This Linux machine cannot build Mac programs, so the Mac package comes from GitHub Actions
@@ -177,7 +338,7 @@ step is a script in `tools/mac/` that also runs by hand on a Mac:
 | Qt + static libraries | `tools/mac/deps.sh` | Qt 6.12.1 (the version of the other platforms) for macOS with aqtinstall (the pinned commit of `install-toolchain.sh`), zlib / OpenSSL / Boost headers / libtorrent with the versions and SHA-256 pins of `tools/build-third-party.sh`, universal; cached by the workflow; the I2P router with `tools/build-i2pd.sh mac` |
 | test build | `tools/mac/build.sh build/mac` | RelWithDebInfo with tests, universal, ccache |
 | release build | `tools/mac/build.sh build/mac-release --release` | Release `-O2 -g`, `MX_BUILD_TESTS=OFF`, `MX_TEST_HOOKS=OFF` |
-| package | `tools/mac/package.sh build/mac-release out/package` | `OctoMX.app` (macdeployqt, only the plugins we use, fonts and notices in `Contents/Resources`, `notices.sh mac`), ad-hoc signature, `MANIFEST.txt` beside the app (`tools/mac/manifest.sh`), `OctoMX-<X.Y>-macos-universal.zip` (ditto), `octomx.dSYM.zip` (keep it, not shipped) |
+| package | `tools/mac/package.sh build/mac-release out/package` | `OctoMX.app` (macdeployqt, only the plugins we use, fonts and notices in `Contents/Resources`, `notices.sh mac`), ad-hoc signature, `MANIFEST.txt` beside the app (`tools/mac/manifest.sh`), `OctoMX-<v>-macos-universal.zip` (ditto), `octomx.dSYM.zip` (keep it, not shipped) |
 | verification | `tools/mac/verify.sh <zip> out/verify` | unpacks the zip, Info.plist, architectures and links of every Mach-O file, codesign / spctl, no test hooks, `octomx --verify-manifest`, a demo start with the real Cocoa platform |
 | tests | `tools/mac/test.sh`, `tools/mac/test-cocoa.sh` | the whole ctest suite (offscreen), the UI tests again with Cocoa; skips with reasons in `tools/mac/test-skips.txt`; `MX_TEST_PART=<part>` runs one part of `tools/mac/test-parts.txt` |
 | test programs for the test jobs | `tools/mac/test-tree.sh pack build/mac <dir> <arch>` / `unpack <dir> build/mac` | the test build tree without object files, static libraries and CMake's work folders, each program thinned to the runner's architecture, `tar` + `zstd --long` |
@@ -231,7 +392,7 @@ when the cache is only partly warm (builds of 30 and 42 minutes); the single job
    SHA-256), lists the tests that passed only on the second try, checks the version, unpacks it here
    with its symbolic links, checks every file against `MANIFEST.txt` (`tools/mac/check-manifest.py`),
    reads `Info.plist` back and prints the signature lines of the run, then copies
-   `OctoMX-<X.Y>-macos-universal.zip` into `dist/`.
+   `OctoMX-<v>-macos-universal.zip` into `dist/`.
 3. `tools/release.sh` as usual: `SHA256SUMS` lists the macOS zip next to the Windows and Linux
    archives (same version), and `sign.sh` signs it with the others.
 4. Upload the zip with the other assets.
@@ -247,7 +408,7 @@ import the certificate into a temporary keychain in the workflow from the reposi
 else changes.
 
 **Updates on macOS.** The update check and the box work as on the other platforms; the asset
-name is `OctoMX-<X.Y>-macos-universal.zip` (`mx::upd::archiveName`). The Mac version does not
+name is `OctoMX-<v>-macos-universal.zip` (`mx::upd::archiveName`). The Mac version does not
 replace its own bundle (not proven on a real Mac: the swap of a signed bundle, the quarantine flag),
 so it offers the download page and says why; Settings shows only "Only tell me" and "Do not check".
 

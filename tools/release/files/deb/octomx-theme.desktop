@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=OctoMX
+Comment=Install an OctoMX theme
+Exec=/opt/octomx/octomx %U
+Icon=octomx
+Terminal=false
+NoDisplay=true
+MimeType=application/x-octomx-theme;

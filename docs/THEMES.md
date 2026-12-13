@@ -43,6 +43,8 @@ and the alert sounds. OctoMX 6.00 and newer read themes.
 * **Export Current Look As Theme...** saves the look you see now (the theme with your own colours and
   fonts) as a theme file, to keep it or to give it to someone else.
 * **Installed themes** are in the folder `themes` of your OctoMX profile (`Open Themes Folder` shows it).
+  A theme in a folder is not installed: copy the folder that holds `theme.ini` into the themes folder.
+  There the folder's name is the theme's id (`a ... z`, `0 ... 9` and `-`).
 
 ### If a theme makes OctoMX hard to use
 

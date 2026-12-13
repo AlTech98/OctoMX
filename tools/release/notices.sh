@@ -3,7 +3,7 @@
 # tools/release/notices.sh <linux|win|mac> <package-dir>      (mac: OctoMX.app/Contents/Resources, [mac-1])
 # Writes LICENSE.txt, NOTICE.txt, SOURCE.txt, THIRD-PARTY-NOTICES.txt, README.txt and licenses/ into a
 # package folder. The source location in SOURCE.txt comes from OCTOMX_SOURCE_URL (and OCTOMX_SOURCE_TAG,
-# default v<version>); without it a clearly marked placeholder is written and a warning printed.
+# default the git tag vX.Y.Z of the version); the version is OCTOMX_RELEASE_FULL (x.y.z, default project()).
 # Licence texts are taken from the source trees in third_party/ and the toolchain themselves
 # (and Qt's own LICENSES/ + SBOM for the parts bundled inside Qt), never retyped.
 set -euo pipefail
@@ -11,9 +11,13 @@ ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 source "$ROOT/toolchain/env.sh"
 PLAT=$1; DEST=$(cd "$2" && pwd)
 [ "$PLAT" = mac ] && source "$ROOT/tools/mac/env.sh"
-V=${OCTOMX_RELEASE_VERSION:-5.15}
+# [ver-1] the names of the version (tools/release/mxversion.py): V the shown one (6.00), the folder inside
+# the archives (6.0, README-linux.txt) and the git tag (v6.0.0) of project() or of the release being made
+VFULL=${OCTOMX_RELEASE_FULL:-$(python3 -I "$ROOT/tools/release/mxversion.py" project)}
+V=$(python3 -I "$ROOT/tools/release/mxversion.py" shown "$VFULL")
+VDIR=$(python3 -I "$ROOT/tools/release/mxversion.py" folder "$VFULL")
 SOURCE_URL=${OCTOMX_SOURCE_URL:-https://github.com/robtacconelli/OctoMX}
-SOURCE_TAG=${OCTOMX_SOURCE_TAG:-v$V}
+SOURCE_TAG=${OCTOMX_SOURCE_TAG:-$(python3 -I "$ROOT/tools/release/mxversion.py" tag "$VFULL")}
 F=$ROOT/tools/release/files
 TP=$ROOT/third_party/src
 L=$DEST/licenses
@@ -234,12 +238,17 @@ if [ "$PLAT" = linux ]; then   # symbol-version floor of everything in the bundl
   GLIBC=$(grep -o 'GLIBC_[0-9.]*' <<<"$VERS" | sort -uV | tail -n1 | sed 's/GLIBC_//')
   CXX=$(grep -o 'GLIBCXX_[0-9.]*' <<<"$VERS" | sort -uV | tail -n1 | sed 's/GLIBCXX_//')
   case "$CXX" in 3.4.29) GCC=11;; 3.4.30) GCC=12;; 3.4.31) GCC=13.1;; 3.4.32) GCC=13.2;; 3.4.33) GCC=14;; 3.4.34) GCC=15;; *) GCC="(GLIBCXX_$CXX)";; esac
-  case "$GLIBC" in 2.3[0-5]) DISTRO="Ubuntu 22.04, Debian 12, Fedora 36";; 2.3[6-8]) DISTRO="Ubuntu 24.04, Debian 13, Fedora 39";;
+  # [pkg-1] CXXABI_1.3.15 (__cxa_call_terminate, which GCC 14 emits) is in the libstdc++ of GCC 14 only:
+  # a GLIBCXX_3.4.32 binary built by GCC 14 does not start with the libstdc++ of GCC 13.2 (Fedora 39)
+  ABI=$(grep -o 'CXXABI_1\.3\.[0-9]*' <<<"$VERS" | sort -uV | tail -n1 | sed 's/CXXABI_//')
+  case "$ABI" in 1.3.15) case "$GCC" in 11|12|13.1|13.2) GCC=14;; esac;; esac
+  F39="Fedora 39"; case "$GCC" in 14|15) F39="Fedora 40";; esac
+  case "$GLIBC" in 2.3[0-5]) DISTRO="Ubuntu 22.04, Debian 12, Fedora 36";; 2.3[6-8]) DISTRO="Ubuntu 24.04, Debian 13, $F39";;
                    2.39) DISTRO="Ubuntu 24.04, Debian 13, Fedora 40";; 2.4[01]) DISTRO="Ubuntu 25.04, Debian 13, Fedora 42";;
                    *) DISTRO="a distribution with glibc $GLIBC";; esac
-  echo "floor: glibc $GLIBC, GLIBCXX_$CXX (GCC $GCC)"
+  echo "floor: glibc $GLIBC, GLIBCXX_$CXX, CXXABI_$ABI (GCC $GCC)"
 fi
-sed -e "s/@VERSION@/$V/g" -e "s/@MACOS_MIN@/${MX_MACOS_MIN:-}/g" -e "s/@GLIBC@/$GLIBC/g" -e "s/@GCC@/$GCC/g" -e "s/@DISTRO_EXAMPLE@/$DISTRO/g" \
+sed -e "s/@VERSION@/$V/g" -e "s/@FOLDER@/$VDIR/g" -e "s/@MACOS_MIN@/${MX_MACOS_MIN:-}/g" -e "s/@GLIBC@/$GLIBC/g" -e "s/@GCC@/$GCC/g" -e "s/@DISTRO_EXAMPLE@/$DISTRO/g" \
     "$F/README-$PLAT.txt" > "$DEST/README.txt"
 if [ "$PLAT" = win ]; then   # Windows users open these with Notepad: CRLF line ends
   for f in "$DEST"/*.txt; do sed -i 's/\r\?$/\r/' "$f"; done

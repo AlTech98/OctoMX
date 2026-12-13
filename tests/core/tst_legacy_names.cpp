@@ -241,6 +241,15 @@ private slots:
         n.setValue(QString(keys::internal::LastVersion), QStringLiteral("5.13"));
         QVERIFY(legacy::migrateSettings(&n).isEmpty());
         QCOMPARE(n.i(keys::web::MaxResults), 200);
+        // [ver-1] the last version as 5.15 and 6.00 store it ("5.15", "6.00"): numbers, not text ("6.00" < "6.1"
+        // as text would be wrong the other way round, "5.15" > "5.12" holds either way)
+        for (const char *last : {"5.15", "6.00", "6.01", "6.10"}) {
+            SimpleSettings v;
+            v.setValue(QString(keys::web::MaxResults), 200);
+            v.setValue(QString(keys::internal::LastVersion), QString::fromLatin1(last));
+            QVERIFY2(legacy::migrateSettings(&v).isEmpty(), last);
+            QCOMPARE(v.i(keys::web::MaxResults), 200);
+        }
     }
 };
 

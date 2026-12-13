@@ -3,7 +3,7 @@
 # Modules are picked up automatically when their directory contains a CMakeLists.txt, so workers
 # never need to edit this file: just create src/<module>/CMakeLists.txt and tests/<module>/CMakeLists.txt.
 cmake_minimum_required(VERSION 3.21)
-project(OctoMX VERSION 5.15.0 LANGUAGES C CXX)
+project(OctoMX VERSION 6.0.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -24,10 +24,19 @@ find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets Network Sql Concurrent Tes
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     add_compile_options(-Wall -Wextra -Wno-unused-parameter)
 endif()
-# [post-1] the one version number: MX_VERSION_FULL "5.15.0" and MX_VERSION_STRING "5.15" (title bar,
-# About, user agents, update check) come from project() above
+# [post-1] the one version number: MX_VERSION_FULL "6.0.0" and MX_VERSION_STRING "6.00" (title bar,
+# About, user agents, update check) come from project() above.
+# [ver-1] The shown version: <major>.<minor>, from 6 on with at least two digits in the minor (6.0.0 ->
+# "6.00", 6.1.0 -> "6.01", 6.12.0 -> "6.12"); 5.x kept its names ("5.15", "5.9"). The patch is not part
+# of it (as before). The same rule: displayVersion() for versions read at run time (src/api/update_check.cpp)
+# and tools/release/mxversion.py for the scripts; ctest mxversion_matches_cmake compares the two with this.
+if(PROJECT_VERSION_MAJOR GREATER_EQUAL 6 AND PROJECT_VERSION_MINOR LESS 10)
+    set(MX_VERSION_SHOWN "${PROJECT_VERSION_MAJOR}.0${PROJECT_VERSION_MINOR}")
+else()
+    set(MX_VERSION_SHOWN "${PROJECT_VERSION_MAJOR}.${PROJECT_VERSION_MINOR}")
+endif()
 add_compile_definitions(MX_VERSION_FULL="${PROJECT_VERSION}"
-                        MX_VERSION_STRING="${PROJECT_VERSION_MAJOR}.${PROJECT_VERSION_MINOR}")
+                        MX_VERSION_STRING="${MX_VERSION_SHOWN}")
 if(WIN32)
     add_compile_definitions(UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX _WIN32_WINNT=0x0A00)
 endif()

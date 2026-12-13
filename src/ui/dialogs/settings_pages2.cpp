@@ -29,11 +29,13 @@
 #include "ui/kit/file_types.h"
 #include "ui/kit/format.h"
 #include "ui/kit/launcher.h"
+#include "ui/kit/plain_text.h"
 #include "ui/kit/theme.h"
 #include "ui/kit/widgets.h"
 #include "ui/kit/scale.h"
 #include "ui/os_integration.h"
 #include "ui/speed_limits.h"
+#include "ui/update_ui.h"
 
 namespace mx::ui {
 
@@ -965,6 +967,21 @@ void buildLinksPage(SettingsDialog *d)
         f.y += 43;
     }
     f.endGroup();
+    // [pkg-1] a system package registered OctoMX for these types for all users: say what that means
+    bool systemWide = false;
+    if (OsIntegration *os = OsIntegration::active())
+        for (const Row &r : *rows)
+            systemWide = systemWide || os->handlerState(r.a).systemWide;
+    if (systemWide) {
+        WrapLabel *pkg = f.text(QObject::tr("Installed for all users by a system package, OctoMX is registered for these links "
+                                            "and files. Whether it opens them is each user's choice: the boxes above change it for "
+                                            "you only."),
+                                4);
+        pkg->setObjectName(QStringLiteral("assocSystemPackageNote"));
+        pkg->setToolTip(QObject::tr("The package's menu entry lists the three types for every user of this computer. A check "
+                                    "makes OctoMX your default program for the type; without it the system uses another "
+                                    "program or asks."));
+    }
     PushButton *sys = k.button(QObject::tr("Default apps..."), f.left(), f.y, 110);
     sys->setObjectName(QStringLiteral("assocSystemPage"));
     sys->setToolTip(QObject::tr("Open the system's page for default programs, where you choose OctoMX yourself "
@@ -1098,14 +1115,61 @@ void buildMiscPages(SettingsDialog *d)
                 {"off", QObject::tr("Do not check at start"),
                  QObject::tr("No request at start. Help > Check for Updates... still checks when you ask.")},
             };
+            // [pkg-1] installed by a system package (the .deb): the package manager installs new versions.
+            // The two choices of the self-update are shown disabled with the reason, "Only tell me" is
+            // what every mode does here (checked when the setting says auto or ask), "Do not check" works.
+            const mx::upd::SystemPackage pkg = UpdateController::layout().systemPackage;
+            const QString pkgWhy = QObject::tr("Not available: this OctoMX was installed by a system package, so the package "
+                                               "manager installs new versions. OctoMX only tells you about them.");
             for (const auto &m : modes) {
 #ifdef Q_OS_MACOS
                 // [mac-1] no automatic install on macOS (mx/update_install.h): only the choices that work
                 if (qstrcmp(m.v, "auto") == 0 || qstrcmp(m.v, "ask") == 0)
                     continue;
 #endif
-                k.radio(m.text, keys::updates::Mode, QString::fromLatin1(m.v), f.left(), f.y, f.width(), 17)->setToolTip(m.tip);
+                const QString v = QString::fromLatin1(m.v);
+                const bool self = v == QLatin1String("auto") || v == QLatin1String("ask");
+                if (pkg.installed && self) {
+                    auto *r = k.place(new QRadioButton(m.text), f.left(), f.y, f.width(), 17);
+                    r->setObjectName(PageKit::nameFor(QString(keys::updates::Mode)) + QLatin1Char('_') + v);
+                    r->setAutoExclusive(false);
+                    r->setEnabled(false);
+                    r->setToolTip(pkgWhy);
+                } else if (pkg.installed && v == QLatin1String("notify")) {
+                    auto *r = k.place(new QRadioButton(m.text), f.left(), f.y, f.width(), 17);
+                    r->setObjectName(PageKit::nameFor(QString(keys::updates::Mode)) + QLatin1Char('_') + v);
+                    r->setProperty(kValueProp, v);
+                    r->setToolTip(m.tip);
+                    Settings *st = k.s;
+                    k.b->bindCustom({r}, {QString(keys::updates::Mode)}, [r, st] {
+                        QSignalBlocker b(r);
+                        const bool on = st->s(keys::updates::Mode) != QLatin1String("off");
+                        r->setAutoExclusive(on);   // an auto-exclusive radio cannot be unchecked directly
+                        r->setChecked(on);
+                        r->setAutoExclusive(true);
+                    });
+                    SettingsBinder *binder = k.b;
+                    QObject::connect(r, &QAbstractButton::toggled, r, [binder, r](bool on) {
+                        if (on)
+                            binder->commit(QString(keys::updates::Mode), QStringLiteral("notify"), r);
+                    });
+                } else {
+                    k.radio(m.text, keys::updates::Mode, v, f.left(), f.y, f.width(), 17)->setToolTip(m.tip);
+                }
                 f.gap(18);
+            }
+            if (pkg.installed) {
+                f.gap(2);
+                WrapLabel *note = f.text(pkg.manager.isEmpty()
+                                             ? QObject::tr("Installed by a system package: its package manager installs new versions.")
+                                             : QObject::tr("Installed by a system package (%1): its package manager installs new versions.")
+                                                   .arg(pkg.manager),
+                                         2);
+                note->setObjectName(QStringLiteral("updatesSystemPackage"));
+                note->setToolTip(pkg.upgrade.isEmpty()
+                                     ? QObject::tr("Use the system's software updates. OctoMX never replaces its own files here.")
+                                     : QObject::tr("Use the system's software updates, or in a terminal: %1\nOctoMX never replaces its own files here.")
+                                           .arg(oneLine(pkg.upgrade)));   // [pkg-1c] a command from outside: one line
             }
         }
         f.endGroup();

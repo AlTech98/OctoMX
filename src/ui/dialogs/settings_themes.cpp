@@ -245,7 +245,7 @@ bool askInstallTheme(QWidget *parent, const QString &file)
     QString why;
     QByteArray data;
     if (QFileInfo(file).isDir()) {
-        themeMessage(parent, QObject::tr("A theme folder is used where it is: copy it into the themes folder (Open Themes Folder)."));
+        themeMessage(parent, QObject::tr("A theme in a folder is not installed: copy the folder into the themes folder (Open Themes Folder)."));
         return false;
     }
     if (!themes::readRegularFile(QFileInfo(file).canonicalFilePath().isEmpty() ? file : QFileInfo(file).canonicalFilePath(),

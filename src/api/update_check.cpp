@@ -65,8 +65,8 @@ QString displayVersion(const QString &version)
     if (v.size() == 1)
         v << 0;
     QStringList parts;
-    for (int x : v)
-        parts << QString::number(x);
+    for (int i = 0; i < v.size(); ++i)
+        parts << (i == 1 && v[0] >= 6 ? QStringLiteral("%1").arg(v[1], 2, 10, QLatin1Char('0')) : QString::number(v[i]));   // [ver-1]
     return parts.join(QLatin1Char('.'));
 }
 

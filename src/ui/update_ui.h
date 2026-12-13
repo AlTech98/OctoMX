@@ -7,19 +7,22 @@
 // at most once a day unless updates/mode is "off", stays quiet unless a newer version that was not
 // skipped exists, and logs one line otherwise. What a newer release does depends on updates/mode:
 //   auto   (default) download it quietly, check the signature, unpack and check it next to the
-//          program, then the box "OctoMX 5.16 is ready to install" with Restart Now / Later / Skip
+//          program, then the box "OctoMX 6.01 is ready to install" with Restart Now / Later / Skip
 //          This Version (Later: installed when OctoMX is closed, a tray balloon says so once)
-//   ask    the box "OctoMX 5.16 is available" with Update Now (progress bar, then the same restart
+//   ask    the box "OctoMX 6.01 is available" with Update Now (progress bar, then the same restart
 //          question) / Remind Me Later / Skip This Version and the download page as a link
 //   notify the classic message box: Open Download Page / Remind Me Later / Skip This Version
 //   off    no check at start; Help ▸ Check for Updates... still asks
+// [pkg-1] Installed by a system package (system-package.txt in the program folder, the .deb): every
+// mode and Help ▸ Check for Updates... show the classic box with the reason (the package manager
+// installs new versions, with its command), nothing is downloaded, the folder is never touched.
 // Help ▸ Check for Updates... always asks (the ask box). When the program cannot update itself
 // (no published package layout, a folder it cannot write, a release without signature) or the
 // download or a check fails, the classic box with Open Download Page is shown, with the reason.
 // The install itself runs when OctoMX closes (finishOnExit(), called by main.cpp after the core has
 // shut down); after Restart Now the new version is started with the same options. At the next start
 // startupRecovery() finishes or undoes an interrupted swap and removes the old files; the first
-// start after an update shows "Updated to OctoMX 5.16" with a What's New link.
+// start after an update shows "Updated to OctoMX 6.01" with a What's New link.
 //
 // Network policy (tests and scripted runs never contact GitHub): the app sets On for a real core with
 // a user profile, IfUrlSet for a test or scripted run (MX_OS_ROOT is set), Off for
@@ -63,8 +66,8 @@ public:
     enum class State { Idle, Checking, Downloading, Preparing, Ready };
     struct Offer {
         Kind kind = Kind::Notify;
-        QString version;   // "5.16"
-        QString current;   // "5.15"
+        QString version;   // "6.01" (displayVersion(): [ver-1] two digits after the point from 6 on)
+        QString current;   // "6.00"
         QString notes;     // plain text excerpt
         QString pageUrl;   // what Open Download Page / What's New opens
         QString reason;    // why there is no automatic install (Notify), empty otherwise
@@ -88,11 +91,11 @@ public:
     bool startCheckDue() const;
     void scheduleStartCheck(int delayMs = -1);
     bool isChecking() const;
-    QString currentVersion() const;   // MX_VERSION_FULL, e.g. "5.15.0"
+    QString currentVersion() const;   // MX_VERSION_FULL, e.g. "6.0.0"
     QString mode() const;             // updates/mode: auto | ask | notify | off
     State state() const { return m_state; }
     QString readyVersion() const;     // the prepared update (State::Ready)
-    // one line for the About box: "OctoMX 5.15 is up to date" / "OctoMX 5.16 is available" / ...
+    // one line for the About box: "OctoMX 6.00 is up to date" / "OctoMX 6.01 is available" / ...
     QString statusLine() const;
 
     // show what a check with this answer would show (manual = the answers of Help ▸ Check for

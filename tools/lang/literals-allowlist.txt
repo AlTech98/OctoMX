@@ -353,6 +353,7 @@ src/app/main.cpp	no SHA256SUMS.sig in %1: the release is not signed
 src/app/main.cpp	SHA256SUMS signature: Ed25519, key %1 (built into this program)
 src/app/main.cpp	SHA256SUMS signature: %1
 src/app/main.cpp	INFO %1 is listed but not in %2
+src/app/main.cpp	INFO %1: installed by a system package (%2), not a file of the archive
 src/app/main.cpp	%1: SHA-256 %2 the signed list
 src/app/main.cpp	does NOT match
 src/app/main.cpp	%1 of %2 listed archives checked

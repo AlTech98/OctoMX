@@ -13,10 +13,10 @@ mirrors file (website/mirrors.json is the one that ships):
        "url": "https://github.com/robtacconelli/OctoMX/releases/download/{tag}/{file}"},
       {"id": "example", "name": "Example mirror", "url": "https://mirror.example/octomx/{version}/{file}",
        "webseed": true,                           # optional: also a web seed of the torrents
-       "versions": ["5.14"]}                      # optional: only for these versions
+       "versions": ["6.00"]}                      # optional: only for these versions
     ]
   }
-  Placeholders in "url": {version} (5.14), {tag} (v5.14.0), {file}. Only https:// URLs. An entry
+  Placeholders in "url": {version} (6.00), {tag} (v6.0.0), {file}. Only https:// URLs. An entry
   "github" is required and comes first: it is the main source (the big button, SHA256SUMS and
   SHA256SUMS.sig) and the first web seed; the other entries are listed as "Also from".
 
@@ -29,6 +29,12 @@ gets the Content-Security-Policy of the block "csp-google-tag" instead of "csp-s
 that the site counts visits with Google Analytics (in Europe only after "Accept") and has "Cookie
 settings", and the page has the Privacy section. Without an id the site has no tag, no panel, the strict
 policy and the line that it sets no cookies.
+
+Debian and Ubuntu: when SHA256SUMS lists octomx_<version>_amd64.deb (tools/release/pack-deb.sh), the
+download section has a Debian / Ubuntu block with its link and the apt command; with --apt <folder> (a
+repository made by tools/release/apt-repo.py for the same version) the folder is copied to /apt/
+(https://octomx.com/apt/, with its own .htaccess: the redirect of the .deb to the GitHub release, cache
+and types) and the block also shows how to add the repository, with the key's fingerprint.
 
 torrents: one single-file BitTorrent v1 torrent per archive (tools/site/make-torrent.py), served as
 /torrents/<archive>.torrent, with the web seeds above in url-list and a magnet link next to it.
@@ -44,6 +50,9 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "release"))
+import mxversion  # noqa: E402  [ver-1] the names of a version: shown 6.00, folder 6.0, tag v6.0.0, deb 6.00
 
 ROOT = Path(__file__).resolve().parents[2]
 WEB = ROOT / "website"
@@ -126,8 +135,58 @@ def read_release(rdir, tag_opt):
             die(f"{name}: SHA-256 of the file differs from SHA256SUMS")
         pkgs.append({"key": key, "file": name, "sha256": digest, "size": p.stat().st_size,
                      "label": label, "req": req, "short": short})
-    tag = tag_opt or ("v" + version + (".0" if version.count(".") == 1 else ""))
-    return {"version": version, "tag": tag, "packages": pkgs}
+    # [ver-1] the file names carry the shown version (6.00, tools/release/mxversion.py); the tag is the
+    # full one (v6.0.0, or --tag for a patch release v6.0.1, whose files are still named 6.00)
+    nums = [int(x) for x in version.split(".")] + [0]
+    full = tag_opt[1:] if tag_opt else f"{nums[0]}.{nums[1]}.{nums[2] if len(nums) > 3 else 0}"
+    try:
+        if mxversion.shown(full) != version:
+            die(f"the tag v{full} is version {mxversion.shown(full)}, the archives are named {version}")
+    except ValueError as e:
+        die(f"--tag {tag_opt}: {e}")
+    tag = mxversion.tag(full)
+    # [pkg-1] the Debian package, one more line of SHA256SUMS since 6.00 (optional)
+    deb = None
+    debs = [f for f in sums if re.fullmatch(r"octomx_\d+\.\d+(?:[.+]\d+)?_amd64\.deb", f)]
+    if len(debs) > 1:
+        die(f"SHA256SUMS lists more than one .deb: {debs}")
+    if debs:
+        name = debs[0]
+        if name != f"octomx_{mxversion.deb(full)}_amd64.deb":
+            die(f"{name} is not the package of version {full} (octomx_{mxversion.deb(full)}_amd64.deb)")
+        p = rdir / name
+        if not p.is_file():
+            die(f"{name} is listed in SHA256SUMS but not in {rdir}")
+        digest = sha256_file(p)
+        if digest != sums[name]:
+            die(f"{name}: SHA-256 of the file differs from SHA256SUMS")
+        deb = {"file": name, "sha256": digest, "size": p.stat().st_size}
+    return {"version": version, "tag": tag, "packages": pkgs, "deb": deb,
+            "folder": mxversion.folder(full), "deb_version": mxversion.deb(full)}
+
+
+def read_apt(adir, rel):
+    """[pkg-1] the repository folder of tools/release/apt-repo.py: repo.json, the signed indexes and the
+    public key, for the version of the release folder"""
+    adir = Path(adir)
+    try:
+        info = json.loads((adir / "repo.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        die(f"--apt {adir}: no repo.json from tools/release/apt-repo.py ({e})")
+    for n in ("dists/stable/InRelease", "dists/stable/Release", "dists/stable/Release.gpg",
+              "dists/stable/main/binary-amd64/Packages", "octomx-archive-keyring.gpg", "octomx.sources", ".htaccess"):
+        if not (adir / n).is_file():
+            die(f"--apt {adir}: {n} is missing")
+    if info.get("version") != rel["deb_version"]:
+        die(f"--apt {adir}: the repository has octomx {info.get('version')}, the release folder {rel['deb_version']}")
+    if not re.fullmatch(r"[0-9A-F]{40}", info.get("fingerprint", "")):
+        die(f"--apt {adir}: repo.json has no key fingerprint")
+    if rel["deb"] and (info.get("file") != rel["deb"]["file"] or info.get("sha256") != rel["deb"]["sha256"]):
+        die(f"--apt {adir}: the repository lists another {info.get('file')} than the release folder")
+    big = [f for f in adir.rglob("*") if f.is_file() and f.stat().st_size > 1_000_000]
+    if big and info.get("pool_mode") != "copy":
+        die(f"--apt {adir}: large files in a repository whose .deb redirects: {big}")
+    return info
 
 
 def release_date(tag, date_opt):
@@ -377,7 +436,7 @@ def downloads_html(rel, date, mirrors, arts, ed2k_web=False):
         srcs = [(m, mirror_url(m, rel, f)) for m in mirrors]
         main_url = srcs[0][1]
         sha = p["sha256"]
-        steps = START_STEPS[p["key"]](rel["version"], f)
+        steps = START_STEPS[p["key"]](rel, f)
         more = ""
         alt = [f'<li><a class="src" href="{esc(u)}" data-src="{esc(m["id"])}">{esc(m["name"])}</a></li>'
                for m, u in srcs[1:]]
@@ -433,10 +492,12 @@ START_STEPS = {
         "Windows Firewall may ask whether OctoMX may accept connections.",
     ]),
     "linux": lambda v, f: _li([
-        f"<code>tar xf {esc(f)}</code> and run <code>{esc(f[:-len('.tar.xz')])}/octomx</code>. Qt does not need to be installed.",
+        # [ver-1] the folder inside keeps the plain numbers (OctoMX-6.0-..., what a 5.x installs)
+        f"<code>tar xf {esc(f)}</code> and run <code>OctoMX-{esc(v['folder'])}-linux-x86_64/octomx</code>. "
+        "Qt does not need to be installed.",
         "Run <code>./install-desktop-entry.sh</code> once for a menu entry and icon.",
-        "Needs glibc 2.38 or newer and a libstdc++ from GCC 13.2 or newer (for example Ubuntu 24.04, "
-        "Debian 13, Fedora 39 and later), the normal desktop libraries and OpenSSL 3 for HTTPS. It uses X11; "
+        "Needs glibc 2.38 or newer and a libstdc++ from GCC 14 or newer (for example Ubuntu 24.04, "
+        "Debian 13, Fedora 40 and later), the normal desktop libraries and OpenSSL 3 for HTTPS. It uses X11; "
         "on Wayland desktops it runs through XWayland.",
     ]),
     "macos": lambda v, f: _li([
@@ -448,6 +509,69 @@ START_STEPS = {
         "<code>README-mac.txt</code> in the archive has the details.",
     ]),
 }
+
+
+def fingerprint_groups(fpr):
+    return " ".join(fpr[i:i + 4] for i in range(0, len(fpr), 4))
+
+
+def cmd_box(cmd, label):
+    """[pkg-1] commands to type, with a Copy button (the script shows it; the text stays selectable)"""
+    return (f'<div class="cmd-row"><pre class="field cmd-value" aria-label="{esc(label)}" tabindex="0">{esc(cmd)}</pre>'
+            f'<button class="btn95 btn-copy" type="button" data-copy="{esc(cmd)}" hidden><span class="btn-in">Copy</span></button></div>')
+
+
+APT_SOURCES = "/etc/apt/sources.list.d/octomx.sources"
+
+
+def deb_html(rel, mirrors, apt, arts):
+    """[pkg-1] the Debian / Ubuntu block: (a) the .deb of the release with apt install, (b) the
+    repository; empty when the release has no .deb"""
+    deb = rel["deb"]
+    if not deb:
+        return ""
+    url = mirror_url(mirrors[0], rel, deb["file"])
+    sha_lines = "<wbr>".join(deb["sha256"][i:i + 16] for i in range(0, 64, 16))
+    parts = [f'''
+<section class="pkg-deb" id="dl-deb" aria-labelledby="h-deb">
+  <div class="pkg-head">
+    {art_svg(arts['os-linux'], 32)}
+    <div>
+      <h3 id="h-deb">Debian and Ubuntu</h3>
+      <p class="pkg-req">Ubuntu 24.04 or newer, Debian 13 or newer, x86_64. The same program as the Linux archive, installed in
+      <code>/opt/octomx</code> with a menu entry, and updated by the system with the other packages.</p>
+    </div>
+  </div>
+  <div class="deb-ways">
+  <div class="deb-way">
+    <h4>Install the package</h4>
+    <p class="pkg-file"><a href="{esc(url)}" data-file="{esc(deb['file'])}"><code>{esc(deb['file'])}</code></a>
+      <span class="pkg-size" title="{deb['size']:,} bytes">{human_size(deb['size'])}</span>
+      <span class="deb-sha">SHA-256 <code>{sha_lines}</code></span></p>
+    <p>In a terminal, in the folder of the download:</p>
+    {cmd_box(f"sudo apt install ./{deb['file']}", "Command that installs the package")}
+    <p>{"The package also adds the OctoMX repository, so the next versions come with the system&#39;s updates." if apt else "Install a newer version the same way."}
+      apt may end with a notice that the download was not sandboxed (the file is in your home folder): the package is installed.</p>
+  </div>''']
+    if apt:
+        base = BASE_URL + "apt/"
+        add = (f"sudo wget -qO {APT_SOURCES} {base}octomx.sources\n"
+               "sudo apt update\nsudo apt install octomx")
+        parts.append(f'''
+  <div class="deb-way">
+    <h4>Or add the repository and install from it</h4>
+    {cmd_box(add, "Commands that add the OctoMX repository and install the package")}
+    <p><a href="/apt/octomx.sources">octomx.sources</a> is the file the package installs: the address of the repository and
+      its key (<a href="/apt/octomx-archive-keyring.asc">the key alone</a>), fingerprint
+      <code class="fpr">{fingerprint_groups(apt["fingerprint"])}</code>. The key signs the repository's index only.</p>
+  </div>''')
+    parts.append('''
+  </div>
+  <p class="deb-note">Start it from the menu or with <code>octomx</code>. In the package, OctoMX tells you about a new version and the
+    system installs it. <code>sudo apt remove octomx</code> removes the program; <code>sudo apt purge octomx</code> also removes the
+    repository entry. Your settings and downloads in your home folder stay.</p>
+</section>''')
+    return "".join(parts)
 
 
 def hero_download(rel, mirrors, arts):
@@ -475,7 +599,12 @@ def write_release_links(rel, date, mirrors, path):
                   f"| Magnet | `{cell(p['magnet'])}` |",
                   f"| eD2k | `{cell(p['ed2k'])}` |",
                   f"| SHA-256 | `{p['sha256']}` |", ""]
-    lines += ["`SHA256SUMS` has the checksums of all three and `SHA256SUMS.sig` is its signature. "
+    if rel["deb"]:
+        d = rel["deb"]
+        lines += [f"### Debian and Ubuntu (Ubuntu 24.04 or newer, Debian 13): `{d['file']}`", "",
+                  f"`sudo apt install ./{d['file']}`, or from the repository: see {BASE_URL}#dl-deb", "",
+                  f"SHA-256 `{d['sha256']}`", ""]
+    lines += [f"`SHA256SUMS` has the checksums of all {'four' if rel['deb'] else 'three'} and `SHA256SUMS.sig` is its signature. "
               "Torrent, magnet and eD2k links lead to the same files, with the same checksums.", ""]
     path.write_text("\n".join(lines), encoding="utf-8")
 
@@ -727,10 +856,14 @@ def main():
     ap.add_argument("--force-https", action="store_true")
     ap.add_argument("--ed2k-web-source", action="store_true")
     ap.add_argument("--gtm", help="Google Tag Manager id (default: website/site.json; empty: no tag)")
+    ap.add_argument("--apt", help="the APT repository folder of tools/release/apt-repo.py: served as /apt/")
     args = ap.parse_args()
     gtm = read_gtm(args.gtm)
 
     rel = read_release(args.release_dir, args.tag)
+    apt = read_apt(args.apt, rel) if args.apt else None
+    if apt and not rel["deb"]:
+        die("--apt needs the .deb in the release folder (SHA256SUMS lists octomx_<version>_amd64.deb)")
     date = release_date(rel["tag"], args.date)
     mirrors = read_mirrors(args.mirrors, rel)
     notes_p = args.notes
@@ -762,6 +895,8 @@ def main():
     # torrents of this release (small files, served from the site itself)
     make_torrents(rel, date, mirrors, args.release_dir, out)
     make_ed2k_links(rel, mirrors, args.release_dir, args.ed2k_web_source)
+    if apt:   # [pkg-1] the repository as it is (signed indexes, key, its .htaccess)
+        shutil.copytree(Path(args.apt), out / "apt")
 
     css = (WEB / "css/site.css").read_text(encoding="utf-8")
     css = css.replace("url(../fonts/tahoma.ttf)", f"url({assets.url('fonts/tahoma.ttf')})")
@@ -784,6 +919,7 @@ def main():
     (out / "site.webmanifest").write_text(manifest, encoding="utf-8")
 
     pk = {p["key"]: p for p in rel["packages"]}
+    sums_list = rel["packages"] + ([rel["deb"]] if rel["deb"] else [])
     sums_url = mirror_url(mirrors[0], rel, "SHA256SUMS")
     sig_url = mirror_url(mirrors[0], rel, "SHA256SUMS.sig")
     tokens = {
@@ -799,7 +935,9 @@ def main():
         "NOTES_CLASS": "" if notes else " hidden-notes",
         "SUMS_URL": esc(sums_url),
         "SIG_URL": esc(sig_url),
-        "SUMS_TEXT": esc("\n".join(f"{p['sha256']}  {p['file']}" for p in rel["packages"])),
+        "SUMS_TEXT": esc("\n".join(f"{p['sha256']}  {p['file']}" for p in sums_list)),
+        "SUMS_WHAT": "all three archives and of the Debian package" if rel["deb"] else "all three archives",
+        "DEB": deb_html(rel, mirrors, apt, arts),
         "RELEASE_URL": esc(f"{REPO}/releases/tag/{rel['tag']}"),
         "MAIN_SOURCE": esc(mirrors[0]["name"]),
         "SOURCES_NOTE": esc("GitHub or a mirror" if len(mirrors) > 1 else mirrors[0]["name"]),
@@ -843,11 +981,14 @@ def main():
         "force_https": bool(args.force_https),
         "ed2k_web_source": bool(args.ed2k_web_source),
         "gtm": gtm,
+        "deb": rel["deb"],
+        "apt": {k: apt[k] for k in ("version", "file", "size", "sha256", "fingerprint", "pool_mode", "date")} if apt else None,
     }, indent=1) + "\n", encoding="utf-8")
     write_release_links(rel, date, mirrors, out.parent / "release-links.md")
     total = sum(f.stat().st_size for f in out.rglob("*") if f.is_file())
     nfiles = sum(1 for f in out.rglob("*") if f.is_file())
     print(f"build: OctoMX {rel['version']} ({date.isoformat()}), {len(mirrors)} source(s), "
+          f"{'with the APT repository, ' if apt else ('with the .deb, ' if rel['deb'] else '')}"
           f"{nfiles} files, {total:,} bytes, {'Google tag ' + gtm if gtm else 'no tag'}, in {out}")
 
 

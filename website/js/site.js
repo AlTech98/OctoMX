@@ -52,7 +52,7 @@
     });
   });
   function selectSha(b) {
-    var f = b.parentNode.querySelector(".sha-value");
+    var f = b.parentNode.querySelector(".sha-value, .cmd-value");
     if (!f || !window.getSelection) return false;
     var r = doc.createRange(); r.selectNodeContents(f);
     var s = window.getSelection(); s.removeAllRanges(); s.addRange(r);

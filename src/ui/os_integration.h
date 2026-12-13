@@ -26,7 +26,12 @@
 //   Windows  UserChoiceLatest / UserChoice ProgId, then (real Windows)
 //            IApplicationAssociationRegistration::QueryCurrentDefault, then HKCR (HKCU over HKLM)
 //   Linux    the lookup of xdg-mime (mimeapps.list and <desktop>-mimeapps.list in the config and
-//            data folders, defaults.list, mimeinfo.cache, the desktop files)
+//            data folders, defaults.list, mimeinfo.cache, the desktop files; [Removed Associations] of
+//            the user's lists hide an entry from mimeinfo.cache and the desktop files, as GLib does)
+// [pkg-1] Linux with a system package: its menu entry (/usr/share/applications/octomx.desktop) lists
+//   the types for all users. Checking a box then only makes OctoMX the user's default (mimeapps.list),
+//   no copy of the entry goes into the user's folder; unchecking removes the default and, when the
+//   system would still pick OctoMX through mimeinfo.cache, adds it to [Removed Associations].
 //   macOS    LSCopyDefaultHandlerForURLScheme / LSCopyDefaultRoleHandlerForContentType
 #pragma once
 
@@ -87,6 +92,9 @@ public:
         QString holder;          // otherwise: the program that has it ("qBittorrent"); empty = none or unknown
         bool userOnly = false;   // only the user can give it to OctoMX (in the system's settings page)
         QString note;            // one line: what to do (shown under the box), may be empty
+        // [pkg-1] a menu entry of this copy for all users (a system package, /usr/share/applications)
+        // lists the type: OctoMX is offered for it to every user, whether it opens it is each user's choice
+        bool systemWide = false;
     };
 
     explicit OsIntegration(QObject *parent = nullptr) : QObject(parent) {}
@@ -119,6 +127,8 @@ public:
     // copy of OctoMX, which asks before installing the theme. Windows: HKCU\Software\Classes\.octotheme
     // -> OctoMX.octotheme; Linux: the MIME type application/x-octomx-theme ($XDG_DATA_HOME/mime) and
     // the hidden entry octomx-theme.desktop; macOS: declared in Info.plist. Called by attach().
+    // [ver-1] Linux, installed by the .deb (both files of this copy in a system data folder): nothing is
+    // written for the user, and the user's copies an OctoMX wrote are removed (they would hide the package's).
     virtual bool registerThemeFiles() { return true; }
     // "Shutdown When Xfers Stop": power the computer off (fake: records the call)
     virtual void shutdownComputer() = 0;
@@ -169,6 +179,7 @@ public:
         st.userOnly = blocked[int(a)];
         if (st.userOnly)
             st.note = QCoreApplication::translate("OsIntegration", "Only you can change this in the system settings.");
+        st.systemWide = systemWide[int(a)];
         return st;
     }
     bool hasSystemPage() const override { return systemPage; }
@@ -180,6 +191,7 @@ public:
     QString holders[3];
     bool blocked[3] = {false, false, false};
     bool systemPage = false;
+    bool systemWide[3] = {false, false, false};   // [pkg-1] registered for all users by a system package
 
 private:
     bool m_autostart = false;

@@ -19,10 +19,21 @@
 #     --src DIR     [upd-1] build from this copy of the source (tools/make-source-tree.sh), e.g. a
 #                   snapshot taken while other people edit the checkout; packaging files come from here
 #
-# Produces (version from the top-level CMakeLists project() VERSION, major.minor):
-#   dist/OctoMX-<v>-win64/            + dist/OctoMX-<v>-win64.zip
-#   dist/OctoMX-<v>-linux-x86_64/     + dist/OctoMX-<v>-linux-x86_64.tar.xz
-#   dist/SHA256SUMS                  (sha256 of the archives)
+# Produces (version from the top-level CMakeLists project() VERSION; [ver-1] the names come from
+# tools/release/mxversion.py: <v> the shown version "6.00", <d> the folder version "6.0"):
+#   dist/OctoMX-<d>-win64/            + dist/OctoMX-<v>-win64.zip (holding the folder OctoMX-<d>-win64/)
+#   dist/OctoMX-<d>-linux-x86_64/     + dist/OctoMX-<v>-linux-x86_64.tar.xz (holding OctoMX-<d>-linux-x86_64/)
+#                                    The folder inside keeps the plain numbers in every release: the
+#                                    updater of every 5.x installs only an archive with exactly that
+#                                    folder (v5.15.0 src/api/update_install.cpp:637-643, 827-847) and
+#                                    finds the archive by the pattern OctoMX-<digits and dots>-<platform>
+#                                    (v5.15.0 src/api/update_download.cpp:80-88, update_install.cpp:645-651);
+#                                    the step "release assets" checks that exactly one asset per platform
+#                                    matches that pattern and holds that folder
+#   dist/octomx_<v>_amd64.deb        [pkg-1] Debian / Ubuntu package of the same files (tools/release/pack-deb.sh);
+#                                    with tools/release/files/deb/octomx-archive-keyring.asc (or $MX_APT_KEYRING)
+#                                    it also sets up the OctoMX APT repository (tools/release/apt-repo.py)
+#   dist/SHA256SUMS                  (sha256 of the archives and the .deb)
 #   dist/SHA256SUMS.sig              [upd-1] Ed25519 signature of SHA256SUMS (tools/release/sign.sh) with
 #                                    keys/release_ed25519.pem or $MX_RELEASE_KEY; without a key the
 #                                    release is built UNSIGNED (said loudly) and is never self-installed
@@ -31,6 +42,9 @@
 #   dist/OctoMX-<v>-symbols/         [crash-1] the same files kept beside the release: tools/crash-names.py
 #                                    turns a problem report into function names with them. NEVER upload them
 #   build/release/*.log              every step's log; build/release/summary.txt the evidence
+# Environment: MX_RELEASE_JOBS (parallel build jobs, default 8), MX_APT_KEYRING (public key of the APT
+# repository for the .deb, default tools/release/files/deb/octomx-archive-keyring.asc; a release
+# without it fails, unless MX_DEB_NO_REPO=1 builds a .deb that does not add the repository).
 # Exit status 0 only when every enabled build, package and verification step passed.
 # Details: docs/RELEASE.md.
 set -euo pipefail
@@ -50,7 +64,7 @@ while [ $# -gt 0 ]; do
     --version) VOVERRIDE=$2; shift ;;
     --src) SRC=$(realpath "$2"); shift ;;
     --test-hooks) HOOKS=ON; VERIFY=0 ;;
-    -h|--help) sed -n 2,30p "$0"; exit 0 ;;
+    -h|--help) sed -n 2,49p "$0"; exit 0 ;;
     *) echo "unknown option $1" >&2; exit 2 ;;
   esac
   shift
@@ -65,16 +79,22 @@ if [ -n "$VOVERRIDE" ]; then
   VERSION_FULL=$VOVERRIDE
   VERSION_ARGS=(-DCMAKE_PROJECT_OctoMX_INCLUDE="$ROOT/tools/release/version-override.cmake" -DMX_VERSION_OVERRIDE="$VOVERRIDE")
 fi
-VERSION=$(cut -d. -f1-2 <<<"$VERSION_FULL")
-export OCTOMX_RELEASE_VERSION=$VERSION
+# [ver-1] the names of this version (one rule, tools/release/mxversion.py): VERSION "6.00" for the file
+# names and texts, VDIR "6.0" for the folder inside the archives, DEBV "6.00" (with the patch: 6.00.1)
+eval "$(python3 -I "$ROOT/tools/release/mxversion.py" all "$VERSION_FULL" | sed 's/^/MXV_/; s/ / MXV_/g')"
+VERSION=$MXV_shown; VDIR=$MXV_folder; DEBV=$MXV_deb
+export OCTOMX_RELEASE_FULL=$VERSION_FULL OCTOMX_SOURCE_TAG=${OCTOMX_SOURCE_TAG:-$MXV_tag}
 LOG=$ROOT/build/release
 DIST=$ROOT/dist
 BL=$ROOT/build/release-linux
 BW=$ROOT/build/release-win
 if [ -n "$OUT" ]; then LOG=$OUT/log; DIST=$OUT/dist; BL=$OUT/linux; BW=$OUT/win; fi
 SYM=$LOG/symbols
-WIN_NAME=OctoMX-$VERSION-win64
-LIN_NAME=OctoMX-$VERSION-linux-x86_64
+WIN_NAME=OctoMX-$VDIR-win64            # the folders (and the archives' top folders)
+LIN_NAME=OctoMX-$VDIR-linux-x86_64
+WIN_ZIP=OctoMX-$VERSION-win64.zip       # the archive files
+LIN_TXZ=OctoMX-$VERSION-linux-x86_64.tar.xz
+DEB_NAME=octomx_${DEBV}_amd64.deb   # [pkg-1] 6.0.0 -> 6.00, 6.0.1 -> 6.00.1 (tools/release/pack-deb.sh)
 H=$ROOT/tools/release
 mkdir -p "$LOG" "$SYM" "$DIST"
 SUMMARY=$LOG/summary.txt
@@ -83,13 +103,17 @@ say() { echo "$*"; echo "$*" >> "$SUMMARY"; }
 step() { echo; echo "=== $* ($(date +%T))"; }
 fail() { say "FAILED: $*"; exit 1; }
 
-say "OctoMX release $VERSION ($VERSION_FULL), $(date -u +%Y-%m-%dT%H:%MZ)$([ "$SRC" != "$ROOT" ] && echo ", source $SRC")"
+say "OctoMX release $VERSION ($VERSION_FULL, folder $VDIR, tag $MXV_tag), $(date -u +%Y-%m-%dT%H:%MZ)$([ "$SRC" != "$ROOT" ] && echo ", source $SRC")"
 # [lang-1] no language ships incomplete or stale: tools/lang/check_all.sh, the same command as the ctest
 # lang_checks (the generated catalogs of the core's texts and the settings' labels current with the source,
 # every translation complete and current, no interface text without tr()). The settings' labels come from the
 # program mx_langdump: a small Linux tree of its own builds it (the release trees build no test programs)
 step "Translations"
 LANGTREE=$LOG/langdump
+# [pkg-1c] a source from before the languages (--src of v5.x, the update e2e's old version) has no check to run
+if [ ! -f "$SRC/tools/lang/check_all.sh" ]; then
+  say "translations: none in this source (no tools/lang/check_all.sh)"
+else
 ( source "$ROOT/toolchain/env.sh" > /dev/null 2>&1
   "$ROOT/tools/configure-linux.sh" -S "$SRC" "$LANGTREE" -DMX_UI_ONLY=ON -DMX_BUILD_TESTS=OFF > "$LOG/langdump.cmake.log" 2>&1 \
     && ninja -C "$LANGTREE" mx_langdump > "$LOG/langdump.build.log" 2>&1 ) \
@@ -97,6 +121,7 @@ LANGTREE=$LOG/langdump
 "$SRC/tools/lang/check_all.sh" --root "$SRC" --dump "$LANGTREE/bin/mx_langdump" > "$LOG/translations.log" 2>&1 \
   || { tail -n 40 "$LOG/translations.log"; fail "a translation check failed (see $LOG/translations.log; the fix is tools/lang-update.sh)"; }
 say "translations: complete and current, catalogs current ($(ls "$SRC"/translations/octomx_*.ts | wc -l) files)"
+fi
 # Optimised build with full debug info (split off below), no tests, no fault-injection hooks.
 COMMON_ARGS=(-DCMAKE_BUILD_TYPE=Release
              "-DCMAKE_CXX_FLAGS_RELEASE=-O2 -g -DNDEBUG" "-DCMAKE_C_FLAGS_RELEASE=-O2 -g -DNDEBUG"
@@ -112,9 +137,12 @@ build_tree() { # <configure script> <dir> <tag> [extra cmake args]
   if [ $REUSE = 0 ]; then rm -rf "$dir"; fi
   "$conf" -S "$SRC" "$dir" "${COMMON_ARGS[@]}" "$@" > "$LOG/$tag.cmake.log" 2>&1 \
     || { tail -n 20 "$LOG/$tag.cmake.log"; fail "$tag configure (see $LOG/$tag.cmake.log)"; }
-  ninja -C "$dir" -j8 octomx > "$LOG/$tag.build.log" 2>&1 \
+  ninja -C "$dir" -j"${MX_RELEASE_JOBS:-8}" octomx > "$LOG/$tag.build.log" 2>&1 \
     || { grep -m5 -E 'error|FAILED' "$LOG/$tag.build.log"; fail "$tag build (see $LOG/$tag.build.log)"; }
   grep -q "MX_TEST_HOOKS:BOOL=$HOOKS" "$dir/CMakeCache.txt" || fail "$tag: MX_TEST_HOOKS is not $HOOKS"
+  # [pkg-1c] Qt's own texts (standard buttons and dialogs) are embedded beside each language's (src/ui/CMakeLists.txt):
+  # without the Qt installation's qtbase_<lang>.qm the configure only warns, a release must not ship like that
+  grep -q "Qt's own translation for" "$LOG/$tag.cmake.log" && fail "$tag: $(grep -m1 -o "Qt's own translation for [^ ]*" "$LOG/$tag.cmake.log") is missing (see $LOG/$tag.cmake.log)"
   say "$tag: built $(basename "$dir")/bin/octomx* ($(grep -c 'octomx: using plugin' "$LOG/$tag.cmake.log") network plugin modules)"
 }
 
@@ -137,10 +165,25 @@ if [ $DO_LINUX = 1 ]; then
   "$H/manifest.sh" "$DIST/$LIN_NAME" "$VERSION_FULL" linux-x86_64 > "$LOG/manifest-linux.log" 2>&1 \
     || { cat "$LOG/manifest-linux.log"; fail "Linux manifest"; }
   say "linux: $(cat "$LOG/manifest-linux.log")"
-  rm -f "$DIST/$LIN_NAME.tar.xz"
-  tar -C "$DIST" --owner=0 --group=0 --sort=name -cf - "$LIN_NAME" | xz -T4 -9 > "$DIST/$LIN_NAME.tar.xz"
-  say "linux: $LIN_NAME.tar.xz $(du -h "$DIST/$LIN_NAME.tar.xz" | cut -f1), $(find "$DIST/$LIN_NAME" -type f | wc -l) files, $(du -sh "$DIST/$LIN_NAME" | cut -f1) unpacked"
+  rm -f "$DIST/$LIN_TXZ"
+  tar -C "$DIST" --owner=0 --group=0 --sort=name -cf - "$LIN_NAME" | xz -T4 -9 > "$DIST/$LIN_TXZ"
+  say "linux: $LIN_TXZ (folder $LIN_NAME) $(du -h "$DIST/$LIN_TXZ" | cut -f1), $(find "$DIST/$LIN_NAME" -type f | wc -l) files, $(du -sh "$DIST/$LIN_NAME" | cut -f1) unpacked"
   grep -E '^(bundled|plugins|system)' "$LOG/pack-linux.log" | sed 's/^/  /' | tee -a "$SUMMARY"
+
+  step "Debian package"   # [pkg-1] the same files as the tar.xz, under /opt/octomx
+  rm -f "$DIST/$DEB_NAME"
+  # reproducible: the time of the source's last commit (the same input gives the same .deb)
+  SDE=$(git -C "$SRC" log -1 --format=%ct 2>/dev/null || git -C "$ROOT" log -1 --format=%ct)
+  KEYARGS=()
+  [ -z "${MX_APT_KEYRING:-}" ] || KEYARGS=(--keyring "$MX_APT_KEYRING")
+  # a release .deb without the repository would leave its users without updates: only on purpose
+  if [ $HOOKS = OFF ] && [ -z "${MX_APT_KEYRING:-}" ] && [ ! -f "$H/files/deb/octomx-archive-keyring.asc" ]; then
+    [ "${MX_DEB_NO_REPO:-}" = 1 ] && KEYARGS=(--no-repo) \
+      || fail "Debian package: no repository key (tools/release/files/deb/octomx-archive-keyring.asc, see docs/RELEASE.md); MX_DEB_NO_REPO=1 builds the .deb without the repository"
+  fi
+  SOURCE_DATE_EPOCH=$SDE "$H/pack-deb.sh" "$DIST/$LIN_NAME" "$DIST" "${KEYARGS[@]}" > "$LOG/pack-deb.log" 2>&1 \
+    || { tail -n 20 "$LOG/pack-deb.log"; fail "Debian package (see $LOG/pack-deb.log)"; }
+  grep -E '^(deb|Depends|floor|repository|WARNING)' "$LOG/pack-deb.log" | sed 's/^/  /' | tee -a "$SUMMARY"
 fi
 if [ $DO_WIN = 1 ]; then
   step "Windows package"
@@ -150,9 +193,9 @@ if [ $DO_WIN = 1 ]; then
   "$H/manifest.sh" "$DIST/$WIN_NAME" "$VERSION_FULL" win64 > "$LOG/manifest-win.log" 2>&1 \
     || { cat "$LOG/manifest-win.log"; fail "Windows manifest"; }
   say "win: $(cat "$LOG/manifest-win.log")"
-  rm -f "$DIST/$WIN_NAME.zip"
-  (cd "$DIST" && 7z a -tzip -mx=9 "$WIN_NAME.zip" "$WIN_NAME" > "$LOG/zip-win.log")
-  say "win: $WIN_NAME.zip $(du -h "$DIST/$WIN_NAME.zip" | cut -f1), $(find "$DIST/$WIN_NAME" -type f | wc -l) files, $(du -sh "$DIST/$WIN_NAME" | cut -f1) unpacked"
+  rm -f "$DIST/$WIN_ZIP"
+  (cd "$DIST" && 7z a -tzip -mx=9 "$WIN_ZIP" "$WIN_NAME" > "$LOG/zip-win.log")
+  say "win: $WIN_ZIP (folder $WIN_NAME) $(du -h "$DIST/$WIN_ZIP" | cut -f1), $(find "$DIST/$WIN_NAME" -type f | wc -l) files, $(du -sh "$DIST/$WIN_NAME" | cut -f1) unpacked"
   grep -E '^(shipped|plugins|system)' "$LOG/pack-win.log" | sed 's/^/  /' | tee -a "$SUMMARY"
 fi
 
@@ -167,9 +210,18 @@ fi
 
 step "SHA256SUMS"
 # [mac-1] the macOS package of the same version, fetched before from CI (tools/release/fetch-mac.sh)
-(cd "$DIST" && rm -f SHA256SUMS && for f in "$WIN_NAME.zip" "$LIN_NAME.tar.xz" "${WIN_NAME%-win64}"-macos-*.zip; do
+# [pkg-1] and the .deb: one more line, which every updater since 5.2 ignores (it looks up its own archive by name)
+(cd "$DIST" && rm -f SHA256SUMS && for f in "$WIN_ZIP" "$LIN_TXZ" "$DEB_NAME" "OctoMX-$VERSION"-macos-*.zip; do
    if [ -f "$f" ]; then sha256sum "$f"; fi; done > SHA256SUMS)
 sed 's/^/  /' "$DIST/SHA256SUMS" | tee -a "$SUMMARY"
+
+step "release assets (what a 5.x updater finds)"
+# [ver-1] the assets are the files of SHA256SUMS (and SHA256SUMS, SHA256SUMS.sig). A 5.x looks first for
+# OctoMX-<major.minor as plain numbers>-<platform>.<ext> (never there from 6.00 on: the files say 6.00),
+# then takes the FIRST asset of the pattern below: exactly one per platform, and its one top folder must
+# be the plain-number spelling, or the 5.x refuses it (tools/release/mxversion.py, docs/RELEASE.md).
+python3 -I "$H/check-assets.py" "$DIST" "$VERSION_FULL" $([ $DO_LINUX = 1 ] && [ $DO_WIN = 1 ] || echo --partial) 2>&1 | tee -a "$SUMMARY"
+[ "${PIPESTATUS[0]}" = 0 ] || fail "release assets (see above)"
 
 step "SHA256SUMS.sig (release signature)"
 UNSIGNED=0
@@ -196,7 +248,7 @@ fi
 if [ $VERIFY = 1 ]; then
   if [ $DO_LINUX = 1 ]; then
     step "Linux verification (env -i, ldd, real core)"
-    if "$H/verify-linux.sh" "$DIST/$LIN_NAME.tar.xz" "$LOG/verify-linux" > "$LOG/verify-linux.log" 2>&1; then
+    if "$H/verify-linux.sh" "$DIST/$LIN_TXZ" "$LOG/verify-linux" > "$LOG/verify-linux.log" 2>&1; then
       grep -E '^(OK|INFO|WARN)' "$LOG/verify-linux.log" | sed 's/^/  linux /' | tee -a "$SUMMARY"
     else
       grep -E '^(OK|INFO|WARN|FAIL)' "$LOG/verify-linux.log" | sed 's/^/  linux /' | tee -a "$SUMMARY"
@@ -205,7 +257,7 @@ if [ $VERIFY = 1 ]; then
   fi
   if [ $DO_WIN = 1 ]; then
     step "Windows verification (wine, clean PATH, imports)"
-    if "$H/verify-win.sh" "$DIST/$WIN_NAME.zip" "$LOG/verify-win" ${XVNC:+--xvnc "$XVNC"} > "$LOG/verify-win.log" 2>&1; then
+    if "$H/verify-win.sh" "$DIST/$WIN_ZIP" "$LOG/verify-win" ${XVNC:+--xvnc "$XVNC"} > "$LOG/verify-win.log" 2>&1; then
       grep -E '^(OK|INFO|WARN)' "$LOG/verify-win.log" | sed 's/^/  win /' | tee -a "$SUMMARY"
     else
       grep -E '^(OK|INFO|WARN|FAIL)' "$LOG/verify-win.log" | sed 's/^/  win /' | tee -a "$SUMMARY"

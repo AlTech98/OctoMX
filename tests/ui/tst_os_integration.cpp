@@ -4,6 +4,9 @@
 // registry layout over an INI file. Never touches the real HOME or registry.
 // [ren-1] legacy registrations (copies installed before 5.0) that point at this copy move to the
 // current names, others stay.
+// [pkg-1] a system package's menu entry (/usr/share/applications/octomx.desktop, Exec through
+// /usr/bin/octomx or the PATH) is read as this copy, registered for all users; the boxes change only
+// the user's default, without a copy of the entry in the user's folder.
 #include <QtCore/QCryptographicHash>
 #include <QtCore/QDir>
 #include <QtCore/QFile>
@@ -441,6 +444,138 @@ private slots:
         QVERIFY(after.contains(QStringLiteral("Icon=octomx")));
         QVERIFY(!after.contains(QStringLiteral("MimeType=")));
         QVERIFY(!os->isHandler(OsIntegration::Assoc::Magnet));
+    }
+
+    // [pkg-1] OctoMX installed by a system package: its entry in the system's applications folder lists
+    // the three types for all users (what tools/release/pack-deb.sh installs and update-desktop-database
+    // puts into mimeinfo.cache)
+    void xdgSystemPackage()
+    {
+#ifdef Q_OS_WIN
+        QSKIP("the XDG backend is not used on Windows");
+#endif
+        OsIntegration::Options o = opts(QStringLiteral("xdgsys"), false);
+        const QString base = m_root + QStringLiteral("/xdgsys");
+        const QString pkg = base + QStringLiteral("/opt/octomx");
+        o.exePath = pkg + QStringLiteral("/bin/octomx");
+        o.exeArgs.clear();
+        write(pkg + QStringLiteral("/octomx"), "#!/bin/sh\n");
+        QFile::setPermissions(pkg + QStringLiteral("/octomx"), QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
+        write(pkg + QStringLiteral("/bin/octomx"), "elf");
+        write(pkg + QStringLiteral("/share/applications/octomx.desktop"),
+              "[Desktop Entry]\nType=Application\nName=OctoMX\nExec=@PREFIX@/octomx %U\nIcon=octomx\n"
+              "MimeType=x-scheme-handler/magnet;x-scheme-handler/ed2k;application/x-bittorrent;\n");
+        // /usr/bin/octomx -> /opt/octomx/octomx, the entry starts the link
+        QDir().mkpath(base + QStringLiteral("/usr-bin"));
+        QVERIFY(QFile::link(pkg + QStringLiteral("/octomx"), base + QStringLiteral("/usr-bin/octomx")));
+        const QString sys = o.dataDirs.first() + QStringLiteral("/applications/");
+        write(sys + QStringLiteral("octomx.desktop"),
+              QStringLiteral("[Desktop Entry]\nType=Application\nName=OctoMX\nExec=%1/usr-bin/octomx %U\nIcon=octomx\n"
+                             "MimeType=x-scheme-handler/magnet;x-scheme-handler/ed2k;application/x-bittorrent;\n").arg(base).toUtf8());
+        write(sys + QStringLiteral("org.qbittorrent.qBittorrent.desktop"),
+              "[Desktop Entry]\nType=Application\nName=qBittorrent\nExec=qbittorrent %U\nMimeType=application/x-bittorrent;\n");
+        write(sys + QStringLiteral("mimeinfo.cache"), "[MIME Cache]\napplication/x-bittorrent=org.qbittorrent.qBittorrent.desktop;octomx.desktop;\n"
+                                                      "x-scheme-handler/ed2k=octomx.desktop;\nx-scheme-handler/magnet=octomx.desktop;\n");
+        std::unique_ptr<OsIntegration> os(OsIntegration::createXdg(o));
+        using A = OsIntegration::Assoc;
+        // nothing chosen by the user: the system's cache names the package's entry, read as this copy
+        for (A a : {A::Magnet, A::Ed2k}) {
+            const OsIntegration::HandlerState st = os->handlerState(a);
+            QVERIFY(st.ours);
+            QVERIFY(st.systemWide);
+            QVERIFY(st.holder.isEmpty());
+        }
+        // another program comes first for .torrent: named, OctoMX still offered to all users
+        OsIntegration::HandlerState t = os->handlerState(A::Torrent);
+        QVERIFY(!t.ours && t.systemWide);
+        QCOMPARE(t.holder, QStringLiteral("qBittorrent"));
+        // checking makes OctoMX the user's default, without a copy of the entry in the user's folder
+        QVERIFY(os->setHandler(A::Torrent, true));
+        QVERIFY(os->isHandler(A::Torrent));
+        QVERIFY(!QFileInfo::exists(o.dataHome + QStringLiteral("/applications/octomx.desktop")));
+        QVERIFY(readAll(o.configHome + QStringLiteral("/mimeapps.list")).contains(QStringLiteral("application/x-bittorrent=octomx.desktop")));
+        // unchecking where the system would still pick OctoMX: the user's [Removed Associations] takes it away
+        QVERIFY(os->setHandler(A::Magnet, false));
+        QVERIFY(!os->isHandler(A::Magnet));
+        QVERIFY(os->handlerState(A::Magnet).systemWide);
+        QVERIFY(os->handlerState(A::Magnet).holder.isEmpty());   // "No program opens them now."
+        QString list = readAll(o.configHome + QStringLiteral("/mimeapps.list"));
+        QVERIFY2(list.contains(QStringLiteral("[Removed Associations]\nx-scheme-handler/magnet=octomx.desktop;")), qPrintable(list));
+        QVERIFY(os->isHandler(A::Ed2k));   // the other types stay as they are
+        // and checking again gives it back
+        QVERIFY(os->setHandler(A::Magnet, true));
+        QVERIFY(os->isHandler(A::Magnet));
+        list = readAll(o.configHome + QStringLiteral("/mimeapps.list"));
+        QVERIFY2(!list.contains(QStringLiteral("[Removed Associations]\nx-scheme-handler/magnet")), qPrintable(list));
+        QVERIFY(!QFileInfo::exists(o.dataHome + QStringLiteral("/applications/octomx.desktop")));
+        // the entry may name the program through the PATH ("octomx %U"), as distribution entries do
+        write(sys + QStringLiteral("octomx.desktop"),
+              "[Desktop Entry]\nType=Application\nName=OctoMX\nExec=octomx %U\nMimeType=x-scheme-handler/ed2k;\n");
+        const QByteArray path = qgetenv("PATH");
+        qputenv("PATH", (base + QStringLiteral("/usr-bin:")).toUtf8() + path);
+        QVERIFY(os->isHandler(A::Ed2k));
+        QVERIFY(os->handlerState(A::Ed2k).systemWide);
+        QVERIFY(!os->handlerState(A::Torrent).systemWide);   // that entry no longer lists .torrent
+        qputenv("PATH", path);
+        // an entry of another copy in the system folder is not ours and not "registered for OctoMX"
+        write(sys + QStringLiteral("octomx.desktop"),
+              "[Desktop Entry]\nType=Application\nName=OctoMX\nExec=/elsewhere/octomx %U\nMimeType=x-scheme-handler/ed2k;\n");
+        QVERIFY(!os->isHandler(A::Ed2k));
+        QVERIFY(!os->handlerState(A::Ed2k).systemWide);
+    }
+
+    // [ver-1] the theme file type: the system package has the type and the hidden entry for all users
+    // (tools/release/pack-deb.sh), so this copy writes none for the user and takes away the copies an
+    // OctoMX wrote there before; a file of the user's own and the files of another copy's package stay
+    void xdgSystemThemeFiles()
+    {
+#ifdef Q_OS_WIN
+        QSKIP("the XDG backend is not used on Windows");
+#endif
+        OsIntegration::Options o = opts(QStringLiteral("xdgsystheme"), false);
+        const QString pkg = m_root + QStringLiteral("/xdgsystheme/opt/octomx");
+        o.exePath = pkg + QStringLiteral("/bin/octomx");
+        o.exeArgs.clear();
+        write(pkg + QStringLiteral("/octomx"), "#!/bin/sh\n");
+        QFile::setPermissions(pkg + QStringLiteral("/octomx"), QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
+        write(pkg + QStringLiteral("/bin/octomx"), "elf");
+        write(pkg + QStringLiteral("/share/applications/octomx.desktop"),
+              "[Desktop Entry]\nType=Application\nName=OctoMX\nExec=@PREFIX@/octomx %U\nIcon=octomx\n");
+        const QString userXml = o.dataHome + QStringLiteral("/mime/packages/octomx-theme.xml");
+        const QString userEntry = o.dataHome + QStringLiteral("/applications/octomx-theme.desktop");
+        std::unique_ptr<OsIntegration> os(OsIntegration::createXdg(o));
+        // no package: the user's own files (theme-1), as before
+        QVERIFY(os->registerThemeFiles());
+        QVERIFY(QFileInfo::exists(userXml));
+        QVERIFY(readAll(userEntry).contains(QStringLiteral("MimeType=application/x-octomx-theme;")));
+        // the package's files (tools/release/files/deb/, what pack-deb.sh installs) are the same as the
+        // user's, the program folder apart: the user's copies go, nothing new is written
+        const QString debFiles = QStringLiteral(MX_SOURCE_DIR "/tools/release/files/deb/");
+        const QString debXml = readAll(debFiles + QStringLiteral("octomx-theme.xml"));
+        const QString debEntry = readAll(debFiles + QStringLiteral("octomx-theme.desktop"));
+        QCOMPARE(debXml, readAll(userXml));
+        QCOMPARE(QString(debEntry).replace(QStringLiteral("Exec=/opt/octomx/octomx %U"), QStringLiteral("Exec=%1/bin/octomx %U").arg(pkg)),
+                 readAll(userEntry));
+        const QString sys = o.dataDirs.first();
+        write(sys + QStringLiteral("/mime/packages/octomx-theme.xml"), debXml.toUtf8());
+        write(sys + QStringLiteral("/applications/octomx-theme.desktop"),
+              QString(debEntry).replace(QStringLiteral("/opt/octomx/octomx"), pkg + QStringLiteral("/octomx")).toUtf8());
+        QVERIFY(os->registerThemeFiles());
+        QVERIFY(!QFileInfo::exists(userXml));
+        QVERIFY(!QFileInfo::exists(userEntry));
+        QVERIFY(os->registerThemeFiles());   // and stays so at every start
+        QVERIFY(!QFileInfo::exists(userEntry));
+        // a user's own entry of that name (not written by OctoMX) stays as it is
+        write(userEntry, "[Desktop Entry]\nType=Application\nName=My theme opener\nExec=/usr/bin/true %U\nMimeType=application/x-octomx-theme;\n");
+        QVERIFY(os->registerThemeFiles());
+        QVERIFY(readAll(userEntry).contains(QStringLiteral("My theme opener")));
+        QFile::remove(userEntry);
+        // the system entry starts another copy: not this copy's package, the user's files are written
+        write(sys + QStringLiteral("/applications/octomx-theme.desktop"),
+              "[Desktop Entry]\nType=Application\nName=OctoMX\nExec=/elsewhere/octomx %U\nMimeType=application/x-octomx-theme;\n");
+        QVERIFY(os->registerThemeFiles());
+        QVERIFY(QFileInfo::exists(userXml));
+        QVERIFY(readAll(userEntry).contains(QStringLiteral("Exec=%1/bin/octomx %U").arg(pkg)));
     }
 
     // [iss-7] the fake backend: a type another program keeps (the UI test seam)

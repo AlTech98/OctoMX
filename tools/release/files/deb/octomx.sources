@@ -1,0 +1,11 @@
+# The OctoMX package repository: "apt upgrade" installs new versions of OctoMX from here.
+# Installed by the octomx package (https://octomx.com/#dl-deb). To stop it, change "Enabled: yes"
+# to "Enabled: no" below: a package update keeps your change. The key under Signed-By is the
+# repository's signing key; apt trusts it for this repository only.
+Enabled: yes
+Types: deb
+URIs: https://octomx.com/apt
+Suites: stable
+Components: main
+Architectures: amd64
+Signed-By: @OCTOMX_ARCHIVE_KEY@

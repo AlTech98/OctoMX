@@ -2859,6 +2859,26 @@
         <translation>Questo router DHT non ha risposto, un altro sì: nessun problema.</translation>
     </message>
     <message>
+        <source>This OctoMX was installed by a system package (%1), so the package manager installs new versions: OctoMX does not download or replace its own files.</source>
+        <translation>Questo OctoMX è stato installato da un pacchetto di sistema (%1), quindi le nuove versioni le installa il gestore dei pacchetti: OctoMX non scarica né sostituisce i propri file.</translation>
+    </message>
+    <message>
+        <source>This OctoMX was installed by a system package (%1), so the package manager installs new versions: OctoMX does not download or replace its own files. Use the system&apos;s software updates, or in a terminal:
+%2</source>
+        <translation>Questo OctoMX è stato installato da un pacchetto di sistema (%1), quindi le nuove versioni le installa il gestore dei pacchetti: OctoMX non scarica né sostituisce i propri file. Usa gli aggiornamenti software del sistema, oppure in un terminale:
+%2</translation>
+    </message>
+    <message>
+        <source>This OctoMX was installed by a system package, so the package manager installs new versions: OctoMX does not download or replace its own files.</source>
+        <translation>Questo OctoMX è stato installato da un pacchetto di sistema, quindi le nuove versioni le installa il gestore dei pacchetti: OctoMX non scarica né sostituisce i propri file.</translation>
+    </message>
+    <message>
+        <source>This OctoMX was installed by a system package, so the package manager installs new versions: OctoMX does not download or replace its own files. Use the system&apos;s software updates, or in a terminal:
+%1</source>
+        <translation>Questo OctoMX è stato installato da un pacchetto di sistema, quindi le nuove versioni le installa il gestore dei pacchetti: OctoMX non scarica né sostituisce i propri file. Usa gli aggiornamenti software del sistema, oppure in un terminale:
+%1</translation>
+    </message>
+    <message>
         <source>This computer has no route to the internet: check the network cable or Wi-Fi.</source>
         <translation>Questo computer non ha una via verso Internet: controlla il cavo di rete o il Wi-Fi.</translation>
     </message>
@@ -7453,8 +7473,8 @@
         <translation>Copia il nome di questa riga negli appunti</translation>
     </message>
     <message>
-        <source>Show the files this user shares (OctoMX and eD2k users; other networks do not allow it)</source>
-        <translation>Mostra i file condivisi da questo utente (utenti OctoMX ed eD2k; le altre reti non lo permettono)</translation>
+        <source>Show the files this user shares (OctoMX, Gnutella and Soulseek users; other networks do not allow it)</source>
+        <translation>Mostra i file condivisi da questo utente (utenti OctoMX, Gnutella e Soulseek; le altre reti non lo permettono)</translation>
     </message>
     <message>
         <source>Open a private message window with this user</source>
@@ -10251,6 +10271,14 @@ Attuale: %2</translation>
         <translation>Quale programma avvia ora il sistema per %1.</translation>
     </message>
     <message>
+        <source>Installed for all users by a system package, OctoMX is registered for these links and files. Whether it opens them is each user&apos;s choice: the boxes above change it for you only.</source>
+        <translation>Installato per tutti gli utenti da un pacchetto di sistema, OctoMX è registrato per questi link e file. Se li apre è una scelta di ciascun utente: le caselle qui sopra la cambiano solo per te.</translation>
+    </message>
+    <message>
+        <source>The package&apos;s menu entry lists the three types for every user of this computer. A check makes OctoMX your default program for the type; without it the system uses another program or asks.</source>
+        <translation>La voce di menu del pacchetto elenca i tre tipi per ogni utente di questo computer. Una spunta rende OctoMX il tuo programma predefinito per il tipo; senza, il sistema usa un altro programma o chiede.</translation>
+    </message>
+    <message>
         <source>Default apps...</source>
         <translation>App predefinite...</translation>
     </message>
@@ -10367,6 +10395,28 @@ all&apos;avvio del computer</translation>
     <message>
         <source>No request at start. Help &gt; Check for Updates... still checks when you ask.</source>
         <translation>Nessuna richiesta all&apos;avvio. Aiuto &gt; Cerca aggiornamenti... controlla comunque quando lo chiedi.</translation>
+    </message>
+    <message>
+        <source>Not available: this OctoMX was installed by a system package, so the package manager installs new versions. OctoMX only tells you about them.</source>
+        <translation>Non disponibile: questo OctoMX è stato installato da un pacchetto di sistema, quindi le nuove versioni le installa il gestore dei pacchetti. OctoMX te le segnala soltanto.</translation>
+    </message>
+    <message>
+        <source>Installed by a system package: its package manager installs new versions.</source>
+        <translation>Installato da un pacchetto di sistema: le nuove versioni le installa il suo gestore dei pacchetti.</translation>
+    </message>
+    <message>
+        <source>Installed by a system package (%1): its package manager installs new versions.</source>
+        <translation>Installato da un pacchetto di sistema (%1): le nuove versioni le installa il suo gestore dei pacchetti.</translation>
+    </message>
+    <message>
+        <source>Use the system&apos;s software updates. OctoMX never replaces its own files here.</source>
+        <translation>Usa gli aggiornamenti software del sistema. Qui OctoMX non sostituisce mai i propri file.</translation>
+    </message>
+    <message>
+        <source>Use the system&apos;s software updates, or in a terminal: %1
+OctoMX never replaces its own files here.</source>
+        <translation>Usa gli aggiornamenti software del sistema, oppure in un terminale: %1
+Qui OctoMX non sostituisce mai i propri file.</translation>
     </message>
     <message>
         <source>Interface and Logs</source>
@@ -11781,8 +11831,8 @@ all&apos;avvio del computer</translation>
         <translation>Torna indietro</translation>
     </message>
     <message>
-        <source>A theme folder is used where it is: copy it into the themes folder (Open Themes Folder).</source>
-        <translation>Una cartella di tema si usa dove si trova: copiala nella cartella dei temi (Apri cartella temi).</translation>
+        <source>A theme in a folder is not installed: copy the folder into the themes folder (Open Themes Folder).</source>
+        <translation>Un tema in una cartella non viene installato: copia la cartella nella cartella dei temi (Apri cartella temi).</translation>
     </message>
     <message>
         <source>The theme %1 cannot be used: %2.</source>
@@ -21006,6 +21056,10 @@ Le versioni sono elencate su %1</translation>
         <translation>OctoMX non è riuscito a installarla da solo: %1</translation>
     </message>
     <message>
+        <source>Open Download Page shows the release in your web browser.</source>
+        <translation>Apri pagina download mostra la versione nel browser.</translation>
+    </message>
+    <message>
         <source>Open Download Page shows the release in your web browser, to install it by hand.</source>
         <translation>Apri pagina download mostra la versione nel browser, per installarla a mano.</translation>
     </message>
@@ -21854,8 +21908,8 @@ Le versioni sono elencate su %1</translation>
         <translation>Impossibile scrivere %1.</translation>
     </message>
     <message>
-        <source>A theme folder is used where it is: copy it into the themes folder (Open Themes Folder).</source>
-        <translation>Una cartella di tema si usa dove si trova: copiala nella cartella dei temi (Apri cartella temi).</translation>
+        <source>A theme in a folder is not installed: copy the folder into the themes folder (Open Themes Folder).</source>
+        <translation>Un tema in una cartella non viene installato: copia la cartella nella cartella dei temi (Apri cartella temi).</translation>
     </message>
     <message>
         <source>The theme %1 cannot be used: %2.</source>

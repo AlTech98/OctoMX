@@ -409,6 +409,11 @@ int verifyCommand(int argc, char **argv)
                 if (rel != QLatin1String(mx::upd::kManifestName) && !m.contains(rel))
                     extra << rel;
             }
+            // [pkg-1] the marker a system package (the .deb) adds next to the archive's files
+            const mx::upd::SystemPackage pkg = mx::upd::systemPackageOf(manifestDir);
+            if (pkg.installed && extra.removeAll(QString::fromLatin1(mx::upd::kSystemPackageMarker)) > 0)
+                out << QStringLiteral("INFO %1: installed by a system package (%2), not a file of the archive")
+                           .arg(QString::fromLatin1(mx::upd::kSystemPackageMarker), pkg.manager);
             line(extra.isEmpty(), extra.isEmpty() ? QStringLiteral("MANIFEST.txt lists every file of the package")
                                                   : QStringLiteral("files not in MANIFEST.txt: %1").arg(extra.join(QLatin1Char(' ')).left(400)));
         }

@@ -48,7 +48,10 @@ QList<int> parseVersion(const QString &tag);
 // numeric comparison, missing parts count as 0 ("4.1" == "4.1.0"): -1 a < b, 0 equal, 1 a > b;
 // an unparseable side compares as 0.0.0
 int compareVersions(const QString &a, const QString &b);
-// "4.2.0" -> "4.2", "4.2.1" -> "4.2.1" (how the version is shown to the user)
+// how a version is shown to the user [ver-1]: from 6 on the minor has at least two digits ("6.0.0" ->
+// "6.00", "6.1.0" -> "6.01", "6.12.0" -> "6.12", "6.0.1" -> "6.00.1"); 5.x and older keep the names they were
+// released under ("5.15.0" -> "5.15", "5.9.0" -> "5.9", "4.2.1" -> "4.2.1"). The build's own version is the
+// same text, computed once by CMake (MX_VERSION_STRING); the release scripts use tools/release/mxversion.py.
 QString displayVersion(const QString &version);
 // a tag that has a pre-release suffix ("v4.2.0-beta1", "4.2rc1")
 bool isPrereleaseTag(const QString &tag);

@@ -4,9 +4,10 @@
 #
 #   tools/site/build.sh <release dir> --out <dir> [--mirrors <file>] [--date YYYY-MM-DD]
 #                       [--tag vX.Y.Z] [--notes <release notes .md>] [--force-https]
-#                       [--ed2k-web-source] [--gtm <id>] [--no-check]
+#                       [--ed2k-web-source] [--gtm <id>] [--apt <repository dir>] [--no-check]
 #
-#   <release dir>  a folder with the three archives, SHA256SUMS and SHA256SUMS.sig, for example
+#   <release dir>  a folder with the three archives (and, since 6.00, octomx_<X.YY>_amd64.deb),
+#                  SHA256SUMS and SHA256SUMS.sig, for example
 #                  build/published-5.14. Version, file names, sizes and checksums come from there
 #                  (every archive is hashed and must match SHA256SUMS); the archives are never copied.
 #   --out          the folder for the site (emptied first; it must be empty or a site built before)
@@ -21,6 +22,8 @@
 #                  website/site.json), loaded by js/consent.js: in Europe only after "Accept" in the
 #                  cookie panel. --gtm "" builds the site without any tag and without the panel: then
 #                  the strict Content-Security-Policy and the footer line that the site sets no cookies
+#   --apt          the APT repository made by tools/release/apt-repo.py for this release: served as
+#                  https://octomx.com/apt/, and the download section shows how to add it
 #   --no-check     do not run tools/site/check.sh on the result
 #
 # Besides the site: <out>/../release-links.md, the links of every package for the GitHub release
@@ -33,7 +36,7 @@ set -euo pipefail
 export PYTHONDONTWRITEBYTECODE=1   # no __pycache__ next to the scripts
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
-[ $# -ge 1 ] || { sed -n '3,31p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+[ $# -ge 1 ] || { sed -n '3,34p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 CHECK=1
 ARGS=()
 RELEASE=""
@@ -42,11 +45,11 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --no-check) CHECK=0 ;;
     --out) OUT=${2:?--out needs a folder}; ARGS+=("$1" "$2"); shift ;;
-    --mirrors|--date|--tag|--notes) ARGS+=("$1" "${2:?$1 needs a value}"); shift ;;
+    --mirrors|--date|--tag|--notes|--apt) ARGS+=("$1" "${2:?$1 needs a value}"); shift ;;
     --force-https|--ed2k-web-source) ARGS+=("$1") ;;
     --gtm) [ $# -ge 2 ] || { echo "build.sh: --gtm needs a value (\"\" for no tag)" >&2; exit 2; }
            ARGS+=("--gtm=$2"); shift ;;
-    -h|--help) sed -n '3,31p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '3,34p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     -*) echo "build.sh: unknown option $1" >&2; exit 2 ;;
     *) [ -z "$RELEASE" ] || { echo "build.sh: one release folder only" >&2; exit 2; }; RELEASE=$1 ;;
   esac

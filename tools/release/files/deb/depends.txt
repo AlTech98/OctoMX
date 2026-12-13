@@ -1,0 +1,52 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# tools/release/files/deb/depends.txt: the system libraries the Linux bundle needs outside itself and
+# the Debian / Ubuntu packages that provide them (read by tools/release/pack-deb.sh).
+#
+#   <soname> <dependency, alternatives with " | ">
+#
+# How the names were found: every NEEDED entry of every ELF file of the bundle that the bundle does
+# not ship itself (pack-deb.sh lists them the same way and fails on a soname missing here), plus the
+# libraries Qt opens at run time (dlopen), then `dpkg -S` of the library file on the build machine
+# (Ubuntu 25.10). Every name is checked against the package lists of Ubuntu 24.04, 25.10, 26.04 and
+# Debian 13 with tools/release/check-deb-depends.py (docs/RELEASE.md); all four releases came after
+# the 64-bit time_t transition, so the t64 names (libglib2.0-0t64, libssl3t64) are the same in all.
+# libc6 and libstdc++6 get their version floor from the symbol versions of the binaries
+# (pack-deb.sh: "libc6 (>= <highest GLIBC_x.y>)"; libstdc++6 from the table in pack-deb.sh).
+# Several sonames of one package give one dependency.
+ld-linux-x86-64.so.2   libc6
+libc.so.6              libc6
+libdl.so.2             libc6
+libm.so.6              libc6
+libpthread.so.0        libc6
+libresolv.so.2         libc6
+libstdc++.so.6         libstdc++6
+libgcc_s.so.1          libgcc-s1
+libEGL.so.1            libegl1
+libGL.so.1             libgl1
+libGLX.so.0            libglx0
+libOpenGL.so.0         libopengl0
+libX11-xcb.so.1        libx11-xcb1
+libX11.so.6            libx11-6
+libbrotlicommon.so.1   libbrotli1
+libbrotlidec.so.1      libbrotli1
+libdbus-1.so.3         libdbus-1-3
+libfontconfig.so.1     libfontconfig1
+libfreetype.so.6       libfreetype6
+libglib-2.0.so.0       libglib2.0-0t64
+libgthread-2.0.so.0    libglib2.0-0t64
+libgssapi_krb5.so.2    libgssapi-krb5-2
+libxcb-randr.so.0      libxcb-randr0
+libxcb-render.so.0     libxcb-render0
+libxcb-shape.so.0      libxcb-shape0
+libxcb-shm.so.0        libxcb-shm0
+libxcb-sync.so.1       libxcb-sync1
+libxcb-xfixes.so.0     libxcb-xfixes0
+libxcb-xkb.so.1        libxcb-xkb1
+libxcb.so.1            libxcb1
+libxkbcommon.so.0      libxkbcommon0
+libz.so.1              zlib1g
+libzstd.so.1           libzstd1
+# opened at run time, not NEEDED: Qt's TLS backend (plugins/tls/libqopensslbackend.so) loads the
+# system OpenSSL 3 for HTTPS
+dlopen:libssl.so.3     libssl3t64
+dlopen:libcrypto.so.3  libssl3t64

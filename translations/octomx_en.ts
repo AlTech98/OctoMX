@@ -2859,6 +2859,24 @@
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>This OctoMX was installed by a system package (%1), so the package manager installs new versions: OctoMX does not download or replace its own files.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>This OctoMX was installed by a system package (%1), so the package manager installs new versions: OctoMX does not download or replace its own files. Use the system&apos;s software updates, or in a terminal:
+%2</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>This OctoMX was installed by a system package, so the package manager installs new versions: OctoMX does not download or replace its own files.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>This OctoMX was installed by a system package, so the package manager installs new versions: OctoMX does not download or replace its own files. Use the system&apos;s software updates, or in a terminal:
+%1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>This computer has no route to the internet: check the network cable or Wi-Fi.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -7452,7 +7470,7 @@
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Show the files this user shares (OctoMX and eD2k users; other networks do not allow it)</source>
+        <source>Show the files this user shares (OctoMX, Gnutella and Soulseek users; other networks do not allow it)</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -10225,6 +10243,14 @@ Now: %2</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>Installed for all users by a system package, OctoMX is registered for these links and files. Whether it opens them is each user&apos;s choice: the boxes above change it for you only.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The package&apos;s menu entry lists the three types for every user of this computer. A check makes OctoMX your default program for the type; without it the system uses another program or asks.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Default apps...</source>
         <translation type="unfinished"></translation>
     </message>
@@ -10339,6 +10365,27 @@ when computer starts</source>
     </message>
     <message>
         <source>No request at start. Help &gt; Check for Updates... still checks when you ask.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Not available: this OctoMX was installed by a system package, so the package manager installs new versions. OctoMX only tells you about them.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Installed by a system package: its package manager installs new versions.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Installed by a system package (%1): its package manager installs new versions.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Use the system&apos;s software updates. OctoMX never replaces its own files here.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Use the system&apos;s software updates, or in a terminal: %1
+OctoMX never replaces its own files here.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -11754,7 +11801,7 @@ when computer starts</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>A theme folder is used where it is: copy it into the themes folder (Open Themes Folder).</source>
+        <source>A theme in a folder is not installed: copy the folder into the themes folder (Open Themes Folder).</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -20879,6 +20926,10 @@ The releases are listed at %1</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>Open Download Page shows the release in your web browser.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Open Download Page shows the release in your web browser, to install it by hand.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -21727,7 +21778,7 @@ The releases are listed at %1</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>A theme folder is used where it is: copy it into the themes folder (Open Themes Folder).</source>
+        <source>A theme in a folder is not installed: copy the folder into the themes folder (Open Themes Folder).</source>
         <translation type="unfinished"></translation>
     </message>
     <message>

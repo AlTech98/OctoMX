@@ -1,0 +1,10 @@
+# Installed by the octomx package. The OctoMX repository (octomx.com) is only used for the octomx
+# package: anything else it might list is never installed or upgraded from it unless you ask for
+# that version yourself (priority 1), so it can never replace a package of your system.
+Package: *
+Pin: origin "octomx.com"
+Pin-Priority: 1
+
+Package: octomx
+Pin: origin "octomx.com"
+Pin-Priority: 500

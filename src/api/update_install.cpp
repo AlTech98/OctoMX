@@ -284,7 +284,8 @@ bool isSafeManifestPath(const QString &path)
             return false;
     const QString first = parts.first().toLower();
     static const QStringList reserved = {QStringLiteral("portable.txt"), QStringLiteral("profile"), QStringLiteral("downloads"),
-                                         QStringLiteral("incoming"), QStringLiteral("manifest.txt")};
+                                         QStringLiteral("incoming"), QStringLiteral("manifest.txt"),
+                                         QString::fromLatin1(kSystemPackageMarker)};   // [pkg-1]
     if (reserved.contains(first))
         return false;
     if (first.startsWith(QLatin1String(".old-")) || first.startsWith(QLatin1String(".new-")) || first.startsWith(QLatin1String(".update-")))
@@ -645,6 +646,16 @@ QString packageDirName(const QString &version, const QString &platform)
     return QStringLiteral("%1-%2.%3-%4").arg(QLatin1String(kPackageBaseName)).arg(v[0]).arg(v[1]).arg(platform);
 }
 
+QString packageDirNameShown(const QString &version, const QString &platform)
+{
+    QList<int> v = parseVersion(version);
+    while (v.size() < 2)
+        v << 0;
+    // major.minor of the shown version (no patch: a patch release shares the folder name, as before)
+    return QStringLiteral("%1-%2-%3").arg(QLatin1String(kPackageBaseName),
+                                          displayVersion(QStringLiteral("%1.%2.0").arg(v[0]).arg(v[1])), platform);
+}
+
 bool isPackageArchiveName(const QString &assetName, const QString &platform)
 {
     const QString ext = zipped(platform) ? QStringLiteral("\\.zip") : QStringLiteral("\\.tar\\.xz");
@@ -667,7 +678,8 @@ QString launcherFile(const QString &platform)
 
 QString archiveName(const QString &version, const QString &platform)
 {
-    return packageDirName(version, platform) + (zipped(platform) ? QStringLiteral(".zip") : QStringLiteral(".tar.xz"));
+    // [ver-1] the file is named with the shown version (5.15 and older: the same text as the folder)
+    return packageDirNameShown(version, platform) + (zipped(platform) ? QStringLiteral(".zip") : QStringLiteral(".tar.xz"));
 }
 
 // [upd-2] the legacy program file names (pre-5.0), kept in a folder that has them (see mx/update_install.h)
@@ -769,6 +781,56 @@ QString programDirOf(const QString &appDir, const QString &platform)
     return QDir::cleanPath(d + QStringLiteral("/.."));
 }
 
+SystemPackage systemPackageOf(const QString &programDir)
+{
+    SystemPackage p;
+    if (programDir.isEmpty())
+        return p;
+    QFile f(QDir(programDir).filePath(QString::fromLatin1(kSystemPackageMarker)));
+    if (!f.exists())
+        return p;
+    p.installed = true;
+    if (!f.open(QIODevice::ReadOnly | QIODevice::Text))
+        return p;
+    for (const QString &raw : QString::fromUtf8(f.read(4096)).split(QLatin1Char('\n'))) {
+        const QString line = raw.trimmed();
+        if (line.isEmpty() || line.startsWith(QLatin1Char('#')))
+            continue;
+        const QString key = line.section(QLatin1Char(' '), 0, 0);
+        const QString value = line.section(QLatin1Char(' '), 1).trimmed().left(200);
+        if (key == QLatin1String("manager"))
+            p.manager = value;
+        else if (key == QLatin1String("package"))
+            p.package = value;
+        else if (key == QLatin1String("upgrade"))
+            p.upgrade = value;
+    }
+    return p;
+}
+
+QString systemPackageWhy(const SystemPackage &p)
+{
+    // whole sentences (the interface translates them with coreText()); the package manager's name and command come
+    // from the file the package wrote: values of someone else, shown as written
+    const QString &manager = p.manager, &upgrade = p.upgrade;
+    if (manager.isEmpty() && upgrade.isEmpty())
+        return MX_TR("This OctoMX was installed by a system package, so the package manager installs new versions: "
+                     "OctoMX does not download or replace its own files.");
+    if (upgrade.isEmpty())
+        return MX_TR("This OctoMX was installed by a system package (%1), so the package manager installs new versions: "
+                     "OctoMX does not download or replace its own files.")
+            .arg(outsideText(manager));
+    if (manager.isEmpty())
+        return MX_TR("This OctoMX was installed by a system package, so the package manager installs new versions: "
+                     "OctoMX does not download or replace its own files. Use the system's software updates, or in a "
+                     "terminal:\n%1")
+            .arg(outsideText(upgrade));
+    return MX_TR("This OctoMX was installed by a system package (%1), so the package manager installs new versions: "
+                 "OctoMX does not download or replace its own files. Use the system's software updates, or in a "
+                 "terminal:\n%2")
+        .arg(outsideText(manager), outsideText(upgrade));
+}
+
 Layout detectLayout(const QString &appDir, const QString &platform)
 {
     Layout l;
@@ -793,6 +855,12 @@ Layout detectLayout(const QString &appDir, const QString &platform)
     }
     l.programDir = prog;
     l.exe = QDir(prog).filePath(programFile(platform));
+    // [pkg-1] installed by a package manager: it installs new versions, never the program itself
+    l.systemPackage = systemPackageOf(prog);
+    if (l.systemPackage.installed) {
+        l.why = systemPackageWhy(l.systemPackage);
+        return l;
+    }
     QString why;
     if (!readManifest(prog, &l.manifest, &why)) {
         l.why = MX_TR("This copy of OctoMX is not one of the published packages (%1: for example a developer build or a "
@@ -836,7 +904,10 @@ bool checkStagedTree(const QString &stageDir, const QString &version, const QStr
         return false;
     };
     const QStringList entries = QDir(stageDir).entryList(QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden | QDir::System);
-    const QString want = packageDirName(version, platform);
+    // [ver-1] the 5.x spelling (what every release holds, see packageDirName()) or the shown one
+    QString want = packageDirName(version, platform);
+    if (entries == QStringList{packageDirNameShown(version, platform)})
+        want = entries.first();
     if (entries != QStringList{want})
         return fail(MX_TR("the archive does not hold exactly one folder %1 (it holds: %2)").arg(outsideText(want), outsideText(entries.join(QStringLiteral(", ")).left(200))));
     const QString top = QDir(stageDir).filePath(want);
@@ -1186,6 +1257,8 @@ bool swapInstall(const SwapPlan &plan, QString *error, int crashAfterOps)
         return false;
     };
     const QString prog = QDir::cleanPath(plan.programDir);
+    if (systemPackageOf(prog).installed)   // [pkg-1] the package manager's files: never replaced
+        return fail(QStringLiteral("this OctoMX was installed by a system package; its package manager installs new versions"));
     QLockFile lock(QDir(prog).filePath(QString::fromLatin1(kLockName)));
     if (!lock.tryLock(3000))
         return fail(MX_TR("another OctoMX is updating this folder"));

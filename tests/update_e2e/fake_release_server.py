@@ -3,7 +3,8 @@
 # [upd-1] A local stand-in for GitHub in the self-update end-to-end test (tests/update_e2e/e2e.sh):
 #   GET /repos/robtacconelli/OctoMX/releases/latest  the releases/latest JSON of package B
 #   GET /dl/<asset>       302 to /assets/<asset> (GitHub's download URLs redirect too)
-#   GET /assets/<asset>   the files of B's dist folder (Range: bytes=N- answered with 206)
+#   GET /assets/<asset>   the files of B's dist folder (Range: bytes=N- answered with 206); [pkg-1] the
+#                         .deb is listed as an asset too, as on the real releases
 # --mode good | tampered (one byte of the archive flipped, SHA256SUMS + .sig unchanged) | unsigned
 # (no SHA256SUMS.sig asset). Listens on 127.0.0.1 only, logs every request to --log.
 # [safe-1] --payload FILE --rate BPS: GET / HEAD /payload/<name of FILE> serves FILE with ranges at
@@ -29,6 +30,7 @@ payload_url = "/payload/" + os.path.basename(payload) if payload else None
 
 dist = os.path.realpath(args.dist)
 names = sorted(n for n in os.listdir(dist) if n.startswith("OctoMX-") and (n.endswith(".zip") or n.endswith(".tar.xz")))
+names += sorted(n for n in os.listdir(dist) if n.startswith("octomx_") and n.endswith("_amd64.deb"))   # [pkg-1]
 names += ["SHA256SUMS"] + ([] if args.mode == "unsigned" else ["SHA256SUMS.sig"])
 base = "http://127.0.0.1:%d" % args.port
 

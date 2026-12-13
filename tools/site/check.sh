@@ -24,13 +24,15 @@
 #     first web seed is not the GitHub release address, or the magnet link in the page carries
 #     another infohash. Other .torrent files in torrents/ (older releases, which deploy.sh never
 #     deletes) only have to parse;
+#   * the facts table of index.html (section id="facts") and the one in README.md (between
+#     <!-- facts:begin and <!-- facts:end -->) differ in a group, a row or a cell;
 #   * a text breaks the rules of tools/check-no-dashes.sh, check-names.sh or check-content.sh (on
 #     the built files), or those three scripts fail on the repository.
 set -euo pipefail
 export PYTHONDONTWRITEBYTECODE=1   # no __pycache__ next to the scripts
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
-[ $# -ge 1 ] || { sed -n '3,28p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+[ $# -ge 1 ] || { sed -n '3,30p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 rc=0
 python3 "$HERE/check.py" "$@" || rc=1
 for s in check-no-dashes.sh check-names.sh check-content.sh; do

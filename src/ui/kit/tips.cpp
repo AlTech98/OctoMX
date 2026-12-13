@@ -81,7 +81,7 @@ const Entry kEntries[] = {
     {"Copy ed2k Link", QT_TRANSLATE_NOOP("MenuTips", "Copy an ed2k link of this file, to paste in a message or another program")},
     {"Copy Name", QT_TRANSLATE_NOOP("MenuTips", "Copy the name of this row to the clipboard")},
     // users (every list with users)
-    {"Browse", QT_TRANSLATE_NOOP("MenuTips", "Show the files this user shares (OctoMX and eD2k users; other networks do not allow it)")},
+    {"Browse", QT_TRANSLATE_NOOP("MenuTips", "Show the files this user shares (OctoMX, Gnutella and Soulseek users; other networks do not allow it)")},
     {"Send Message", QT_TRANSLATE_NOOP("MenuTips", "Open a private message window with this user")},
     {"Whois", QT_TRANSLATE_NOOP("MenuTips", "Ask this user for their details: connection, files shared, client")},
     {"Add To Hotlist", QT_TRANSLATE_NOOP("MenuTips", "Keep this user in your Hotlist, to see when they are online and reach them later")},

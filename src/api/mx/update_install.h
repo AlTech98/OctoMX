@@ -16,6 +16,10 @@
 //   one. Files not listed in the old manifest (portable.txt, profile/, downloads, anything the user
 //   put there) are never moved; a new file that would land on such a file stops the update before
 //   anything is changed.
+// [pkg-1] System packages: a folder installed by a package manager (the .deb under /opt/octomx) holds
+//   the marker system-package.txt (kSystemPackageMarker, like portable.txt). detectLayout() then never
+//   allows an install, swapInstall() refuses the folder, and the UI only tells about a newer version
+//   and that the package manager installs it.
 #pragma once
 
 #include <QtCore/QByteArray>
@@ -77,8 +81,8 @@ inline constexpr const char *kManifestName = "MANIFEST.txt";
 inline constexpr const char *kJournalName = ".update-journal";
 inline constexpr const char *kLockName = ".update-lock";
 // a relative path the updater may move: no "..", no absolute or drive paths, no backslash, and not
-// one of the names that belong to the user or to the updater itself (portable.txt, profile/,
-// downloads/, incoming/, MANIFEST.txt, .old-*, .new-*, .update-*)
+// one of the names that belong to the user, to a system package or to the updater itself (portable.txt,
+// system-package.txt, profile/, downloads/, incoming/, MANIFEST.txt, .old-*, .new-*, .update-*)
 bool isSafeManifestPath(const QString &path);
 bool parseManifest(const QByteArray &text, Manifest *out, QString *error = nullptr);
 QByteArray manifestText(const Manifest &m);   // the format tools/release/manifest.sh writes
@@ -100,11 +104,19 @@ QString platformTag();                                     // this build: "win64
 // ---- [ren-1] package naming: the ONE place that knows how our packages and program files are
 // named (tools/release/* use the same names).
 inline constexpr const char *kPackageBaseName = "OctoMX";
-// "OctoMX-5.1-win64.zip" / "OctoMX-5.1-linux-x86_64.tar.xz" (major.minor, as tools/release.sh names them) /
-// [mac-1] "OctoMX-5.1-macos-universal.zip" (a folder with OctoMX.app, tools/mac/package.sh)
+// "OctoMX-6.00-win64.zip" / "OctoMX-6.00-linux-x86_64.tar.xz" (the shown version, displayVersion(), as
+// tools/release.sh names them; "OctoMX-5.15-..." before 6) / [mac-1] "OctoMX-6.00-macos-universal.zip"
 QString archiveName(const QString &version, const QString &platform = platformTag());
-// the top folder of the archive: "OctoMX-5.1-win64"
+// the top folder inside the archive: "OctoMX-6.0-win64", major.minor as plain numbers, NOT the shown
+// version. [ver-1] A standing rule for every release: the updater of every 5.x (5.2 ... 5.15) installs
+// only an archive that holds exactly one folder named so (v5.15.0 src/api/update_install.cpp:637-643
+// packageDirName, :827-847 checkStagedTree; it finds the archive itself by the pattern of
+// isPackageArchiveName(), v5.15.0 src/api/update_download.cpp:80-88). A 5.x copy may update straight to
+// any later release, so 6.1.0 is "OctoMX-6.1-..." too. tools/release/mxversion.py folder computes the same.
 QString packageDirName(const QString &version, const QString &platform = platformTag());
+// the same folder with the shown version ("OctoMX-6.00-win64"): checkStagedTree() of 6.00 and later
+// accepts it as well, so a release may switch to it once no 5.x needs to be served
+QString packageDirNameShown(const QString &version, const QString &platform = platformTag());
 // a release asset that is a package of this platform, any version ("OctoMX-<v>-<platform>.<ext>")
 bool isPackageArchiveName(const QString &assetName, const QString &platform = platformTag());
 // the program file inside the package folder: "octomx.exe" (Windows) / "bin/octomx" (Linux) /
@@ -120,11 +132,30 @@ QString launcherFile(const QString &platform = platformTag());
 // keeps them in place (see there). A 5.x only ever takes OctoMX-... assets (isPackageArchiveName()).
 QStringList legacyStarterFiles(const QString &platform = platformTag());
 
+// ---- [pkg-1] the marker of a system package in the program folder (written by tools/release/pack-deb.sh):
+//   # comment lines
+//   manager apt                                    the package manager (shown to the user)
+//   package octomx                                 the package name
+//   upgrade sudo apt update && sudo apt upgrade    the command that installs new versions (shown as is)
+inline constexpr const char *kSystemPackageMarker = "system-package.txt";
+struct SystemPackage {
+    bool installed = false;      // the marker exists
+    QString manager;             // "apt" (may be empty)
+    QString package;             // "octomx" (may be empty)
+    QString upgrade;             // the command line (may be empty)
+};
+// the marker of this program folder (installed = false when there is none); reads at most 4 KB
+SystemPackage systemPackageOf(const QString &programDir);
+// [pkg-1c] why such a copy does not update itself (Layout::why): one of four MX_TR sentences with the manager's name
+// and command put in as values of someone else (the interface shows it through coreText())
+QString systemPackageWhy(const SystemPackage &p);
+
 struct Layout {
     bool ok = false;             // one of our packages, writable: an automatic install is possible
     bool ours = false;           // one of our packages (MANIFEST.txt, program files where expected)
     bool bridged = false;        // [upd-2] the installed manifest lists legacy starter files
     QString why;                 // why not (plain text for the user)
+    SystemPackage systemPackage; // [pkg-1] installed by a package manager: never installed by the program
     QString programDir;          // the package folder (Windows: the exe's folder; Linux: bin/..)
     QString exe;                 // the file to start after the swap (octomx.exe / bin/octomx)
     Manifest manifest;           // the installed one
@@ -138,7 +169,8 @@ Layout detectLayout(const QString &appDir, const QString &platform = platformTag
 // can files be created, renamed and removed in dir (and every listed sub folder)?
 bool dirWritable(const QString &dir, QString *error = nullptr);
 
-// the unpacked package: one top folder packageDirName() (OctoMX-<X.Y>-<platform>/), its MANIFEST.txt for this version
+// the unpacked package: one top folder packageDirName() or packageDirNameShown() (OctoMX-6.0-<platform>/ or
+// OctoMX-6.00-<platform>/), its MANIFEST.txt for this version
 // and platform, every listed file with the right size and hash, the program file valid (Windows: a
 // x86-64 PE octomx.exe; Linux: the octomx launcher script and an x86-64 ELF bin/octomx, executable)
 bool checkStagedTree(const QString &stageDir, const QString &version, const QString &platform, QString *topDir,
@@ -155,7 +187,8 @@ struct SwapPlan {
     Manifest oldManifest;
     Manifest newManifest;
 };
-// Moves the old files aside and the new ones in (journal first). On an error the swap is undone at
+// Moves the old files aside and the new ones in (journal first). [pkg-1] Refuses a folder with the
+// system package marker before anything is touched. On an error the swap is undone at
 // once. crashAfterOps >= 0 stops after that many file operations without any clean-up, exactly as a
 // killed process would leave the folder (tests). Returns true when the new version is in place.
 // [upd-2] Legacy starter files (legacyStarterFiles()) that the old manifest lists and the new one does

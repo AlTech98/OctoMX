@@ -206,6 +206,34 @@ public:
     // $XDG_CURRENT_DESKTOP, then mimeapps.list ([Default Applications]: the first id that is
     // installed); then defaults.list and mimeinfo.cache; last a desktop file that lists the type.
     // GLib (gio, GNOME, browsers) reads the same files in the same order.
+    // [pkg-1] the ids the user removed for a type ([Removed Associations] of the user's and the
+    // system's lists, desktop-specific ones included): GLib never picks them from mimeinfo.cache or
+    // the desktop files
+    // the ids of a type in one section of a list file
+    static QStringList idsIn(const QString &file, const QString &section, const QString &type)
+    {
+        bool in = false;
+        for (const QString &raw : readText(file).split(QLatin1Char('\n'))) {
+            const QString line = raw.trimmed();
+            if (line.startsWith(QLatin1Char('[')))
+                in = line == section;
+            else if (in && line.startsWith(type + QLatin1Char('=')))
+                return line.mid(type.size() + 1).split(QLatin1Char(';'), Qt::SkipEmptyParts);
+        }
+        return {};
+    }
+    QStringList removedIds(const QString &type) const
+    {
+        QStringList out;
+        QStringList dirs{options.configHome};
+        dirs << options.configDirs;
+        for (const QString &dir : dirs) {
+            for (const QString &d : options.desktops)
+                out << idsIn(dir + QLatin1Char('/') + d + QStringLiteral("-mimeapps.list"), QStringLiteral("[Removed Associations]"), type);
+            out << idsIn(dir + QStringLiteral("/mimeapps.list"), QStringLiteral("[Removed Associations]"), type);
+        }
+        return out;
+    }
     QString effectiveId(const QString &type, QString *where = nullptr) const
     {
         auto check = [&](const QString &dir) -> QString {
@@ -230,11 +258,15 @@ public:
                 return id;
         }
         const QString prefix = qEnvironmentVariable("XDG_MENU_PREFIX");
+        const QStringList removed = removedIds(type);
         for (const QString &dir : applicationDirs())
             for (const QString &p : QStringList{prefix, QString()})
                 for (const char *name : {"defaults.list", "mimeinfo.cache"}) {
                     const QString f = dir + QLatin1Char('/') + p + QLatin1String(name);
-                    const QStringList ids = defaultsIn(f, type);
+                    QStringList ids = defaultsIn(f, type);
+                    if (qstrcmp(name, "mimeinfo.cache") == 0)   // [pkg-1] the user's removed associations
+                        for (const QString &r : removed)
+                            ids.removeAll(r);
                     if (!ids.isEmpty()) {
                         if (where)
                             *where = f;
@@ -247,6 +279,8 @@ public:
         for (const QString &dir : applicationDirs()) {
             const QStringList entries = QDir(dir).entryList({QStringLiteral("*.desktop")}, QDir::Files, QDir::Name);
             for (const QString &e : entries) {
+                if (removed.contains(e))
+                    continue;
                 const QString text = readText(dir + QLatin1Char('/') + e);
                 if (!desktopValue(text, QStringLiteral("MimeType")).split(QLatin1Char(';')).contains(type))
                     continue;
@@ -615,6 +649,26 @@ public:
         const QString xmlFile = options.dataHome + QStringLiteral("/mime/packages/octomx-theme.xml");
         const QString entryFile = options.dataHome + QStringLiteral("/applications/octomx-theme.desktop");
         bool ok = true;
+        // [ver-1] the system package (tools/release/pack-deb.sh) has the type and the entry for all users:
+        // no copy in the user's folders (a user's octomx-theme.desktop of the same id would hide the
+        // package's); one an OctoMX wrote before (this copy, or a copy unpacked elsewhere, which writes
+        // it again at its own start) is taken away, a file of the user's own making stays
+        if (systemThemeFiles()) {
+            bool removed = false;
+            if (readText(xmlFile) == xml && QFile::remove(xmlFile)) {
+                runTool(QStringLiteral("update-mime-database"), {options.dataHome + QStringLiteral("/mime")});
+                removed = true;
+            }
+            if (readText(entryFile).startsWith(QStringLiteral("[Desktop Entry]\nType=Application\nName=%1\nComment=Install an OctoMX theme\n")
+                                                   .arg(QLatin1String(kAppName))) &&
+                QFile::remove(entryFile)) {
+                runTool(QStringLiteral("update-desktop-database"), {options.dataHome + QStringLiteral("/applications")});
+                removed = true;
+            }
+            if (removed)
+                qInfo("octomx: OS integration: the theme file type of the system package is used (the user's copy removed)");
+            return true;
+        }
         if (readText(xmlFile) != xml) {
             ok = writeFile(xmlFile, xml) && ok;
             runTool(QStringLiteral("update-mime-database"), {options.dataHome + QStringLiteral("/mime")});
@@ -625,6 +679,37 @@ public:
         }
         return ok;
     }
+    // [ver-1] the theme file type of this copy for all users (the system package): the hidden entry
+    // octomx-theme.desktop in a system applications folder starting this copy for the type, and the
+    // type itself (mime/packages/octomx-theme.xml) in a system data folder
+    bool systemThemeFiles() const
+    {
+        bool entry = false, type = false;
+        for (const QString &d : options.dataDirs) {
+            const QString text = readText(d + QStringLiteral("/applications/octomx-theme.desktop"));
+            if (!entry && !text.isEmpty() && execIsOurs(desktopValue(text, QStringLiteral("Exec"))) &&
+                desktopValue(text, QStringLiteral("MimeType")).split(QLatin1Char(';')).contains(QStringLiteral("application/x-octomx-theme")))
+                entry = true;
+            type = type || readText(d + QStringLiteral("/mime/packages/octomx-theme.xml")).contains(QLatin1String("application/x-octomx-theme"));
+        }
+        return entry && type;
+    }
+    // [pkg-1] the menu entry of this copy for all users (a system package): a desktop file with our id
+    // in the system's applications folders whose Exec starts this copy; empty when there is none
+    QString systemEntry() const
+    {
+        for (const QString &d : options.dataDirs) {
+            const QString p = d + QStringLiteral("/applications/") + QLatin1String(kDesktopId);
+            if (QFileInfo(p).isFile() && execIsOurs(desktopValue(readText(p), QStringLiteral("Exec"))))
+                return p;
+        }
+        return QString();
+    }
+    bool systemEntryLists(const QString &type) const
+    {
+        const QString e = systemEntry();
+        return !e.isEmpty() && desktopValue(readText(e), QStringLiteral("MimeType")).split(QLatin1Char(';')).contains(type);
+    }
 
     bool setHandler(Assoc a, bool on) override
     {
@@ -634,7 +719,10 @@ public:
             types << t;
         if (!on)
             types.removeAll(t);
-        bool ok = writeHandlerFile(types);
+        // [pkg-1] the system package's entry lists the type for everyone: no copy of it in the user's
+        // folder (it would hide the package's entry), only the user's default changes below
+        const bool systemWide = systemEntryLists(t) && !QFileInfo::exists(appFile());
+        bool ok = systemWide ? true : writeHandlerFile(types);
         const QString ours = QLatin1String(kDesktopId);
         // [iss-7] the user's desktop-specific lists ($XDG_CONFIG_HOME/<desktop>-mimeapps.list) win
         // over mimeapps.list: a default there is changed too (only one that exists, only for this type)
@@ -654,6 +742,13 @@ public:
                 if (defaultFor(t, f) == ours)
                     ok &= editMimeapps(QStringLiteral("[Default Applications]"), t, QString(), f);
             ok &= editMimeapps(QStringLiteral("[Added Associations]"), t, QString());
+            // [pkg-1] the package's entry still offers OctoMX for the type: when the system would still
+            // pick it (mimeinfo.cache), the user's [Removed Associations] takes it away for this user
+            if (systemEntryLists(t) && effectiveId(t) == ours && !removedIds(t).contains(ours)) {
+                QStringList ids = idsIn(mimeappsFile(), QStringLiteral("[Removed Associations]"), t);
+                ids << ours;
+                ok &= editMimeapps(QStringLiteral("[Removed Associations]"), t, ids.join(QLatin1Char(';')) + QLatin1Char(';'));
+            }
         }
         runTool(QStringLiteral("update-desktop-database"), {options.dataHome + QStringLiteral("/applications")});
         if (on)
@@ -665,15 +760,29 @@ public:
     // or a program file of ours (also a legacy name) in this program's folder
     bool execIsOurs(const QString &exec) const
     {
-        const QString prog = QDir::cleanPath(firstToken(exec));
+        QString prog = QDir::cleanPath(firstToken(exec));
         if (prog.isEmpty())
             return false;
-        if (prog == QDir::cleanPath(options.exePath))
-            return true;
+        // [pkg-1] "octomx %U" (found in PATH) and links such as /usr/bin/octomx -> /opt/octomx/octomx:
+        // the file they really start
+        if (!QFileInfo(prog).isAbsolute()) {
+            const QString found = QStandardPaths::findExecutable(prog);
+            if (found.isEmpty())
+                return false;
+            prog = found;
+        }
+        const QString real = QFileInfo(prog).canonicalFilePath();
         const QString pkg = packageDir();
-        if (!pkg.isEmpty() && prog == QDir::cleanPath(pkg + QStringLiteral("/octomx")))
-            return true;
-        return pointsHere(exec, options.exePath);
+        for (const QString &p : {prog, real}) {
+            if (p.isEmpty())
+                continue;
+            if (p == QDir::cleanPath(options.exePath))
+                return true;
+            if (!pkg.isEmpty() && (p == QDir::cleanPath(pkg + QStringLiteral("/octomx")) ||
+                                   p == QFileInfo(pkg + QStringLiteral("/octomx")).canonicalFilePath()))
+                return true;
+        }
+        return pointsHere(exec, options.exePath) || (!real.isEmpty() && pointsHere(real, options.exePath));
     }
     HandlerState handlerState(Assoc a) const override
     {
@@ -683,6 +792,7 @@ public:
         const QString file = id.isEmpty() ? QString() : findDesktopFile(id);
         const QString text = readText(file);
         st.ours = id == QLatin1String(kDesktopId) && execIsOurs(desktopValue(text, QStringLiteral("Exec")));
+        st.systemWide = systemEntryLists(mimeOf(a));   // [pkg-1]
         if (!st.ours && !id.isEmpty()) {
             st.holder = desktopValue(text, QStringLiteral("Name"));
             if (st.holder.isEmpty())

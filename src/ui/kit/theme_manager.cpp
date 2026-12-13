@@ -1051,7 +1051,7 @@ bool Manager::install(const QString &file, QString *id, QStringList *warnings, Q
     QByteArray data;
     QString why;
     if (QFileInfo(file).isDir()) {
-        *error = tr("A theme folder is used where it is: copy it into the themes folder (Open Themes Folder).");
+        *error = tr("A theme in a folder is not installed: copy the folder into the themes folder (Open Themes Folder).");
         return false;
     }
     if (!readRegularFile(file, limits::kFileBytes, &data, &why)) {

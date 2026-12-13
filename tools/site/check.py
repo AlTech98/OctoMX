@@ -8,8 +8,12 @@ import html.parser
 import importlib.util
 import json
 import re
+import os
+import shutil
 import struct
+import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 
@@ -166,6 +170,116 @@ def is_external(u):
     return bool(s.scheme or s.netloc)
 
 
+# [site-2] the facts table (issue #35) is written twice: as the section id="facts" of index.html and as
+# the Markdown tables between <!-- facts:begin and <!-- facts:end --> in README.md. Both must have the
+# same groups, rows and cells, in the same order (compared as plain text: tags, ** and ` left out).
+def facts_plain(s):
+    s = html.unescape(re.sub(r"<[^>]+>", "", s)).replace("\\|", "|")
+    return " ".join(s.replace("**", "").replace("`", "").split())
+
+
+class FactsTables(html.parser.HTMLParser):
+    """[(caption, [[cell, ...], ...]), ...] of the tables inside the element with id="facts"."""
+    def __init__(self):
+        super().__init__(convert_charrefs=False)
+        self.depth = 0          # > 0 inside the facts section
+        self.tables = []
+        self.cell = None        # text parts of the cell or caption being read
+        self.where = None       # "caption" or "cell"
+        self.row = None
+
+    def handle_starttag(self, tag, attrs):
+        if self.depth == 0:
+            if dict(attrs).get("id") == "facts":
+                self.depth = 1
+            return
+        if tag not in VOID:
+            self.depth += 1
+        if tag == "table":
+            self.tables.append(["", []])
+        elif tag == "caption":
+            self.cell, self.where = [], "caption"
+        elif tag == "tr":
+            self.row = []
+        elif tag in ("th", "td"):
+            self.cell, self.where = [], "cell"
+
+    def handle_endtag(self, tag):
+        if self.depth == 0:
+            return
+        self.depth -= 1
+        if tag == "caption" and self.where == "caption":
+            self.tables[-1][0] = facts_plain("".join(self.cell))
+            self.cell = self.where = None
+        elif tag in ("th", "td") and self.where == "cell":
+            self.row.append(facts_plain("".join(self.cell)))
+            self.cell = self.where = None
+        elif tag == "tr" and self.row is not None:
+            if any(self.row):
+                self.tables[-1][1].append(self.row)
+            self.row = None
+
+    def handle_data(self, data):
+        if self.cell is not None:
+            self.cell.append(data)
+
+    def handle_entityref(self, name):
+        self.handle_data(f"&{name};")
+
+    def handle_charref(self, name):
+        self.handle_data(f"&#{name};")
+
+
+def readme_facts(text):
+    m = re.search(r"<!-- facts:begin.*?-->(.*?)<!-- facts:end -->", text, re.S)
+    if not m:
+        return None
+    tables, caption, in_table = [], "", False
+    for line in m.group(1).splitlines():
+        line = line.strip()
+        c = re.fullmatch(r"\*\*(.+)\*\*", line)
+        if c:
+            caption, in_table = facts_plain(c.group(1)), False
+        elif line.startswith("|"):
+            if not in_table:
+                tables.append([caption, []])
+                in_table = True
+            if re.fullmatch(r"\|(\s*:?-+:?\s*\|)+", line):
+                continue
+            cells = [facts_plain(x) for x in re.split(r"(?<!\\)\|", line.strip("|"))]
+            if any(cells):
+                tables[-1][1].append(cells)
+        elif line:
+            in_table = False
+    return tables
+
+
+def check_facts(site):
+    page = site / "index.html"
+    readme = ROOT / "README.md"
+    if not page.is_file() or not readme.is_file():
+        return
+    p = FactsTables()
+    p.feed(page.read_text(encoding="utf-8"))
+    site_t = p.tables
+    md_t = readme_facts(readme.read_text(encoding="utf-8"))
+    if not site_t:
+        bad("index.html: no facts table (a section with id=\"facts\" holding tables)")
+    if md_t is None:
+        bad("README.md: no facts table (<!-- facts:begin ... --> ... <!-- facts:end -->)")
+    if not site_t or md_t is None:
+        return
+    if [c for c, _ in site_t] != [c for c, _ in md_t]:
+        bad(f"facts table: the groups differ: site {[c for c, _ in site_t]}, README {[c for c, _ in md_t]}")
+        return
+    for (cap, srows), (_, mrows) in zip(site_t, md_t):
+        for i in range(max(len(srows), len(mrows))):
+            a = srows[i] if i < len(srows) else None
+            b = mrows[i] if i < len(mrows) else None
+            if a != b:
+                bad(f"facts table, {cap}, row {i + 1}: site {a!r}, README {b!r}")
+
+
 def check_text_rules(site):
     """The rules of tools/check-no-dashes.sh, check-names.sh and check-content.sh, applied to the
     built files (the repository scripts only look at the sources)."""
@@ -255,6 +369,130 @@ def png_size(p):
     return struct.unpack(">II", b[16:24])
 
 
+def release_fields(text):
+    """the fields of a Release file; SHA256 as {path: (hash, size)}"""
+    fields, sums, cur = {}, {}, None
+    for line in text.splitlines():
+        if line.startswith(" ") and cur == "SHA256":
+            h, size, path = line.split()
+            sums[path] = (h, int(size))
+        elif ":" in line and not line.startswith(" "):
+            cur, _, v = line.partition(":")
+            fields[cur] = v.strip()
+    return fields, sums
+
+
+def check_apt(site, info, index):
+    """[pkg-1] apt/: the repository of tools/release/apt-repo.py, as build.py --apt copied it. The signed
+    indexes agree with the files, the package with the release, the redirect with the GitHub release,
+    and (with gpgv on the machine) both signatures verify with the key the page and the package name."""
+    apt = site / "apt"
+    meta = info.get("apt") or {}
+    if not meta:
+        bad("apt/ is there, but release.json has no \"apt\" (not made by build.py --apt)")
+        return
+    deb = info.get("deb") or {}
+    d = apt / "dists/stable"
+    need = ["dists/stable/InRelease", "dists/stable/Release", "dists/stable/Release.gpg", "dists/stable/main/binary-amd64/Packages",
+            "dists/stable/main/binary-amd64/Packages.gz", "dists/stable/main/binary-amd64/Packages.xz",
+            "dists/stable/main/binary-amd64/Release", "octomx-archive-keyring.gpg", "octomx-archive-keyring.asc",
+            "octomx.sources", ".htaccess"]
+    for n in need:
+        if not (apt / n).is_file():
+            bad(f"apt/{n} is missing")
+    if not (d / "Release").is_file() or not (d / "InRelease").is_file():
+        return
+    release = (d / "Release").read_text(encoding="utf-8")
+    fields, sums = release_fields(release)
+    for k, v in (("Origin", "OctoMX"), ("Label", "OctoMX"), ("Suite", "stable"), ("Codename", "stable"),
+                 ("Architectures", "amd64"), ("Components", "main"), ("Acquire-By-Hash", "yes")):
+        if fields.get(k) != v:
+            bad(f"apt Release: {k} is {fields.get(k)!r}, not {v!r}")
+    if "Date" not in fields:
+        bad("apt Release: no Date")
+    if "Valid-Until" in fields:
+        bad("apt Release: Valid-Until (the repository is signed once per release, see docs/RELEASE.md)")
+    for n in ("main/binary-amd64/Packages", "main/binary-amd64/Packages.gz", "main/binary-amd64/Packages.xz",
+              "main/binary-amd64/Release"):
+        if n not in sums:
+            bad(f"apt Release: {n} is not listed")
+    for n, (h, size) in sums.items():
+        p = d / n
+        if not p.is_file():
+            bad(f"apt Release lists {n}, which is missing")
+            continue
+        data = p.read_bytes()
+        if len(data) != size or hashlib.sha256(data).hexdigest() != h:
+            bad(f"apt Release: size or SHA-256 of {n} differs from the file")
+        if n.startswith("main/binary-amd64/Packages") and not (d / "main/binary-amd64/by-hash/SHA256" / h).is_file():
+            bad(f"apt: no by-hash copy of {n}")
+    # InRelease is the same Release, clear-signed
+    m = re.fullmatch(r"-----BEGIN PGP SIGNED MESSAGE-----\nHash: SHA512\n\n(.*)\n-----BEGIN PGP SIGNATURE-----\n.*"
+                     r"-----END PGP SIGNATURE-----\n", (d / "InRelease").read_text(encoding="utf-8"), re.S)
+    if not m:
+        bad("apt InRelease is not a SHA512 clear-signed text")
+    elif re.sub(r"^- ", "", m.group(1), flags=re.M) + "\n" != release:
+        bad("apt InRelease does not hold the text of Release")
+    # the package: the release's .deb, at the pool path, with its size and SHA-256
+    pk = (d / "main/binary-amd64/Packages").read_text(encoding="utf-8") if (d / "main/binary-amd64/Packages").is_file() else ""
+    stanzas = [dict(re.findall(r"^([A-Za-z0-9-]+): (.*)$", b, re.M)) for b in pk.split("\n\n") if b.strip()]
+    mine = [x for x in stanzas if x.get("Package") == "octomx" and x.get("Version") == meta.get("version")]
+    if len(mine) != 1:
+        bad(f"apt Packages: {len(mine)} entries of octomx {meta.get('version')}, expected 1")
+    else:
+        x = mine[0]
+        want_file = f"pool/main/o/octomx/{meta.get('file')}"
+        if x.get("Filename") != want_file:
+            bad(f"apt Packages: Filename {x.get('Filename')}, expected {want_file}")
+        if x.get("SHA256") != meta.get("sha256") or x.get("Size") != str(meta.get("size")):
+            bad("apt Packages: size or SHA-256 differs from repo.json")
+        if deb and (x.get("SHA256") != deb.get("sha256") or x.get("Size") != str(deb.get("size"))):
+            bad("apt Packages: the .deb is not the one of SHA256SUMS")
+        if x.get("Architecture") != "amd64" or "libc6 (>= " not in x.get("Depends", ""):
+            bad("apt Packages: Architecture or Depends look wrong")
+        ht = (apt / ".htaccess").read_text(encoding="utf-8") if (apt / ".htaccess").is_file() else ""
+        gh = f"{REPO}/releases/download/{info.get('tag')}/{meta.get('file')}"
+        if meta.get("pool_mode") == "copy":
+            p = apt / want_file
+            if not p.is_file() or hashlib.sha256(p.read_bytes()).hexdigest() != meta.get("sha256"):
+                bad(f"apt/{want_file}: missing or not the package of the index (--pool copy)")
+        elif not re.search(r"^\s*Redirect 302 /apt/" + re.escape(want_file) + r" " + re.escape(gh) + r"$", ht, re.M):
+            bad(f"apt/.htaccess: no redirect of /apt/{want_file} to {gh}")
+        for need in ("ExpiresActive Off", "RemoveEncoding .gz .xz", "no-gzip", "no-cache", "immutable"):
+            if need not in ht:
+                bad(f"apt/.htaccess lacks {need!r}")
+    # octomx.sources: the package's (apt-repo.py takes it from the .deb), its key the published keyring
+    src = (apt / "octomx.sources").read_text(encoding="utf-8") if (apt / "octomx.sources").is_file() else ""
+    for need in ("Enabled: yes", "URIs: https://octomx.com/apt", "Suites: stable", "Components: main",
+                 "Architectures: amd64", "Signed-By:\n -----BEGIN PGP PUBLIC KEY BLOCK-----"):
+        if need not in src:
+            bad(f"apt/octomx.sources lacks {need.splitlines()[0]!r}")
+    m = re.search(r"^Signed-By:\n((?: .*\n)+)", src, re.M)
+    if m and (apt / "octomx-archive-keyring.asc").is_file():
+        block = "".join(("\n" if l == " ." else l[1:] + "\n") for l in m.group(1).splitlines())
+        if block != (apt / "octomx-archive-keyring.asc").read_text(encoding="utf-8"):
+            bad("apt/octomx-archive-keyring.asc is not the key in apt/octomx.sources")
+    fpr = meta.get("fingerprint", "")
+    if " ".join(fpr[i:i + 4] for i in range(0, len(fpr), 4)) not in index:
+        bad("index.html does not show the fingerprint of the repository key")
+    for need in ("/etc/apt/sources.list.d/octomx.sources", "https://octomx.com/apt/octomx.sources",
+                 "sudo apt install octomx", f"sudo apt install ./{meta.get('file')}"):
+        if html.escape(need, quote=True) not in index and need not in index:
+            bad(f"index.html: the Debian and Ubuntu block lacks {need!r}")
+    # the signatures, when gpgv is there (in an empty GnuPG folder of its own; nothing else is read)
+    gpgv = shutil.which("gpgv")
+    if not gpgv:
+        print("check: gpgv not found: the signatures of apt/ are not verified")
+        return
+    with tempfile.TemporaryDirectory() as home:
+        env = dict(os.environ, GNUPGHOME=home)
+        kr = str((apt / "octomx-archive-keyring.gpg").resolve())
+        for args in ([str(d / "InRelease")], [str(d / "Release.gpg"), str(d / "Release")]):
+            r = subprocess.run([gpgv, "--status-fd", "1", "--keyring", kr] + args, capture_output=True, env=env)
+            if r.returncode != 0 or f"VALIDSIG {fpr}" not in r.stdout.decode(errors="replace"):
+                bad(f"apt: {Path(args[0]).name} does not verify with apt/octomx-archive-keyring.gpg ({fpr})")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("site")
@@ -274,11 +512,27 @@ def main():
     if (site / "og.png").is_file() and png_size(site / "og.png") != (1200, 630):
         bad("og.png is not a 1200 x 630 PNG")
     files = [f for f in site.rglob("*") if f.is_file()]
-    total = sum(f.stat().st_size for f in files)
+    # [pkg-1] the APT repository's compressed indexes and, with apt-repo.py --pool copy, its .deb
+    # (the fallback when the redirect to GitHub is not wanted) are allowed in apt/ and not counted
+    apt_dir = site / "apt"
+    pool_copy = False
+    try:
+        pool_copy = (json.loads((site / "release.json").read_text(encoding="utf-8")).get("apt") or {}).get("pool_mode") == "copy"
+    except (OSError, ValueError):
+        pass
+
+    def apt_allowed(f):
+        r = f.relative_to(site).as_posix()
+        if re.fullmatch(r"apt/dists/stable/main/binary-amd64/(Packages\.(gz|xz)|by-hash/SHA256/[0-9a-f]{64})", r):
+            return f.stat().st_size < 1_000_000
+        return pool_copy and re.fullmatch(r"apt/pool/main/o/octomx/octomx_[0-9.+]+_amd64\.deb", r) is not None
+    total = sum(f.stat().st_size for f in files if not apt_allowed(f))
     if total > LIMIT:
         bad(f"the site is {total:,} bytes, more than {LIMIT:,}")
     for f in files:
-        if f.suffix in (".zip", ".xz", ".gz", ".dmg", ".exe", ".7z") or f.stat().st_size > 1_000_000:
+        if apt_allowed(f):
+            continue
+        if f.suffix in (".zip", ".xz", ".gz", ".dmg", ".exe", ".7z", ".deb") or f.stat().st_size > 1_000_000:
             bad(f"{f.relative_to(site)}: an archive or a large file in the site")
 
     # ---- the Google tag of the build (release.json "gtm"; empty or missing: no tag)
@@ -603,7 +857,13 @@ def main():
             except (ValueError, IndexError) as e:
                 bad(f"torrents/{tp.name}: does not parse ({e})")
 
+    if info.get("apt") or apt_dir.exists():
+        check_apt(site, info, index)
+    elif info.get("deb") and "dl-deb" not in index:
+        bad("index.html has no Debian and Ubuntu block (id=dl-deb) for the .deb of release.json")
+
     check_text_rules(site)
+    check_facts(site)
 
     for m in problems:
         print("check: " + m)

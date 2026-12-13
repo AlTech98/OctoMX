@@ -47,6 +47,16 @@ endif()
 if(APPLE)
     # [mac-1] bin/octomx.app (OctoMX.app in the package, tools/mac/package.sh): Info.plist from the
     # project version (URL schemes, .torrent documents, local network text), icon from tools/make-icns.py
+    # [pkg-1c] CFBundleLocalizations: the shipped languages (translations/octomx_<lang>.ts), the key Qt's own
+    # qt_add_translations writes into a bundle's Info.plist (QtPublicAppleHelpers.cmake); the translations
+    # themselves are embedded in the program (src/ui/CMakeLists.txt)
+    file(GLOB _mx_ts CONFIGURE_DEPENDS ${PROJECT_SOURCE_DIR}/translations/octomx_*.ts)
+    set(MX_BUNDLE_LOCALIZATIONS "")
+    foreach(_ts IN LISTS _mx_ts)
+        get_filename_component(_base ${_ts} NAME_WE)
+        string(REGEX REPLACE "^octomx_" "" _lang ${_base})
+        string(APPEND MX_BUNDLE_LOCALIZATIONS "\t\t<string>${_lang}</string>\n")
+    endforeach()
     set_target_properties(octomx PROPERTIES
         MACOSX_BUNDLE TRUE
         MACOSX_BUNDLE_INFO_PLIST ${CMAKE_CURRENT_SOURCE_DIR}/res/Info.plist.in)

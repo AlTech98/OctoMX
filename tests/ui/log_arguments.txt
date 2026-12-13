@@ -763,3 +763,4 @@ userPathsIn(why)  # program: why no automatic install, the folders marked
 userPathsIn(error)  # program: an update error, the folders marked
 userPathsIn(rec.error)  # program: the update journal's error, the folders marked
 userPathsIn(err)  # program: an install error, the folders marked
+lay.systemPackage.manager  # program: the manager line of the package's marker system-package.txt ("apt", written by tools/release/pack-deb.sh)

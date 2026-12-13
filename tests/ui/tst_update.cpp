@@ -11,6 +11,10 @@
 // mode, a tampered archive, an unsigned release, a folder that cannot be written, a downgrade,
 // Skip This Version in the Ready box, the migration of updates/checkAtStart, the Settings radios
 // (with tool tips), the About box line and the real boxes.
+// [pkg-1] every release here also has the .deb as one more asset and one more SHA256SUMS line (as the
+// real releases since 6.00), which the self-update ignores; a copy installed by a system package
+// (system-package.txt) only tells, in every mode and in Help > Check for Updates..., downloads nothing,
+// and its Settings show the self-update choices disabled with the reason.
 #include <QtCore/QDateTime>
 #include <QtCore/QJsonDocument>
 #include <QtCore/QJsonObject>
@@ -31,6 +35,7 @@
 #include "mx/simple_settings.h"
 #include "mx/update_check.h"
 #include "ui/dialogs/about_dialog.h"
+#include "ui/kit/widgets.h"
 #include "ui/update_ui.h"
 #include "ui/restart.h"
 
@@ -168,6 +173,23 @@ private slots:
         QCOMPARE(displayVersion(QStringLiteral("4.2.0")), QStringLiteral("4.2"));
         QCOMPARE(displayVersion(QStringLiteral("4.2.1")), QStringLiteral("4.2.1"));
         QCOMPARE(displayVersion(QStringLiteral("5")), QStringLiteral("5.0"));
+        // [ver-1] from 6 on the minor has two digits; 5.x keeps its names; numbers compare as numbers
+        QCOMPARE(displayVersion(QStringLiteral("5.15.0")), QStringLiteral("5.15"));
+        QCOMPARE(displayVersion(QStringLiteral("5.9.0")), QStringLiteral("5.9"));
+        QCOMPARE(displayVersion(QStringLiteral("v6.0.0")), QStringLiteral("6.00"));
+        QCOMPARE(displayVersion(QStringLiteral("6.0")), QStringLiteral("6.00"));
+        QCOMPARE(displayVersion(QStringLiteral("6.00")), QStringLiteral("6.00"));
+        QCOMPARE(displayVersion(QStringLiteral("6.0.1")), QStringLiteral("6.00.1"));
+        QCOMPARE(displayVersion(QStringLiteral("6.1.0")), QStringLiteral("6.01"));
+        QCOMPARE(displayVersion(QStringLiteral("6.12.0")), QStringLiteral("6.12"));
+        QCOMPARE(displayVersion(QStringLiteral("7")), QStringLiteral("7.00"));
+        QCOMPARE(compareVersions(QStringLiteral("6.00"), QStringLiteral("5.15")), 1);
+        QCOMPARE(compareVersions(QStringLiteral("6.01"), QStringLiteral("6.10")), -1);
+        QCOMPARE(compareVersions(QStringLiteral("6.0"), QStringLiteral("6.00")), 0);   // one version: a skip of "6.0" is a skip of "6.00"
+        QCOMPARE(compareVersions(QStringLiteral("6.00.1"), QStringLiteral("6.0.1")), 0);
+        QCOMPARE(compareVersions(QStringLiteral("v6.0.0"), QStringLiteral("5.15")), 1);
+        // the build's own shown version (CMake) is the same text as displayVersion() of its full version
+        QCOMPARE(displayVersion(QStringLiteral(MX_VERSION_FULL)).section(QLatin1Char('.'), 0, 1), QStringLiteral(MX_VERSION_STRING));
         QVERIFY(isPrereleaseTag(QStringLiteral("v4.2.0-beta1")));
         QVERIFY(isPrereleaseTag(QStringLiteral("4.2rc1")));
         QVERIFY(!isPrereleaseTag(QStringLiteral("v4.2.0")));
@@ -498,15 +520,36 @@ private:
     void serve(const QString &p, const Inst &in, bool sign = true, const QByteArray &served = QByteArray())
     {
         const QString name = mx::upd::archiveName(in.newVersion);
-        const QByteArray sums = upd1::sha256Hex(in.archive) + "  " + name.toUtf8() + "\n";
+        // [pkg-1] the Debian package is one more line and one more asset of the release
+        const QString deb = QStringLiteral("octomx_%1_amd64.deb").arg(displayVersion(in.newVersion));
+        const QByteArray debBytes("!<arch>\nnot a real package\n");
+        const QByteArray sums = upd1::sha256Hex(in.archive) + "  " + name.toUtf8() + "\n" + upd1::sha256Hex(debBytes) + "  " +
+                                deb.toUtf8() + "\n";
+        m_up->routes.insert(p + QStringLiteral("/a/") + deb, upd1::Route{200, debBytes, {}, false});
         m_up->routes.insert(p + QStringLiteral("/a/") + name, upd1::Route{200, served.isEmpty() ? in.archive : served, {}, true});
         m_up->routes.insert(p + QStringLiteral("/a/SHA256SUMS"), upd1::Route{200, sums, {}, false});
         m_up->routes.insert(p + QStringLiteral("/a/SHA256SUMS.sig"), upd1::Route{200, m_key.sign(sums), {}, false});
-        QList<QPair<QString, QString>> assets = {{name, m_up->url(p + QStringLiteral("/a/") + name)},
+        QList<QPair<QString, QString>> assets = {{deb, m_up->url(p + QStringLiteral("/a/") + deb)},
+                                                 {name, m_up->url(p + QStringLiteral("/a/") + name)},
                                                  {QStringLiteral("SHA256SUMS"), m_up->url(p + QStringLiteral("/a/SHA256SUMS"))}};
         if (sign)
             assets << qMakePair(QStringLiteral("SHA256SUMS.sig"), m_up->url(p + QStringLiteral("/a/SHA256SUMS.sig")));
         m_up->routes.insert(p + QStringLiteral("/latest"), upd1::Route{200, upd1::releaseJson(QStringLiteral("v") + in.newVersion, assets), {}, false});
+    }
+    ReleaseInfo offersRelease(const Inst &in) const
+    {
+        ReleaseInfo r;
+        const QString name = mx::upd::archiveName(in.newVersion);
+        parseLatestRelease(upd1::releaseJson(QStringLiteral("v") + in.newVersion,
+                                             {{name, m_up->url(QStringLiteral("/pkg/a/") + name)},
+                                              {QStringLiteral("SHA256SUMS"), m_up->url(QStringLiteral("/pkg/a/SHA256SUMS"))},
+                                              {QStringLiteral("SHA256SUMS.sig"), m_up->url(QStringLiteral("/pkg/a/SHA256SUMS.sig"))}}),
+                           &r);
+        return r;
+    }
+    int debRequests(const QString &p, const Inst &in) const
+    {
+        return m_up->count(p + QStringLiteral("/a/octomx_%1_amd64.deb").arg(displayVersion(in.newVersion)));
     }
     void clearHooks()
     {
@@ -572,6 +615,7 @@ private slots:
         QVERIFY(uc->statusLine().contains(QStringLiteral("ready to install")));
         QVERIFY(QFileInfo::exists(mx::upd::stageDirFor(in.prog, in.newVersion)));
         QVERIFY(mx::upd::verifyTree(in.prog, in.layout.manifest));   // the old version is still in place
+        QCOMPARE(debRequests(QStringLiteral("/auto"), in), 0);       // [pkg-1] the extra asset is never fetched
         app.stop();
         // [lang-1] review 2: a new interface language was chosen in this run too (Restart Now in Settings, the
         // start left to the update): the language forced for this run is not handed on
@@ -768,6 +812,132 @@ private slots:
         app.stop();
         clearHooks();
 #endif
+    }
+
+    // [pkg-1] installed by a system package: the classic box with the package manager's command in
+    // every mode and for Help > Check for Updates..., nothing downloaded, nothing staged or installed
+    void systemPackageNotifiesOnly()
+    {
+#ifdef Q_OS_MACOS
+        QSKIP("no system package on macOS");
+#endif
+        if (!m_up) {
+            m_key = upd1::Key::make(true);
+            m_up = new upd1::Server;
+        }
+        Inst in = install(QStringLiteral("syspkg"));
+        QVERIFY(upd1::writeFile(QDir(in.prog).filePath(QString::fromLatin1(mx::upd::kSystemPackageMarker)),
+                                "manager apt\npackage octomx\nupgrade sudo apt update && sudo apt upgrade\n"));
+        const bool win = mx::upd::platformTag() == QLatin1String("win64");
+        const mx::upd::Layout lay = mx::upd::detectLayout(win ? in.prog : QDir(in.prog).filePath(QStringLiteral("bin")));
+        QVERIFY(!lay.ok && lay.systemPackage.installed);
+        UpdateController::setLayoutForTests(lay);
+        serve(QStringLiteral("/pkg"), in);
+        uib::App app;
+        app.start(m_dir.filePath(QStringLiteral("p-pkg")));
+        UpdateController *uc = UpdateController::of(app.mw);
+        Settings *s = app.core->settings();
+        s->setValue(QString(keys::updates::Url), m_up->url(QStringLiteral("/pkg/latest")));
+        QList<UpdateController::Offer> offers;
+        UpdateController::s_offerHook = [&](const UpdateController::Offer &o) {
+            offers << o;
+            return int(UpdateController::RemindLater);
+        };
+        QSignalSpy done(uc, &UpdateController::checkFinished);
+        const QString want = QStringLiteral("This OctoMX was installed by a system package (apt), so the package manager installs new "
+                                            "versions: OctoMX does not download or replace its own files. Use the system's software "
+                                            "updates, or in a terminal:\nsudo apt update && sudo apt upgrade");
+        for (const char *mode : {"auto", "ask", "notify", "manual"}) {
+            s->setValue(QString(keys::updates::LastCheck), QString());
+            if (qstrcmp(mode, "manual") == 0) {
+                app.mw->checkForUpdates();   // Help > Check for Updates...
+            } else {
+                s->setValue(QString(keys::updates::Mode), QString::fromLatin1(mode));
+                uc->scheduleStartCheck(0);
+            }
+            QVERIFY2(done.wait(10000), mode);
+            QVERIFY2(!offers.isEmpty(), mode);
+            const UpdateController::Offer &o = offers.last();
+            QCOMPARE(int(o.kind), int(UpdateController::Kind::Notify));
+            QCOMPARE(o.reason, want);
+            QVERIFY2(o.text.startsWith(QStringLiteral("OctoMX %1 is available (you have %2).")
+                                           .arg(displayVersion(in.newVersion), displayVersion(QStringLiteral(MX_VERSION_FULL)))),
+                     qPrintable(o.text));
+            QVERIFY2(o.text.endsWith(want + QStringLiteral("\n\nOpen Download Page shows the release in your web browser.")),
+                     qPrintable(o.text));
+            QVERIFY(!o.pageUrl.isEmpty());
+            offers.clear();
+        }
+        // nothing was downloaded, staged or installed
+        QCOMPARE(m_up->count(QStringLiteral("/pkg/a/SHA256SUMS")), 0);
+        QCOMPARE(m_up->count(QStringLiteral("/pkg/a/") + mx::upd::archiveName(in.newVersion)), 0);
+        QCOMPARE(debRequests(QStringLiteral("/pkg"), in), 0);
+        QCOMPARE(int(uc->state()), int(UpdateController::State::Idle));
+        QVERIFY(!UpdateController::hasPendingInstall());
+        QVERIFY(!QFileInfo::exists(mx::upd::stageDirFor(in.prog, in.newVersion)));
+        QString why;
+        QVERIFY(!uc->canAutoInstall(offersRelease(in), &why));
+        QCOMPARE(why, want);
+        // Settings > Miscellaneous > System Integration: the self-update choices disabled with the reason,
+        // "Only tell me" shown for the stored "auto" / "ask", the note with the command in its tool tip
+        s->setValue(QString(keys::updates::Mode), QStringLiteral("auto"));
+        {
+            SettingsDialog d(app.core, app.mw);
+            QVERIFY(d.showPage(QStringLiteral("misc/system")));
+            auto radio = [&](const char *m) { return d.findChild<QRadioButton *>(QStringLiteral("set_updates_mode_") + QString::fromLatin1(m)); };
+            for (const char *m : {"auto", "ask"}) {
+                QVERIFY2(radio(m), m);
+                QVERIFY2(!radio(m)->isEnabled(), m);
+                QVERIFY2(!radio(m)->isChecked(), m);
+                QVERIFY2(radio(m)->toolTip().contains(QStringLiteral("installed by a system package")), m);
+            }
+            QVERIFY(radio("notify") && radio("notify")->isEnabled() && radio("notify")->isChecked());
+            QVERIFY(radio("off") && radio("off")->isEnabled() && !radio("off")->isChecked());
+            QVERIFY(!radio("notify")->toolTip().isEmpty());
+            auto *note = d.findChild<WrapLabel *>(QStringLiteral("updatesSystemPackage"));
+            QVERIFY(note);
+            QFont nf;
+            int np = 0;
+            QStringList nl;
+            QVERIFY(note->fitText(&nf, &np, &nl));   // the whole text fits its place
+            QCOMPARE(note->text(), QStringLiteral("Installed by a system package (apt): its package manager installs new versions."));
+            QVERIFY(note->toolTip().contains(QStringLiteral("sudo apt update && sudo apt upgrade")));
+            // Do not check / Only tell me still work
+            radio("off")->click();
+            QCOMPARE(s->s(keys::updates::Mode), QStringLiteral("off"));
+            QVERIFY(!radio("notify")->isChecked());
+            radio("notify")->click();
+            QCOMPARE(s->s(keys::updates::Mode), QStringLiteral("notify"));
+            QVERIFY(radio("notify")->isChecked() && !radio("off")->isChecked() && !radio("auto")->isChecked());
+            s->setValue(QString(keys::updates::Mode), QStringLiteral("ask"));
+            QVERIFY(radio("notify")->isChecked() && !radio("ask")->isChecked());
+            if (!qEnvironmentVariableIsEmpty("MX_PKG_SHOTS"))   // pictures for the review
+                d.grab().save(qEnvironmentVariable("MX_PKG_SHOTS") + QStringLiteral("/settings-updates-package.png"));
+        }
+        // the real box (the classic message box with the reason)
+        {
+            UpdateController::s_offerHook = {};
+            UpdateChecker::Result r;
+            r.outcome = UpdateChecker::Outcome::Newer;
+            r.release = offersRelease(in);
+            r.release.body = QStringLiteral("## In this release\n\n* A package for Debian and Ubuntu\n");
+            r.current = QStringLiteral(MX_VERSION_FULL);
+            uc->showResult(r, true);
+            QWidget *box = nullptr;
+            QTRY_VERIFY((box = app.mw->findChild<QMessageBox *>(QStringLiteral("updateBox"))) && box->isVisible());
+            auto *mb = static_cast<QMessageBox *>(box);
+            QVERIFY(mb->text().contains(QStringLiteral("sudo apt update && sudo apt upgrade")));
+            for (const char *b : {"updateOpen", "updateLater", "updateSkip"})
+                QVERIFY2(box->findChild<QAbstractButton *>(QString::fromLatin1(b)) &&
+                             !box->findChild<QAbstractButton *>(QString::fromLatin1(b))->toolTip().isEmpty(), b);
+            if (!qEnvironmentVariableIsEmpty("MX_PKG_SHOTS"))
+                box->grab().save(qEnvironmentVariable("MX_PKG_SHOTS") + QStringLiteral("/update-box-package.png"));
+            box->findChild<QAbstractButton *>(QStringLiteral("updateLater"))->click();
+        }
+        app.stop();
+        QVERIFY(!UpdateController::finishOnExit());
+        QVERIFY(mx::upd::verifyTree(in.prog, in.layout.manifest));
+        clearHooks();
     }
 
     void readySkipThisVersion()

@@ -7,13 +7,17 @@
 # The build tree must be configured like tools/release.sh does it for the other platforms
 # (Release with -O2 -g, MX_BUILD_TESTS=OFF, MX_TEST_HOOKS=OFF): tools/mac/build.sh <dir> --release
 # does that. Result in <out-dir>:
-#   OctoMX-<X.Y>-<tag>/                 tag = macos-universal (or macos-arm64 / macos-x86_64)
+#   OctoMX-<X.YY>-<tag>/                tag = macos-universal (or macos-arm64 / macos-x86_64); [ver-1] the
+#                                       shown version (tools/release/mxversion.py shown: 6.00). Unlike
+#                                       the Windows and Linux archives the folder has the same name as
+#                                       the file: no 5.x installs on macOS by itself (v5.15.0
+#                                       src/ui/update_ui.cpp:577-583), it only names the file
 #     OctoMX.app                        macdeployqt'ed (Qt frameworks + the plugins we use), our fonts
 #                                       and the licence files in Contents/Resources, ad-hoc signed
 #     README-mac.txt                    first start, where the profile is, how to remove it
 #     MANIFEST.txt                      sha256, size, path of every file (written after signing; the
 #                                       bundle's symbolic links as "# link" lines)
-#   OctoMX-<X.Y>-<tag>.zip              made with ditto (keeps the signature and the links)
+#   OctoMX-<X.YY>-<tag>.zip             made with ditto (keeps the signature and the links)
 #   octomx.dSYM.zip                     debug symbols (not shipped; keep them for crash reports)
 #   package-info.txt                    archs, minimum macOS, codesign / spctl output
 #
@@ -29,7 +33,7 @@ cache() { sed -n "s/^$1:[A-Z]*=//p" "$B/CMakeCache.txt" | head -n1; }
 [ "$(cache MX_TEST_HOOKS)" = OFF ] || { echo "package: $B has MX_TEST_HOOKS on: not a release tree" >&2; exit 1; }
 VFULL=$(sed -n 's/^project(OctoMX VERSION \([0-9.]*\).*/\1/p' "$R/CMakeLists.txt")
 [ -n "$(cache MX_VERSION_OVERRIDE)" ] && VFULL=$(cache MX_VERSION_OVERRIDE)
-VS=$(echo "$VFULL" | cut -d. -f1-2)
+VS=$(python3 -I "$R/tools/release/mxversion.py" shown "$VFULL")   # [ver-1] 6.0.0 -> 6.00
 APP_SRC=$B/bin/octomx.app
 [ -x "$APP_SRC/Contents/MacOS/octomx" ] || { echo "package: no $APP_SRC" >&2; exit 1; }
 ARCHS=$(lipo -archs "$APP_SRC/Contents/MacOS/octomx")
@@ -89,7 +93,7 @@ mkdir -p "$RES/fonts"
 # the macOS copies of the UI font (the same as compiled into the program, see patch_tahoma.py --mac-advances)
 cp "$R/src/ui/res/fonts/tahoma-mac.ttf" "$RES/fonts/tahoma.ttf"
 cp "$R/src/ui/res/fonts/tahomabd-mac.ttf" "$RES/fonts/tahomabd.ttf"
-OCTOMX_RELEASE_VERSION=$VS MX_MACOS_MIN=$MACOS_MIN bash "$R/tools/release/notices.sh" mac "$RES"
+OCTOMX_RELEASE_FULL=$VFULL MX_MACOS_MIN=$MACOS_MIN bash "$R/tools/release/notices.sh" mac "$RES"
 cp "$RES/README.txt" "$DEST/README-mac.txt"
 
 # 3. signature (the last change to the bundle)

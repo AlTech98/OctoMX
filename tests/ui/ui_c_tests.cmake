@@ -3,6 +3,8 @@
 mx_ui_test(tst_settings_dialog)
 mx_ui_test(tst_tray_close)
 mx_ui_test(tst_os_integration)
+# [ver-1] the theme files of the .deb (tools/release/files/deb/) are the ones the program writes for one user
+target_compile_definitions(tst_os_integration PRIVATE MX_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 # the restart test drives the real executable twice (demo core, own profile under the build dir)
 if(TARGET octomx)
     mx_ui_test(tst_restart)

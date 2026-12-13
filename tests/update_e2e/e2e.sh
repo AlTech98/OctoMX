@@ -68,13 +68,39 @@ WIN_A=$(cd "$A" && ls OctoMX-*-win64.zip 2>/dev/null | head -n1)
 VA=$(sed -n 's/^OctoMX-\([0-9.]*\)-.*/\1/p' <<<"${LIN_A:-$WIN_A}")
 LIN_B=$(cd "$B" && ls OctoMX-*-linux-x86_64.tar.xz 2>/dev/null | head -n1)
 VB=$(sed -n 's/^OctoMX-\([0-9.]*\)-.*/\1/p' <<<"${LIN_B:-$(cd "$B" && ls OctoMX-*-win64.zip | head -n1)}")
-VBFULL=$VB.0
-info "package A $VA, package B $VB (tag v$VBFULL)"
+# [ver-1] the file names carry the shown version (6.00), the folder inside the plain numbers (6.0) and
+# MANIFEST.txt the full one (6.0.0): every name comes from the archives themselves
+arch_info() { # <archive> -> "<top folder> <version x.y.z>"
+  python3 -I - "$1" <<'PY'
+import sys, tarfile, zipfile
+p = sys.argv[1]
+if p.endswith(".zip"):
+    z = zipfile.ZipFile(p); names = z.namelist()
+    read = lambda n: z.read(n).decode("utf-8", "replace")
+else:
+    t = tarfile.open(p, "r:xz"); names = t.getnames()
+    read = lambda n: t.extractfile(n).read().decode("utf-8", "replace")
+tops = sorted({n.split("/", 1)[0] for n in names if n.strip("/")})
+man = next(n for n in names if n.count("/") == 1 and n.endswith("/MANIFEST.txt"))
+ver = next(l.split()[1] for l in read(man).splitlines() if l.startswith("version "))
+print(" ".join(tops), ver)
+PY
+}
+read -r DIR_A VAFULL <<<"$(arch_info "$A/${LIN_A:-$WIN_A}")"
+DIR_A=${DIR_A%-win64}; DIR_A=${DIR_A%-linux-x86_64}   # OctoMX-<folder version>
+read -r DIR_B VBFULL <<<"$(arch_info "$B/${LIN_B:-$(cd "$B" && ls OctoMX-*-win64.zip | head -n1)}")"
+DIR_B=${DIR_B%-win64}; DIR_B=${DIR_B%-linux-x86_64}
+info "package A $VA ($VAFULL, folder $DIR_A-...), package B $VB ($VBFULL, folder $DIR_B-..., tag v$VBFULL)"
+# [ver-1] B's release as a 5.x sees it: exactly one asset per platform of the 5.x pattern, with the folder it wants
+python3 -I "$ROOT/tools/release/check-assets.py" "$B" "$VBFULL" --partial > "$WORK/check-assets.out" 2>&1 \
+  && ok "B's assets: $(grep -c '^OK' "$WORK/check-assets.out") platform(s) as every 5.x updater wants them ($(grep '^OK' "$WORK/check-assets.out" | cut -d: -f2 | cut -d, -f1,3 | tr '\n' ';'))" \
+  || bad "B's assets: $(grep FAIL "$WORK/check-assets.out" | tr '\n' ' ')"
 TESTKEY=""
 if [ $THROWAWAY = 1 ]; then
   mkdir -p "$WORK/throwaway" && chmod 700 "$WORK/throwaway"
   rm -rf "$WORK/distB"; mkdir -p "$WORK/distB"
   cp "$B"/OctoMX-* "$B/SHA256SUMS" "$WORK/distB/"
+  cp "$B"/octomx_*_amd64.deb "$WORK/distB/" 2>/dev/null || true   # [pkg-1] the .deb, one more asset
   openssl genpkey -algorithm ed25519 -out "$WORK/throwaway/key.pem" 2>/dev/null && chmod 600 "$WORK/throwaway/key.pem"
   "$ROOT/tools/release/sign.sh" "$WORK/distB/SHA256SUMS" "$WORK/throwaway/key.pem" > "$WORK/throwaway/sign.log" 2>&1 \
     && ok "throwaway key: B's SHA256SUMS signed ($(sed -n 2p "$WORK/distB/SHA256SUMS.sig"))" || bad "throwaway signing: $(cat "$WORK/throwaway/sign.log")"
@@ -82,6 +108,9 @@ if [ $THROWAWAY = 1 ]; then
   B=$WORK/distB
 fi
 [ -f "$B/SHA256SUMS.sig" ] && ok "B is signed: $(sed -n 2p "$B/SHA256SUMS.sig")" || bad "B has no SHA256SUMS.sig"
+# [pkg-1] since 6.00 the release has the .deb as one more SHA256SUMS line and asset: A must ignore both
+DEB_B=$(cd "$B" && ls octomx_*_amd64.deb 2>/dev/null | head -n1)
+[ -z "$DEB_B" ] || info "B's SHA256SUMS has $(grep -c . "$B/SHA256SUMS") lines, one of them $DEB_B (also an asset of the fake release)"
 PORT=47391
 SRV_PID=""
 PAYLOAD=""
@@ -144,7 +173,7 @@ linux_scenario() { # <name> <server mode> <scale>
   local D=$WORK/linux-$name
   rm -rf "$D"; mkdir -p "$D/cwd" "$D/home" "$D/osroot" "$D/xdg"
   tar -C "$D" -xf "$A/$LIN_A" || { bad "linux $name: extract A"; return; }
-  local P=$D/OctoMX-$VA-linux-x86_64 PR=$D/prof-$name
+  local P=$D/$DIR_A-linux-x86_64 PR=$D/prof-$name
   user_files "$P"
   HOME=$D/home XDG_DATA_HOME=$D/xdg "$P/install-desktop-entry.sh" > "$D/desktop.out" 2>&1
   settings "$PR" "$scale" "http://127.0.0.1:$PORT/repos/robtacconelli/OctoMX/releases/latest"
@@ -181,7 +210,7 @@ JSON
       ;;
     later)
       tree_is "$P" "$VBFULL" "linux later (after close, before the next start)"
-      [ -d "$P/.old-$VA.0" ] && ok "linux later: the old files wait in .old-$VA.0 until the next start" || info "linux later: no .old-$VA.0"
+      [ -d "$P/.old-$VAFULL" ] && ok "linux later: the old files wait in .old-$VAFULL until the next start" || info "linux later: no .old-$VAFULL"
       pgrep -f -- "--profile $PR" > /dev/null && bad "linux later: something was restarted"
       (cd "$D/cwd" && timeout 120 "${ENVV[@]}" "$P/octomx" --profile "$PR" --size $((1024 * scale / 100))x$((714 * scale / 100)) --script "$D/b.script" > "$D/b.out" 2>&1)
       rc=$?
@@ -194,17 +223,17 @@ JSON
       user_files_intact "$P" "linux $name"
       local ver; ver=$(env -i PATH=/usr/bin:/bin LANG=C.UTF-8 QT_QPA_PLATFORM=offscreen "$P/bin/octomx" --version 2>/dev/null | head -n1)
       grep -q "$VB" <<<"$ver" && ok "linux $name: bin/octomx --version: $ver" || bad "linux $name: --version says '$ver'"
-      grep -m1 "replaced $VA.0" "$PR/logs/octomx.log" > /dev/null && ok "linux $name: log: $(grep -m1 "replaced $VA.0" "$PR/logs/octomx.log" | cut -c25-220)" \
+      grep -m1 "replaced $VAFULL" "$PR/logs/octomx.log" > /dev/null && ok "linux $name: log: $(grep -m1 "replaced $VAFULL" "$PR/logs/octomx.log" | cut -c25-220)" \
                                                                   || bad "linux $name: no 'replaced' line"
       local exe; exe=$(sed -n 's/^Exec=\([^ ]*\).*/\1/p' "$D/xdg/applications/octomx.desktop" | head -n1)
-      [ "$exe" = "$P/octomx" ] && [ -x "$exe" ] && cmp -s "$exe" <(tar -xJOf "$B/$LIN_B" "OctoMX-$VB-linux-x86_64/octomx") \
+      [ "$exe" = "$P/octomx" ] && [ -x "$exe" ] && cmp -s "$exe" <(tar -xJOf "$B/$LIN_B" "$DIR_B-linux-x86_64/octomx") \
         && ok "linux $name: the desktop entry still starts $exe, now B's launcher" || bad "linux $name: desktop entry Exec '$exe'"
       for f in "$S-ready.png" "$S-ready.updateReadyBox.png" "$S-updated.png" "$S-updated.updatedBox.png"; do
         [ -s "$f" ] && info "screenshot $f" || bad "linux $name: no $f"
       done
       ;;
     tampered|unsigned)
-      tree_is "$P" "$VA.0" "linux $name (unchanged)"
+      tree_is "$P" "$VAFULL" "linux $name (unchanged)"
       user_files_intact "$P" "linux $name"
       local why; why=$(grep -m1 'no automatic install' "$PR/logs/octomx.log" | sed 's/.*no automatic install of //')
       [ -n "$why" ] && ok "linux $name: refused: $why" || bad "linux $name: no refusal in the log"
@@ -215,6 +244,9 @@ JSON
       ;;
   esac
   info "linux $name: server requests: $(grep -c '^GET' "$D/server.log"): $(grep '^GET' "$D/server.log" | awk '{print $2}' | tr '\n' ' ' | cut -c1-300)"
+  if [ -n "$DEB_B" ]; then   # [pkg-1] the extra asset is never fetched by the self-update
+    grep -q "octomx_.*_amd64\.deb" "$D/server.log" && bad "linux $name: the .deb was requested" || ok "linux $name: the .deb asset was ignored"
+  fi
   stop_server
 }
 
@@ -246,7 +278,7 @@ linux_download() {
   local D=$WORK/linux-download
   rm -rf "$D"; mkdir -p "$D/cwd" "$D/home" "$D/osroot" "$D/xdg"
   tar -C "$D" -xf "$A/$LIN_A" || { bad "linux download: extract A"; return; }
-  local P=$D/OctoMX-$VA-linux-x86_64 PR=$D/prof-download
+  local P=$D/$DIR_A-linux-x86_64 PR=$D/prof-download
   make_payload
   settings "$PR" 100 "http://127.0.0.1:$PORT/repos/robtacconelli/OctoMX/releases/latest" \
     "\"http/enabled\": true, \"transfers/incomingDir\": \"$PR/incoming\", \"transfers/incompleteDir\": \"$PR/incomplete\""
@@ -285,7 +317,7 @@ wine_scenario() { # <name> <server mode> <scale>
   local D=$WORK/wine-$name
   rm -rf "$D"; mkdir -p "$D/cwd" "$D/home" "$D/osroot"
   (cd "$D" && 7z x -y "$A/$WIN_A" > "$D/unzip.log") || { bad "wine $name: unzip A"; return; }
-  local P=$D/OctoMX-$VA-win64 PR=$D/wprof-$name
+  local P=$D/$DIR_A-win64 PR=$D/wprof-$name
   user_files "$P"
   winp() { local p=${1//\//\\}; echo "Z:$p"; }
   settings "$PR" "$scale" "http://127.0.0.1:$PORT/repos/robtacconelli/OctoMX/releases/latest"
@@ -331,13 +363,13 @@ wine_scenario() { # <name> <server mode> <scale>
       user_files_intact "$P" "wine $name"
       local fv; fv=$(strings -el "$P/octomx.exe" | grep -A1 -x FileVersion | tail -n1)
       [[ "$fv" == "$VBFULL"* ]] && ok "wine $name: octomx.exe FileVersion $fv" || bad "wine $name: octomx.exe FileVersion '$fv'"
-      grep -aq "replaced $VA.0" "$LOGF" && ok "wine $name: log: $(grep -am1 "replaced $VA.0" "$LOGF" | tr -d '\r' | cut -c25-220)" || bad "wine $name: no 'replaced' line"
+      grep -aq "replaced $VAFULL" "$LOGF" && ok "wine $name: log: $(grep -am1 "replaced $VAFULL" "$LOGF" | tr -d '\r' | cut -c25-220)" || bad "wine $name: no 'replaced' line"
       for f in "$S-ready.png" "$S-ready.updateReadyBox.png" "$S-updated.png" "$S-updated.updatedBox.png"; do
         [ -s "$f" ] && info "screenshot $f" || bad "wine $name: no $f"
       done
       ;;
     tampered|unsigned)
-      tree_is "$P" "$VA.0" "wine $name (unchanged)"
+      tree_is "$P" "$VAFULL" "wine $name (unchanged)"
       user_files_intact "$P" "wine $name"
       local why; why=$(grep -am1 'no automatic install' "$LOGF" | tr -d '\r' | sed 's/.*no automatic install of //')
       [ -n "$why" ] && ok "wine $name: refused: $why" || bad "wine $name: no refusal in the log"
@@ -355,7 +387,7 @@ wine_download() {
   local D=$WORK/wine-download
   rm -rf "$D"; mkdir -p "$D/cwd" "$D/home" "$D/osroot"
   (cd "$D" && 7z x -y "$A/$WIN_A" > "$D/unzip.log") || { bad "wine download: unzip A"; return; }
-  local P=$D/OctoMX-$VA-win64 PR=$D/wprof-download
+  local P=$D/$DIR_A-win64 PR=$D/wprof-download
   winp() { local p=${1//\//\\}; echo "Z:$p"; }
   make_payload
   settings "$PR" 100 "http://127.0.0.1:$PORT/repos/robtacconelli/OctoMX/releases/latest" \

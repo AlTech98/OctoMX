@@ -213,6 +213,7 @@ private slots:
         QVERIFY(isSafeManifestPath(QStringLiteral("licenses/Qt/LGPL-3.0-only.txt")));
         for (const char *bad : {"../x", "a/../b", "/etc/passwd", "C:/x", "a\\b", "portable.txt", "Portable.TXT", "profile/x",
                                 "downloads/a", "incoming", "MANIFEST.txt", ".old-4.3.0/x", ".new-4.4.0", ".update-journal", "a//b",
+                                "system-package.txt", "System-Package.txt",
                                 "./a", "a/", ""})
             QVERIFY2(!isSafeManifestPath(QString::fromLatin1(bad)), bad);
         Manifest m;
@@ -298,6 +299,26 @@ private slots:
         QDir().mkpath(QDir(stage).filePath(QStringLiteral("other")));
         QVERIFY(!checkStagedTree(stage, kNew, platformTag(), &t, &m, &why));
         QDir(QDir(stage).filePath(QStringLiteral("other"))).removeRecursively();
+        // [ver-1] 6.00 and later: the folder of the 5.x spelling ("OctoMX-6.0-...", what every release
+        // holds) and the one of the shown version ("OctoMX-6.00-...") are both taken; nothing else
+        {
+            const QString v6 = QStringLiteral("6.0.0");
+            QCOMPARE(packageDirName(v6), QStringLiteral("OctoMX-6.0-") + platformTag());
+            QCOMPARE(packageDirNameShown(v6), QStringLiteral("OctoMX-6.00-") + platformTag());
+            for (const QString &name : {packageDirName(v6), packageDirNameShown(v6)}) {
+                const QString st = m_dir.filePath(QStringLiteral("stage6-") + name);
+                upd1::writePackage(QDir(st).filePath(name), v6, upd1::packageFiles(v6));
+                QVERIFY2(checkStagedTree(st, v6, platformTag(), &t, &m, &why), qPrintable(name + QLatin1Char(' ') + why));
+                QCOMPARE(t, QDir(st).filePath(name));
+            }
+            const QString st = m_dir.filePath(QStringLiteral("stage6-bad"));
+            upd1::writePackage(QDir(st).filePath(QStringLiteral("OctoMX-6.000-") + platformTag()), v6, upd1::packageFiles(v6));
+            QVERIFY(!checkStagedTree(st, v6, platformTag(), &t, &m, &why));
+            const QString both = m_dir.filePath(QStringLiteral("stage6-both"));
+            upd1::writePackage(QDir(both).filePath(packageDirName(v6)), v6, upd1::packageFiles(v6));
+            upd1::writePackage(QDir(both).filePath(packageDirNameShown(v6)), v6, upd1::packageFiles(v6));
+            QVERIFY(!checkStagedTree(both, v6, platformTag(), &t, &m, &why));   // still exactly one folder
+        }
         // the program file is not a program
         const bool win = platformTag() == QLatin1String("win64");
         const QString exeRel = win ? QStringLiteral("octomx.exe") : QStringLiteral("bin/octomx");
@@ -483,6 +504,53 @@ private slots:
         QVERIFY(machineryGone(fx.prog));
         QVERIFY(wholeAs(fx, true).isEmpty());
         QCOMPARE(int(recoverInstall(fx.prog).what), int(Recovery::Nothing));
+    }
+
+    // [pkg-1] a folder installed by a system package (the .deb under /opt/octomx): the marker is read,
+    // the layout never allows an install and says why (with the package manager's command), and the swap
+    // refuses the folder before it touches anything
+    void systemPackageMarker()
+    {
+#ifdef Q_OS_MACOS
+        QSKIP("the program folder swap is not used on macOS");
+#endif
+        const bool win = platformTag() == QLatin1String("win64");
+        const Fixture fx = makeFixture(m_dir.filePath(QStringLiteral("syspkg")));
+        const QString appDir = win ? fx.prog : QDir(fx.prog).filePath(QStringLiteral("bin"));
+        QVERIFY(!systemPackageOf(fx.prog).installed);
+        QVERIFY(!systemPackageOf(QString()).installed);
+        QVERIFY(upd1::writeFile(QDir(fx.prog).filePath(QString::fromLatin1(kSystemPackageMarker)),
+                                "# written by the package\nmanager apt\npackage octomx\nupgrade sudo apt update && sudo apt upgrade\n"));
+        const SystemPackage p = systemPackageOf(fx.prog);
+        QVERIFY(p.installed);
+        QCOMPARE(p.manager, QStringLiteral("apt"));
+        QCOMPARE(p.package, QStringLiteral("octomx"));
+        QCOMPARE(p.upgrade, QStringLiteral("sudo apt update && sudo apt upgrade"));
+        // the folder is writable and holds a valid package: still never installed by the program
+        const Layout l = detectLayout(appDir);
+        QVERIFY(!l.ok);
+        QVERIFY(l.systemPackage.installed);
+        QCOMPARE(QDir::cleanPath(l.programDir), QDir::cleanPath(fx.prog));
+        QVERIFY2(l.why.contains(QStringLiteral("installed by a system package (apt)")), qPrintable(l.why));
+        QVERIFY2(l.why.endsWith(QStringLiteral("in a terminal:\nsudo apt update && sudo apt upgrade")), qPrintable(l.why));
+        QVERIFY(QDir(fx.prog).entryList({QStringLiteral(".update-probe*")}, QDir::Files | QDir::Hidden).isEmpty());
+        // the swap refuses the folder: every file stays as it is, no journal, no lock
+        QString why;
+        QVERIFY(!swapInstall(planOf(fx), &why));
+        QVERIFY2(why.contains(QStringLiteral("system package")), qPrintable(why));
+        QVERIFY2(wholeAs(fx, false).isEmpty(), qPrintable(wholeAs(fx, false)));
+        QVERIFY(!QFileInfo::exists(QDir(fx.prog).filePath(QString::fromLatin1(kJournalName))));
+        QVERIFY(!QFileInfo::exists(QDir(fx.prog).filePath(QString::fromLatin1(kLockName))));
+        // an empty marker counts too (the package manager is then not named)
+        QVERIFY(upd1::writeFile(QDir(fx.prog).filePath(QString::fromLatin1(kSystemPackageMarker)), ""));
+        const Layout e = detectLayout(appDir);
+        QVERIFY(!e.ok && e.systemPackage.installed);
+        QVERIFY2(e.why.startsWith(QStringLiteral("This OctoMX was installed by a system package, so")), qPrintable(e.why));
+        // no package contains the marker: a manifest that lists it is refused
+        Manifest m;
+        QVERIFY(!parseManifest("version 4.4.0\nplatform linux-x86_64\n" + QByteArray(64, 'a') + " 1 system-package.txt\n", &m, &why));
+        QFile::remove(QDir(fx.prog).filePath(QString::fromLatin1(kSystemPackageMarker)));
+        QVERIFY2(detectLayout(appDir).ok, qPrintable(detectLayout(appDir).why));
     }
 
     void swapCrashAtEveryStep()

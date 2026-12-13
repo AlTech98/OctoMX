@@ -82,6 +82,11 @@ FileETag None
   </IfModule>
 </FilesMatch>
 
+# [pkg-1] /apt/ (the APT repository, tools/site/build.py --apt) has its own .htaccess, written by
+# tools/release/apt-repo.py: the redirect of the .deb to the GitHub release, no-cache for the signed
+# indexes and immutable for their by-hash copies, ExpiresActive Off, the types of .deb/.gz/.xz/.asc/
+# .sources and no compression on the fly (apt checks the bytes it gets)
+
 # compression of the text files (the PNG and the archives are compressed already)
 <IfModule mod_deflate.c>
   AddOutputFilterByType DEFLATE text/html text/css text/javascript application/javascript text/plain text/xml application/xml application/manifest+json image/svg+xml font/ttf application/x-font-ttf image/x-icon

@@ -393,6 +393,13 @@ void UpdateController::onResult(const UpdateChecker::Result &r)
         const QString skip = s->s(updates::SkipVersion);
         if (!manual && !skip.isEmpty() && compareVersions(r.release.version, skip) == 0)
             break;
+        // [pkg-1] installed by a system package: every mode only tells, the package manager installs it
+        if (const mx::upd::Layout lay = layout(); lay.systemPackage.installed) {
+            qInfo("octomx: update: %s is available; installed by a system package (%s), the package manager installs it",
+                  qPrintable(r.release.tag), qPrintable(lay.systemPackage.manager));
+            offer(r.release, Kind::Notify, coreText(lay.why));   // [pkg-1c] translated, the values as written
+            break;
+        }
         const bool same = compareVersions(m_release.version, r.release.version) == 0;
         if (same && (m_state == State::Downloading || m_state == State::Preparing)) {
             if (manual)
@@ -583,7 +590,8 @@ void UpdateController::offer(const ReleaseInfo &r, Kind kind, const QString &rea
         if (!o.notes.isEmpty())
             o.text += QStringLiteral("\n\n") + tr("Release notes:") + QLatin1Char('\n') + o.notes;
         o.text += QStringLiteral("\n\n") + reason + QStringLiteral("\n\n") +
-                  tr("Open Download Page shows the release in your web browser, to install it by hand.");
+                  (layout().systemPackage.installed ? tr("Open Download Page shows the release in your web browser.")   // [pkg-1]
+                                                    : tr("Open Download Page shows the release in your web browser, to install it by hand."));
     } else {
         o.notes = notesFor(r);
         o.text = tr("OctoMX %1 is available (you have %2).").arg(o.version, o.current);
@@ -1047,7 +1055,7 @@ bool UpdateController::startupRecovery()
     if (!g_waited.isEmpty())
         qInfo("octomx: update: %s", qPrintable(g_waited));
     const QString prog = mx::upd::programDirOf(QCoreApplication::applicationDirPath());
-    if (prog.isEmpty())
+    if (prog.isEmpty() || mx::upd::systemPackageOf(prog).installed)   // [pkg-1] the package manager's folder
         return false;
     const mx::upd::Recovery rec = mx::upd::recoverInstall(prog);
     g_layoutKnown = false;

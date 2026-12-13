@@ -30,7 +30,7 @@ BEGIN
             VALUE "LegalCopyright",   "OctoMX contributors\0"
             VALUE "OriginalFilename", "octomx.exe\0"
             VALUE "ProductName",      "OctoMX\0"
-            VALUE "ProductVersion",   "@PROJECT_VERSION_MAJOR@.@PROJECT_VERSION_MINOR@\0"
+            VALUE "ProductVersion",   "@MX_VERSION_SHOWN@\0"
         END
     END
     BLOCK "VarFileInfo"

@@ -1709,7 +1709,7 @@ Fidelity checks must treat these as intentional (the classic forms stay reachabl
   theme <name> by <author>."), any other gets a free `-2`, `-3` ...
 * **Help button** [post-1]: a click pops a small menu `About OctoMX...` (bold default) / `Check for
   Updates...` (F1 still opens About directly); the About box has `Check for Updates...` left of OK.
-  The update box is a classic message box titled `OctoMX`: "OctoMX 5.16 is available (you have 5.15)."
+  The update box is a classic message box titled `OctoMX`: "OctoMX 6.00 is available (you have 5.15)."
   with the first lines of the release notes as plain text and `Open Download Page` / `Remind Me Later`
   / `Skip This Version`. Settings ▸ Miscellaneous ▸ System Integration has an `Updates` group with
   "Check for a new version at start (at most once a day)" (updates/checkAtStart, default on).
@@ -1721,24 +1721,36 @@ Fidelity checks must treat these as intentional (the classic forms stay reachabl
   downloading a new version` (ask) / `Only tell me, I install it myself` (notify, the classic box) / `Do
   not check at start` (off). A profile with the earlier check box off gets `off` (migrated once).
   auto: the start check downloads a newer signed release quietly, then a small box titled `OctoMX`
-  (information icon, plain text) says "OctoMX 5.16 is ready to install (you have 5.15)." with the
+  (information icon, plain text) says "OctoMX 6.00 is ready to install (you have 5.15)." with the
   first lines of the release notes, "The download was checked against the OctoMX release
   signature.", with running downloads "Your 3 running downloads continue after the restart.", and
   `Restart Now` (default) / `Later` / `Skip This Version`; Later (also Escape or the close button)
   installs it when OctoMX is closed and a tray balloon says so once. ask, and always for Help ▸ Check
-  for Updates...: "OctoMX 5.16 is available (you have 5.15)." with `Update Now` (a box with a progress
+  for Updates...: "OctoMX 6.00 is available (you have 5.15)." with `Update Now` (a box with a progress
   bar, `Hide` / `Cancel`, then the ready box) / `Remind Me Later` / `Skip This Version` and `Open
   Download Page` as a link below the text. When the program cannot install a release itself (not a
   published package, a folder it cannot write, a release without signature, a download or check that
   failed), the classic box appears with the reason above the last line. The first start after an update
-  shows "Updated to OctoMX 5.16 (from 5.15)." with `What's New` (the release page) / `OK`. The About
-  box has one line under the description: "OctoMX 5.15 is up to date." / "OctoMX 5.16 is available
-  (you have 5.15)." / "... is ready to install ..." / "..., not checked for updates yet.".
+  shows "Updated to OctoMX 6.00 (from 5.15)." with `What's New` (the release page) / `OK`. The About
+  box has one line under the description: "OctoMX 6.00 is up to date." / "OctoMX 6.01 is available
+  (you have 6.00)." / "... is ready to install ..." / "..., not checked for updates yet.".
   Deviations: these boxes are not part of WinMX 3.53 (it had no updater); they are drawn as classic
   message boxes with our own buttons. Deliberate choices: the staging folder is inside the program
   folder (`.new-<version>`, same volume, only the program folder must be writable) instead of next
   to it; the restarted program gets the same options but not the links of the first start (they were
   added already).
+* **Installed by a system package** [pkg-1] (the .deb puts `system-package.txt` into /opt/octomx):
+  the package manager installs new versions. Check for Updates and the start check (in every mode but
+  off) show the classic box with the reason "This OctoMX was installed by a system package (apt), so
+  the package manager installs new versions: OctoMX does not download or replace its own files. Use
+  the system's software updates, or in a terminal:" and the command `sudo apt update && sudo apt
+  upgrade`, then "Open Download Page shows the release in your web browser."; nothing is downloaded.
+  The Updates group shows `Install new versions automatically (recommended)` and `Ask before
+  downloading a new version` disabled, with the tool tip "Not available: this OctoMX was installed by
+  a system package, so the package manager installs new versions. OctoMX only tells you about them.";
+  `Only tell me, I install it myself` is selected whenever the mode is not off (the stored mode is
+  not changed, so a copy that is not packaged keeps it), and a note below says "Installed by a system
+  package (apt): its package manager installs new versions." (tool tip: the command).
 * **Language file** [ui-g] (owner: "Load Language From File..." did nothing): Settings ▸ Appearance
   `Load Language From File...` takes a Qt translation (`.qm`, filter `Qt Translation Files (*.qm)`), stored in
   misc/languageFile and installed with QTranslator at start (before any window). A file that is no
@@ -2060,7 +2072,7 @@ Fidelity checks must treat these as intentional (the classic forms stay reachabl
   BitTorrent piece hashes)`. With the setting `search/mergeByNameAndSize` off (default on), only plain
   files with equal normalised names merge (a bundle never meets a non-bundle).
 * **The name OctoMX** [ren-1] (owner: "as a name I choose OctoMX"; "OctoMX is the only version and
-  name we use"): every place where the program names itself says OctoMX (title `OctoMX v5.15`,
+  name we use"): every place where the program names itself says OctoMX (title `OctoMX v6.00`,
   `About OctoMX...`, `Exit OctoMX`, message box titles, the `OctoMX Peer Network` tabs and pages, the
   network name `OctoMX` in the Network columns, the default room `OctoMX Lobby`). Where it describes
   itself it says that its interface is in the style of the classic WinMX, with the statement that it
@@ -2074,6 +2086,15 @@ Fidelity checks must treat these as intentional (the classic forms stay reachabl
   peer-to-peer networks.", the networks, and the statement that OctoMX is independent of the
   original WinMX. The first start after an update shows `Updated to OctoMX <v> (from <old>).` with
   the plain version numbers, also after an update from a copy installed before 5.0.
+* **Version 6.00 and how versions are shown** [ver-1] (owner: "the version becomes 6.00 everywhere"):
+  the project is 6.0.0 and is shown as `6.00`: major, a point, the minor with at least two digits
+  (6.1.0 is `6.01`, 6.12.0 is `6.12`, a patch release 6.0.1 is `6.00.1` where the patch is shown;
+  5.x versions keep the names they had: `5.15`, `5.9`). The title bar (`OctoMX v6.00 ...`), the About
+  box, the setup wizard (`v6.00`), the update boxes ("OctoMX 6.00 is available (you have 5.15).",
+  "Updated to OctoMX 6.00 (from 5.15)."), the problem report title and the version the program sends
+  to the networks all use it. CMakeLists.txt computes it once (MX_VERSION_STRING); displayVersion()
+  shows any other version the same way; versions are always compared as numbers (5.15 < 6.00 < 6.01 <
+  6.10, and 6.0 is 6.00, so a skipped 6.0.0 is never offered again as 6.00).
 * **The download bar is a map of the file** [ui-i] (owner: "the download bar, in the same style, instead of
   being incremental, shows the parts downloading/downloaded. Of course the bar should occupy the 100% of the
   column width"). The classic progress cell (6-px block, 2-px gap, a bar from row top + 2 to the row bottom
@@ -2303,6 +2324,13 @@ Fidelity checks must treat these as intentional (the classic forms stay reachabl
   Below: `Check these associations at every start` (misc/checkAssociations). Every control has a tool
   tip. The Setup Wizard's association box says which program has the types now. At start the log
   has one line per type: "OS integration: magnet opens with ...".
+  [pkg-1] Installed by the Debian/Ubuntu package (a menu entry in the system's applications folder
+  that lists the three types): a note under the boxes, "Installed for all users by a system package,
+  OctoMX is registered for these links and files. Whether it opens them is each user's choice: the
+  boxes above change it for you only." (with a tool tip). The system's entry counts as OctoMX's (its
+  Exec reaches this program, also through /usr/bin/octomx or the PATH); ticking a box writes only the
+  user's default (no copy of the entry in the user's folder); unticking while the system's cache would
+  still pick OctoMX adds it to the user's `[Removed Associations]`, and ticking again takes that away.
 * **A Rats start that finds no peer** [iss-7] says what it waits for in the Networks list: `Connecting... (no DHT:
   only the bootstrap peers and the peers known from before)`, `Connecting... (DHT: asking the routers)`,
   `Connecting... (DHT: 0 nodes after 60 s: is UDP blocked?)`, `Connecting... (DHT: 143 nodes, no rats-search peers

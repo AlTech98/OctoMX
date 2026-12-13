@@ -159,6 +159,21 @@ private slots:
             QVERIFY(isPackageArchiveName(QStringLiteral("OctoMX-5.0-") + pl + ext, pl));
             QVERIFY(!isPackageArchiveName(QStringLiteral("OctoMX-5.0-") + pl + QStringLiteral(".7z"), pl));
         }
+        // [ver-1] from 6 on: the file has the shown version, the folder inside keeps the plain numbers that
+        // every 5.x updater asks for (v5.15.0 src/api/update_install.cpp:637-643), in every later release
+        QCOMPARE(archiveName(QStringLiteral("5.15.0"), QStringLiteral("win64")), QStringLiteral("OctoMX-5.15-win64.zip"));
+        QCOMPARE(archiveName(QStringLiteral("6.0.0"), QStringLiteral("win64")), QStringLiteral("OctoMX-6.00-win64.zip"));
+        QCOMPARE(archiveName(QStringLiteral("6.0.1"), QStringLiteral("linux-x86_64")), QStringLiteral("OctoMX-6.00-linux-x86_64.tar.xz"));
+        QCOMPARE(archiveName(QStringLiteral("6.1.0"), QStringLiteral("linux-x86_64")), QStringLiteral("OctoMX-6.01-linux-x86_64.tar.xz"));
+        QCOMPARE(archiveName(QStringLiteral("6.12.0"), QStringLiteral("macos-universal")), QStringLiteral("OctoMX-6.12-macos-universal.zip"));
+        QCOMPARE(packageDirName(QStringLiteral("6.0.0"), QStringLiteral("win64")), QStringLiteral("OctoMX-6.0-win64"));
+        QCOMPARE(packageDirName(QStringLiteral("6.1.0"), QStringLiteral("linux-x86_64")), QStringLiteral("OctoMX-6.1-linux-x86_64"));
+        QCOMPARE(packageDirName(QStringLiteral("6.10.0"), QStringLiteral("linux-x86_64")), QStringLiteral("OctoMX-6.10-linux-x86_64"));
+        QCOMPARE(packageDirNameShown(QStringLiteral("6.0.1"), QStringLiteral("win64")), QStringLiteral("OctoMX-6.00-win64"));
+        QCOMPARE(packageDirNameShown(QStringLiteral("5.15.0"), QStringLiteral("win64")), QStringLiteral("OctoMX-5.15-win64"));
+        // the pattern of the 5.x fallback (v5.15.0 src/api/update_install.cpp:645-651) takes the 6.00 names
+        QVERIFY(isPackageArchiveName(archiveName(QStringLiteral("6.0.0"), QStringLiteral("win64")), QStringLiteral("win64")));
+        QVERIFY(isPackageArchiveName(archiveName(QStringLiteral("6.0.0"), QStringLiteral("linux-x86_64")), QStringLiteral("linux-x86_64")));
         QCOMPARE(legacyStarterFiles(QStringLiteral("win64")), QStringList{QStringLiteral("winmx.exe")});
         QCOMPARE(legacyStarterFiles(QStringLiteral("linux-x86_64")), (QStringList{QStringLiteral("winmx"), QStringLiteral("bin/winmx")}));
         for (const QString &f : legacyStarterFiles(QStringLiteral("linux-x86_64")) + legacyStarterFiles(QStringLiteral("win64")))

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # tools/mac/verify.sh: check the macOS package as a user gets it (the .zip, not the build tree).
 #
-#   tools/mac/verify.sh <OctoMX-X.Y-macos-*.zip> <work-dir>
+#   tools/mac/verify.sh <OctoMX-X.YY-macos-*.zip> <work-dir>
 #
 #  1. unpacks the archive with ditto into an empty folder: one top folder with OctoMX.app,
 #     README-mac.txt and MANIFEST.txt
@@ -49,6 +49,14 @@ SCHEMES=$(plutil -extract CFBundleURLTypes xml1 -o - "$PL" | grep -o '<string>[a
 case "$SCHEMES" in *magnet*ed2k*) ok "URL schemes: $SCHEMES" ;; *) bad "URL schemes: $SCHEMES" ;; esac
 plutil -extract CFBundleDocumentTypes xml1 -o - "$PL" | grep -q 'org.bittorrent.torrent' && ok ".torrent document type" || bad "no .torrent document type"
 [ -n "$(pb NSLocalNetworkUsageDescription)" ] && ok "local network usage text" || bad "no NSLocalNetworkUsageDescription"
+# [pkg-1c] every shipped language (translations/octomx_<lang>.ts of this checkout) in CFBundleLocalizations
+LOCS=$(plutil -extract CFBundleLocalizations xml1 -o - "$PL" 2>/dev/null | grep -o '<string>[^<]*</string>' | sed 's/<[^>]*>//g' | tr '\n' ' ')
+LMISS=
+for ts in "$(cd "$(dirname "$0")/../.." && pwd)"/translations/octomx_*.ts; do
+    l=${ts##*/octomx_}; l=${l%.ts}
+    case " $LOCS " in *" $l "*) ;; *) LMISS="$LMISS $l" ;; esac
+done
+[ -z "$LMISS" ] && ok "CFBundleLocalizations: $LOCS" || bad "CFBundleLocalizations lacks:$LMISS (has: $LOCS)"
 [ -s "$APP/Contents/Resources/octomx.icns" ] && ok "icon $(pb CFBundleIconFile), $(stat -f %z "$APP/Contents/Resources/octomx.icns") bytes" || bad "no octomx.icns"
 plutil -p "$PL" > "$W/Info.plist.txt"
 

@@ -26,6 +26,24 @@ if(TARGET octomx)
     add_dependencies(tst_mac_release octomx)
 endif()
 
+# [ver-1] the scripts' version names (tools/release/mxversion.py) follow the rule CMakeLists.txt computes
+# MX_VERSION_SHOWN with (tst_update checks displayVersion() of the program against it)
+if(NOT CMAKE_CROSSCOMPILING)
+    find_program(MX_PYTHON3 python3)
+    if(MX_PYTHON3)
+        add_test(NAME mxversion_matches_cmake
+                 COMMAND ${MX_PYTHON3} -I ${CMAKE_SOURCE_DIR}/tools/release/mxversion.py check ${PROJECT_VERSION} ${MX_VERSION_SHOWN})
+    endif()
+endif()
+# [pkg-1c] a copy installed by a system package: its texts translated, the package file's values (manager, upgrade)
+# shown as written and never interpreted (file accesses counted at Qt's file engine, as tst_iss13 does)
+mx_ui_test(tst_pkg_texts)
+if(TARGET tst_pkg_texts)
+    set(QT_NO_PRIVATE_MODULE_WARNING ON)   # a test of the file engine, not product code
+    find_package(Qt6 REQUIRED COMPONENTS CorePrivate)
+    target_link_libraries(tst_pkg_texts PRIVATE Qt6::CorePrivate)
+endif()
+
 # [ui-c] Settings dialog, wizard, tray/close, OS integration, restart tests
 include(${CMAKE_CURRENT_SOURCE_DIR}/ui_c_tests.cmake OPTIONAL)
 

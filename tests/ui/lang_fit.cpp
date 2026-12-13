@@ -83,6 +83,8 @@
 #include "ui/hotlist_pane.h"
 #include "ui/os_integration.h"
 #include "ui/tray.h"
+#include "ui/update_ui.h"
+#include "mx/update_install.h"
 
 using namespace mx;
 using namespace mx::ui;
@@ -370,6 +372,34 @@ void runAll(Core *core, MainWindow *mw)
         settle(100);
     }
     closeOthers(mw);
+    // [pkg-1c] installed by a system package (the .deb): the Updates choices disabled with the note, and the Links page
+    // with the note of the registration for all users
+    {
+        mx::upd::Layout lay;
+        lay.systemPackage.installed = true;
+        lay.systemPackage.manager = QStringLiteral("apt");
+        lay.systemPackage.package = QStringLiteral("octomx");
+        lay.systemPackage.upgrade = QStringLiteral("sudo apt update && sudo apt upgrade");
+        UpdateController::setLayoutForTests(lay);
+        auto *os = static_cast<FakeOsIntegration *>(OsIntegration::createFake());
+        os->attach(core->settings());
+        for (bool &w : os->systemWide)
+            w = true;
+        mw->openSettings();
+        settle(200);
+        if (auto *d = mw->findChild<SettingsDialog *>()) {
+            for (const QString &id : {QStringLiteral("misc/system"), QStringLiteral("misc/links")}) {
+                d->showPage(id);
+                settle(40);
+                inspect(d, QStringLiteral("settings-") + QString(id).replace(QLatin1Char('/'), QLatin1Char('-')) + QStringLiteral("-package"));
+            }
+            d->close();
+            settle(100);
+        }
+        closeOthers(mw);
+        delete os;
+        UpdateController::resetLayout();
+    }
 
     // ---- Setup Wizard: every page (the custom path)
     {
