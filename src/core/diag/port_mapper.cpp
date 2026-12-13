@@ -986,7 +986,7 @@ void PortMapper::winFallback()
     qCInfo(lcDiag) << "UPnP: own search found no router, asking the Windows UPnP service";
     auto done = [this](const WinUpnpResult &r) {
         m_router.winNat = r.available;
-        m_router.winResult = r.available ? MX_TT("Windows found a UPnP router (%1 mappings listed)").num(r.count) : TypedText::either(r.error);
+        m_router.winResult = r.available ? MX_TN("Windows found a UPnP router (%n mapping listed)", "Windows found a UPnP router (%n mappings listed)", r.count) : TypedText::either(r.error);
         if (r.available && !r.externalAddress.isEmpty()) m_router.upnpWan = r.externalAddress;
         qCInfo(lcDiag).noquote() << QStringLiteral("UPnP (Windows): %1").arg(m_router.winResult);
         discoveryFinished();

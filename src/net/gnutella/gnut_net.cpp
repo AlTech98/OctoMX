@@ -551,12 +551,12 @@ mx::PluginDiagnostics GnutellaPlugin::diagnostics() const
             it.result = ups.isEmpty() ? MX_TT("No ultrapeer links yet")
                                       : MX_TT("TLS on %1 of %2").num(tls).arg(mx::typedNoun(int(ups.size()), MX_TR("ultrapeer link")));
             QList<mx::TypedText> parts;
-            if (ts.outAttempts) parts << MX_TT("outgoing TLS %1 of %2 worked").num(ts.outOk).num(ts.outAttempts);
-            if (ts.outFallback) parts << MX_TT("%1 fell back to plain").num(ts.outFallback);
-            if (ts.outFailed) parts << MX_TT("%1 refused (not encrypted)").num(ts.outFailed);
-            if (ts.inOk) parts << MX_TT("%1 incoming TLS").num(ts.inOk);
-            if (ts.inRefused) parts << MX_TT("%1 incoming plain refused").num(ts.inRefused);
-            parts << MX_TT("%1 known hosts offer TLS").num(m_hosts.tlsCount());
+            if (ts.outAttempts) parts << /*: Connection Test, Gnutella, Encryption (TLS). %n: outgoing connections set up with TLS; %1: all outgoing connections that tried TLS */ MX_TN("outgoing TLS %n of %1 worked", "outgoing TLS %n of %1 worked", ts.outOk).num(ts.outAttempts);
+            if (ts.outFallback) parts << /*: Connection Test, Gnutella, Encryption (TLS): outgoing connections that went on without encryption */ MX_TN("%n fell back to plain", "%n fell back to plain", ts.outFallback);
+            if (ts.outFailed) parts << /*: Connection Test, Gnutella, Encryption (TLS): outgoing connections given up because they could not be encrypted (Require encryption) */ MX_TN("%n refused (not encrypted)", "%n refused (not encrypted)", ts.outFailed);
+            if (ts.inOk) parts << /*: Connection Test, Gnutella, Encryption (TLS): incoming connections with TLS */ MX_TN("%n incoming TLS", "%n incoming TLS", ts.inOk);
+            if (ts.inRefused) parts << /*: Connection Test, Gnutella, Encryption (TLS): incoming connections without encryption that were refused (Require encryption) */ MX_TN("%n incoming plain refused", "%n incoming plain refused", ts.inRefused);
+            parts << MX_TN("%n known host offers TLS", "%n known hosts offer TLS", m_hosts.tlsCount());
             it.details = mx::typedList(parts);
             // yellow only when TLS is required and nothing works; with "prefer" plain links are
             // the expected result where the other side has no TLS

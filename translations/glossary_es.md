@@ -232,6 +232,16 @@ Big Buck Bunny, Ubuntu, Debian, y los nombres de programas (VLC, Windows Media P
 El español tiene dos formas: singular (1) y plural (0, 2, 3 ...). En los mensajes con `%n` se escriben
 las dos: "%n archivo" / "%n archivos", "%n fuente" / "%n fuentes".
 
+| Caso | Español |
+|---|---|
+| "%1 of %n files" (el sustantivo cuenta el total) | "%1 de %n archivo" / "%1 de %n archivos"; el verbo concuerda con el total: "%1 de %n índices responden" |
+| "%n of %1 connected" (la forma sigue a la parte) | "%n de %1 conectado" / "%n de %1 conectados" |
+| "%1 of %n results shown" | "Mostrando %1 de %n resultado(s)": el gerundio no depende de %1 |
+| "%1 tried" con %1 ya contado ("5 direcciones") | "tras probar %1" |
+| piezas contadas sin sustantivo ("%n known", "%n failed") | el género de lo que cuentan según el comentario: fuentes, copias, descargas y conexiones en femenino ("conocida(s)", "confirmada(s)", "activa(s)", "rechazada(s)"); pares, intentos de conexión, archivos, paquetes y trackers en masculino |
+| singular sin número | "¿Eliminar este elemento del disco?", "... y una nota más." |
+| plural igual al inglés ("%n bytes", "%n torrents") | se lista en same_es.txt |
+
 ## Teclas de acceso (&)
 
 Cada entrada de un mismo menú o ventana lleva una letra distinta después de "&". Se elige una letra de la

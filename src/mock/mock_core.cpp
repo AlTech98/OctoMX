@@ -107,7 +107,7 @@ public:
                 for (const ServerEntry &e : std::as_const(m_servers))
                     if (e.net == Net::ED2K && e.state == ConnState::Connected) {
                         postMessage(ServerMessage{Net::ED2K, e.id, e.name,
-                                                  MX_TR("Server load: %1 users online").arg(QString::number(500000 + int(QDateTime::currentSecsSinceEpoch() % 30000))),
+                                                  MX_TR("Server load: %1 online").arg(countNoun(500000 + int(QDateTime::currentSecsSinceEpoch() % 30000), MX_TR("user"))),
                                                   QDateTime::currentDateTimeUtc()});
                         break;
                     }
@@ -553,7 +553,7 @@ public:
         }
         if (!part.isEmpty())
             emit hitsChanged(id, part);
-        emit searchProgress(id, Net::Overlay, MX_TR("%1 results").arg(it->hits.size()));
+        emit searchProgress(id, Net::Overlay, countNoun(it->hits.size(), MX_TR("result")));   // [plural-1]
         if (last) {
             it->running = false;
             if (!it->cuts.isEmpty())
@@ -2300,7 +2300,8 @@ private:
                 users << u;
                 m.kind = ChatKind::Join;
                 m.from = u.user;
-                m.line = MX_TT("%1 (%2 %3 files) has entered").user(u.user.name).maybe(u.connection).num(u.files);
+                m.line = /*: a chat room line. %1: the user name; %2: the connection the user declared ("DSL", "T3 or Higher"); %3: the files the user shares ("178 files") */
+                    MX_TT("%1 (%2 %3) has entered").user(u.user.name).maybe(u.connection).arg(typedNoun(u.files, MX_TR("file")));   // [plural-1]
                 m.text = m.line.english();
             }
             r.users = int(users.size());
@@ -2616,6 +2617,12 @@ public:
             i.explain = ShownText::untyped(explain);
             return i;
         };
+        // [plural-1] a counted text is typed (it is never read back from a string)
+        auto typed = [](DiagItem i, const TypedText &result, const TypedText &details) {
+            if (!result.isEmpty()) i.result = result;
+            if (!details.isEmpty()) i.details = details;
+            return i;
+        };
         // [lang-1] review 2: the demo's diagnosis texts from the real templates, so they show translated
         const QString fwd = MX_TR("In your router, forward %1 to %2.")   // review 3: the classic wording
                                 .arg(MX_TR("TCP port %1 and UDP port %2").arg(QStringLiteral("4662"), QStringLiteral("4672")), QStringLiteral("192.168.1.23"));
@@ -2670,9 +2677,9 @@ public:
              it("bittorrent.map.udp.6881", "Port mapping UDP 6881", DiagLevel::Ok, QStringLiteral("Mapped by UPnP"), MX_TR("%1, lease until %2").arg(MX_TR("%1 min ago").arg(2), QStringLiteral("19:58"))),
              it("bittorrent.reach.tcp", "Reachable from the internet (TCP)", DiagLevel::Ok, QStringLiteral("Yes"), MX_TR("%1 in the last 15 min").arg(countNoun(14, MX_TR("incoming peer connection")))),
              it("bittorrent.reach.udp", "Reachable from the internet (UDP)", DiagLevel::Ok, QStringLiteral("Yes"), MX_TR("%1 in the last 15 min").arg(countNoun(3, MX_TR("incoming uTP connection")))),
-             it("bittorrent.dns", "Name lookups (DNS)", m_lastTest.isValid() ? DiagLevel::Ok : DiagLevel::Unknown,
-                m_lastTest.isValid() ? QStringLiteral("8 of 8 resolve") : QStringLiteral("Not tested"), QStringLiteral("8 host names")),
-             it("bittorrent.dht", "DHT", DiagLevel::Ok, QStringLiteral("412 nodes"), QStringLiteral("18 342 answers received")),
+             typed(it("bittorrent.dns", "Name lookups (DNS)", m_lastTest.isValid() ? DiagLevel::Ok : DiagLevel::Unknown, QStringLiteral("Not tested")),
+                   m_lastTest.isValid() ? MX_TN("%n of %1 resolve", "%n of %1 resolve", 8).num(8) : TypedText(), typedNoun(8, MX_TR("host name"))),
+             typed(it("bittorrent.dht", "DHT", DiagLevel::Ok, QStringLiteral("412 nodes")), TypedText(), MX_TN("%n answer received", "%n answers received", 18342)),
              it("bittorrent.udptracker.tracker.opentrackr.org:1337", "UDP tracker tracker.opentrackr.org:1337",
                 m_lastTest.isValid() ? DiagLevel::Ok : DiagLevel::Unknown, checked)});
         net(Net::ED2K, DiagLevel::Limited, QStringLiteral("Works, not reachable from the internet"),
@@ -2695,12 +2702,14 @@ public:
         net(Net::Kad, DiagLevel::Limited, QStringLiteral("Works, not reachable from the internet"),
             {it("kad.state", "State", DiagLevel::Ok, QStringLiteral("Connected"),
                 MX_TR("Connected: %1, %2").arg(countNoun(1203, MX_TR("contact")), MX_TR("firewalled"))),
-             it("kad.reach.tcp", "Reachable from the internet (TCP)", DiagLevel::Limited, QStringLiteral("No"), QStringLiteral("Kad firewall check: 4 nodes answered, none could connect back"), fwd),
+             typed(it("kad.reach.tcp", "Reachable from the internet (TCP)", DiagLevel::Limited, QStringLiteral("No"), QString(), fwd), TypedText(),
+                   MX_TN("Kad firewall check: %n node answered, none could connect back", "Kad firewall check: %n nodes answered, none could connect back", 4)),
              it("kad.reach.udp", "Reachable from the internet (UDP)", DiagLevel::Ok, QStringLiteral("Yes"), QStringLiteral("Kad UDP firewall test packet arrived")),
-             it("kad.dht", "Kad contacts", DiagLevel::Ok, QStringLiteral("1203 nodes"), QStringLiteral("5 120 answers received"))},
+             typed(it("kad.dht", "Kad contacts", DiagLevel::Ok, QStringLiteral("1203 nodes")), TypedText(), MX_TN("%n answer received", "%n answers received", 5120))},
             fwd);
         net(Net::Gnutella, DiagLevel::Unknown, QStringLiteral("Connecting..."),
-            {it("gnutella.state", "State", DiagLevel::Unknown, QStringLiteral("Connecting..."), MX_TR("Connecting... (%1 of %2 ultrapeers)").arg(2).arg(3)),
+            {typed(it("gnutella.state", "State", DiagLevel::Unknown, QStringLiteral("Connecting...")), TypedText(),
+                   MX_TN("Connecting... (%1 of %n ultrapeer)", "Connecting... (%1 of %n ultrapeers)", 3).num(2)),
              it("gnutella.reach.tcp", "Reachable from the internet (TCP)", DiagLevel::Unknown, QStringLiteral("Unknown"), QStringLiteral("waiting for the connect-back"))});
         net(Net::Overlay, DiagLevel::Ok, QStringLiteral("Works, reachable from the internet"),
             {it("octomx.state", "State", DiagLevel::Ok, QStringLiteral("Connected"), countNoun(5, MX_TR("peer"))),
@@ -2718,8 +2727,9 @@ public:
             d.title = t.name;
             d.downloadId = t.id;
             d.level = DiagLevel(t.diagnosisLevel);
-            d.result = ShownText::untyped(t.diagnosis);
-            d.items << it("dl.diagnosis", "Diagnosis", d.level, t.diagnosis);
+            d.result = t.diagnosis;   // [plural-1] typed as it came
+            d.items << it("dl.diagnosis", "Diagnosis", d.level, QString());
+            d.items.last().result = t.diagnosis;
             if (t.id == QLatin1String("d8"))
                 d.items << [&] {   // [lang-1] review 3: typed, as the real one (diagnostics_manager.cpp)
                     DiagItem x = it("dl.index", "Index numbers", DiagLevel::Unknown, MX_TR("%1, %2").arg(countNoun(192, MX_TR("seed")), countNoun(295, MX_TR("peer"))));
@@ -2727,12 +2737,16 @@ public:
                     return x;
                 }()
                         << it("dl.known", "Peers known", DiagLevel::Unknown, QStringLiteral("0 peers (0 seeds)"))
-                        << it("dl.dht", "DHT lookup", DiagLevel::Limited, QStringLiteral("3 lookups returned 0 peers"), QStringLiteral("412 nodes in the routing table"))
+                        << typed(it("dl.dht", "DHT lookup", DiagLevel::Limited, QString(), QStringLiteral("412 nodes in the routing table")),
+                                 MX_TN("%n lookup returned %1", "%n lookups returned %1", 3).arg(typedNoun(0, MX_TR("peer"))), TypedText())
                         << it("dl.tracker", "Tracker tracker.opentrackr.org", DiagLevel::Ok, QStringLiteral("Works, 0 peers"));
             else if (t.id == QLatin1String("d3"))
                 d.items << it("dl.known", "Peers known", DiagLevel::Ok, QStringLiteral("80 peers (31 seeds)"), QStringLiteral("from trackers 64, DHT 22"))
-                        << it("dl.connect", "Connections", DiagLevel::Ok, QStringLiteral("2 connected (1 seed), 61 attempts"),
-                              QStringLiteral("failed: 44 timed out, 9 refused, 4 handshake, 0 banned, 2 other"));
+                        << typed(it("dl.connect", "Connections", DiagLevel::Ok, QString()),
+                                 MX_TN("%n connected (%1), %2", "%n connected (%1), %2", 2).arg(typedNoun(1, MX_TR("seed"))).arg(typedNoun(61, MX_TR("attempt"))),
+                                 MX_TT("failed: %1").arg(typedList({MX_TN("%n timed out", "%n timed out", 44), MX_TN("%n refused", "%n refused", 9),
+                                                                    MX_TN("%n handshake", "%n handshake", 4), MX_TN("%n banned", "%n banned", 0, "connections"),
+                                                                    MX_TN("%n other", "%n other", 2)})));
             r.groups << d;
         }
         r.level = DiagLevel::Limited;

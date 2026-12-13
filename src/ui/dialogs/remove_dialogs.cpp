@@ -174,7 +174,7 @@ RemoveTexts removeTexts(const QList<RemoveItem> &items)
                             .arg(QFileInfo(d.inPlaceFile).fileName(), native(QFileInfo(d.inPlaceFile).absolutePath(), true));
     } else {
         r.title = QObject::tr("Remove Downloads");
-        r.question = QObject::tr("Remove these %1 downloads from the download list?").arg(n);
+        r.question = QObject::tr("Remove these %n downloads from the download list?", nullptr, int(n));
         r.keepButton = QObject::tr("Remove from the list, keep the files");
         r.deleteButton = QObject::tr("Remove from the list and delete the files");
         QStringList lines;

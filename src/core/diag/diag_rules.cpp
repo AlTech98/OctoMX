@@ -45,8 +45,10 @@ static bool slotLimited(const DownloadFacts &f, const DownloadContext &c, Verdic
 {
     if (f.active || f.finished || f.paused || f.error) return false;
     v->level = DiagLevel::Limited;
-    v->sentence = MX_TT("Waiting for a free download slot: %1 downloads are active and the limit is %2 "
-                                 "(Settings, File Transfers, Max total downloads).").num(c.activeDownloads).num(c.maxDownloads);
+    v->sentence = MX_TN("Waiting for a free download slot: %n download is active and the limit is %1 "
+                        "(Settings, File Transfers, Max total downloads).",
+                        "Waiting for a free download slot: %n downloads are active and the limit is %1 "
+                        "(Settings, File Transfers, Max total downloads).", c.activeDownloads).num(c.maxDownloads);
     return true;
 }
 
@@ -57,8 +59,11 @@ Verdict torrentVerdict(const DownloadFacts &f, const TorrentDiag &t, const Downl
     if (slotLimited(f, c, &v)) return v;
     if (t.queued) {
         v.level = DiagLevel::Limited;
-        v.sentence = MX_TT("Queued by BitTorrent: %1 torrent downloads may run at once "
-                                    "(Settings, BitTorrent, Active torrent downloads). It starts when another one finishes or is paused.").num(c.btActiveLimit > 0 ? c.btActiveLimit : 5);
+        v.sentence = MX_TN("Queued by BitTorrent: %n torrent download may run at once "
+                           "(Settings, BitTorrent, Active torrent downloads). It starts when another one finishes or is paused.",
+                           "Queued by BitTorrent: %n torrent downloads may run at once "
+                           "(Settings, BitTorrent, Active torrent downloads). It starts when another one finishes or is paused.",
+                           c.btActiveLimit > 0 ? c.btActiveLimit : 5);
         return v;
     }
     const int trackers = int(t.trackers.size());
@@ -93,24 +98,33 @@ Verdict torrentVerdict(const DownloadFacts &f, const TorrentDiag &t, const Downl
         }
         if (trackers > 0 && dnsFailed == trackers && t.dhtPeers == 0 && !young) {
             v.level = DiagLevel::Broken;
-            v.sentence = MX_TT("None of the %1 tracker host names resolve and %2: your provider's DNS may block trackers, try another DNS server (Settings, Internet Connection).").num(trackers).ours(t.dhtEnabled ? MX_TR("the DHT found no peers") : MX_TR("the DHT is switched off"));
+            v.sentence = MX_TN("The tracker host name does not resolve and %1: your provider's DNS may block trackers, try another DNS server (Settings, Internet Connection).",
+                               "None of the %n tracker host names resolve and %1: your provider's DNS may block trackers, try another DNS server (Settings, Internet Connection).",
+                               trackers).ours(t.dhtEnabled ? MX_TR("the DHT found no peers") : MX_TR("the DHT is switched off"));
             return v;
         }
         if (t.connectAttempts >= 10 && failed > 0) {
             const int to = t.failedTimeout, rf = t.failedRefused, hs = t.failedHandshake;
             if (to * 10 >= failed * 8) {
                 v.level = DiagLevel::Broken;
-                v.sentence = MX_TT("No peer answered: %1 addresses tried, %2. Outgoing connections may be blocked (firewall, VPN or security program).").num(t.connectAttempts).ours(to == failed ? MX_TR("all timed out") : MX_TR("%1 timed out").arg(QString::number(to)));
+                v.sentence = /*: %1: the peer addresses tried ("12 addresses"); %2: how many of them timed out ("all timed out", "10 timed out"). A download's diagnosis */
+                    MX_TT("No peer answered: %1 tried, %2. Outgoing connections may be blocked (firewall, VPN or security program).")
+                                 .arg(mx::typedNoun(t.connectAttempts, MX_TR("address"), MX_TR("addresses")))
+                                 .arg(to == failed ? MX_TT("all timed out") : MX_TN("%n timed out", "%n timed out", to));
                 return v;
             }
             if (hs * 2 >= failed) {
                 v.level = DiagLevel::Broken;
-                v.sentence = MX_TT("Peers close the connection during the handshake (%1 of %2 tried): check Settings, BitTorrent, Encryption (enabled works with everybody, forced does not).").num(hs).num(t.connectAttempts);
+                v.sentence = /*: %n: connection attempts to peers; %1: those the peer closed during the handshake. A download's diagnosis (Transfers, the tool tip of the download; Connection Test, the download's Diagnosis). The settings named as the Settings window names them: the BitTorrent page, its Encryption box and its choices Prefer encryption and Require encryption */ MX_TN("Peers close the connection during the handshake (%1 of %n tried): check Settings, BitTorrent, Encryption (Prefer encryption works with everybody, Require encryption does not).",
+                                   "Peers close the connection during the handshake (%1 of %n tried): check Settings, BitTorrent, Encryption (Prefer encryption works with everybody, Require encryption does not).",
+                                   t.connectAttempts).num(hs);
                 return v;
             }
             if (rf * 2 >= failed) {
                 v.level = DiagLevel::Limited;
-                v.sentence = MX_TT("%1 addresses tried, %2 refused the connection: most peers in the lists are gone, still looking for live ones.").num(t.connectAttempts).num(rf);
+                v.sentence = /*: %n: peer addresses that refused the connection; %1: the peer addresses tried ("12 addresses"). A download's diagnosis (Transfers, the tool tip of the download; Connection Test, the download's Diagnosis) */ MX_TN("%1 tried, %n refused the connection: most peers in the lists are gone, still looking for live ones.",
+                                   "%1 tried, %n refused the connection: most peers in the lists are gone, still looking for live ones.", rf)
+                                 .arg(mx::typedNoun(t.connectAttempts, MX_TR("address"), MX_TR("addresses")));
                 return v;
             }
         }
@@ -140,12 +154,14 @@ Verdict torrentVerdict(const DownloadFacts &f, const TorrentDiag &t, const Downl
         }
         if (known > 0 && t.connectAttempts == 0 && !young) {
             v.level = DiagLevel::Limited;
-            v.sentence = MX_TT("%1 known but no connection attempt yet: the connection limits may be too low (Settings, BitTorrent, Max connections).").arg(mx::typedNoun(known, MX_TR("peer")));
+            v.sentence = MX_TN("%n peer known but no connection attempt yet: the connection limits may be too low (Settings, BitTorrent, Max connections).",
+                                 "%n peers known but no connection attempt yet: the connection limits may be too low (Settings, BitTorrent, Max connections).", known);
             return v;
         }
         if (young) return v;
         v.level = DiagLevel::Unknown;
-        v.sentence = MX_TT("%1 known, %2 tried, none connected yet.").arg(mx::typedNoun(known, MX_TR("peer"))).num(t.connectAttempts);
+        v.sentence = MX_TT("%1, %2, none connected yet.")   // [plural-1] each count its own form
+                         .arg(MX_TN("%n peer known", "%n peers known", known)).arg(/*: connection attempts to peers so far ("40 peers known, 12 tried, none connected yet."). A download's diagnosis (Transfers, the tool tip of the download; Connection Test, the download's Diagnosis) */ MX_TN("%n tried", "%n tried", t.connectAttempts));
         return v;
     }
     // connected, but slow
@@ -169,7 +185,9 @@ Verdict torrentVerdict(const DownloadFacts &f, const TorrentDiag &t, const Downl
         v.level = DiagLevel::Limited;
         TypedText tail;
         if (t.slowPeers >= t.connectedNow) tail = t.connectedNow == 1 ? MX_TT(", and it is slow") : t.connectedNow == 2 ? MX_TT(", both slow") : MX_TT(", all slow");
-        v.sentence = MX_TT("Only %1 of %2 peers accept connections%3. Being reachable from the internet (port forwarding) helps.").num(t.connectedNow).num(known).ours(tail);
+        v.sentence = MX_TN("Only %1 of %n peer accepts connections%2. Being reachable from the internet (port forwarding) helps.",
+                           "Only %1 of %n peers accept connections%2. Being reachable from the internet (port forwarding) helps.", known)
+                         .num(t.connectedNow).ours(tail);
         return v;
     }
     if (t.seedsConnected == 0 && t.connectedNow > 0 && t.downBps < 10 * 1024 && !young && t.interesting == 0) {
@@ -206,7 +224,7 @@ Verdict rangeVerdict(const DownloadFacts &f, const DownloadContext &c)
     }
     if (f.sourcesQueued > 0 && f.sourcesQueued * 2 >= f.sourcesKnown - f.sourcesBanned) {
         v.level = DiagLevel::Limited;
-        v.sentence = MX_TT("%1 of %2 have us in their upload queue%3: normal for eD2k, the transfer starts when a slot frees.").num(f.sourcesQueued).arg(mx::typedNoun(f.sourcesKnown, MX_TR("source"))).user(f.bestQueueRank > 0 ? MX_TR(" (best place %1)").arg(QString::number(f.bestQueueRank)) : QString());
+        v.sentence = /*: %n: eD2k sources that have us in their upload queue; %1: all sources known ("12 sources"); %2: " (best place 3)" or nothing. A download's diagnosis (Transfers, the tool tip of the download; Connection Test, the download's Diagnosis) */ MX_TN("%n of %1 have us in their upload queue%2: normal for eD2k, the transfer starts when a slot frees.", "%n of %1 have us in their upload queue%2: normal for eD2k, the transfer starts when a slot frees.", f.sourcesQueued).arg(mx::typedNoun(f.sourcesKnown, MX_TR("source"))).user(f.bestQueueRank > 0 ? MX_TR(" (best place %1)").arg(QString::number(f.bestQueueRank)) : QString());
         return v;
     }
     int timedOut = 0, refused = 0;
@@ -223,12 +241,12 @@ Verdict rangeVerdict(const DownloadFacts &f, const DownloadContext &c)
                                 ? (timedOut >= refused ? MX_TT("they did not answer, and many may be firewalled like you (two LowID users cannot connect to each other)")
                                                        : MX_TT("they refused the connection, and many may be firewalled like you (two LowID users cannot connect to each other)"))
                                 : (timedOut >= refused ? MX_TT("they did not answer") : MX_TT("they refused the connection"));
-        v.sentence = MX_TT("%1 of %2 could not be reached: %3.").num(failed).arg(mx::typedNoun(f.sourcesKnown, MX_TR("source"))).ours(why);
+        v.sentence = /*: %n: download sources that could not be reached; %1: all sources known ("12 sources"); %2: why ("they did not answer"). A download's diagnosis (Transfers, the tool tip of the download; Connection Test, the download's Diagnosis) */ MX_TN("%n of %1 could not be reached: %2.", "%n of %1 could not be reached: %2.", failed).arg(mx::typedNoun(f.sourcesKnown, MX_TR("source"))).ours(why);
         return v;
     }
     if (f.activeSec >= 60) {
         v.level = DiagLevel::Unknown;
-        v.sentence = MX_TT("%1 known, connecting to them.").arg(mx::typedNoun(f.sourcesKnown, MX_TR("source")));
+        v.sentence = MX_TN("%n source known, connecting to it.", "%n sources known, connecting to them.", f.sourcesKnown);
     }
     return v;
 }

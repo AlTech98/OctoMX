@@ -37,9 +37,9 @@ namespace mx::ui::themes {
 
 namespace {
 
-QString tr(const char *s)
+QString tr(const char *s, const char *disambiguation = nullptr, int n = -1)   // [plural-1] counted limits too
 {
-    return QCoreApplication::translate("mx::ui::themes", s);
+    return QCoreApplication::translate("mx::ui::themes", s, disambiguation, n);
 }
 
 quint16 le16(const QByteArray &d, qint64 o)
@@ -197,7 +197,7 @@ bool parseIni(const QByteArray &data, Ini *ini, QString *error)
         text.remove(0, 1);
     const QStringList lines = text.split(QLatin1Char('\n'));
     if (lines.size() > limits::kManifestLines) {
-        *error = tr("its theme.ini has more than %1 lines").arg(limits::kManifestLines);
+        *error = tr("its theme.ini has more than %n line(s)", nullptr, int(limits::kManifestLines));
         return false;
     }
     static const QRegularExpression keyRe(QStringLiteral("^[a-z0-9][a-z0-9@._-]{0,47}$"));
@@ -233,7 +233,7 @@ bool parseIni(const QByteArray &data, Ini *ini, QString *error)
             return false;
         }
         if (value.size() > limits::kValueLength) {
-            *error = tr("line %1 of its theme.ini is longer than %2 characters").arg(n).arg(limits::kValueLength);
+            *error = tr("line %1 of its theme.ini is longer than %n character(s)", nullptr, int(limits::kValueLength)).arg(n);
             return false;
         }
         if (value.size() >= 2 && value.startsWith(QLatin1Char('"')) && value.endsWith(QLatin1Char('"')))
@@ -383,13 +383,13 @@ private:
         for (const QString &e : entries) {
             const QString r = rel.isEmpty() ? e : rel + QLatin1Char('/') + e;
             if (++*count > limits::kEntries) {
-                *error = tr("it has more than %1 files").arg(limits::kEntries);
+                *error = tr("it has more than %n file(s)", nullptr, int(limits::kEntries));
                 return false;
             }
             const Kind k = kindOf(d.filePath(e));
             if (k == Kind::Folder) {
                 if (depth + 1 > limits::kPathDepth) {
-                    *error = tr("%1: it lies more than %2 folders deep").arg(quote(r, 60), QString::number(limits::kPathDepth));
+                    *error = tr("%1: it lies more than %n folder(s) deep", nullptr, int(limits::kPathDepth)).arg(quote(r, 60));
                     return false;
                 }
                 if (!walk(r, depth + 1, names, count, error))
@@ -866,13 +866,13 @@ bool isDeviceName(const QString &fileName)
 bool checkPath(const QString &path, QString *error)
 {
     if (path.isEmpty() || path.size() > limits::kPathLength) {
-        *error = tr("the name is empty or longer than %1 characters").arg(limits::kPathLength);
+        *error = tr("the name is empty or longer than %n character(s)", nullptr, int(limits::kPathLength));
         return false;
     }
     static const QRegularExpression seg(QStringLiteral("^[A-Za-z0-9_][A-Za-z0-9._@-]*$"));
     const QStringList parts = path.split(QLatin1Char('/'));
     if (parts.size() > limits::kPathDepth + 1) {
-        *error = tr("it lies more than %1 folders deep").arg(limits::kPathDepth);
+        *error = tr("it lies more than %n folder(s) deep", nullptr, int(limits::kPathDepth));
         return false;
     }
     // devices first: the more useful reason for a name such as COM1 with a superscript 1, which the
@@ -927,7 +927,7 @@ bool indexZip(const QByteArray &zip, QList<ZipEntry> *out, QString *error)
         return false;
     }
     if (entries > limits::kEntries) {
-        *error = tr("it has more than %1 files").arg(limits::kEntries);
+        *error = tr("it has more than %n file(s)", nullptr, int(limits::kEntries));
         return false;
     }
     if (qint64(cdOffset) + cdSize > eocd) {
@@ -1014,7 +1014,7 @@ bool indexZip(const QByteArray &zip, QList<ZipEntry> *out, QString *error)
             return false;
         }
         if (usize > limits::kRatioFrom && qint64(usize) > qint64(csize) * limits::kRatio) {
-            *error = tr("%1 is packed more than %2 times smaller than it is, as an archive bomb is").arg(quote(name, 60), QString::number(limits::kRatio));
+            *error = tr("%1 is packed more than %n time(s) smaller than it is, as an archive bomb is", nullptr, int(limits::kRatio)).arg(quote(name, 60));
             return false;
         }
         total += usize;
@@ -1188,7 +1188,7 @@ bool walkPng(const QByteArray &d, int maxSide, PngWalk *w, QString *error)
     bool idatSeen = false, idatEnded = false, ended = false, plteSeen = false, trnsSeen = false;
     while (p < n && !ended) {   // whatever follows IEND is never read
         if (++chunks > limits::kPngChunks) {
-            *error = tr("the picture has more than %1 parts").arg(limits::kPngChunks);
+            *error = tr("the picture has more than %n part(s)", nullptr, int(limits::kPngChunks));
             return false;
         }
         if (p + 12 > n) {
@@ -1672,7 +1672,7 @@ bool cleanWav(const QByteArray &d, QByteArray *canonical, QString *error)
         return false;
     }
     if (dataLen * 1000 / (qint64(rate) * block) > limits::kSoundMs) {
-        *error = tr("the sound is longer than %1 seconds").arg(limits::kSoundMs / 1000);
+        *error = tr("the sound is longer than %n second(s)", nullptr, int(limits::kSoundMs / 1000));
         return false;
     }
     QByteArray out;

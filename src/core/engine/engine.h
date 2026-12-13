@@ -165,7 +165,7 @@ public:
     // [diag-1] Connection Test: counters per unfinished download, and the sentence it derived
     // (lands in TransferInfo::diagnosis; emits transferChanged when it changed)
     QList<diag::DownloadFacts> diagFacts() const;
-    void setDiagnosis(const QString &id, const QString &text, int level);
+    void setDiagnosis(const QString &id, const ShownText &text, int level);
     int activeDownloadCount() const;
 
     // ---- [str-1] streaming (the stream service, src/core/stream)

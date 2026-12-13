@@ -1,0 +1,11 @@
+# [plural-2] Plural texts whose count is never 0: in French and Brazilian Portuguese (whose first plural form serves
+# 0 and 1) their first form may then be written without %n ("Supprimer cet élément ?"). One per line: the source,
+# a tab, where the count comes from (tools/lang/check_ts.py). A text whose count can be 0 needs %n in every form.
+Remove these %n downloads from the download list?	remove_dialogs.cpp removeTexts(): 1 has its own text; Transfers, Remove returns on an empty selection: 2 or more
+... and %n more note(s).	settings_themes.cpp notesText(): only when there are more than 6 notes: 1 or more
+You changed %n colours or fonts of this theme.	settings_themes.cpp showCustom: 0 has its own text ("You use the theme's own colours and fonts."): 1 or more
+Delete these %n items from your disk?	shared_delete.cpp texts(): 1 has its own text; shared_page.cpp returns on no paths: 2 or more
+Remove these %n servers?	networks_page.cpp: returns on no server selected, 1 has its own text: 2 or more
+The destination of these %n downloads cannot be changed (finished downloads and running torrents keep their place):	transfers_page.cpp: returns when none failed, 1 has its own text: 2 or more
+Restart these %n downloads from the beginning?	transfers_page.cpp restartQuestion(): returns on no download, 1 has its own text: 2 or more
+Your %n running downloads continue after the restart.	update_ui.cpp: only when downloads run, 1 has its own text: 2 or more

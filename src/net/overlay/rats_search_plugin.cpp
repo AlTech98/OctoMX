@@ -256,11 +256,11 @@ PluginDiagnostics RatsSearchPlugin::diagnostics() const
     }
     if (inTcp) {
         d.tcpIn = Reach::Yes;
-        d.tcpEvidence = MX_TT("%1 connected to us over TCP").arg(typedNoun(inTcp, MX_TR("rats-search peer")));
+        d.tcpEvidence = MX_TN("%n rats-search peer connected to us over TCP", "%n rats-search peers connected to us over TCP", inTcp);
     }
     if (inUdp) {
         d.udpIn = Reach::Yes;
-        d.udpEvidence = MX_TT("%1 connected to us over UDP (may be a hole punch)").arg(typedNoun(inUdp, MX_TR("rats-search peer")));
+        d.udpEvidence = MX_TN("%n rats-search peer connected to us over UDP (may be a hole punch)", "%n rats-search peers connected to us over UDP (may be a hole punch)", inUdp);
     }
     d.externalAddress = m_node->externalAddress();
     if (!d.externalAddress.isEmpty()) d.externalSeenBy = MX_TT("rats DHT / STUN");
@@ -291,10 +291,12 @@ TypedText RatsSearchPlugin::stuckText() const
     if (m_shortLinks > 0)
         // [lang-1] review 2: counted nouns; the reason is the peer's own words
         return m_lastDropReason.isEmpty()
-                   ? MX_TT("Connecting... (DHT: %1; %2 closed at once, no reason given)")
-                         .arg(mx::typedNoun(nodes, MX_TR("node"))).arg(mx::typedNoun(m_shortLinks, MX_TR("rats-search link")))
-                   : MX_TT("Connecting... (DHT: %1; %2 closed at once: %3)")
-                         .arg(mx::typedNoun(nodes, MX_TR("node"))).arg(mx::typedNoun(m_shortLinks, MX_TR("rats-search link"))).user(m_lastDropReason);
+                   ? MX_TN("Connecting... (DHT: %1; %n rats-search link closed at once, no reason given)",
+                           "Connecting... (DHT: %1; %n rats-search links closed at once, no reason given)", m_shortLinks)
+                         .arg(mx::typedNoun(nodes, MX_TR("node")))
+                   : MX_TN("Connecting... (DHT: %1; %n rats-search link closed at once: %2)",
+                           "Connecting... (DHT: %1; %n rats-search links closed at once: %2)", m_shortLinks)
+                         .arg(mx::typedNoun(nodes, MX_TR("node"))).user(m_lastDropReason);
     return MX_TT("Connecting... (DHT: %1, no rats-search peers found yet)").arg(mx::typedNoun(nodes, MX_TR("node")));
 }
 
@@ -327,7 +329,7 @@ void RatsSearchPlugin::updateStatus(bool force)
             m_shortLinks = 0;
             m_stuckLogged = 0;
             st.state = ConnState::Connected;
-            st.statusText = torrents > 0 ? MX_TT("%1, ~%2 torrents indexed").arg(typedNoun(n, MX_TR("peer"))).num(shortCount(torrents))
+            st.statusText = torrents > 0 ? MX_TN("%1, ~%2 torrent indexed", "%1, ~%2 torrents indexed", torrents).arg(typedNoun(n, MX_TR("peer"))).num(shortCount(torrents))
                                          : typedNoun(n, MX_TR("peer"));
         }
     }
@@ -358,8 +360,11 @@ QList<ServerEntry> RatsSearchPlugin::servers() const
             const QString torrents = it->torrents >= 0 ? shortCount(it->torrents) : QStringLiteral("?");
             const QString files = it->files >= 0 ? shortCount(it->files) : QStringLiteral("?");
             const TypedText dir = p.inbound ? MX_TT("in") : MX_TT("out");   // review 3: the classic wording
-            e.description = p.transport.isEmpty() ? MX_TT("%1 torrents, %2 files, %3").num(torrents).num(files).arg(dir)
-                                                  : MX_TT("%1 torrents, %2 files, %3/%4").num(torrents).num(files).arg(dir).user(p.transport);
+            // [plural-1] each count decides its own word (shown short, "12k"; an unknown one, "?", in the plural)
+            const qint64 tn = it->torrents >= 0 ? it->torrents : 5;
+            const TypedText fc = MX_TN("%1 file", "%1 files", it->files >= 0 ? it->files : 5).num(files);
+            e.description = p.transport.isEmpty() ? MX_TN("%1 torrent, %2, %3", "%1 torrents, %2, %3", tn).num(torrents).arg(fc).arg(dir)
+                                                  : MX_TN("%1 torrent, %2, %3/%4", "%1 torrents, %2, %3/%4", tn).num(torrents).arg(fc).arg(dir).user(p.transport);
             e.ownDescription = true;
         }
         out << e;

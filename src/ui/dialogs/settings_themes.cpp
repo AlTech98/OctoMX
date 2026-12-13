@@ -90,8 +90,7 @@ QString notesText(const QStringList &all)
         notes << plainText(n, 200);
     QStringList shown = notes.mid(0, 6);
     if (notes.size() > 6)
-        shown << (notes.size() == 7 ? QObject::tr("... and one more note.")
-                                    : QObject::tr("... and %1 more notes.").arg(notes.size() - 6));
+        shown << QObject::tr("... and %n more note(s).", nullptr, int(notes.size() - 6));   // [plural-2] never 0
     return shown.join(QLatin1Char('\n'));
 }
 
@@ -386,8 +385,7 @@ void buildThemesPage(SettingsDialog *d)
     auto showCustom = [=]() {
         const int n = m->customisedCount();
         custom->setText(n == 0   ? QObject::tr("You use the theme's own colours and fonts.")
-                        : n == 1 ? QObject::tr("You changed one colour or font of this theme.")
-                                 : QObject::tr("You changed %1 colours or fonts of this theme.").arg(n));
+                                 : QObject::tr("You changed %n colours or fonts of this theme.", nullptr, n));   // [plural-1] English 1: "one colour or font"
         reset->setEnabled(n > 0);
         // a --theme <file> run: what Reset does then (the stored settings belong to the chosen theme)
         if (m->isTrial()) {

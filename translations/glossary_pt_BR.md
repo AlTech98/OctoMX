@@ -152,6 +152,12 @@ proteção de rede", "Privacidade e Segurança").
 O português do Brasil tem duas formas no Qt: singular (0 e 1) e plural (2, 3 ...). Nas mensagens com `%n`
 escrevem-se as duas: "%n arquivo" / "%n arquivos", "%n fonte" / "%n fontes".
 
+Um pedaço contado sem substantivo concorda com o que ele conta: as fontes de um download e as falhas de
+conexão são femininas ("%n conhecida", "%n aberta", "%n banida", "falhas: %n recusada"), os pares e os hosts
+masculinos ("%n par conhecido", "%n lento"); as tentativas de conexão contam-se como "%n tentativa". Onde o particípio dependeria de um `%1` que já traz o
+substantivo, usa-se uma forma neutra ("tentativas com %1", "Seleção: %1 de %n arquivo", "Mostrando %1 de %n
+resultados"). "%1 de %n arquivos": o substantivo segue o total (%n); "%n de %1 ativos": a palavra segue %n.
+
 ## Teclas de atalho (&)
 
 Cada item de um mesmo menu ou janela tem uma letra diferente depois do "&". Escolhe-se uma letra da palavra

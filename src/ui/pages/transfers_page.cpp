@@ -638,8 +638,9 @@ QString TransfersPage::filterNote(const MxListView *list, bool uploads) const
 {
     if (!list || list->filterText().isEmpty())
         return QString();
-    return uploads ? tr("%1 of %2 uploads shown").arg(QString::number(list->filterMatches()), QString::number(list->filterTotal()))
-                   : tr("%1 of %2 downloads shown").arg(QString::number(list->filterMatches()), QString::number(list->filterTotal()));
+    // [plural-1] the noun follows the whole
+    return uploads ? tr("%1 of %n upload(s) shown", nullptr, list->filterTotal()).arg(QString::number(list->filterMatches()))
+                   : tr("%1 of %n download(s) shown", nullptr, list->filterTotal()).arg(QString::number(list->filterMatches()));
 }
 
 QModelIndexList TransfersPage::shownSelection(const MxListView *list)
@@ -882,11 +883,11 @@ void TransfersPage::reportDeletes()
     if (m_trashedNames.size() == 1)
         parts << tr("Moved \"%1\" to the %2.").arg(m_trashedNames.first(), where);
     else if (m_trashedNames.size() > 1)
-        parts << tr("Moved the files of %1 downloads to the %2.").arg(m_trashedNames.size()).arg(where);
+        parts << tr("Moved the files of %n downloads to the %1.", nullptr, int(m_trashedNames.size())).arg(where);
     if (m_deletedNames.size() == 1)
         parts << tr("Deleted \"%1\" for good.").arg(m_deletedNames.first());
     else if (m_deletedNames.size() > 1)
-        parts << tr("Deleted the files of %1 downloads for good.").arg(m_deletedNames.size());
+        parts << tr("Deleted the files of %n downloads for good.", nullptr, int(m_deletedNames.size()));
     const QStringList failed = m_failedPaths, errors = m_failedErrors;
     m_trashedNames.clear();
     m_deletedNames.clear();
@@ -936,10 +937,9 @@ void TransfersPage::changeDestination(const QList<TransferInfo> &items)
     const QString why = failed.size() == 1
                             ? tr("The destination of '%1' cannot be changed (finished downloads and running torrents keep their place).")
                                   .arg(failed.first())
-                            : tr("The destination of these %1 downloads cannot be changed (finished downloads and running torrents keep "
-                                 "their place):\n\n%2")
-                                  .arg(failed.size())
-                                  .arg(failed.mid(0, 10).join(QLatin1Char('\n')));
+                            : tr("The destination of these %n downloads cannot be changed (finished downloads and running torrents keep "
+                                 "their place):", nullptr, int(failed.size()))
+                                  + QStringLiteral("\n\n") + failed.mid(0, 10).join(QLatin1Char('\n'));
     if (s_messageHook)
         s_messageHook(why);
     else
@@ -1373,7 +1373,7 @@ void TransfersPage::showDownloadMenu(const QModelIndex &viewIndex, const QPoint 
     clearAct->setToolTip(tr("Remove the download from the list; you choose whether its file stays or is deleted"));
     selmenu::targets(clearAct, ids);
     menu->addSeparator();
-    QAction *delAct = menu->addAction(n > 1 ? tr("Delete %1 Files...").arg(n) : tr("Delete File..."), this,
+    QAction *delAct = menu->addAction(n > 1 ? tr("Delete %n Files...", nullptr, n) : tr("Delete File..."), this,
                                       [this, ids, byIds] { removeDownloads(byIds(ids), RemoveWay::DeleteFile); });
     delAct->setObjectName(QStringLiteral("actDeleteFile"));
     selmenu::targets(delAct, ids);

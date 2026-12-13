@@ -777,7 +777,7 @@ void TstEngine::unverifiedSourcesExplained()
     // whole-file identity only (SHA-1): the candidate's data could not be checked before the end
     const QString id = env.engine->download(req(QStringLiteral("u.bin"), data, hashesOf(data, 1), {sc}));
     QTRY_VERIFY_WITH_TIMEOUT(env.info(id).statusText.startsWith(
-                                 QLatin1String("Finding sources... (1 unverified source wait for a part hash set) - 1 known (Gnut 1)")), 3000);
+                                 QLatin1String("Finding sources... (1 unverified source waits for a part hash set) - 1 known (Gnut 1)")), 3000);
     const TransferInfo t = env.info(id);
     QCOMPARE(t.sources.size(), 1);
     QCOMPARE(t.sources.first().statusText, QStringLiteral("Not used yet: unverified (needs a part hash set)"));

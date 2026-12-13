@@ -236,6 +236,22 @@ toutes les deux : "%n fichier" / "%n fichiers", "%n source" / "%n sources".
 Un emplacement `%1` qui reçoit un nombre ou un nom : la phrase doit rester juste quelle que soit la
 valeur. On évite les accords qui dépendent du mot inséré ("%1 : terminé" plutôt que "%1 est terminée").
 
+Deux nombres dans une phrase : "%n sur %1" (la partie compte, `%n`) s'accorde avec `%n` ("%n connectés
+sur %1", "%n sur %1 sont injoignables") ; "%1 sur %n" (le tout compte, `%n`) prend une étiquette pour que
+rien ne dépende de `%1` ("Fichiers hachés : %1 sur %n", "Index qui répondent : %1 sur %n"). Quand `%1`
+reçoit un nom compté ("12 adresses"), on ne lui accorde pas de participe : "Essais : %1".
+
+| Anglais | Français | Note |
+|---|---|---|
+| %n timed out (liste d'échecs) | %n délai dépassé / %n délais dépassés | |
+| %n handshake (liste d'échecs) | %n au handshake | échec pendant le handshake |
+| %n ok / %n failed | %n réussi / %n échoué | |
+| %n player(s) reading | %n lecteur en lecture | |
+
+Le commentaire du traducteur nomme ce qui est compté : l'accord suit ce nom (sources, copies, connexions :
+féminin ; pairs, téléchargements, fichiers, noms d'hôte : masculin). Quand l'adjectif seul se lirait mal, on
+écrit le nom : "%n connexions TLS entrantes", "%n connexions entrantes en clair refusées".
+
 ## Raccourcis clavier (&)
 
 Chaque entrée d'un même menu ou d'une même fenêtre a une lettre différente après "&". On choisit une lettre

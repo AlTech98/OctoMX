@@ -419,8 +419,8 @@ QStringList NetworksPage::statusFields() const
         return {tr("Online")};
     // primary: Online · <P> Primary Connections · <S> Incoming Secondary Connections · <n> / <n> SPPM
     const NetworkSummary sum = net->summary();
-    return {tr("Online"), tr("%1 Primary Connections").arg(sum.primary),
-            tr("%1 Incoming Secondary Connections").arg(sum.secondary),   // [ui-e] engine-4: NetworkSummary::secondary
+    return {tr("Online"), tr("%n Primary Connection(s)", nullptr, sum.primary),
+            tr("%n Incoming Secondary Connection(s)", nullptr, sum.secondary),   // [ui-e] engine-4: NetworkSummary::secondary
             tr("%1 / %2 SPPM").arg(sum.searchesPerMinute).arg(sum.searchesPerMinute)};
 }
 

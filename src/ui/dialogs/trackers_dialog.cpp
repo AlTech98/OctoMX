@@ -157,7 +157,6 @@ QStringList missing(const QList<Tracker> &a, const QList<Tracker> &b)
     return out;
 }
 
-QString countText(int n, const QString &one, const QString &many) { return n == 1 ? one : many.arg(n); }
 } // namespace
 
 int askPrivateTrackers(QWidget *parent, const QStringList &names, const QStringList &hosts, bool several)
@@ -238,7 +237,7 @@ void TrackerInput::check()
     } else if (m_read.list.isEmpty()) {
         note = tr("One address per line, a blank line starts the next tier.");
     } else {
-        note = countText(int(m_read.list.size()), tr("1 tracker"), tr("%1 trackers"));
+        note = tr("%n tracker(s)", nullptr, int(m_read.list.size()));
     }
     m_note->setText(note);
     emit changed();
@@ -402,10 +401,9 @@ EditManyTrackersDialog::EditManyTrackersDialog(TransferService *ts, const QList<
     for (const TransferInfo &t : torrents) m_rows << Row{t.id, t.name, {}, false};
     auto *lay = column(this, 8);
     // [iss-3] how many torrents the change applies to, and the selected rows that are not torrents
-    QString head = countText(int(m_rows.size()), tr("Trackers of 1 torrent"), tr("Trackers of %1 torrents"));
-    if (skipped > 0)
-        head += QStringLiteral(" ") + countText(skipped, tr("(1 selected download is no torrent and stays as it is)"),
-                                                tr("(%1 selected downloads are no torrents and stay as they are)"));
+    QString head = tr("Trackers of %n torrent(s)", nullptr, int(m_rows.size()));
+    if (skipped > 0)   // [plural-1] English 1: "(1 selected download is no torrent and stays as it is)"
+        head += QStringLiteral(" ") + tr("(%n selected downloads are no torrents and stay as they are)", nullptr, skipped);
     QWidget *headLabel = title(this, head);
     headLabel->setObjectName(QStringLiteral("trackersHead"));
     lay->addWidget(headLabel);
@@ -548,10 +546,12 @@ void EditManyTrackersDialog::preview()
         put(m_previewModel, row++, 3, QString::number(list.size()), c, QString(), true);
     }
     QString text = torrents == 0 ? tr("Nothing changes yet.")
-                                 : tr("Changes %1 of %2 torrents: %3 added, %4 removed.")
-                                       .arg(QString::number(torrents), QString::number(m_rows.size()),
-                                            countText(added, tr("1 tracker"), tr("%1 trackers")), QString::number(removed));
-    if (waiting) text += QLatin1Char(' ') + countText(waiting, tr("1 did not answer yet and is left out."), tr("%1 did not answer yet and are left out."));
+                                 : tr("Changes %1 of %n torrent(s): %2, %3.", nullptr, int(m_rows.size()))   // [plural-1] each count its own form
+                                       .arg(QString::number(torrents), tr("%n tracker(s) added", nullptr, added),
+                                            /*: Edit Trackers, the summary under the preview: trackers removed ("3 trackers added, 2 removed") */
+                                            tr("%n removed", nullptr, removed));
+    //: Edit Trackers, the summary under the preview: torrents whose tracker lists are not read yet (English 1: "is left out")
+    if (waiting) text += QLatin1Char(' ') + tr("%n did not answer yet and are left out.", nullptr, waiting);
     m_summary->setText(text);
     m_ok->setEnabled(torrents > 0);
 }

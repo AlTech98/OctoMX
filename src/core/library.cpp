@@ -1179,7 +1179,7 @@ bool Library::isScanning() const
 QString Library::scanStatus() const
 {
     if (hashingNote() == QLatin1String("paused"))
-        return MX_TR("Hashing paused, %1 of %2 done").arg(QString::number(m_hashDone), QString::number(m_hashTotal));
+        return MX_TR("Hashing paused at %1 of %2").arg(QString::number(m_hashDone), QString::number(m_hashTotal));
     if (m_inFlight > 0 || !m_hashQueue.isEmpty() || !m_promptQueue.isEmpty())
         return MX_TR("Hashing %1 of %2: %3").arg(QString::number(qMin(m_hashDone + 1, m_hashTotal)), QString::number(m_hashTotal), outsideText(m_current));
     if (m_scanning) return MX_TR("Scanning shared folders...");

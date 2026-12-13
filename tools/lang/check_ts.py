@@ -20,11 +20,16 @@ Checks every translations/octomx_<lang>.ts (octomx_en.ts: only its plural forms)
     places and punctuation) need no entry; an entry no longer used fails, so the list stays short; a plural
     text whose plural form is the English plural ("%n torrents" for "%n torrent(s)") fails unless that English
     plural is listed (the line tst_lang reads for a counted noun)
+  - [plural-2] plural texts: the first form serves more than 1 in some languages, so a first form without %n
+    ("Supprimer cet élément ?") fails in Russian (1, 21, 31 ...) always and in French and Brazilian Portuguese
+    (0 and 1) unless the source is listed in tools/lang/never_zero.txt (texts whose count is never 0, each
+    with where that is so); octomx_en.ts: the English forms are the ones the source says (en_plurals.txt,
+    the counted sentences of the lower layers, "(s)")
   - languages that write decimals with a comma (it, es, fr, de, pt, pt_BR, ru): a number such as "2.5" in a
     translation fails unless the same token is in the source as a version, an address or a name
     ("Gnutella 0.6", "172.16", "OctoMX-5.15") or the source is listed in translations/same_<lang>.txt
 --fill-english writes the English plural forms ("%n file(s)" -> "%n file" / "%n files") into octomx_en.ts
-where they are missing. --summary prints one line per language. --self-test checks the checker on a small
+where they are missing or differ from what the source says. --summary prints one line per language. --self-test checks the checker on a small
 made-up file first. Exit code 1 when a language fails.
 What it cannot see: whether a translation is right, fits its control (the fit detector does that), or
 uses the glossary; texts that do not go through tr() (the pseudo-language run of the fit detector); the
@@ -42,6 +47,10 @@ import xml.etree.ElementTree as ET
 
 PLURALS = {"it": 2, "es": 2, "fr": 2, "de": 2, "pt_BR": 2, "pt": 2, "en": 2, "ru": 3, "ja": 1, "zh_CN": 1, "ko": 1}
 COMMA_DECIMAL = {"it", "es", "fr", "de", "pt", "pt_BR", "ru"}
+# [plural-2] languages whose first plural form serves more than 1: 0 and 1 (Qt's rule for French and Brazilian
+# Portuguese), or 1, 21, 31 ... (Russian)
+FIRST_FORM_ZERO = {"fr", "pt_BR"}
+FIRST_FORM_TWENTY_ONE = {"ru", "uk", "be"}
 PLACE = re.compile(r"%L?\d+|%n")
 HTML_TAGS = {"a", "b", "big", "br", "center", "code", "div", "em", "font", "hr", "i", "img", "li", "nobr", "ol", "p",
              "pre", "qt", "s", "small", "span", "strong", "sub", "sup", "table", "td", "th", "tr", "tt", "u", "ul",
@@ -137,6 +146,30 @@ def load_en_plurals(root):
             parts = line.split("\t")
             if len(parts) == 3:
                 EN_PLURALS[parts[0]] = [parts[1], parts[2]]
+    # [plural-1] the counted sentences of the lower layers (MX_TN): their English forms are in the code
+    gen = os.path.join(root, "src/ui/kit/core_texts_gen.h")
+    if os.path.exists(gen):
+        lit = r'"((?:[^"\\]|\\.)*)"'
+        dec = lambda x: bytes(x, "utf-8").decode("unicode_escape").encode("latin-1").decode("utf-8")
+        text = open(gen, encoding="utf-8").read()
+        # {{QT_TRANSLATE_N_NOOP("CoreText", many), ""}, one} and [plural-2] {QT_TRANSLATE_N_NOOP3("CoreText", many, dis), one}
+        for m in re.finditer(r'\{\{QT_TRANSLATE_N_NOOP\("CoreText", ' + lit + r'\), ""\}, ' + lit + r'\}', text):
+            EN_PLURALS[dec(m.group(1))] = [dec(m.group(2)), dec(m.group(1))]
+        for m in re.finditer(r'\{QT_TRANSLATE_N_NOOP3\("CoreText", ' + lit + r', ' + lit + r'\), ' + lit + r'\}', text):
+            EN_PLURALS[dec(m.group(1))] = [dec(m.group(3)), dec(m.group(1))]
+
+
+NEVER_ZERO = {}   # [plural-2] source -> why its count is never 0 (tools/lang/never_zero.txt)
+
+
+def load_never_zero(root):
+    path = os.path.join(root, "tools/lang/never_zero.txt")
+    if os.path.exists(path):
+        for line in open(path, encoding="utf-8"):
+            line = line.rstrip("\n")
+            if line and not line.startswith("#"):
+                src, _, why = line.partition("\t")
+                NEVER_ZERO[src] = why
 
 
 def load_same(tdir, lang):
@@ -190,8 +223,13 @@ def check_file(path, lang, fill_english, problems, same=None):
                 if not numerus:
                     continue
                 forms = [text_of(f) for f in tr.findall("numerusform")]
+                ef = english_forms(src)
+                if ef and ttype != "unfinished" and all(forms) and forms != ef:
+                    if fill_english:
+                        ttype = "unfinished"
+                    else:
+                        problems.append("%s: English forms %s, the source says %s: %s" % (lang, " / ".join(forms), " / ".join(ef), where))
                 if (ttype == "unfinished" or not all(forms)) and fill_english:
-                    ef = english_forms(src)
                     if ef:
                         for f in list(tr):
                             tr.remove(f)
@@ -235,6 +273,12 @@ def check_file(path, lang, fill_english, problems, same=None):
                     problems.append("%s: places %s, translation has %s: %s" % (lang, " ".join(sp), " ".join(tp), where))
                 if numerus and "%n" in src and "%n" not in t and nforms > 1 and forms.index(t) > 0:
                     problems.append("%s: plural form without %%n: %s" % (lang, where))
+                if numerus and "%n" in src and "%n" not in t and nforms > 1 and fi == 0:
+                    if lang in FIRST_FORM_TWENTY_ONE:
+                        problems.append("%s: the first plural form serves 21, 31 ... too: write %%n in it: %s" % (lang, where))
+                    elif lang in FIRST_FORM_ZERO and src not in NEVER_ZERO:
+                        problems.append("%s: the first plural form serves 0 too: write %%n in it (or list the source in "
+                                        "tools/lang/never_zero.txt when its count is never 0): %s" % (lang, where))
                 if tags(src) != tags(t):
                     problems.append("%s: HTML tags differ: %s" % (lang, where))
                 if angles(src) != angles(t):
@@ -328,6 +372,17 @@ SELF_TEST_TS = """<?xml version="1.0" encoding="utf-8"?>
 </context>
 </TS>
 """
+SELF_TEST_FR = """<?xml version="1.0" encoding="utf-8"?>
+<TS version="2.1" language="fr"><context><name>T</name>
+    <message numerus="yes"><source>Delete these %n items?</source><translation><numerusform>Supprimer cet élément ?</numerusform><numerusform>Supprimer ces %n éléments ?</numerusform></translation></message>
+    <message numerus="yes"><source>Remove these %n servers?</source><translation><numerusform>Retirer ce serveur ?</numerusform><numerusform>Retirer ces %n serveurs ?</numerusform></translation></message>
+</context></TS>
+"""
+SELF_TEST_RU = """<?xml version="1.0" encoding="utf-8"?>
+<TS version="2.1" language="ru"><context><name>T</name>
+    <message numerus="yes"><source>Remove these %n servers?</source><translation><numerusform>Удалить этот сервер?</numerusform><numerusform>Удалить эти %n сервера?</numerusform><numerusform>Удалить эти %n серверов?</numerusform></translation></message>
+</context></TS>
+"""
 SELF_TEST_SAME = "# test\nDownload\nNot In The File\n%n torrents\n%n peers\n%n hosts\n"
 SELF_TEST_WANT = [
     "places %1 %2 %3, translation has %1 %1 %2: T: %1 of %2 %3",
@@ -342,8 +397,10 @@ SELF_TEST_WANT = [
     "plural the same as the English \"%n trackers\" (translate it, or list \"%n trackers\" in translations/same_it.txt): T: %n tracker(s)",
     "same_it.txt line 5: translated now, not needed (remove it): %n peers",
     "same_it.txt line 6: no such source text (remove it): %n hosts",
+    "fr: the first plural form serves 0 too: write %n in it (or list the source in tools/lang/never_zero.txt when its count is never 0): T: Delete these %n items?",
+    "ru: the first plural form serves 21, 31 ... too: write %n in it: T: Remove these %n servers?",
 ]
-SELF_TEST_NOT = ["T: %n torrent(s)", "%n torrents\n", "T: %n peer(s)", "T: %1 of %2\n", "T: Usage: /join", "T: &Close", "T: Download", "T: %1: %2", "Type for example",
+SELF_TEST_NOT = ["fr: the first plural form serves 0 too: write %n in it (or list the source in tools/lang/never_zero.txt when its count is never 0): T: Remove", "T: %n torrent(s)", "%n torrents\n", "T: %n peer(s)", "T: %1 of %2\n", "T: Usage: /join", "T: &Close", "T: Download", "T: %1: %2", "Type for example",
                  "Gnutella", "172.16", "127.0.0.1"]
 
 
@@ -355,6 +412,12 @@ def self_test():
         open(os.path.join(d, "same_it.txt"), "w", encoding="utf-8").write(SELF_TEST_SAME)
         problems = []
         check_file(path, "it", False, problems, load_same(d, "it"))
+        # [plural-2] the first plural form of French (0 and 1) and Russian (1, 21 ...) keeps %n
+        for lang, ts in (("fr", SELF_TEST_FR), ("ru", SELF_TEST_RU)):
+            p = os.path.join(d, "octomx_%s.ts" % lang)
+            open(p, "w", encoding="utf-8").write(ts)
+            NEVER_ZERO.setdefault("Remove these %n servers?", "(self test)")
+            check_file(p, lang, False, problems, {})
     text = "\n".join(problems) + "\n"
     missing = [w for w in SELF_TEST_WANT if w not in text]
     wrong = [n for n in SELF_TEST_NOT if n in text]
@@ -383,6 +446,7 @@ def main():
     if a.self_test and not self_test():
         return 1
     load_en_plurals(a.root)
+    load_never_zero(a.root)
     tdir = os.path.join(a.root, "translations")
     files = sorted(f for f in os.listdir(tdir) if re.match(r"octomx_.+\.ts$", f))
     failed = False

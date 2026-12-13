@@ -7,7 +7,8 @@
 //   - a part outside the kept spans still has an English word of our vocabulary (the words of our catalog the
 //     language translates differently; a word the translation also uses, "download", "file", is not English),
 //   - a kept span (a value shown as it is) holds two or more consecutive words of a catalog template's own
-//     words, or is one exact text or counted noun of ours (our own text was taken for someone else's),
+//     words, or is one exact text or counted noun of ours (our own text was taken for someone else's); the
+//     counted texts (MX_TN, in their English for 1 and for many) and "<number> <noun>" count as templates here,
 //   unless it is on the known list. Too few texts or test programs (an empty or partial capture) fail too.
 //
 //   mx_langshown --lang it [--known <file>] [--report <file>] [--min-texts N] [--min-programs N]
@@ -155,17 +156,40 @@ int main(int argc, char **argv)
         return 0;
     }
 
+    // [plural-1] our English texts: the templates, and the counted ones (MX_TN), which left the templates when they
+    // were made counted ("%1 of %2 connected" is "%n of %1 connected"; "%1 bytes" is the noun "%n byte(s)"), each in
+    // its English for 1 and for many, and each counted noun after a number. Without them a kept "5 connected" or
+    // "512 bytes" was no longer English of ours (lang-shown-selftest.txt)
+    const QRegularExpression place(QStringLiteral("%(?:\\d|n)"));
+    QStringList ours = coretext::templates();
+    QStringList localTexts;
+    for (const QString &t : std::as_const(ours)) {
+        const QByteArray src = t.toUtf8();
+        localTexts << QCoreApplication::translate("CoreText", src.constData());
+    }
+    static const int someCounts[] = {0, 1, 2, 3, 5, 11, 21, 22, 25, 101, 1000};   // every plural form of every language
+    for (const coretext::CountedText &c : coretext::countedTexts()) {
+        ours << c.one << c.numerus;
+        const QByteArray src = c.numerus.toUtf8(), dis = c.disambiguation.toUtf8();
+        for (const int n : someCounts)
+            localTexts << QCoreApplication::translate("CoreText", src.constData(), dis.isEmpty() ? nullptr : dis.constData(), n);
+    }
+    const QStringList nounOnes = coretext::nouns(), nounMany = coretext::nounPlurals();
+    for (int i = 0; i < nounOnes.size() && i < nounMany.size(); ++i) {
+        ours << QStringLiteral("%n ") + nounOnes.at(i) << QStringLiteral("%n ") + nounMany.at(i);
+        const QByteArray src = (QStringLiteral("%n ") + nounOnes.at(i) + QStringLiteral("(s)")).toUtf8();
+        for (const int n : someCounts)
+            localTexts << QCoreApplication::translate("CoreText", src.constData(), nullptr, n);
+    }
+
     // the vocabulary: words of our English texts the language does not use itself
     QSet<QString> english, local;
-    for (const QString &t : coretext::templates()) {
-        for (const QString &w : wordsOf(QString(t).remove(QRegularExpression(QStringLiteral("%\\d")))))
+    for (const QString &t : std::as_const(ours))
+        for (const QString &w : wordsOf(QString(t).remove(place)))
             english.insert(w.toLower());
-        const QByteArray src = t.toUtf8();
-        for (const QString &w : wordsOf(QCoreApplication::translate("CoreText", src.constData())))
+    for (const QString &t : std::as_const(localTexts))
+        for (const QString &w : wordsOf(QString(t).remove(place)))
             local.insert(w.toLower());
-    }
-    for (const QString &n : coretext::nounPlurals())
-        english.insert(n.toLower());
     QSet<QString> vocabulary = english - local;
 
     struct Known {
@@ -197,13 +221,13 @@ int main(int argc, char **argv)
     // [lang-1] review 3, rule 2: our own word pairs (two words side by side in the literal part of a template of
     // ours) and our whole texts; a part shown as it is that holds one of them is English of ours left standing
     QSet<QString> pairs, wholes;
-    for (const QString &t : coretext::templates()) {
-        for (const QString &lit : t.split(QRegularExpression(QStringLiteral("%\\d")))) {
+    for (const QString &t : std::as_const(ours)) {
+        for (const QString &lit : t.split(place)) {
             const QStringList w = wordsOf(lit);
             for (int i = 0; i + 1 < w.size(); ++i)
                 pairs.insert(w.at(i).toLower() + QLatin1Char(' ') + w.at(i + 1).toLower());
         }
-        if (!t.contains(QRegularExpression(QStringLiteral("%\\d"))))
+        if (!t.contains(place))
             wholes.insert(t);
     }
     for (const QString &n : coretext::nouns())
@@ -213,8 +237,8 @@ int main(int argc, char **argv)
         QRegularExpression rx;
     };
     QList<ShapeOf> shapes;
-    for (const QString &t : coretext::templates()) {
-        const QStringList lits = t.split(QRegularExpression(QStringLiteral("%\\d")));
+    for (const QString &t : std::as_const(ours)) {
+        const QStringList lits = t.split(place);
         if (lits.size() < 2 || wordsOf(lits.join(QString())).isEmpty())
             continue;
         QStringList parts;

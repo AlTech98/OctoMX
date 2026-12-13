@@ -273,7 +273,7 @@ mx::PluginDiagnostics Ed2kPlugin::diagnostics() const
             e.result = c ? (c->obfuscated() ? MX_TT("Server link obfuscated") : MX_TT("Server link plain"))
                          : MX_TT("No server");
         }
-        e.details = MX_TT("obfuscation %1, %2 of %3 obfuscated").arg(mode).num(obf).arg(mx::typedNoun(all, MX_TR("peer connection")));
+        e.details = /*: Connection Test, eD2k, Obfuscation. %1: the mode (preferred, required); %n: peer connections that are obfuscated; %2: all peer connections ("12 peer connections") */ MX_TN("obfuscation %1, %n of %2 obfuscated", "obfuscation %1, %n of %2 obfuscated", obf).arg(mode).arg(mx::typedNoun(all, MX_TR("peer connection")));
         e.explain = MX_TT("eMule protocol obfuscation hides the content of eD2k connections from simple filtering by a provider. "
                                    "Servers without an obfuscation port and peers whose user hash is unknown are reached plain unless "
                                    "obfuscation is required. It does not hide your IP address and it is not anonymity.");

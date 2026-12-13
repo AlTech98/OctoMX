@@ -86,7 +86,7 @@ private slots:
         QCOMPARE(m.index(0, search::Time).data().toString(), QStringLiteral("4:34"));
         QCOMPARE(m.index(0, search::User).data().toString(), QStringLiteral("3 users"));
         QCOMPARE(segText(m.index(0, search::Speed).data(SegmentsRole)), QStringLiteral("2 + 1"));
-        QCOMPARE(segText(m.index(0, search::Status).data(SegmentsRole)), QStringLiteral("1 + 0 available users"));
+        QCOMPARE(segText(m.index(0, search::Status).data(SegmentsRole)), QStringLiteral("Available users: 1 + 0"));   // [plural-2] a label (no noun after the sum)
         QCOMPARE(m.index(1, search::User).data().toString(), QStringLiteral("Quill233_21212"));
         QVERIFY(m.index(1, search::Status).data().toString().startsWith(QStringLiteral("9 of 12 available")));
         // child rows repeat the file data and carry their own user / speed / status

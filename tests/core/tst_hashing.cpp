@@ -261,7 +261,7 @@ private slots:
         QVERIFY(t.waitScanned(3));
         QCOMPARE(t.lib->hashRuns(), 0);
         QCOMPARE(t.lib->hashingNote(), QStringLiteral("paused"));
-        QCOMPARE(t.lib->scanStatus(), QStringLiteral("Hashing paused, 0 of 3 done"));
+        QCOMPARE(t.lib->scanStatus(), QStringLiteral("Hashing paused at 0 of 3"));
         // a finished download is hashed all the same, at once
         QSignalSpy hashed(t.lib.get(), &Library::fileHashed);
         const QString done = t.dir.filePath(QStringLiteral("done.bin"));

@@ -60,8 +60,6 @@ KB/s
 K/s
 ms
 min
-1 byte
-%1 bytes
 %1 KB
 %1 MB
 %1 GB
@@ -94,8 +92,6 @@ Torrents:
 Torrent "%1"
 Tracker
 trackers %1
-1 tracker
-%1 trackers
 scrape %1, %2
 %1, scrape %2, %3
 Tracker %1
@@ -148,9 +144,11 @@ Asia
 
 # counted words whose plural is the English plural (a plural text: its English plural form; tst_lang reads
 # these for the counted nouns, check_ts.py for every plural text)
-%n hosts
-%n streams
 %n torrents
 %n trackers
 %n ultrapeers
 (%n bytes)
+%n bytes
+%1 bytes
+%1 torrents, %2, %3
+%1 torrents, %2, %3/%4

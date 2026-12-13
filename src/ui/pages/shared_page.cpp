@@ -242,7 +242,7 @@ QStringList SharedPage::statusFields() const
     if (!m_scan.isEmpty())
         f << coreText(m_scan);   // [lang-1] the library's English status (its own texts are tr() already)
     else if (n > 0 && m_model->hashedCount() < n)
-        f << tr("%1 of %2 files hashed").arg(QString::number(m_model->hashedCount()), QString::number(n));
+        f << tr("%1 of %n file(s) hashed", nullptr, n).arg(QString::number(m_model->hashedCount()));
     return f;
 }
 
@@ -390,9 +390,9 @@ void SharedPage::showContextMenu(const QModelIndex &vi, const QPoint &globalPos)
         menu->addSeparator();
         selmenu::oneRow(menu->addAction(tr("Open Folder"), this, [this, key] { launch(false, key); }), n);
         menu->addSeparator();
-        selmenu::targets(menu->addAction(n > 1 ? tr("Un-share %1 Items").arg(n) : tr("Un-share Folder"), this, unshareAll), all);
+        selmenu::targets(menu->addAction(n > 1 ? tr("Un-share %n Items", nullptr, n) : tr("Un-share Folder"), this, unshareAll), all);
         // [ui-j] the folder (or the selection it belongs to) from the disk
-        QAction *del = menu->addAction(n > 1 ? tr("Delete %1 Items...").arg(n) : tr("Delete Folder..."), this, [this, all] { deleteSelected(all); });
+        QAction *del = menu->addAction(n > 1 ? tr("Delete %n Items...", nullptr, n) : tr("Delete Folder..."), this, [this, all] { deleteSelected(all); });
         del->setObjectName(QStringLiteral("actDeleteFolder"));
         selmenu::targets(del, all);
         del->setToolTip(tr("Delete this folder and everything in it from the disk (to the trash or Recycle Bin where there is "
@@ -432,12 +432,12 @@ void SharedPage::showContextMenu(const QModelIndex &vi, const QPoint &globalPos)
         selmenu::targets(ce, ed2kKeys);
         selmenu::targets(menu->addAction(tr("Copy Name"), this, [copy, names] { copy(names); }), files);
         menu->addSeparator();
-        selmenu::targets(menu->addAction(n > 1 ? (folders.isEmpty() ? tr("Un-share %1 Files").arg(n) : tr("Un-share %1 Items").arg(n))
+        selmenu::targets(menu->addAction(n > 1 ? (folders.isEmpty() ? tr("Un-share %n Files", nullptr, n) : tr("Un-share %n Items", nullptr, n))
                                                : tr("Un-share File"),
                                          this, unshareAll),
                          all);
         // [ui-j] the file (or the selection) from the disk
-        QAction *del = menu->addAction(n > 1 ? tr("Delete %1 Items...").arg(n) : tr("Delete File..."), this, [this, all] { deleteSelected(all); });
+        QAction *del = menu->addAction(n > 1 ? tr("Delete %n Items...", nullptr, n) : tr("Delete File..."), this, [this, all] { deleteSelected(all); });
         del->setObjectName(QStringLiteral("actDeleteFile"));
         selmenu::targets(del, all);
         del->setToolTip(tr("Delete the file from the disk (to the trash or Recycle Bin where there is one); it also leaves the "

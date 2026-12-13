@@ -763,7 +763,8 @@ QList<TransferInfo> downloads()
         web.bytes = 157287936;
         TransferSource more;
         more.net = Net::BitTorrent;
-        more.user = user(Net::BitTorrent, QStringLiteral("+ 37 more peers"));
+        more.user = user(Net::BitTorrent, MX_TR("+ %1").arg(countNoun(37, MX_TR("more peer"))));   // [plural-1] as the engine's
+        more.ownName = true;   // [plural-1] a text of ours, as the engine's row
         more.connection = QString();
         more.statusText = MX_TT("Connected, Negotiating...");
         t.sources << dht << web << more;
@@ -870,13 +871,19 @@ QList<TransferInfo> downloads()
     // [diag-1] the "why is this slow" sentence of the Connection Test (status tooltip)
     for (TransferInfo &t : l) {
         if (t.id == QLatin1String("d3")) {
-            t.diagnosis = QStringLiteral("Only 2 of 80 peers accept connections, both slow. Being reachable from the internet (port forwarding) helps.");
+            // [plural-1] typed, as the real ones (a counted sentence is never read back from a string)
+            t.diagnosis = MX_TN("Only %1 of %n peer accepts connections%2. Being reachable from the internet (port forwarding) helps.",
+                                "Only %1 of %n peers accept connections%2. Being reachable from the internet (port forwarding) helps.", 80)
+                              .num(2).ours(MX_TT(", both slow"));
             t.diagnosisLevel = 2;   // DiagLevel::Limited
         } else if (t.id == QLatin1String("d6")) {
-            t.diagnosis = QStringLiteral("Waiting for a free download slot: 5 downloads are active and the limit is 5 (Settings, File Transfers, Max total downloads).");
+            t.diagnosis = MX_TN("Waiting for a free download slot: %n download is active and the limit is %1 "
+                                "(Settings, File Transfers, Max total downloads).",
+                                "Waiting for a free download slot: %n downloads are active and the limit is %1 "
+                                "(Settings, File Transfers, Max total downloads).", 5).num(5);
             t.diagnosisLevel = 2;
         } else if (t.id == QLatin1String("d8")) {
-            t.diagnosis = QStringLiteral("The index (BitSearch) reports 192 seeds but neither the trackers nor the DHT know this torrent: the index numbers are probably out of date.");
+            t.diagnosis = ShownText::untyped(QStringLiteral("The index (BitSearch) reports 192 seeds but neither the trackers nor the DHT know this torrent: the index numbers are probably out of date."));
             t.diagnosisLevel = 2;
         }
     }
@@ -931,24 +938,24 @@ QList<TransferInfo> uploads()
 QList<NetworkStatus> networks()
 {
     QList<NetworkStatus> l;
-    auto mk = [](Net n, ConnState s, const QString &text, int peers, qint64 users = -1, qint64 files = -1) {
+    auto mk = [](Net n, ConnState s, const TypedText &text, int peers, qint64 users = -1, qint64 files = -1) {   // [plural-1] typed
         NetworkStatus st;
         st.net = n;
         st.state = s;
-        st.statusText = ShownText::untyped(text);
+        st.statusText = text;
         st.peers = peers;
         st.usersOnline = users;
         st.filesOnline = files;
         st.listenPort = 6699;
         return st;
     };
-    l << mk(Net::Overlay, ConnState::Connected, MX_TR("Ready (%1 primary links, %2 incoming)").arg(5).arg(12), 5, 18234, 9123456);
-    l << mk(Net::BitTorrent, ConnState::Connected, MX_TR("Ready (%1 DHT nodes)").arg(412), 412);
-    l << mk(Net::ED2K, ConnState::Connected, MX_TR("Ready (%1 users, %2 files) High ID").arg(512341).arg(98123456), 1, 512341, 98123456);
-    l << mk(Net::Kad, ConnState::Connected, MX_TR("Ready (firewalled: no, %1)").arg(countNoun(1203, MX_TR("contact"))), 1203);
-    l << mk(Net::Gnutella, ConnState::Connecting, MX_TR("Connecting... (%1 of %2 ultrapeers)").arg(2).arg(3), 2);
-    l << mk(Net::Http, ConnState::Connected, QStringLiteral("Ready"), 0);
-    l << mk(Net::Web, ConnState::Connected, MX_TR("Ready (%1 index sources)").arg(3), 3);
+    l << mk(Net::Overlay, ConnState::Connected, MX_TT("Ready (%1, %2)").arg(typedNoun(5, MX_TR("primary link"))).arg(/*: Networks, the OctoMX network's status: incoming links (the demo) */ MX_TN("%n incoming", "%n incoming", 12)), 5, 18234, 9123456);
+    l << mk(Net::BitTorrent, ConnState::Connected, MX_TT("Ready (%1)").arg(typedNoun(412, MX_TR("DHT node"))), 412);
+    l << mk(Net::ED2K, ConnState::Connected, MX_TT("Ready (%1, %2) High ID").arg(typedNoun(512341, MX_TR("user"))).arg(typedNoun(98123456, MX_TR("file"))), 1, 512341, 98123456);
+    l << mk(Net::Kad, ConnState::Connected, MX_TT("Ready (firewalled: no, %1)").arg(typedNoun(1203, MX_TR("contact"))), 1203);
+    l << mk(Net::Gnutella, ConnState::Connecting, MX_TN("Connecting... (%1 of %n ultrapeer)", "Connecting... (%1 of %n ultrapeers)", 3).num(2), 2);
+    l << mk(Net::Http, ConnState::Connected, MX_TT("Ready"), 0);
+    l << mk(Net::Web, ConnState::Connected, MX_TT("Ready (%1)").arg(typedNoun(3, MX_TR("index source"))), 3);
     return l;
 }
 
@@ -1135,7 +1142,7 @@ QList<ChatMessage> roomBacklog(const ChatRoomInfo &room)
         add(ChatKind::Motd, QString(), QStringLiteral("No flooding, no ads."), 0);
         add(ChatKind::Action, QStringLiteral("HelpBot_30534"), QStringLiteral("says: Please read the room rules before asking!!!"), 1);
         add(ChatKind::Join, QStringLiteral("Twirl836_24616"), QString(), 5,
-            MX_TT("%1 (%2 %3 files) has entered").user(QStringLiteral("Twirl836_24616")).maybe(QStringLiteral("DSL")).num(178));
+            MX_TT("%1 (%2 %3) has entered").user(QStringLiteral("Twirl836_24616")).maybe(QStringLiteral("DSL")).arg(typedNoun(178, MX_TR("file"))));
         add(ChatKind::Message, QStringLiteral("HelpBot_30534"), QStringLiteral("Hi Twirl836_24616, this is the OctoMX help room."), 6);
         add(ChatKind::Message, QStringLiteral("HelpBot_30534"),
             QStringLiteral("New versions of OctoMX: https://github.com/robtacconelli/OctoMX"), 7);
@@ -1154,7 +1161,7 @@ QList<ChatMessage> roomBacklog(const ChatRoomInfo &room)
     for (int i = 0; i < 10 && i < users.size(); ++i) {
         const ChatUser &u = users.at(i);
         if (i % 3 == 0)
-            add(ChatKind::Join, u.user.name, QString(), 10 + i * 30, MX_TT("%1 (%2 %3 files) has entered").user(u.user.name).maybe(u.connection).num(u.files));
+            add(ChatKind::Join, u.user.name, QString(), 10 + i * 30, MX_TT("%1 (%2 %3) has entered").user(u.user.name).maybe(u.connection).arg(typedNoun(u.files, MX_TR("file"))));
         else
             add(ChatKind::Message, u.user.name, lines.at(i % lines.size()), 10 + i * 30);
     }

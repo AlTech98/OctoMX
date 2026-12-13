@@ -604,7 +604,7 @@ void GnutSource::deliverBody()
     const qint64 o = m_reqOff, l = m_reqLen;
     m_hasReq = false;
     setState(Ready, MX_TT("Connected"));
-    emit requestFinished(o, l, fullLen, fullLen ? QString() : MX_TR("short response (%1 of %2 bytes)").arg(QString::number(m_bodyGot), QString::number(l)));
+    emit requestFinished(o, l, fullLen, fullLen ? QString() : MX_TR("short response (%1 of %2)").arg(QString::number(m_bodyGot), countNoun(l, MX_TR("byte"))));
 }
 
 void GnutSource::finishCurrent(bool ok, const QString &err)

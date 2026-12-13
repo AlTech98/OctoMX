@@ -57,8 +57,6 @@ KB/s
 K/s
 ms
 min
-1 byte
-%1 bytes
 %1 KB
 %1 MB
 %1 GB
@@ -151,10 +149,12 @@ virtual
 
 # counted words whose plural is the English plural (a plural text: its English plural form; tst_lang reads
 # these for the counted nouns, check_ts.py for every plural text)
-%n hosts
-%n links
+%n bytes
+%1 bytes
+%n ok
+%1 torrents, %2, %3
+%1 torrents, %2, %3/%4
 %n players
-%n streams
 %n torrents
 %n ultrapeers
 %n uploads

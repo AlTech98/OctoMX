@@ -36,8 +36,9 @@ QString stateText(const StreamApiState &st)
     if (!st.listening) return QObject::tr("Starting...");
     QString t = QObject::tr("Listening on %1, port %2.").arg(st.addresses.join(QStringLiteral(", "))).arg(st.port);
     if (st.streams > 0)
-        // [lang-2b] counted in the language (countNoun() adds an English "s" to the translated word)
-        t += QObject::tr(" %1 open, %2 reading.").arg(QObject::tr("%n stream(s)", nullptr, st.streams), QObject::tr("%n player(s)", nullptr, st.players));
+        // [lang-2b] counted in the language (countNoun() adds an English "s" to the translated word);
+        // [plural-1] the verb with its count: each part counted on its own
+        t += QObject::tr(" %1, %2.").arg(QObject::tr("%n stream(s) open", nullptr, st.streams), QObject::tr("%n player(s) reading", nullptr, st.players));
     return t;
 }
 

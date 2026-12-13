@@ -57,7 +57,7 @@ bool Framer::next(Message *out)
     const quint32 len = quint32(p[19]) | (quint32(p[20]) << 8) | (quint32(p[21]) << 16) | (quint32(p[22]) << 24);
     if (len > quint32(m_max)) {
         m_error = true;
-        m_errorText = MX_TR("descriptor too large (%1 bytes, type 0x%2)").arg(QString::number(len), outsideText(QStringLiteral("%1").arg(p[16], 2, 16, QLatin1Char('0'))));
+        m_errorText = MX_TR("descriptor too large (%1, type 0x%2)").arg(countNoun(len, MX_TR("byte")), outsideText(QStringLiteral("%1").arg(p[16], 2, 16, QLatin1Char('0'))));
         return false;
     }
     if (m_buf.size() < HeaderSize + qint64(len)) return false;

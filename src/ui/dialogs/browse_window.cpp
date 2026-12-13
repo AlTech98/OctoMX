@@ -307,10 +307,10 @@ void BrowseWindow::updateStatus()
     if (!m_failure.isEmpty())
         s = tr("Unable to browse> %1").arg(m_failure);
     else if (m_request)
-        s = m_model->entryCount() ? tr("Downloading list> %1 files (%2) so far").arg(QString::number(m_model->entryCount()), amount)
+        s = m_model->entryCount() ? tr("Downloading list> %n file(s) (%1) so far", nullptr, int(m_model->entryCount())).arg(amount)
                                   : tr("Downloading list...");
     else
-        s = tr("Finished downloading list> %1 files (%2) total").arg(QString::number(m_model->entryCount()), amount);
+        s = tr("Finished downloading list> %n file(s) (%1) total", nullptr, int(m_model->entryCount())).arg(amount);
     m_status->setFields({s});
 }
 

@@ -184,7 +184,7 @@ void TstEngineVerify::repairOneBlock()
     QTRY_VERIFY_WITH_TIMEOUT(!notices.isEmpty(), 30000);
     const QString text = notices.last().at(1).toString();
     QVERIFY2(text.contains(QLatin1String("damaged")) && text.contains(QLatin1String("being downloaded again")), qPrintable(text));
-    QVERIFY2(text.startsWith(QLatin1String("Verified: 1 ")), qPrintable(text));
+    QVERIFY2(text.startsWith(QLatin1String("Verified: damage found in 1 ")), qPrintable(text));   // [plural-1] the notice reworded
     // [safe-1] not finished any more, unless the repair of a small block was already done (seen under wine)
     QVERIFY(env.info(id).state != TransferState::Completed || p->served(uri) > data.size());
     QVERIFY2(env.waitDone(id, 60000), qPrintable(env.info(id).statusText));
@@ -598,7 +598,7 @@ void TstEngineVerify::pauseDuringCheck()
     env.engine->pause(id);
     QTRY_VERIFY_WITH_TIMEOUT(!notices.isEmpty(), 5000);
     const QString text = notices.last().at(1).toString();
-    QVERIFY2(text.startsWith(QLatin1String("Verification of 'Pause.bin' stopped: 1 block")), qPrintable(text));
+    QVERIFY2(text.startsWith(QLatin1String("Verification of 'Pause.bin' stopped: damage found in 1 block")), qPrintable(text));   // [plural-1]
     QCOMPARE(env.info(id).state, TransferState::Paused);
     const qint64 served = gn->served(uri);
     QTest::qWait(500);

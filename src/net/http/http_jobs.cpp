@@ -180,7 +180,7 @@ void ProbeJob::onGetMeta()
             if (cl >= 0) o.size = cl;
             absorb(r, true);
             if (m_mode == Fetch && m_maxBytes > 0 && cl > m_maxBytes) {
-                finish(false, MX_TT("Resource too large (%1 bytes, limit %2)").num(cl).num(m_maxBytes), true);
+                finish(false, MX_TT("Resource too large (%1, limit %2)").arg(mx::typedNoun(cl, MX_TR("byte"))).num(m_maxBytes), true);
                 return;
             }
         }
@@ -217,7 +217,7 @@ void ProbeJob::onGetData()
     m_out.body += r->readAll();
     if (m_maxBytes > 0 && m_out.body.size() > m_maxBytes) {
         m_out.body.clear();
-        finish(false, MX_TT("Resource too large (more than %1 bytes)").num(m_maxBytes), true);
+        finish(false, MX_TT("Resource too large (more than %1)").arg(mx::typedNoun(m_maxBytes, MX_TR("byte"))), true);
     }
 }
 

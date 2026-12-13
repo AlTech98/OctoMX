@@ -435,8 +435,8 @@ private slots:
                                                                 programText(MX_TR("block hashes arrived: only the damaged parts are downloaded again")));
         const QList<QPair<QString, QString>> whole = {
             {verified, it("%1 (verified: %2)").arg(it("Transferring"), it("block hashes arrived: only the damaged parts are downloaded again"))},
-            {MX_TR("Verifying %1%... (%2 damaged so far)").arg(42).arg(countNoun(3, MX_TR("part"))),
-             it("Verifying %1%... (%2 damaged so far)").arg(42).arg(coreText(countNoun(3, MX_TR("part"))))},
+            {MX_TR("Verifying %1%... (%2)").arg(42).arg(countNoun(3, MX_TR("part"))),   // [plural-1] the count is a counted text now
+             it("Verifying %1%... (%2)").arg(42).arg(coreText(countNoun(3, MX_TR("part"))))},
             {MX_TR("%1 (OctoMX was not closed properly)").arg(programText(MX_TR("Verifying %1%...").arg(42))),
              it("%1 (OctoMX was not closed properly)").arg(it("Verifying %1%...").arg(42))},
             {MX_TR("%1, not listening").arg(programText(MX_TR("DHT: %1, %2").arg(countNoun(312, MX_TR("node")), countNoun(2, MX_TR("torrent"))))),
@@ -450,7 +450,7 @@ private slots:
         };
         // (the outer template of each, in order: one made only typed in the program never reaches the reading as a
         // string, its typed form is checked by everyCoreTextTranslatesInEveryLanguage and tst_lang_values)
-        const QStringList outer = {QStringLiteral("%1 (verified: %2)"), QStringLiteral("Verifying %1%... (%2 damaged so far)"),
+        const QStringList outer = {QStringLiteral("%1 (verified: %2)"), QStringLiteral("Verifying %1%... (%2)"),
                                    QStringLiteral("%1 (OctoMX was not closed properly)"), QStringLiteral("%1, not listening"),
                                    QStringLiteral("%1, %2 via trackers"), QStringLiteral("none (searched once), %1 with this name but another size"),
                                    QStringLiteral("Finding sources... - %1")};
@@ -579,8 +579,8 @@ private slots:
                   .num(3).num(10),
               {QStringLiteral("adding"), QStringLiteral("shared files"), QStringLiteral("nodes")}, {QStringLiteral("312"), QStringLiteral("10")});
         // Kad answered, with the publish state
-        check(MX_TT("%1, %2 answered, %3").arg(MX_TT("Connected")).arg(typedNoun(7, MX_TR("request")))
-                  .arg(MX_TT("%1 of %2 published").num(2).arg(typedNoun(5, MX_TR("shared file")))),
+        check(MX_TN("%1, %n request answered, %2", "%1, %n requests answered, %2", 7).arg(MX_TT("Connected"))   // [plural-1] counted
+                  .arg(MX_TN("%n of %1 published", "%n of %1 published", 2).arg(typedNoun(5, MX_TR("shared file")))),
               {QStringLiteral("answered"), QStringLiteral("requests"), QStringLiteral("published")}, {QStringLiteral("7")});
         // same-size dropped
         check(MX_TT("%1 with the same size and name, did not match, dropped").arg(typedNoun(2, MX_TR("torrent"))),
@@ -592,7 +592,7 @@ private slots:
         // "Refused: Cancelled": the other side's word as it is, ours translated
         check(MX_TT("Refused: %1").user(QStringLiteral("Cancelled")), {QStringLiteral("Refused")}, {QStringLiteral("Cancelled")});
         // a program-like name in a join line: the name as it is, the line translated, our connection word translated
-        check(MX_TT("%1 (%2 %3 files) has entered").user(QStringLiteral("Connected")).maybe(QStringLiteral("T3 or Higher")).num(178),
+        check(MX_TT("%1 (%2 %3) has entered").user(QStringLiteral("Connected")).maybe(QStringLiteral("T3 or Higher")).arg(typedNoun(178, MX_TR("file"))),
               {QStringLiteral("has entered"), QStringLiteral("files")}, {QStringLiteral("Connected"), QStringLiteral("178")});
         check(MX_TT("%1 has left").user(QStringLiteral("Timed out (Waiting for Network Reply)")), {QStringLiteral("has left")},
               {QStringLiteral("Timed out (Waiting for Network Reply)")});
@@ -602,7 +602,7 @@ private slots:
               {QStringLiteral("Remote busy")});
         // the reviewer's six half-English texts, now typed (build/review/probe3/cap/a.txt)
         check(MX_TT("Remote busy, retry in %1 s").num(45), {QStringLiteral("Remote busy"), QStringLiteral("retry")}, {QStringLiteral("45")});
-        check(MX_TT("%1 of %2 connected (%3 %)").num(3).num(5).num(60), {QStringLiteral("connected")}, {QStringLiteral("60")});
+        check(MX_TN("%n of %1 connected (%2 %)", "%n of %1 connected (%2 %)", 3).num(5).num(60), {QStringLiteral("connected")}, {QStringLiteral("60")});   // [plural-1]
         check(MX_TT("too small (%1) for a %2 video").arg(MX_TT("%1 MiB").num(QStringLiteral("12.3"))).user(QStringLiteral("1080p")),
               {QStringLiteral("too small"), QStringLiteral(" for a ")}, {QStringLiteral("1080p")});
         check(MX_TT("Sharing %1 (%2)").arg(typedNoun(1, MX_TR("file"))).num(QStringLiteral("512 bytes")), {QStringLiteral("Sharing"), QStringLiteral("bytes")},
@@ -786,7 +786,7 @@ private slots:
         // values the program put there as its own texts are translated: a state, a counted noun
         const QString unv = coreText(MX_TT("%1 (unverified)").ours(MX_TR("Waiting for Network Reply...")));   // typed (download.cpp)
         QVERIFY2(!unv.contains(QStringLiteral("Waiting")) && !unv.contains(QStringLiteral("unverified")), qPrintable(unv));
-        const QString conn = coreText(MX_TT("Connected: %1, %2 users online").arg(typedNoun(3, MX_TR("peer"))).num(5));   // typed
+        const QString conn = coreText(MX_TT("Connected: %1, %2 online").arg(typedNoun(3, MX_TR("peer"))).arg(typedNoun(5, MX_TR("user"))));   // typed
         QVERIFY2(!conn.contains(QStringLiteral("peers")) && !conn.contains(QStringLiteral("users online")) && conn.contains(QLatin1Char('3')) &&
                      conn.contains(QLatin1Char('5')), qPrintable(conn));
         // a joined text of names inside a template stays as it is (only "%1, %2" with texts of ours splits a text)

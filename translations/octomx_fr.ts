@@ -91,12 +91,25 @@
         <translation>&quot;Bloquer toutes les connexions entrantes&quot; est activé : personne ne peut se connecter à OctoMX. Désactivez-le dans %1.</translation>
     </message>
     <message>
+        <source>%1 (%2 %3) has entered</source>
+        <extracomment>a chat room line. %1: the user name; %2: the connection the user declared (&quot;DSL&quot;, &quot;T3 or Higher&quot;); %3: the files the user shares (&quot;178 files&quot;)</extracomment>
+        <translation>%1 (%2 %3) a rejoint le salon</translation>
+    </message>
+    <message>
+        <source>%1 (after %2)</source>
+        <translation>%1 (après %2)</translation>
+    </message>
+    <message>
         <source>%1 (confirmed)</source>
         <translation>%1 (confirmé)</translation>
     </message>
     <message>
         <source>%1 (encrypted)</source>
         <translation>%1 (chiffré)</translation>
+    </message>
+    <message>
+        <source>%1 (gave up after %2)</source>
+        <translation>%1 (abandon après %2)</translation>
     </message>
     <message>
         <source>%1 (same name and size, checked while downloading)</source>
@@ -109,6 +122,10 @@
     <message>
         <source>%1 (verified: %2)</source>
         <translation>%1 (vérifié : %2)</translation>
+    </message>
+    <message>
+        <source>%1 / %2</source>
+        <translation>%1 / %2</translation>
     </message>
     <message>
         <source>%1 Could not be removed and stays on the disk: %2 (%3).</source>
@@ -163,22 +180,6 @@
         <translation>%1 Le Pare-feu Windows n&apos;a aucune règle pour OctoMX : autorisez-le dans Sécurité Windows ▸ Pare-feu et protection du réseau ▸ Autoriser une application via le pare-feu.</translation>
     </message>
     <message>
-        <source>%1 active of %2, torrents %3 at once</source>
-        <translation>%1 actifs sur %2, %3 torrents à la fois</translation>
-    </message>
-    <message>
-        <source>%1 addresses tried, %2 refused the connection: most peers in the lists are gone, still looking for live ones.</source>
-        <translation>%1 adresses essayées, %2 ont refusé la connexion : la plupart des pairs des listes ont disparu, recherche de pairs actifs en cours.</translation>
-    </message>
-    <message>
-        <source>%1 answers received</source>
-        <translation>Réponses reçues : %1</translation>
-    </message>
-    <message>
-        <source>%1 bytes</source>
-        <translation>%1 octets</translation>
-    </message>
-    <message>
         <source>%1 cannot be verified yet: %2, and the whole file is checked when it is complete.</source>
         <translation>%1 ne peut pas encore être vérifié : %2, et le fichier entier est contrôlé une fois complet.</translation>
     </message>
@@ -191,48 +192,12 @@
         <translation>%1 ne peut pas aller dans la %2 et n&apos;a pas été supprimé</translation>
     </message>
     <message>
-        <source>%1 confirmed</source>
-        <translation>%1 confirmés</translation>
-    </message>
-    <message>
-        <source>%1 connected</source>
-        <translation>%1 connectés</translation>
-    </message>
-    <message>
-        <source>%1 connected (%2), %3 attempts</source>
-        <translation>%1 connectés (%2), %3 tentatives</translation>
-    </message>
-    <message>
         <source>%1 copy</source>
         <translation>copie %1</translation>
     </message>
     <message>
-        <source>%1 damaged, %2</source>
-        <translation>%1 endommagés, %2</translation>
-    </message>
-    <message>
-        <source>%1 damaged, downloaded again on resume</source>
-        <translation>%1 endommagés, téléchargés à nouveau à la reprise</translation>
-    </message>
-    <message>
-        <source>%1 damaged, downloading again</source>
-        <translation>%1 endommagés, nouveau téléchargement en cours</translation>
-    </message>
-    <message>
-        <source>%1 delivering</source>
-        <translation>%1 envoient des données</translation>
-    </message>
-    <message>
-        <source>%1 did not match, dropped</source>
-        <translation>%1 ne correspondait pas, écarté</translation>
-    </message>
-    <message>
         <source>%1 does not exist</source>
         <translation>%1 n&apos;existe pas</translation>
-    </message>
-    <message>
-        <source>%1 failed the check</source>
-        <translation>%1 n&apos;a pas passé le contrôle</translation>
     </message>
     <message>
         <source>%1 h %2 min</source>
@@ -249,10 +214,6 @@
     <message>
         <source>%1 has the wrong size (%2, expected %3)</source>
         <translation>%1 a une taille incorrecte (%2, attendu : %3)</translation>
-    </message>
-    <message>
-        <source>%1 host names</source>
-        <translation>%1 noms d&apos;hôte</translation>
     </message>
     <message>
         <source>%1 in the last 15 min</source>
@@ -283,26 +244,6 @@
         <translation>%1 est trop volumineux</translation>
     </message>
     <message>
-        <source>%1 known (%2)</source>
-        <translation>%1 connues (%2)</translation>
-    </message>
-    <message>
-        <source>%1 known but no connection attempt yet: the connection limits may be too low (Settings, BitTorrent, Max connections).</source>
-        <translation>%1 connus, mais aucune tentative de connexion pour l&apos;instant : les limites de connexions sont peut-être trop basses (Paramètres, BitTorrent, Connexions max.).</translation>
-    </message>
-    <message>
-        <source>%1 known, %2 open, %3 queued, %4 sending, %5 failed</source>
-        <translation>%1 connus, %2 ouverts, %3 en file d&apos;attente, %4 en envoi, %5 échoués</translation>
-    </message>
-    <message>
-        <source>%1 known, %2 tried, none connected yet.</source>
-        <translation>%1 connus, %2 essayés, aucun connecté pour l&apos;instant.</translation>
-    </message>
-    <message>
-        <source>%1 known, connecting to them.</source>
-        <translation>%1 connus, connexion en cours.</translation>
-    </message>
-    <message>
         <source>%1 min</source>
         <translation>%1 min</translation>
     </message>
@@ -315,48 +256,8 @@
         <translation>réseau %1</translation>
     </message>
     <message>
-        <source>%1 not tested</source>
-        <translation>%1 non testé</translation>
-    </message>
-    <message>
         <source>%1 of %2 (%3)</source>
         <translation>%1 sur %2 (%3)</translation>
-    </message>
-    <message>
-        <source>%1 of %2 active</source>
-        <translation>%1 actifs sur %2</translation>
-    </message>
-    <message>
-        <source>%1 of %2 connected</source>
-        <translation>%1 connectés sur %2</translation>
-    </message>
-    <message>
-        <source>%1 of %2 connected (%3 %)</source>
-        <translation>%1 connectés sur %2 (%3 %)</translation>
-    </message>
-    <message>
-        <source>%1 of %2 could not be reached: %3.</source>
-        <translation>%1 sur %2 injoignables : %3.</translation>
-    </message>
-    <message>
-        <source>%1 of %2 do not resolve</source>
-        <translation>%1 sur %2 non résolus</translation>
-    </message>
-    <message>
-        <source>%1 of %2 encrypted</source>
-        <translation>%1 chiffrés sur %2</translation>
-    </message>
-    <message>
-        <source>%1 of %2 have us in their upload queue%3: normal for eD2k, the transfer starts when a slot frees.</source>
-        <translation>%1 sur %2 nous ont dans leur file d&apos;attente d&apos;envoi%3 : normal pour eD2k, le transfert démarre quand un slot se libère.</translation>
-    </message>
-    <message>
-        <source>%1 of %2 resolve</source>
-        <translation>%1 sur %2 résolus</translation>
-    </message>
-    <message>
-        <source>%1 of %2 that have pieces we need</source>
-        <translation>%1 sur %2 ont des pièces qui nous manquent</translation>
     </message>
     <message>
         <source>%1 of the new package is not a 64-bit Linux program</source>
@@ -375,10 +276,6 @@
         <translation>%1 n&apos;offre aucun service de mappage de port</translation>
     </message>
     <message>
-        <source>%1 ok / %2 failed, last connected %3</source>
-        <translation>%1 réussis / %2 échoués, dernière connexion %3</translation>
-    </message>
-    <message>
         <source>%1 profile, rule %2</source>
         <translation>profil %1, règle %2</translation>
     </message>
@@ -389,10 +286,6 @@
     <message>
         <source>%1 reports %2 but neither the trackers nor the DHT know this torrent: the index numbers are probably out of date.</source>
         <translation>%1 indique %2, mais ni les trackers ni la DHT ne connaissent ce torrent : les chiffres de l&apos;index sont probablement périmés.</translation>
-    </message>
-    <message>
-        <source>%1 returned %2</source>
-        <translation>%1 a renvoyé %2</translation>
     </message>
     <message>
         <source>%1 s</source>
@@ -407,28 +300,8 @@
         <translation>%1 indique que le port %2 est %3 (%4)</translation>
     </message>
     <message>
-        <source>%1 slow (under 2 KB/s)</source>
-        <translation>%1 lents (moins de 2 Ko/s)</translation>
-    </message>
-    <message>
-        <source>%1 timed out</source>
-        <translation>%1 : délai dépassé</translation>
-    </message>
-    <message>
-        <source>%1 times</source>
-        <translation>%1 fois</translation>
-    </message>
-    <message>
         <source>%1 to %2: %3 / %4 KB/s</source>
         <translation>%1 à %2 : %3 / %4 Ko/s</translation>
-    </message>
-    <message>
-        <source>%1 torrents, %2 files, %3</source>
-        <translation>%1 torrents, %2 fichiers, %3</translation>
-    </message>
-    <message>
-        <source>%1 waiting</source>
-        <translation>%1 en attente</translation>
     </message>
     <message>
         <source>%1 with the same size and name</source>
@@ -461,10 +334,6 @@
     <message>
         <source>%1, %2</source>
         <translation>%1, %2</translation>
-    </message>
-    <message>
-        <source>%1, %2 answered</source>
-        <translation>%1, %2 ont répondu</translation>
     </message>
     <message>
         <source>%1, %2 via trackers</source>
@@ -534,9 +403,105 @@
         <source>%1, verified intact</source>
         <translation>%1, vérifié intact</translation>
     </message>
-    <message>
+    <message numerus="yes">
+        <source>%n user(s)</source>
+        <translation>
+            <numerusform>%n utilisateur</numerusform>
+            <numerusform>%n utilisateurs</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%1 files</source>
+        <translation>
+            <numerusform>%1 fichier</numerusform>
+            <numerusform>%1 fichiers</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%1 of %n files</source>
+        <translation>
+            <numerusform>%1 sur %n fichier</numerusform>
+            <numerusform>%1 sur %n fichiers</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%1 of %n indexes responding</source>
+        <translation>
+            <numerusform>Index qui répondent : %1 sur %n</numerusform>
+            <numerusform>Index qui répondent : %1 sur %n</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%1 of %n keywords</source>
+        <translation>
+            <numerusform>%1 sur %n mot-clé</numerusform>
+            <numerusform>%1 sur %n mots-clés</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%1 of %n packets sent obfuscated</source>
+        <translation>
+            <numerusform>Paquets envoyés avec obfuscation : %1 sur %n</numerusform>
+            <numerusform>Paquets envoyés avec obfuscation : %1 sur %n</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%1 of %n that have pieces we need</source>
+        <extracomment>Connection Test, a torrent&apos;s Peers that choke us. %n: connected peers that have pieces we need; %1: those of them that keep us waiting (choke us)</extracomment>
+        <translation>
+            <numerusform>%1 sur %n pair qui a des pièces qui nous manquent</numerusform>
+            <numerusform>%1 sur %n pairs qui ont des pièces qui nous manquent</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%1 torrents, %2, %3</source>
+        <translation>
+            <numerusform>%1 torrent, %2, %3</numerusform>
+            <numerusform>%1 torrents, %2, %3</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%1 torrents, %2, %3/%4</source>
+        <translation>
+            <numerusform>%1 torrent, %2, %3/%4</numerusform>
+            <numerusform>%1 torrents, %2, %3/%4</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%1 tried, %n refused the connection: most peers in the lists are gone, still looking for live ones.</source>
+        <extracomment>%n: peer addresses that refused the connection; %1: the peer addresses tried (&quot;12 addresses&quot;). A download&apos;s diagnosis (Transfers, the tool tip of the download; Connection Test, the download&apos;s Diagnosis)</extracomment>
+        <translation>
+            <numerusform>Essais : %1, %n a refusé la connexion : la plupart des pairs des listes ont disparu, recherche de pairs actifs en cours.</numerusform>
+            <numerusform>Essais : %1, %n ont refusé la connexion : la plupart des pairs des listes ont disparu, recherche de pairs actifs en cours.</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%1, %n requests answered</source>
+        <translation>
+            <numerusform>%1, %n requête avec réponse</numerusform>
+            <numerusform>%1, %n requêtes avec réponse</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%1, %n requests answered, %2</source>
+        <translation>
+            <numerusform>%1, %n requête avec réponse, %2</numerusform>
+            <numerusform>%1, %n requêtes avec réponse, %2</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%1, %n trackers report no seeds</source>
+        <translation>
+            <numerusform>%1, %n tracker ne signale aucun seed</numerusform>
+            <numerusform>%1, %n trackers ne signalent aucun seed</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
         <source>%1, ~%2 torrents indexed</source>
-        <translation>%1, ~%2 torrents indexés</translation>
+        <translation>
+            <numerusform>%1, ~%2 torrent indexé</numerusform>
+            <numerusform>%1, ~%2 torrents indexés</numerusform>
+        </translation>
     </message>
     <message>
         <source>%1. Transfers continue when it is back.</source>
@@ -577,14 +542,6 @@
     <message>
         <source>&apos;%1&apos; starts again from zero: its old data went to the %2.</source>
         <translation>&apos;%1&apos; recommence à zéro : ses anciennes données ont été déplacées dans la %2.</translation>
-    </message>
-    <message>
-        <source>+ %1 more peers</source>
-        <translation>+ %1 autres pairs</translation>
-    </message>
-    <message>
-        <source>+ %1 more sources</source>
-        <translation>+ %1 autres sources</translation>
     </message>
     <message>
         <source>, all slow</source>
@@ -971,10 +928,6 @@
         <translation>Connecté : %1</translation>
     </message>
     <message>
-        <source>Connected: %1, %2 users online</source>
-        <translation>Connecté : %1, %2 utilisateurs en ligne</translation>
-    </message>
-    <message>
         <source>Connecting to %1...</source>
         <translation>Connexion à %1...</translation>
     </message>
@@ -991,10 +944,6 @@
         <translation>Connexion au réseau I2P</translation>
     </message>
     <message>
-        <source>Connecting to the swarm (%1 known)...</source>
-        <translation>Connexion à l&apos;essaim (%1 connus)...</translation>
-    </message>
-    <message>
         <source>Connecting to your I2P router</source>
         <translation>Connexion à votre routeur I2P</translation>
     </message>
@@ -1005,14 +954,6 @@
     <message>
         <source>Connecting... (DHT: %1, no rats-search peers found yet)</source>
         <translation>Connexion... (DHT : %1, aucun pair rats-search trouvé pour l&apos;instant)</translation>
-    </message>
-    <message>
-        <source>Connecting... (DHT: %1; %2 closed at once, no reason given)</source>
-        <translation>Connexion... (DHT : %1 ; %2 fermés aussitôt, sans raison donnée)</translation>
-    </message>
-    <message>
-        <source>Connecting... (DHT: %1; %2 closed at once: %3)</source>
-        <translation>Connexion... (DHT : %1 ; %2 fermés aussitôt : %3)</translation>
     </message>
     <message>
         <source>Connecting: searching and downloading work in a moment...</source>
@@ -1347,10 +1288,6 @@
         <translation>Hachage %1 sur %2 : %3</translation>
     </message>
     <message>
-        <source>Hashing paused, %1 of %2 done</source>
-        <translation>Hachage en pause, %1 sur %2 terminés</translation>
-    </message>
-    <message>
         <source>I2P is not supported</source>
         <translation>I2P n&apos;est pas pris en charge</translation>
     </message>
@@ -1631,10 +1568,6 @@
         <translation>Aucun réseau ne peut rechercher ce hash pour le moment.</translation>
     </message>
     <message>
-        <source>No peer answered: %1 addresses tried, %2. Outgoing connections may be blocked (firewall, VPN or security program).</source>
-        <translation>Aucun pair n&apos;a répondu : %1 adresses essayées, %2. Les connexions sortantes sont peut-être bloquées (pare-feu, VPN ou logiciel de sécurité).</translation>
-    </message>
-    <message>
         <source>No peers connected</source>
         <translation>Aucun pair connecté</translation>
     </message>
@@ -1685,10 +1618,6 @@
     <message>
         <source>None (0.0.0.0)</source>
         <translation>Aucune (0.0.0.0)</translation>
-    </message>
-    <message>
-        <source>None of the %1 tracker host names resolve and %2: your provider&apos;s DNS may block trackers, try another DNS server (Settings, Internet Connection).</source>
-        <translation>Aucun des %1 noms d&apos;hôte des trackers ne se résout et %2 : le DNS de votre fournisseur d&apos;accès bloque peut-être les trackers, essayez un autre serveur DNS (Paramètres, Connexion Internet).</translation>
     </message>
     <message>
         <source>Not asked</source>
@@ -1911,10 +1840,6 @@
         <translation>En ligne P=%1 S=%2</translation>
     </message>
     <message>
-        <source>Only %1 of %2 peers accept connections%3. Being reachable from the internet (port forwarding) helps.</source>
-        <translation>Pairs qui acceptent les connexions : %1 sur %2%3. Être joignable depuis Internet (redirection de ports) aide.</translation>
-    </message>
-    <message>
         <source>Only over I2P needs a torrent</source>
         <translation>Uniquement via I2P : nécessite un torrent</translation>
     </message>
@@ -1973,10 +1898,6 @@
     <message>
         <source>Peer exchange</source>
         <translation>Échange de pairs</translation>
-    </message>
-    <message>
-        <source>Peers close the connection during the handshake (%1 of %2 tried): check Settings, BitTorrent, Encryption (enabled works with everybody, forced does not).</source>
-        <translation>Les pairs ferment la connexion pendant le handshake (%1 sur %2 essayés) : vérifiez Paramètres, BitTorrent, Chiffrement (activé fonctionne avec tout le monde, forcé non).</translation>
     </message>
     <message>
         <source>Peers known</source>
@@ -2045,10 +1966,6 @@
     <message>
         <source>Queued (%1 of %2)</source>
         <translation>En file d&apos;attente (%1 sur %2)</translation>
-    </message>
-    <message>
-        <source>Queued by BitTorrent: %1 torrent downloads may run at once (Settings, BitTorrent, Active torrent downloads). It starts when another one finishes or is paused.</source>
-        <translation>En file d&apos;attente BitTorrent : %1 téléchargements de torrents peuvent tourner à la fois (Paramètres, BitTorrent, Téléchargements de torrents actifs). Il démarre quand un autre se termine ou est suspendu.</translation>
     </message>
     <message>
         <source>Range not available</source>
@@ -2195,10 +2112,6 @@
         <translation>Vu depuis Internet comme</translation>
     </message>
     <message>
-        <source>Server load: %1 users online</source>
-        <translation>Charge du serveur : %1 utilisateurs en ligne</translation>
-    </message>
-    <message>
         <source>Sharing</source>
         <translation>Partage</translation>
     </message>
@@ -2291,12 +2204,37 @@
         <translation>TCP %1 est redirigé, mais le vérificateur public le trouve encore fermé</translation>
     </message>
     <message>
+        <source>Verifying %1%... (%2)</source>
+        <translation>Vérification %1 %... (%2)</translation>
+    </message>
+    <message>
         <source>no UPnP router answered (a firewall on this computer can hide the router&apos;s answer)</source>
         <translation>aucun routeur UPnP n&apos;a répondu (un pare-feu sur cet ordinateur peut masquer la réponse du routeur)</translation>
     </message>
     <message>
         <source>no UPnP router answered, also not when asked directly (a firewall on this computer can hide the router&apos;s answer)</source>
         <translation>aucun routeur UPnP n&apos;a répondu, pas même interrogé directement (un pare-feu sur cet ordinateur peut masquer la réponse du routeur)</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n more peer(s)</source>
+        <translation>
+            <numerusform>%n autre pair</numerusform>
+            <numerusform>%n autres pairs</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n more source(s)</source>
+        <translation>
+            <numerusform>%n autre source</numerusform>
+            <numerusform>%n autres sources</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n primary link(s)</source>
+        <translation>
+            <numerusform>%n lien primaire</numerusform>
+            <numerusform>%n liens primaires</numerusform>
+        </translation>
     </message>
     <message numerus="yes">
         <source>%n upload(s)</source>
@@ -2340,10 +2278,6 @@
         <translation>%1 sur %2, adresse Internet %3</translation>
     </message>
     <message>
-        <source>%1 banned</source>
-        <translation>%1 bannis</translation>
-    </message>
-    <message>
         <source>%1 is now called %2.</source>
         <translation>%1 s&apos;appelle maintenant %2.</translation>
     </message>
@@ -2352,52 +2286,24 @@
         <translation>%1 est hors ligne</translation>
     </message>
     <message>
-        <source>%1 known (%2), asking %3</source>
-        <translation>%1 connues (%2), interrogation de %3</translation>
-    </message>
-    <message>
-        <source>%1 of %2 files, %3 of %4 keywords</source>
-        <translation>%1 fichiers sur %2, %3 mots-clés sur %4</translation>
-    </message>
-    <message>
-        <source>%1 of %2 published</source>
-        <translation>%1 publiés sur %2</translation>
-    </message>
-    <message>
         <source>%1 on %2</source>
         <translation>%1 sur %2</translation>
-    </message>
-    <message>
-        <source>%1 queued</source>
-        <translation>%1 en file d&apos;attente</translation>
-    </message>
-    <message>
-        <source>%1 torrents, %2 files, %3/%4</source>
-        <translation>%1 torrents, %2 fichiers, %3/%4</translation>
-    </message>
-    <message>
-        <source>%1 unavailable</source>
-        <translation>%1 indisponibles</translation>
     </message>
     <message>
         <source>%1 x %2</source>
         <translation>%1 x %2</translation>
     </message>
     <message>
-        <source>%1, %2 answered, %3</source>
-        <translation>%1, %2 ont répondu, %3</translation>
-    </message>
-    <message>
         <source>%1, %2 last search</source>
         <translation>%1, %2 lors de la dernière recherche</translation>
     </message>
     <message>
-        <source>%1, %2 report no seeds</source>
-        <translation>%1, %2 ne signalent aucun seed</translation>
-    </message>
-    <message>
         <source>%1, %2, in</source>
         <translation>%1, %2, entrant</translation>
+    </message>
+    <message>
+        <source>%1, %2, none connected yet.</source>
+        <translation>%1, %2, aucun connecté pour l&apos;instant.</translation>
     </message>
     <message>
         <source>%1, %2, out</source>
@@ -2406,6 +2312,10 @@
     <message>
         <source>%1, asking again every few minutes</source>
         <translation>%1, nouvelle demande à intervalles de quelques minutes</translation>
+    </message>
+    <message>
+        <source>%1, last connected %2</source>
+        <translation>%1, dernière connexion %2</translation>
     </message>
     <message>
         <source>%1, restricted to this computer (MX_LOOPBACK_ONLY)</source>
@@ -2422,6 +2332,10 @@
     <message>
         <source>%1, waiting to verify</source>
         <translation>%1, en attente de vérification</translation>
+    </message>
+    <message>
+        <source>+ %1</source>
+        <translation>+ %1</translation>
     </message>
     <message>
         <source>2.5 Gbit</source>
@@ -2520,6 +2434,10 @@
         <translation>Connecté à %1 (LowID) ; %2</translation>
     </message>
     <message>
+        <source>Connected: %1, %2 online</source>
+        <translation>Connecté : %1, %2 en ligne</translation>
+    </message>
+    <message>
         <source>Connecting to %1...; %2</source>
         <translation>Connexion à %1... ; %2</translation>
     </message>
@@ -2570,6 +2488,10 @@
     <message>
         <source>HTTP server does not support byte ranges</source>
         <translation>Le serveur HTTP ne prend pas en charge les plages d&apos;octets</translation>
+    </message>
+    <message>
+        <source>Hashing paused at %1 of %2</source>
+        <translation>Hachage en pause à %1 sur %2</translation>
     </message>
     <message>
         <source>In your internet router (%1), forward %2 to %3.</source>
@@ -2668,6 +2590,11 @@
         <translation>Aucun appareil n&apos;a répondu sur aucune carte : UPnP est peut-être désactivé dans %1, le réseau (par exemple un point d&apos;accès Wi-Fi) ne laisse pas passer ces messages, ou un pare-feu sur cet ordinateur masque la réponse du routeur.</translation>
     </message>
     <message>
+        <source>No peer answered: %1 tried, %2. Outgoing connections may be blocked (firewall, VPN or security program).</source>
+        <extracomment>%1: the peer addresses tried (&quot;12 addresses&quot;); %2: how many of them timed out (&quot;all timed out&quot;, &quot;10 timed out&quot;). A download&apos;s diagnosis</extracomment>
+        <translation>Aucun pair n&apos;a répondu (essais : %1, %2). Les connexions sortantes sont peut-être bloquées (pare-feu, VPN ou logiciel de sécurité).</translation>
+    </message>
+    <message>
         <source>No peers found yet</source>
         <translation>Aucun pair trouvé pour l&apos;instant</translation>
     </message>
@@ -2704,8 +2631,32 @@
         <translation>Publiés</translation>
     </message>
     <message>
+        <source>Range %1+%2 outside the file (%3)</source>
+        <translation>Plage %1+%2 hors du fichier (%3)</translation>
+    </message>
+    <message>
+        <source>Ready (%1)</source>
+        <translation>Prêt (%1)</translation>
+    </message>
+    <message>
+        <source>Ready (%1, %2)</source>
+        <translation>Prêt (%1, %2)</translation>
+    </message>
+    <message>
+        <source>Ready (%1, %2) High ID</source>
+        <translation>Prêt (%1, %2) High ID</translation>
+    </message>
+    <message>
         <source>Refused the login: &quot;%1&quot;</source>
         <translation>Identification refusée : &quot;%1&quot;</translation>
+    </message>
+    <message>
+        <source>Resource too large (%1, limit %2)</source>
+        <translation>Ressource trop grande (%1, limite %2)</translation>
+    </message>
+    <message>
+        <source>Resource too large (more than %1)</source>
+        <translation>Ressource trop grande (plus de %1)</translation>
     </message>
     <message>
         <source>Satellite</source>
@@ -2726,6 +2677,14 @@
     <message>
         <source>Server busy (HTTP 503 Service Unavailable)</source>
         <translation>Serveur occupé (HTTP 503 Service Unavailable)</translation>
+    </message>
+    <message>
+        <source>Server load: %1 online</source>
+        <translation>Charge du serveur : %1 en ligne</translation>
+    </message>
+    <message>
+        <source>Size mismatch: the server&apos;s file is %1, expected %2</source>
+        <translation>Taille différente : le fichier du serveur fait %1 au lieu de %2</translation>
     </message>
     <message>
         <source>Stopped by the other side: it refused our data</source>
@@ -3212,6 +3171,10 @@
         <translation>Vérification de %1 arrêtée : BitTorrent contrôle le reste quand vous le reprenez (il ne garde pas le résultat antérieur des pièces qu&apos;il n&apos;a pas encore relues).</translation>
     </message>
     <message>
+        <source>Verification of %1 stopped: damage found in %2; the damaged data will be downloaded again when you resume it.</source>
+        <translation>Vérification de %1 interrompue : dommages trouvés dans %2 ; les données endommagées seront téléchargées à nouveau quand vous le reprendrez.</translation>
+    </message>
+    <message>
         <source>Verification of %1 stopped: the %2 checked so far are intact.</source>
         <translation>Vérification de %1 arrêtée : les %2 contrôlés jusqu&apos;ici sont intacts.</translation>
     </message>
@@ -3232,6 +3195,14 @@
         <translation>Vérifié : %1 est intact.</translation>
     </message>
     <message>
+        <source>Verified: damage found in %1; the damaged data is being downloaded again.</source>
+        <translation>Vérifié : dommages trouvés dans %1 ; les données endommagées sont de nouveau en téléchargement.</translation>
+    </message>
+    <message>
+        <source>Verified: damage found in %1; the damaged data will be downloaded again when you resume it.</source>
+        <translation>Vérifié : dommages trouvés dans %1 ; les données endommagées seront téléchargées à nouveau quand vous le reprendrez.</translation>
+    </message>
+    <message>
         <source>Verified: the %1 of %2 received so far are intact.</source>
         <translation>Vérifié : les %1 de %2 reçus jusqu&apos;ici sont intacts.</translation>
     </message>
@@ -3239,9 +3210,614 @@
         <source>Verifying %1%...</source>
         <translation>Vérification %1 %...</translation>
     </message>
-    <message>
-        <source>Verifying %1%... (%2 damaged so far)</source>
-        <translation>Vérification %1 %... (endommagés jusqu&apos;ici : %2)</translation>
+    <message numerus="yes">
+        <source>%n active of %1, torrents %2 at once</source>
+        <extracomment>Connection Test, General, Download slots. %n: downloads running now; %1: how many may run at once (Settings, File Transfers, Max total downloads); %2: how many torrent downloads may run at once (Settings, BitTorrent, Active torrent downloads)</extracomment>
+        <translation>
+            <numerusform>%n actif sur %1, torrents à la fois : %2</numerusform>
+            <numerusform>%n actifs sur %1, torrents à la fois : %2</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n answers received</source>
+        <translation>
+            <numerusform>%n réponse reçue</numerusform>
+            <numerusform>%n réponses reçues</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n blocks damaged so far</source>
+        <translation>
+            <numerusform>%n bloc endommagé jusqu&apos;ici</numerusform>
+            <numerusform>%n blocs endommagés jusqu&apos;ici</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n blocks damaged, downloaded again on resume</source>
+        <translation>
+            <numerusform>%n bloc endommagé, téléchargé à nouveau à la reprise</numerusform>
+            <numerusform>%n blocs endommagés, téléchargés à nouveau à la reprise</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n blocks damaged, downloading again</source>
+        <translation>
+            <numerusform>%n bloc endommagé, de nouveau en téléchargement</numerusform>
+            <numerusform>%n blocs endommagés, de nouveau en téléchargement</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n confirmed</source>
+        <extracomment>copies of the file found by name and size on one network, sources not checked by a hash yet (Transfers, a download&apos;s row &quot;By name and size: eD2k&quot;): those confirmed as the same file</extracomment>
+        <translation>
+            <numerusform>%n confirmée</numerusform>
+            <numerusform>%n confirmées</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n connected</source>
+        <extracomment>download sources (Transfers, the &quot;+ 3 more sources&quot; row of a download: the sources not shown one per row): connected</extracomment>
+        <translation>
+            <numerusform>%n connectée</numerusform>
+            <numerusform>%n connectées</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n connected (%1), %2</source>
+        <extracomment>Connection Test, a torrent&apos;s Connections. %n: peers connected now; %1: the seeds among them (&quot;1 seed&quot;); %2: the connection attempts so far (&quot;61 attempts&quot;)</extracomment>
+        <translation>
+            <numerusform>%n connecté (%1), %2</numerusform>
+            <numerusform>%n connectés (%1), %2</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n delivering</source>
+        <extracomment>copies of the file found by name and size on one network, sources not checked by a hash yet (Transfers, a download&apos;s row &quot;By name and size: eD2k&quot;): those whose swarm delivers data now</extracomment>
+        <translation>
+            <numerusform>%n envoie des données</numerusform>
+            <numerusform>%n envoient des données</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n did not match, dropped</source>
+        <extracomment>copies of the file found by name and size on one network, sources not checked by a hash yet (Transfers, a download&apos;s row &quot;By name and size: eD2k&quot;): those that did not match and were dropped</extracomment>
+        <translation>
+            <numerusform>%n ne correspondait pas, écartée</numerusform>
+            <numerusform>%n ne correspondaient pas, écartées</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n fell back to plain</source>
+        <extracomment>Connection Test, Gnutella, Encryption (TLS): outgoing connections that went on without encryption</extracomment>
+        <translation>
+            <numerusform>%n repli en clair</numerusform>
+            <numerusform>%n replis en clair</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n handshake</source>
+        <extracomment>connection attempts to peers of a torrent that failed in the handshake (Connection Test, a torrent&apos;s Connections: &quot;failed: 44 timed out, 4 handshake&quot;)</extracomment>
+        <translation>
+            <numerusform>%n au handshake</numerusform>
+            <numerusform>%n au handshake</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n incoming</source>
+        <extracomment>Networks, the OctoMX network&apos;s status: incoming links (the demo)</extracomment>
+        <translation>
+            <numerusform>%n entrant</numerusform>
+            <numerusform>%n entrants</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n incoming TLS</source>
+        <extracomment>Connection Test, Gnutella, Encryption (TLS): incoming connections with TLS</extracomment>
+        <translation>
+            <numerusform>%n connexion TLS entrante</numerusform>
+            <numerusform>%n connexions TLS entrantes</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n incoming plain refused</source>
+        <extracomment>Connection Test, Gnutella, Encryption (TLS): incoming connections without encryption that were refused (Require encryption)</extracomment>
+        <translation>
+            <numerusform>%n connexion entrante en clair refusée</numerusform>
+            <numerusform>%n connexions entrantes en clair refusées</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n known</source>
+        <extracomment>Connection Test, a download&apos;s Other sources: the download sources known</extracomment>
+        <translation>
+            <numerusform>%n connue</numerusform>
+            <numerusform>%n connues</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n known (%1)</source>
+        <extracomment>Transfers, the Status of a download looking for sources. %n: the download sources known; %1: how many per network, as network names and numbers (&quot;Gnut 3, eD2k 2&quot;)</extracomment>
+        <translation>
+            <numerusform>%n connue (%1)</numerusform>
+            <numerusform>%n connues (%1)</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n known (%1), Auto Find Sources off</source>
+        <extracomment>Transfers, the Status of a download looking for sources. %n: the download sources known; %1: how many per network, as network names and numbers (&quot;Gnut 3, eD2k 2&quot;)</extracomment>
+        <translation>
+            <numerusform>%n connue (%1), Recherche automatique de sources désactivée</numerusform>
+            <numerusform>%n connues (%1), Recherche automatique de sources désactivée</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n known (%1), asking %2</source>
+        <extracomment>Transfers, the Status of a download looking for sources. %n: the download sources known; %1: how many per network, as network names and numbers (&quot;Gnut 3, eD2k 2&quot;); %2: the networks asked now</extracomment>
+        <translation>
+            <numerusform>%n connue (%1), interrogation de %2</numerusform>
+            <numerusform>%n connues (%1), interrogation de %2</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n known (%1), next search in %2 min</source>
+        <extracomment>Transfers, the Status of a download looking for sources. %n: the download sources known; %1: how many per network, as network names and numbers (&quot;Gnut 3, eD2k 2&quot;); %2: minutes</extracomment>
+        <translation>
+            <numerusform>%n connue (%1), prochaine recherche dans %2 min</numerusform>
+            <numerusform>%n connues (%1), prochaine recherche dans %2 min</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n known (%1), next search in &lt;1 min</source>
+        <extracomment>Transfers, the Status of a download looking for sources. %n: the download sources known; %1: how many per network, as network names and numbers (&quot;Gnut 3, eD2k 2&quot;)</extracomment>
+        <translation>
+            <numerusform>%n connue (%1), prochaine recherche dans moins d&apos;1 min</numerusform>
+            <numerusform>%n connues (%1), prochaine recherche dans moins d&apos;1 min</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n known (%1), searching by name</source>
+        <extracomment>Transfers, the Status of a download looking for sources. %n: the download sources known; %1: how many per network, as network names and numbers (&quot;Gnut 3, eD2k 2&quot;)</extracomment>
+        <translation>
+            <numerusform>%n connue (%1), recherche par nom</numerusform>
+            <numerusform>%n connues (%1), recherche par nom</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n known hosts offer TLS</source>
+        <translation>
+            <numerusform>%n hôte connu propose TLS</numerusform>
+            <numerusform>%n hôtes connus proposent TLS</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n links encrypted (Noise), private messages end-to-end</source>
+        <translation>
+            <numerusform>%n lien chiffré (Noise), messages privés de bout en bout</numerusform>
+            <numerusform>%n liens chiffrés (Noise), messages privés de bout en bout</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n lookups returned %1</source>
+        <translation>
+            <numerusform>%n recherche a renvoyé %1</numerusform>
+            <numerusform>%n recherches ont renvoyé %1</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n not tested</source>
+        <extracomment>Connection Test, a network&apos;s Name lookups (DNS): host names of servers and trackers not tested yet</extracomment>
+        <translation>
+            <numerusform>%n non testé</numerusform>
+            <numerusform>%n non testés</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n of %1 active</source>
+        <extracomment>Connection Test, a download&apos;s Slot. %n: downloads running now; %1: how many may run at once</extracomment>
+        <translation>
+            <numerusform>%n actif sur %1</numerusform>
+            <numerusform>%n actifs sur %1</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n of %1 connected</source>
+        <extracomment>Transfers, the Status of a torrent download. %n: peers connected; %1: the peers known (&quot;40 peers&quot;)</extracomment>
+        <translation>
+            <numerusform>%n connecté sur %1</numerusform>
+            <numerusform>%n connectés sur %1</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n of %1 connected (%2 %)</source>
+        <extracomment>Connection Test, a network&apos;s Outgoing connections. %n: connection attempts that connected; %1: all connection attempts; %2: the percentage</extracomment>
+        <translation>
+            <numerusform>%n connectée sur %1 (%2 %)</numerusform>
+            <numerusform>%n connectées sur %1 (%2 %)</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n of %1 could not be reached: %2.</source>
+        <extracomment>%n: download sources that could not be reached; %1: all sources known (&quot;12 sources&quot;); %2: why (&quot;they did not answer&quot;). A download&apos;s diagnosis (Transfers, the tool tip of the download; Connection Test, the download&apos;s Diagnosis)</extracomment>
+        <translation>
+            <numerusform>%n sur %1 est injoignable : %2.</numerusform>
+            <numerusform>%n sur %1 sont injoignables : %2.</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n of %1 do not resolve</source>
+        <extracomment>Connection Test, a network&apos;s Name lookups (DNS). %n: host names of servers and trackers that do not resolve; %1: all host names tested</extracomment>
+        <translation>
+            <numerusform>%n sur %1 ne se résout pas</numerusform>
+            <numerusform>%n sur %1 ne se résolvent pas</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n of %1 encrypted</source>
+        <extracomment>Connection Test, BitTorrent, Encryption. %n: connected peers whose connection is encrypted; %1: all connected peers (&quot;12 peers&quot;)</extracomment>
+        <translation>
+            <numerusform>%n chiffré sur %1</numerusform>
+            <numerusform>%n chiffrés sur %1</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n of %1 have us in their upload queue%2: normal for eD2k, the transfer starts when a slot frees.</source>
+        <extracomment>%n: eD2k sources that have us in their upload queue; %1: all sources known (&quot;12 sources&quot;); %2: &quot; (best place 3)&quot; or nothing. A download&apos;s diagnosis (Transfers, the tool tip of the download; Connection Test, the download&apos;s Diagnosis)</extracomment>
+        <translation>
+            <numerusform>%n sur %1 nous a dans sa file d&apos;attente d&apos;envoi%2 : normal pour eD2k, le transfert démarre quand un slot se libère.</numerusform>
+            <numerusform>%n sur %1 nous ont dans leur file d&apos;attente d&apos;envoi%2 : normal pour eD2k, le transfert démarre quand un slot se libère.</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n of %1 published</source>
+        <extracomment>Networks, the Kad status. %n: shared files published on Kad; %1: all shared files (&quot;12 shared files&quot;)</extracomment>
+        <translation>
+            <numerusform>%n publié sur %1</numerusform>
+            <numerusform>%n publiés sur %1</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n of %1 received</source>
+        <extracomment>Connection Test, Kad, Obfuscation. %n: Kad packets received obfuscated; %1: all Kad packets received</extracomment>
+        <translation>
+            <numerusform>%n reçu sur %1</numerusform>
+            <numerusform>%n reçus sur %1</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n of %1 resolve</source>
+        <extracomment>Connection Test, a network&apos;s Name lookups (DNS). %n: host names of servers and trackers that resolve; %1: all host names tested</extracomment>
+        <translation>
+            <numerusform>%n sur %1 se résout</numerusform>
+            <numerusform>%n sur %1 se résolvent</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n ok</source>
+        <extracomment>Networks, a Gnutella host&apos;s Description: our connection attempts to this host that worked (&quot;3 ok / 2 failed&quot;)</extracomment>
+        <translation>
+            <numerusform>%n réussi</numerusform>
+            <numerusform>%n réussis</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n open</source>
+        <extracomment>Connection Test, a download&apos;s Other sources: the download sources with a connection open</extracomment>
+        <translation>
+            <numerusform>%n ouverte</numerusform>
+            <numerusform>%n ouvertes</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n other</source>
+        <extracomment>connection attempts to peers of a torrent that failed for another reason (Connection Test, a torrent&apos;s Connections: &quot;failed: 44 timed out, 2 other&quot;)</extracomment>
+        <translation>
+            <numerusform>%n autre</numerusform>
+            <numerusform>%n autres</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n parts damaged so far</source>
+        <translation>
+            <numerusform>%n partie endommagée jusqu&apos;ici</numerusform>
+            <numerusform>%n parties endommagées jusqu&apos;ici</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n parts damaged, downloaded again on resume</source>
+        <translation>
+            <numerusform>%n partie endommagée, téléchargée à nouveau à la reprise</numerusform>
+            <numerusform>%n parties endommagées, téléchargées à nouveau à la reprise</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n parts damaged, downloading again</source>
+        <translation>
+            <numerusform>%n partie endommagée, de nouveau en téléchargement</numerusform>
+            <numerusform>%n parties endommagées, de nouveau en téléchargement</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n peers connected</source>
+        <translation>
+            <numerusform>%n pair connecté</numerusform>
+            <numerusform>%n pairs connectés</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n peers known</source>
+        <translation>
+            <numerusform>%n pair connu</numerusform>
+            <numerusform>%n pairs connus</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n peers known but no connection attempt yet: the connection limits may be too low (Settings, BitTorrent, Max connections).</source>
+        <translation>
+            <numerusform>%n pair connu, mais aucune tentative de connexion pour l&apos;instant : les limites de connexions sont peut-être trop basses (Paramètres, BitTorrent, Connexions max.).</numerusform>
+            <numerusform>%n pairs connus, mais aucune tentative de connexion pour l&apos;instant : les limites de connexions sont peut-être trop basses (Paramètres, BitTorrent, Connexions max.).</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n pieces damaged, downloaded again on resume</source>
+        <translation>
+            <numerusform>%n pièce endommagée, téléchargée à nouveau à la reprise</numerusform>
+            <numerusform>%n pièces endommagées, téléchargées à nouveau à la reprise</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n pieces damaged, downloading again</source>
+        <translation>
+            <numerusform>%n pièce endommagée, de nouveau en téléchargement</numerusform>
+            <numerusform>%n pièces endommagées, de nouveau en téléchargement</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n queued</source>
+        <extracomment>download sources that have us in their upload queue (Connection Test, a download&apos;s Other sources; Transfers, the &quot;+ 3 more sources&quot; row of a download)</extracomment>
+        <translation>
+            <numerusform>%n en file d&apos;attente</numerusform>
+            <numerusform>%n en file d&apos;attente</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n rats-search peers connected to us over TCP</source>
+        <translation>
+            <numerusform>%n pair rats-search s&apos;est connecté à nous par TCP</numerusform>
+            <numerusform>%n pairs rats-search se sont connectés à nous par TCP</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n rats-search peers connected to us over UDP (may be a hole punch)</source>
+        <translation>
+            <numerusform>%n pair rats-search s&apos;est connecté à nous par UDP (peut-être par hole punching)</numerusform>
+            <numerusform>%n pairs rats-search se sont connectés à nous par UDP (peut-être par hole punching)</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n refused</source>
+        <extracomment>connection attempts to peers of a torrent that the peer refused (Connection Test, a torrent&apos;s Connections: &quot;failed: 44 timed out, 9 refused&quot;)</extracomment>
+        <translation>
+            <numerusform>%n refusé</numerusform>
+            <numerusform>%n refusés</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n refused (not encrypted)</source>
+        <extracomment>Connection Test, Gnutella, Encryption (TLS): outgoing connections given up because they could not be encrypted (Require encryption)</extracomment>
+        <translation>
+            <numerusform>%n refusée (non chiffrée)</numerusform>
+            <numerusform>%n refusées (non chiffrées)</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n sending</source>
+        <extracomment>Connection Test, a download&apos;s Other sources: the download sources sending us data</extracomment>
+        <translation>
+            <numerusform>%n en envoi</numerusform>
+            <numerusform>%n en envoi</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n slow (under 2 KB/s)</source>
+        <extracomment>Connection Test, a torrent&apos;s Peers that choke us: connected peers that send us less than 2 KB/s</extracomment>
+        <translation>
+            <numerusform>%n lent (moins de 2 Ko/s)</numerusform>
+            <numerusform>%n lents (moins de 2 Ko/s)</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n sources known, connecting to them.</source>
+        <translation>
+            <numerusform>%n source connue, connexion en cours.</numerusform>
+            <numerusform>%n sources connues, connexion en cours.</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n timed out</source>
+        <extracomment>connection attempts to peers of a torrent that timed out (Connection Test, a torrent&apos;s Connections, &quot;failed: 44 timed out, 9 refused&quot;; a download&apos;s diagnosis, &quot;12 addresses tried, 10 timed out&quot;)</extracomment>
+        <translation>
+            <numerusform>%n délai dépassé</numerusform>
+            <numerusform>%n délais dépassés</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n times</source>
+        <translation>
+            <numerusform>%n fois</numerusform>
+            <numerusform>%n fois</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n tried</source>
+        <extracomment>connection attempts to peers so far (&quot;40 peers known, 12 tried, none connected yet.&quot;). A download&apos;s diagnosis (Transfers, the tool tip of the download; Connection Test, the download&apos;s Diagnosis)</extracomment>
+        <translation>
+            <numerusform>%n essayé</numerusform>
+            <numerusform>%n essayés</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n unavailable</source>
+        <extracomment>download sources (Transfers, the &quot;+ 3 more sources&quot; row of a download: the sources not shown one per row): unavailable</extracomment>
+        <translation>
+            <numerusform>%n indisponible</numerusform>
+            <numerusform>%n indisponibles</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>0 of %n indexes responding</source>
+        <translation>
+            <numerusform>Index qui répondent : 0 sur %n</numerusform>
+            <numerusform>Index qui répondent : 0 sur %n</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>Connecting to the swarm (%n peers known)...</source>
+        <translation>
+            <numerusform>Connexion à l&apos;essaim (%n pair connu)...</numerusform>
+            <numerusform>Connexion à l&apos;essaim (%n pairs connus)...</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>Connecting... (%1 of %n ultrapeers)</source>
+        <translation>
+            <numerusform>Connexion... (ultrapeers : %1 sur %n)</numerusform>
+            <numerusform>Connexion... (ultrapeers : %1 sur %n)</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>Connecting... (%n hosts known)</source>
+        <translation>
+            <numerusform>Connexion... (%n hôte connu)</numerusform>
+            <numerusform>Connexion... (%n hôtes connus)</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>Connecting... (DHT: %1; %n rats-search links closed at once, no reason given)</source>
+        <translation>
+            <numerusform>Connexion... (DHT : %1 ; %n lien rats-search fermé aussitôt, sans raison donnée)</numerusform>
+            <numerusform>Connexion... (DHT : %1 ; %n liens rats-search fermés aussitôt, sans raison donnée)</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>Connecting... (DHT: %1; %n rats-search links closed at once: %2)</source>
+        <translation>
+            <numerusform>Connexion... (DHT : %1 ; %n lien rats-search fermé aussitôt : %2)</numerusform>
+            <numerusform>Connexion... (DHT : %1 ; %n liens rats-search fermés aussitôt : %2)</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>Connection closed early (%1 of %n bytes)</source>
+        <translation>
+            <numerusform>Connexion fermée trop tôt (%1 sur %n octet)</numerusform>
+            <numerusform>Connexion fermée trop tôt (%1 sur %n octets)</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>Finding sources... (%n unverified sources wait for %1) - %2</source>
+        <translation>
+            <numerusform>Recherche de sources... (%n source non vérifiée attend %1) - %2</numerusform>
+            <numerusform>Recherche de sources... (%n sources non vérifiées attendent %1) - %2</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>Kad firewall check running (%1 of %n answers)</source>
+        <translation>
+            <numerusform>Test de pare-feu Kad en cours (réponses : %1 sur %n)</numerusform>
+            <numerusform>Test de pare-feu Kad en cours (réponses : %1 sur %n)</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>Kad firewall check: %n nodes answered, none could connect back</source>
+        <translation>
+            <numerusform>Test de pare-feu Kad : %n nœud a répondu, mais n&apos;a pas pu se reconnecter à vous</numerusform>
+            <numerusform>Test de pare-feu Kad : %n nœuds ont répondu, aucun n&apos;a pu se reconnecter à vous</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>Kad firewall check: %n nodes connected back</source>
+        <translation>
+            <numerusform>Test de pare-feu Kad : %n nœud s&apos;est reconnecté à vous</numerusform>
+            <numerusform>Test de pare-feu Kad : %n nœuds se sont reconnectés à vous</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>None of the %n tracker host names resolve and %1: your provider&apos;s DNS may block trackers, try another DNS server (Settings, Internet Connection).</source>
+        <translation>
+            <numerusform>Aucun nom d&apos;hôte de tracker (%n au total) ne se résout et %1 : le DNS de votre fournisseur d&apos;accès bloque peut-être les trackers, essayez un autre serveur DNS (Paramètres, Connexion Internet).</numerusform>
+            <numerusform>Aucun des %n noms d&apos;hôte des trackers ne se résout et %1 : le DNS de votre fournisseur d&apos;accès bloque peut-être les trackers, essayez un autre serveur DNS (Paramètres, Connexion Internet).</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>Only %1 of %n peers accept connections%2. Being reachable from the internet (port forwarding) helps.</source>
+        <translation>
+            <numerusform>Pairs qui acceptent les connexions : seulement %1 sur %n%2. Être joignable depuis Internet (redirection de ports) aide.</numerusform>
+            <numerusform>Pairs qui acceptent les connexions : seulement %1 sur %n%2. Être joignable depuis Internet (redirection de ports) aide.</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>Queued by BitTorrent: %n torrent downloads may run at once (Settings, BitTorrent, Active torrent downloads). It starts when another one finishes or is paused.</source>
+        <translation>
+            <numerusform>En file d&apos;attente BitTorrent : %n téléchargement de torrent peut tourner à la fois (Paramètres, BitTorrent, Téléchargements de torrents actifs). Il démarre quand un autre se termine ou est suspendu.</numerusform>
+            <numerusform>En file d&apos;attente BitTorrent : %n téléchargements de torrents peuvent tourner à la fois (Paramètres, BitTorrent, Téléchargements de torrents actifs). Il démarre quand un autre se termine ou est suspendu.</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>Waiting (%n sources already open)</source>
+        <translation>
+            <numerusform>En attente (%n source déjà ouverte)</numerusform>
+            <numerusform>En attente (%n sources déjà ouvertes)</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>Waiting for a free download slot: %n downloads are active and the limit is %1 (Settings, File Transfers, Max total downloads).</source>
+        <translation>
+            <numerusform>En attente d&apos;un slot de téléchargement libre : %n téléchargement est actif et la limite est de %1 (Paramètres, Transferts de fichiers, Téléchargements max. au total).</numerusform>
+            <numerusform>En attente d&apos;un slot de téléchargement libre : %n téléchargements sont actifs et la limite est de %1 (Paramètres, Transferts de fichiers, Téléchargements max. au total).</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>Windows found a UPnP router (%n mappings listed)</source>
+        <translation>
+            <numerusform>Windows a trouvé un routeur UPnP (%n mappage répertorié)</numerusform>
+            <numerusform>Windows a trouvé un routeur UPnP (%n mappages répertoriés)</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>none (searched %n times)</source>
+        <translation>
+            <numerusform>aucune (cherché %n fois)</numerusform>
+            <numerusform>aucune (cherché %n fois)</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>none (searched %n times), %1 with this name but another size</source>
+        <translation>
+            <numerusform>aucune (cherché %n fois), %1 avec ce nom mais une autre taille</numerusform>
+            <numerusform>aucune (cherché %n fois), %1 avec ce nom mais une autre taille</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>obfuscation %1, %n of %2 obfuscated</source>
+        <extracomment>Connection Test, eD2k, Obfuscation. %1: the mode (preferred, required); %n: peer connections that are obfuscated; %2: all peer connections (&quot;12 peer connections&quot;)</extracomment>
+        <translation>
+            <numerusform>obfuscation : %1, %n sur %2 avec obfuscation</numerusform>
+            <numerusform>obfuscation : %1, %n sur %2 avec obfuscation</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>outgoing TLS %n of %1 worked</source>
+        <extracomment>Connection Test, Gnutella, Encryption (TLS). %n: outgoing connections set up with TLS; %1: all outgoing connections that tried TLS</extracomment>
+        <translation>
+            <numerusform>TLS sortant réussi : %n sur %1</numerusform>
+            <numerusform>TLS sortant réussi : %n sur %1</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>same complete-source count (%1) on %n different eD2k files</source>
+        <translation>
+            <numerusform>même nombre de sources complètes (%1) sur %n fichier eD2k différent</numerusform>
+            <numerusform>même nombre de sources complètes (%1) sur %n fichiers eD2k différents</numerusform>
+        </translation>
     </message>
     <message>
         <source>Verifying...</source>
@@ -3250,10 +3826,6 @@
     <message>
         <source>WMV/ASF &quot;release&quot; (classic DRM/codec fake)</source>
         <translation>&quot;Version&quot; WMV/ASF (faux classique avec DRM/codec)</translation>
-    </message>
-    <message>
-        <source>Waiting (%1 already open)</source>
-        <translation>En attente (%1 déjà ouverts)</translation>
     </message>
     <message>
         <source>Waiting for I2P</source>
@@ -3270,10 +3842,6 @@
     <message>
         <source>Waiting for Network Reply... (%1)</source>
         <translation>En attente de la réponse du réseau... (%1)</translation>
-    </message>
-    <message>
-        <source>Waiting for a free download slot: %1 downloads are active and the limit is %2 (Settings, File Transfers, Max total downloads).</source>
-        <translation>En attente d&apos;un slot de téléchargement libre : %1 téléchargements sont actifs et la limite est de %2 (Paramètres, Transferts de fichiers, Téléchargements max. au total).</translation>
     </message>
     <message>
         <source>Waiting for a peer to send them</source>
@@ -3358,10 +3926,6 @@
     <message>
         <source>Windows error %1</source>
         <translation>Erreur Windows %1</translation>
-    </message>
-    <message>
-        <source>Windows found a UPnP router (%1 mappings listed)</source>
-        <translation>Windows a trouvé un routeur UPnP (%1 mappages répertoriés)</translation>
     </message>
     <message>
         <source>Windows found no UPnP router either</source>
@@ -3736,6 +4300,10 @@
         <translation>NAT du fournisseur d&apos;accès (CGNAT)</translation>
     </message>
     <message>
+        <source>check failed: %1</source>
+        <translation>échec du contrôle : %1</translation>
+    </message>
+    <message>
         <source>check goes on when resumed</source>
         <translation>la vérification continue à la reprise</translation>
     </message>
@@ -3788,6 +4356,10 @@
         <translation>route par défaut</translation>
     </message>
     <message>
+        <source>descriptor too large (%1, type 0x%2)</source>
+        <translation>descripteur trop grand (%1, type 0x%2)</translation>
+    </message>
+    <message>
         <source>devices answered, but none is an internet gateway</source>
         <translation>des appareils ont répondu, mais aucun n&apos;est une passerelle Internet</translation>
     </message>
@@ -3810,14 +4382,6 @@
     <message>
         <source>down / up, 0 = unlimited</source>
         <translation>réception / envoi, 0 = illimité</translation>
-    </message>
-    <message>
-        <source>downloaded again on resume</source>
-        <translation>à nouveau téléchargé à la reprise</translation>
-    </message>
-    <message>
-        <source>downloading again</source>
-        <translation>à nouveau en téléchargement</translation>
     </message>
     <message>
         <source>eD2k and Kad are restricted to this computer by MX_LOOPBACK_ONLY=1 (a test setting in the environment)</source>
@@ -3852,10 +4416,6 @@
         <translation>exécutable nommé comme un fichier multimédia</translation>
     </message>
     <message>
-        <source>failed: %1 timed out, %2 refused, %3 handshake, %4 banned, %5 other</source>
-        <translation>échecs : %1 délais dépassés, %2 refus, %3 handshake, %4 bannis, %5 autres</translation>
-    </message>
-    <message>
         <source>fake bait words in the name</source>
         <translation>mots-appâts de faux fichiers dans le nom</translation>
     </message>
@@ -3870,10 +4430,6 @@
     <message>
         <source>gateway %1</source>
         <translation>passerelle %1</translation>
-    </message>
-    <message>
-        <source>gave no file list in %1 s (%2 connected)</source>
-        <translation>aucune liste de fichiers en %1 s (%2 connectés)</translation>
     </message>
     <message>
         <source>gave up after %1</source>
@@ -4280,16 +4836,16 @@
         <translation>requête déjà en attente</translation>
     </message>
     <message>
+        <source>response larger than %1</source>
+        <translation>réponse de plus de %1</translation>
+    </message>
+    <message>
         <source>router description %1: %2</source>
         <translation>description du routeur %1 : %2</translation>
     </message>
     <message>
         <source>router without internet address</source>
         <translation>routeur sans adresse Internet</translation>
-    </message>
-    <message>
-        <source>same complete-source count (%1) on %2 different eD2k files</source>
-        <translation>même nombre de sources complètes (%1) sur %2 fichiers eD2k différents</translation>
     </message>
     <message>
         <source>schedule in force</source>
@@ -4334,10 +4890,6 @@
     <message>
         <source>shared files not published: firewalled, no buddy found (nobody can reach you through Kad)</source>
         <translation>fichiers partagés non publiés : derrière un pare-feu, aucun buddy trouvé (personne ne peut vous joindre via Kad)</translation>
-    </message>
-    <message>
-        <source>short response (%1 of %2 bytes)</source>
-        <translation>réponse trop courte (%1 sur %2 octets)</translation>
     </message>
     <message>
         <source>size does not match %1 kbps × %2 s</source>
@@ -4668,14 +5220,6 @@
         <translation>trop petit (%1) pour une vidéo %2</translation>
     </message>
     <message>
-        <source>too small for a video (%1 bytes)</source>
-        <translation>trop petit pour une vidéo (%1 octets)</translation>
-    </message>
-    <message>
-        <source>too small for an audio file (%1 bytes)</source>
-        <translation>trop petit pour un fichier audio (%1 octets)</translation>
-    </message>
-    <message>
         <source>torrent %1 %2</source>
         <translation>torrent %1 %2</translation>
     </message>
@@ -4760,10 +5304,24 @@
         <translation>erreur zlib</translation>
     </message>
     <message numerus="yes">
+        <source>%n DHT node(s)</source>
+        <translation>
+            <numerusform>%n nœud DHT</numerusform>
+            <numerusform>%n nœuds DHT</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
         <source>%n adapter(s)</source>
         <translation>
             <numerusform>%n carte</numerusform>
             <numerusform>%n cartes</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n address(s)</source>
+        <translation>
+            <numerusform>%n adresse</numerusform>
+            <numerusform>%n adresses</numerusform>
         </translation>
     </message>
     <message numerus="yes">
@@ -4774,10 +5332,31 @@
         </translation>
     </message>
     <message numerus="yes">
+        <source>%n attempt(s)</source>
+        <translation>
+            <numerusform>%n tentative</numerusform>
+            <numerusform>%n tentatives</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
         <source>%n block(s)</source>
         <translation>
             <numerusform>%n bloc</numerusform>
             <numerusform>%n blocs</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n byte(s)</source>
+        <translation>
+            <numerusform>%n octet</numerusform>
+            <numerusform>%n octets</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n connected peer(s)</source>
+        <translation>
+            <numerusform>%n pair connecté</numerusform>
+            <numerusform>%n pairs connectés</numerusform>
         </translation>
     </message>
     <message numerus="yes">
@@ -4809,13 +5388,6 @@
         </translation>
     </message>
     <message numerus="yes">
-        <source>%n host(s)</source>
-        <translation>
-            <numerusform>%n hôte</numerusform>
-            <numerusform>%n hôtes</numerusform>
-        </translation>
-    </message>
-    <message numerus="yes">
         <source>%n host name(s)</source>
         <translation>
             <numerusform>%n nom d&apos;hôte</numerusform>
@@ -4834,20 +5406,6 @@
         <translation>
             <numerusform>%n index</numerusform>
             <numerusform>%n index</numerusform>
-        </translation>
-    </message>
-    <message numerus="yes">
-        <source>%n link(s)</source>
-        <translation>
-            <numerusform>%n lien</numerusform>
-            <numerusform>%n liens</numerusform>
-        </translation>
-    </message>
-    <message numerus="yes">
-        <source>%n lookup(s)</source>
-        <translation>
-            <numerusform>%n résolution</numerusform>
-            <numerusform>%n résolutions</numerusform>
         </translation>
     </message>
     <message numerus="yes">
@@ -4900,27 +5458,6 @@
         </translation>
     </message>
     <message numerus="yes">
-        <source>%n rats-search link(s)</source>
-        <translation>
-            <numerusform>%n lien rats-search</numerusform>
-            <numerusform>%n liens rats-search</numerusform>
-        </translation>
-    </message>
-    <message numerus="yes">
-        <source>%n rats-search peer(s)</source>
-        <translation>
-            <numerusform>%n pair rats-search</numerusform>
-            <numerusform>%n pairs rats-search</numerusform>
-        </translation>
-    </message>
-    <message numerus="yes">
-        <source>%n request(s)</source>
-        <translation>
-            <numerusform>%n requête</numerusform>
-            <numerusform>%n requêtes</numerusform>
-        </translation>
-    </message>
-    <message numerus="yes">
         <source>%n result(s)</source>
         <translation>
             <numerusform>%n résultat</numerusform>
@@ -4963,13 +5500,6 @@
         </translation>
     </message>
     <message numerus="yes">
-        <source>%n tracker(s)</source>
-        <translation>
-            <numerusform>%n tracker</numerusform>
-            <numerusform>%n trackers</numerusform>
-        </translation>
-    </message>
-    <message numerus="yes">
         <source>%n ultrapeer(s)</source>
         <translation>
             <numerusform>%n ultrapeer</numerusform>
@@ -4981,13 +5511,6 @@
         <translation>
             <numerusform>%n lien ultrapeer</numerusform>
             <numerusform>%n liens ultrapeer</numerusform>
-        </translation>
-    </message>
-    <message numerus="yes">
-        <source>%n unverified source(s)</source>
-        <translation>
-            <numerusform>%n source non vérifiée</numerusform>
-            <numerusform>%n sources non vérifiées</numerusform>
         </translation>
     </message>
     <message>
@@ -5003,24 +5526,12 @@
         <translation>&quot;%1&quot; manque</translation>
     </message>
     <message>
-        <source>%1 (%2 %3 files) has entered</source>
-        <translation>%1 (%2 %3 fichiers) a rejoint le salon</translation>
-    </message>
-    <message>
         <source>%1 (OctoMX was not closed properly)</source>
         <translation>%1 (OctoMX n&apos;a pas été fermé correctement)</translation>
     </message>
     <message>
-        <source>%1 (after %2 attempts)</source>
-        <translation>%1 (après %2 tentatives)</translation>
-    </message>
-    <message>
         <source>%1 (cannot start at offset %2)</source>
         <translation>%1 (impossible de commencer à la position %2)</translation>
-    </message>
-    <message>
-        <source>%1 (gave up after %2 attempts)</source>
-        <translation>%1 (abandon après %2 tentatives)</translation>
     </message>
     <message>
         <source>%1 (server answered a range request with the whole file)</source>
@@ -5047,14 +5558,6 @@
         <translation>Impossible de parcourir les fichiers de %1 : %2</translation>
     </message>
     <message>
-        <source>%1 connected to us over TCP</source>
-        <translation>%1 s&apos;est connecté à nous par TCP</translation>
-    </message>
-    <message>
-        <source>%1 connected to us over UDP (may be a hole punch)</source>
-        <translation>%1 s&apos;est connecté à nous par UDP (peut-être par hole punching)</translation>
-    </message>
-    <message>
         <source>%1 could not reach port %2 (%3)</source>
         <translation>%1 n&apos;a pas atteint le port %2 (%3)</translation>
     </message>
@@ -5065,14 +5568,6 @@
     <message>
         <source>%1 does not allow browsing: only users on their Hotlist may browse</source>
         <translation>%1 ne permet pas de parcourir ses fichiers : seuls les utilisateurs de sa Hotlist le peuvent</translation>
-    </message>
-    <message>
-        <source>%1 encrypted (Noise), private messages end-to-end</source>
-        <translation>%1 chiffrés (Noise), messages privés de bout en bout</translation>
-    </message>
-    <message>
-        <source>%1 fell back to plain</source>
-        <translation>repli en clair : %1</translation>
     </message>
     <message>
         <source>%1 from other devices</source>
@@ -5105,14 +5600,6 @@
     <message>
         <source>%1 in a row: %2</source>
         <translation>%1 d&apos;affilée : %2</translation>
-    </message>
-    <message>
-        <source>%1 incoming TLS</source>
-        <translation>TLS entrant : %1</translation>
-    </message>
-    <message>
-        <source>%1 incoming plain refused</source>
-        <translation>en clair entrant refusé : %1</translation>
     </message>
     <message>
         <source>%1 is flooding the room and has been muted.</source>
@@ -5149,34 +5636,6 @@
     <message>
         <source>%1 is online.</source>
         <translation>%1 est en ligne.</translation>
-    </message>
-    <message>
-        <source>%1 known hosts offer TLS</source>
-        <translation>%1 hôtes connus proposent TLS</translation>
-    </message>
-    <message>
-        <source>%1 of %2 indexes responding</source>
-        <translation>%1 index sur %2 répondent</translation>
-    </message>
-    <message>
-        <source>%1 of %2 packets sent obfuscated</source>
-        <translation>%1 paquets sur %2 envoyés avec obfuscation</translation>
-    </message>
-    <message>
-        <source>%1 of %2 received</source>
-        <translation>%1 sur %2 reçus</translation>
-    </message>
-    <message>
-        <source>%1 ok / %2 failed</source>
-        <translation>%1 réussis / %2 échoués</translation>
-    </message>
-    <message>
-        <source>%1 refused (not encrypted)</source>
-        <translation>refus (non chiffré) : %1</translation>
-    </message>
-    <message>
-        <source>%1 results</source>
-        <translation>%1 résultats</translation>
     </message>
     <message>
         <source>%1 through a relay</source>
@@ -5217,10 +5676,6 @@
     <message>
         <source>%1: you do not have access to this command in this channel</source>
         <translation>%1 : vous n&apos;avez pas accès à cette commande dans ce canal</translation>
-    </message>
-    <message>
-        <source>0 of %1 indexes responding</source>
-        <translation>0 index sur %1 répondent</translation>
     </message>
     <message>
         <source>10 Gbit+</source>
@@ -5375,10 +5830,6 @@
         <translation>Connexion au serveur...</translation>
     </message>
     <message>
-        <source>Connecting... (%1 known)</source>
-        <translation>Connexion... (%1 connus)</translation>
-    </message>
-    <message>
         <source>Connecting... (%1)</source>
         <translation>Connexion... (%1)</translation>
     </message>
@@ -5401,10 +5852,6 @@
     <message>
         <source>Connection closed by the server</source>
         <translation>Connexion fermée par le serveur</translation>
-    </message>
-    <message>
-        <source>Connection closed early (%1 of %2 bytes)</source>
-        <translation>Connexion fermée trop tôt (%1 sur %2 octets)</translation>
     </message>
     <message>
         <source>Connection refused</source>
@@ -5563,20 +6010,8 @@
         <translation>Test de pare-feu Kad réussi</translation>
     </message>
     <message>
-        <source>Kad firewall check running (%1 of %2 answers)</source>
-        <translation>Test de pare-feu Kad en cours (%1 réponses sur %2)</translation>
-    </message>
-    <message>
         <source>Kad firewall check, eD2k peers</source>
         <translation>Test de pare-feu Kad, pairs eD2k</translation>
-    </message>
-    <message>
-        <source>Kad firewall check: %1 nodes answered, none could connect back</source>
-        <translation>Test de pare-feu Kad : %1 nœuds ont répondu, aucun n&apos;a pu se reconnecter à vous</translation>
-    </message>
-    <message>
-        <source>Kad firewall check: %1 nodes connected back</source>
-        <translation>Test de pare-feu Kad : %1 nœuds se sont reconnectés à vous</translation>
     </message>
     <message>
         <source>Kad firewall checks are switched off</source>
@@ -5787,10 +6222,6 @@
         <translation>En file d&apos;attente (position %1 sur %2)</translation>
     </message>
     <message>
-        <source>Range %1+%2 outside the file (%3 bytes)</source>
-        <translation>Plage %1+%2 hors du fichier (%3 octets)</translation>
-    </message>
-    <message>
         <source>Ready (no range support)</source>
         <translation>Prêt (plages non prises en charge)</translation>
     </message>
@@ -5821,14 +6252,6 @@
     <message>
         <source>Requesting hashset...</source>
         <translation>Demande du jeu de hashs...</translation>
-    </message>
-    <message>
-        <source>Resource too large (%1 bytes, limit %2)</source>
-        <translation>Ressource trop grande (%1 octets, limite %2)</translation>
-    </message>
-    <message>
-        <source>Resource too large (more than %1 bytes)</source>
-        <translation>Ressource trop grande (plus de %1 octets)</translation>
     </message>
     <message>
         <source>Server busy for too long</source>
@@ -5865,10 +6288,6 @@
     <message>
         <source>Server sent the wrong range (bytes %1-%2, requested %3-%4)</source>
         <translation>Le serveur a envoyé une mauvaise plage (octets %1-%2, demandés %3-%4)</translation>
-    </message>
-    <message>
-        <source>Size mismatch: the server&apos;s file is %1 bytes, expected %2</source>
-        <translation>Taille différente : le fichier du serveur fait %1 octets, %2 attendus</translation>
     </message>
     <message>
         <source>Soulseek is off</source>
@@ -6135,38 +6554,6 @@
         <translation>Utilisateur indisponible : %1</translation>
     </message>
     <message>
-        <source>Verification of %1 stopped: %2 are damaged; they will be downloaded again when you resume it.</source>
-        <translation>Vérification de %1 interrompue, données endommagées : %2 ; elles seront téléchargées à nouveau quand vous le reprendrez.</translation>
-    </message>
-    <message>
-        <source>Verification of %1 stopped: %2 is damaged; it will be downloaded again when you resume it.</source>
-        <translation>Vérification de %1 interrompue, données endommagées : %2 ; elles seront téléchargées à nouveau quand vous le reprendrez.</translation>
-    </message>
-    <message>
-        <source>Verified: %1 are damaged; they are being downloaded again.</source>
-        <translation>Vérifié, données endommagées : %1 ; elles sont de nouveau en téléchargement.</translation>
-    </message>
-    <message>
-        <source>Verified: %1 is damaged; it is being downloaded again.</source>
-        <translation>Vérifié, données endommagées : %1 ; elles sont de nouveau en téléchargement.</translation>
-    </message>
-    <message>
-        <source>Verified: %1 was damaged; it is being downloaded again.</source>
-        <translation>Vérifié, données endommagées : %1 ; elles sont de nouveau en téléchargement.</translation>
-    </message>
-    <message>
-        <source>Verified: %1 was damaged; it will be downloaded again when you resume it.</source>
-        <translation>Vérifié, données endommagées : %1 ; elles seront téléchargées à nouveau quand vous le reprendrez.</translation>
-    </message>
-    <message>
-        <source>Verified: %1 were damaged; they are being downloaded again.</source>
-        <translation>Vérifié, données endommagées : %1 ; elles sont de nouveau en téléchargement.</translation>
-    </message>
-    <message>
-        <source>Verified: %1 were damaged; they will be downloaded again when you resume it.</source>
-        <translation>Vérifié, données endommagées : %1 ; elles seront téléchargées à nouveau quand vous le reprendrez.</translation>
-    </message>
-    <message>
         <source>Waiting</source>
         <translation>En attente</translation>
     </message>
@@ -6387,10 +6774,6 @@
         <translation>remis maintenant</translation>
     </message>
     <message>
-        <source>descriptor too large (%1 bytes, type 0x%2)</source>
-        <translation>descripteur trop grand (%1 octets, type 0x%2)</translation>
-    </message>
-    <message>
         <source>disabled</source>
         <translation>désactivé</translation>
     </message>
@@ -6431,6 +6814,10 @@
         <translation>expression trop imbriquée</translation>
     </message>
     <message>
+        <source>failed: %1</source>
+        <translation>échecs : %1</translation>
+    </message>
+    <message>
         <source>field %1 has no path/template/value</source>
         <translation>le champ %1 n&apos;a pas de path/template/value</translation>
     </message>
@@ -6469,6 +6856,10 @@
     <message>
         <source>framing overflow</source>
         <translation>débordement du découpage des données</translation>
+    </message>
+    <message>
+        <source>gave no file list in %1 s (%2)</source>
+        <translation>aucune liste de fichiers en %1 s (%2)</translation>
     </message>
     <message>
         <source>handshake rejected: %1 %2</source>
@@ -6663,14 +7054,6 @@
         <translation>aucune entrée de serveur valide</translation>
     </message>
     <message>
-        <source>none (searched %1 times)</source>
-        <translation>aucune (cherché %1 fois)</translation>
-    </message>
-    <message>
-        <source>none (searched %1 times), %2 with this name but another size</source>
-        <translation>aucune (cherché %1 fois), %2 avec ce nom mais une autre taille</translation>
-    </message>
-    <message>
         <source>none (searched once)</source>
         <translation>aucune (cherché une fois)</translation>
     </message>
@@ -6731,10 +7114,6 @@
         <translation>rien à renommer</translation>
     </message>
     <message>
-        <source>obfuscation %1, %2 of %3 obfuscated</source>
-        <translation>obfuscation : %1, %2 sur %3 avec obfuscation</translation>
-    </message>
-    <message>
         <source>obfuscation: %1</source>
         <translation>obfuscation : %1</translation>
     </message>
@@ -6777,10 +7156,6 @@
     <message>
         <source>out</source>
         <translation>sortant</translation>
-    </message>
-    <message>
-        <source>outgoing TLS %1 of %2 worked</source>
-        <translation>TLS sortant réussi : %1 sur %2</translation>
     </message>
     <message>
         <source>output backlog</source>
@@ -6891,10 +7266,6 @@
         <translation>exigé</translation>
     </message>
     <message>
-        <source>response larger than %1 bytes</source>
-        <translation>réponse de plus de %1 octets</translation>
-    </message>
-    <message>
         <source>response too large</source>
         <translation>réponse trop grande</translation>
     </message>
@@ -6921,6 +7292,10 @@
     <message>
         <source>server refused the login (ID 0)</source>
         <translation>le serveur a refusé la connexion (ID 0)</translation>
+    </message>
+    <message>
+        <source>short response (%1 of %2)</source>
+        <translation>réponse trop courte (%1 sur %2)</translation>
     </message>
     <message>
         <source>source closed</source>
@@ -7047,6 +7422,14 @@
         <translation>trop de lignes d&apos;en-tête</translation>
     </message>
     <message>
+        <source>too small for a video (%1)</source>
+        <translation>trop petit pour une vidéo (%1)</translation>
+    </message>
+    <message>
+        <source>too small for an audio file (%1)</source>
+        <translation>trop petit pour un fichier audio (%1)</translation>
+    </message>
+    <message>
         <source>truncated part status</source>
         <translation>état des parties tronqué</translation>
     </message>
@@ -7082,6 +7465,68 @@
         <source>you are not connected to the OctoMX network</source>
         <translation>vous n&apos;êtes pas connecté au réseau OctoMX</translation>
     </message>
+    <message numerus="yes">
+        <source>%n banned</source>
+        <comment>connections</comment>
+        <extracomment>connection attempts to peers of a torrent that failed because the peer is banned (IP filter) (Connection Test, a torrent&apos;s Connections: &quot;failed: 44 timed out, 1 banned&quot;)</extracomment>
+        <translation>
+            <numerusform>%n banni</numerusform>
+            <numerusform>%n bannis</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n banned</source>
+        <comment>sources</comment>
+        <extracomment>download sources (Transfers, the &quot;+ 3 more sources&quot; row of a download: the sources not shown one per row): banned</extracomment>
+        <translation>
+            <numerusform>%n bannie</numerusform>
+            <numerusform>%n bannies</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n failed</source>
+        <comment>connections</comment>
+        <extracomment>Networks, a Gnutella host&apos;s Description: our connection attempts to this host that failed (&quot;3 ok / 2 failed&quot;)</extracomment>
+        <translation>
+            <numerusform>%n échoué</numerusform>
+            <numerusform>%n échoués</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n failed</source>
+        <comment>sources</comment>
+        <extracomment>Connection Test, a download&apos;s Other sources: the download sources that failed</extracomment>
+        <translation>
+            <numerusform>%n échouée</numerusform>
+            <numerusform>%n échouées</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n waiting</source>
+        <comment>copies</comment>
+        <extracomment>copies of the file found by name and size on one network, sources not checked by a hash yet (Transfers, a download&apos;s row &quot;By name and size: eD2k&quot;): those waiting to be checked</extracomment>
+        <translation>
+            <numerusform>%n en attente</numerusform>
+            <numerusform>%n en attente</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n waiting</source>
+        <comment>sources</comment>
+        <extracomment>download sources (Transfers, the &quot;+ 3 more sources&quot; row of a download: the sources not shown one per row): waiting</extracomment>
+        <translation>
+            <numerusform>%n en attente</numerusform>
+            <numerusform>%n en attente</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>Peers close the connection during the handshake (%1 of %n tried): check Settings, BitTorrent, Encryption (Prefer encryption works with everybody, Require encryption does not).</source>
+        <extracomment>%n: connection attempts to peers; %1: those the peer closed during the handshake. A download&apos;s diagnosis (Transfers, the tool tip of the download; Connection Test, the download&apos;s Diagnosis). The settings named as the Settings window names them: the BitTorrent page, its Encryption box and its choices Prefer encryption and Require encryption</extracomment>
+        <translation>
+            <numerusform>Les pairs ferment la connexion pendant le handshake (%1 sur %n tentative) : vérifiez Paramètres, BitTorrent, Chiffrement (Préférer le chiffrement fonctionne avec tout le monde, Exiger le chiffrement non).</numerusform>
+            <numerusform>Les pairs ferment la connexion pendant le handshake (%1 sur %n tentatives) : vérifiez Paramètres, BitTorrent, Chiffrement (Préférer le chiffrement fonctionne avec tout le monde, Exiger le chiffrement non).</numerusform>
+        </translation>
+    </message>
     <message>
         <source>%1 (%2)</source>
         <translation>%1 (%2)</translation>
@@ -7089,22 +7534,6 @@
     <message>
         <source>%1 cannot be reached now</source>
         <translation>%1 est injoignable pour le moment</translation>
-    </message>
-    <message>
-        <source>%1 known (%2), Auto Find Sources off</source>
-        <translation>%1 connues (%2), Recherche automatique de sources désactivée</translation>
-    </message>
-    <message>
-        <source>%1 known (%2), next search in %3 min</source>
-        <translation>%1 connues (%2), prochaine recherche dans %3 min</translation>
-    </message>
-    <message>
-        <source>%1 known (%2), next search in &lt;1 min</source>
-        <translation>%1 connues (%2), prochaine recherche dans moins d&apos;1 min</translation>
-    </message>
-    <message>
-        <source>%1 known (%2), searching by name</source>
-        <translation>%1 connues (%2), recherche par nom</translation>
     </message>
     <message>
         <source>%1 last time</source>
@@ -7123,20 +7552,12 @@
         <translation>Connecté à %1, personne n&apos;a encore les parties manquantes</translation>
     </message>
     <message>
-        <source>Connecting... (%1 of %2 ultrapeers)</source>
-        <translation>Connexion... (%1 ultrapeers sur %2)</translation>
-    </message>
-    <message>
         <source>Domain</source>
         <translation>Domaine</translation>
     </message>
     <message>
         <source>Finding sources... %1</source>
         <translation>Recherche de sources... %1</translation>
-    </message>
-    <message>
-        <source>Finding sources... (%1 wait for %2) - %3</source>
-        <translation>Recherche de sources... (%1 attendent %2) - %3</translation>
     </message>
     <message>
         <source>Finding sources... - %1</source>
@@ -7161,22 +7582,6 @@
     <message>
         <source>Queued (%1 in line)</source>
         <translation>En file d&apos;attente (position %1)</translation>
-    </message>
-    <message>
-        <source>Ready (%1 DHT nodes)</source>
-        <translation>Prêt (%1 nœuds DHT)</translation>
-    </message>
-    <message>
-        <source>Ready (%1 index sources)</source>
-        <translation>Prêt (%1 sources d&apos;index)</translation>
-    </message>
-    <message>
-        <source>Ready (%1 primary links, %2 incoming)</source>
-        <translation>Prêt (%1 liens primaires, %2 entrants)</translation>
-    </message>
-    <message>
-        <source>Ready (%1 users, %2 files) High ID</source>
-        <translation>Prêt (%1 utilisateurs, %2 fichiers) High ID</translation>
     </message>
     <message>
         <source>Timed out (Waiting for incoming connection)</source>
@@ -7318,18 +7723,21 @@
         <comment>time left: days and hours</comment>
         <translation>%1 j %2 h</translation>
     </message>
-    <message>
-        <source>1 byte</source>
-        <translation>1 octet</translation>
+    <message numerus="yes">
+        <source>%1 byte(s)</source>
+        <comment>the number has digit groups</comment>
+        <translation>
+            <numerusform>%1 octet</numerusform>
+            <numerusform>%1 octets</numerusform>
+        </translation>
     </message>
-    <message>
-        <source>%1 bytes</source>
-        <comment>more than one byte, the number has digit groups</comment>
-        <translation>%1 octets</translation>
-    </message>
-    <message>
-        <source>%1 bytes per second</source>
-        <translation>%1 octets par seconde</translation>
+    <message numerus="yes">
+        <source>%1 byte(s) per second</source>
+        <comment>the number has digit groups</comment>
+        <translation>
+            <numerusform>%1 octet par seconde</numerusform>
+            <numerusform>%1 octets par seconde</numerusform>
+        </translation>
     </message>
 </context>
 <context>
@@ -7634,13 +8042,12 @@
         <source>%1 of %2 (%3 %)</source>
         <translation>%1 sur %2 (%3 %)</translation>
     </message>
-    <message>
-        <source>, 1 part downloading</source>
-        <translation>, 1 partie en téléchargement</translation>
-    </message>
-    <message>
-        <source>, %1 parts downloading</source>
-        <translation>, %1 parties en téléchargement</translation>
+    <message numerus="yes">
+        <source>, %n part(s) downloading</source>
+        <translation>
+            <numerusform>, %n partie en téléchargement</numerusform>
+            <numerusform>, %n parties en téléchargement</numerusform>
+        </translation>
     </message>
 </context>
 <context>
@@ -7745,9 +8152,12 @@
         <source>Remove Downloads</source>
         <translation>Retirer les téléchargements</translation>
     </message>
-    <message>
-        <source>Remove these %1 downloads from the download list?</source>
-        <translation>Retirer ces %1 téléchargements de la liste des téléchargements ?</translation>
+    <message numerus="yes">
+        <source>Remove these %n downloads from the download list?</source>
+        <translation>
+            <numerusform>Retirer ce téléchargement de la liste des téléchargements ?</numerusform>
+            <numerusform>Retirer ces %n téléchargements de la liste des téléchargements ?</numerusform>
+        </translation>
     </message>
     <message>
         <source>Remove from the list, keep the files</source>
@@ -10621,21 +11031,21 @@ Ici, OctoMX ne remplace jamais ses propres fichiers.</translation>
         <translation>À l&apos;écoute sur %1, port %2.</translation>
     </message>
     <message>
-        <source> %1 open, %2 reading.</source>
-        <translation> %1 ouverts, %2 en lecture.</translation>
+        <source> %1, %2.</source>
+        <translation> %1, %2.</translation>
     </message>
     <message numerus="yes">
-        <source>%n stream(s)</source>
+        <source>%n stream(s) open</source>
         <translation>
-            <numerusform>%n flux</numerusform>
-            <numerusform>%n flux</numerusform>
+            <numerusform>%n flux ouvert</numerusform>
+            <numerusform>%n flux ouverts</numerusform>
         </translation>
     </message>
     <message numerus="yes">
-        <source>%n player(s)</source>
+        <source>%n player(s) reading</source>
         <translation>
-            <numerusform>%n lecteur</numerusform>
-            <numerusform>%n lecteurs</numerusform>
+            <numerusform>%n lecteur en lecture</numerusform>
+            <numerusform>%n lecteurs en lecture</numerusform>
         </translation>
     </message>
     <message>
@@ -11798,13 +12208,12 @@ Ici, OctoMX ne remplace jamais ses propres fichiers.</translation>
         <source>No preview</source>
         <translation>Pas d&apos;aperçu</translation>
     </message>
-    <message>
-        <source>... and one more note.</source>
-        <translation>... et une autre remarque.</translation>
-    </message>
-    <message>
-        <source>... and %1 more notes.</source>
-        <translation>... et %1 autres remarques.</translation>
+    <message numerus="yes">
+        <source>... and %n more note(s).</source>
+        <translation>
+            <numerusform>... et une autre remarque.</numerusform>
+            <numerusform>... et %n autres remarques.</numerusform>
+        </translation>
     </message>
     <message>
         <source>by %1</source>
@@ -11978,13 +12387,12 @@ Ici, OctoMX ne remplace jamais ses propres fichiers.</translation>
         <source>You use the theme&apos;s own colours and fonts.</source>
         <translation>Vous utilisez les couleurs et les polices du thème.</translation>
     </message>
-    <message>
-        <source>You changed one colour or font of this theme.</source>
-        <translation>Vous avez changé une couleur ou une police de ce thème.</translation>
-    </message>
-    <message>
-        <source>You changed %1 colours or fonts of this theme.</source>
-        <translation>Vous avez changé %1 couleurs ou polices de ce thème.</translation>
+    <message numerus="yes">
+        <source>You changed %n colours or fonts of this theme.</source>
+        <translation>
+            <numerusform>Vous avez changé une couleur ou police de ce thème.</numerusform>
+            <numerusform>Vous avez changé %n couleurs ou polices de ce thème.</numerusform>
+        </translation>
     </message>
     <message>
         <source>A theme file is tried in this run and nothing of it is stored. Reset gives your settings the values of %1.</source>
@@ -12418,13 +12826,21 @@ L&apos;ouvrir quand même ?
         <source>same name and size, checked while downloading</source>
         <translation>même nom et même taille, vérifié pendant le téléchargement</translation>
     </message>
-    <message>
-        <source> (%1 complete)</source>
-        <translation> (complètes : %1)</translation>
+    <message numerus="yes">
+        <source> (%n complete)</source>
+        <extracomment>Search, the Status of an eD2k or Kad source of a torrent-like result: the sources that have the complete file (&quot;12 sources (3 complete)&quot;)</extracomment>
+        <translation>
+            <numerusform> (%n complète)</numerusform>
+            <numerusform> (%n complètes)</numerusform>
+        </translation>
     </message>
-    <message>
-        <source>%1 of %2 available</source>
-        <translation>disponibles : %1 sur %2</translation>
+    <message numerus="yes">
+        <source>%n of %1 available</source>
+        <extracomment>Search, the Status of one user&apos;s result: %n: free upload slots; %1: all upload slots of the user</extracomment>
+        <translation>
+            <numerusform>%n disponible sur %1</numerusform>
+            <numerusform>%n disponibles sur %1</numerusform>
+        </translation>
     </message>
     <message>
         <source>%1 in queue (0 of %2 available)</source>
@@ -12566,9 +12982,12 @@ L&apos;ouvrir quand même ?
         <source>Delete Files</source>
         <translation>Supprimer les fichiers</translation>
     </message>
-    <message>
-        <source>Delete these %1 items from your disk?</source>
-        <translation>Supprimer ces %1 éléments de votre disque ?</translation>
+    <message numerus="yes">
+        <source>Delete %n Items</source>
+        <translation>
+            <numerusform>Supprimer %n élément</numerusform>
+            <numerusform>Supprimer %n éléments</numerusform>
+        </translation>
     </message>
     <message>
         <source>%1 (folder)</source>
@@ -12593,10 +13012,6 @@ L&apos;ouvrir quand même ?
     <message>
         <source>To stop sharing a folder without deleting anything, use Unshare Folder instead.</source>
         <translation>Pour ne plus partager un dossier sans rien supprimer, utilisez plutôt Ne plus partager.</translation>
-    </message>
-    <message>
-        <source>Delete %1 Items</source>
-        <translation>Supprimer %1 éléments</translation>
     </message>
     <message>
         <source>Deleted for good: this cannot be undone.</source>
@@ -13006,6 +13421,13 @@ Vos transferts continuent après le redémarrage.</translation>
         <translation>
             <numerusform>%n fichier, %1</numerusform>
             <numerusform>%n fichiers, %1</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>Delete these %n items from your disk?</source>
+        <translation>
+            <numerusform>Supprimer cet élément de votre disque ?</numerusform>
+            <numerusform>Supprimer ces %n éléments de votre disque ?</numerusform>
         </translation>
     </message>
     <message numerus="yes">
@@ -15960,17 +16382,23 @@ Mode démo : aucune connexion réseau n&apos;est établie.</translation>
         <source>Unable to browse&gt; %1</source>
         <translation>Impossible de parcourir&gt; %1</translation>
     </message>
-    <message>
-        <source>Downloading list&gt; %1 files (%2) so far</source>
-        <translation>Téléchargement de la liste&gt; fichiers reçus : %1 (%2)</translation>
+    <message numerus="yes">
+        <source>Downloading list&gt; %n file(s) (%1) so far</source>
+        <translation>
+            <numerusform>Téléchargement de la liste&gt; %n fichier reçu jusqu&apos;ici (%1)</numerusform>
+            <numerusform>Téléchargement de la liste&gt; %n fichiers reçus jusqu&apos;ici (%1)</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>Finished downloading list&gt; %n file(s) (%1) total</source>
+        <translation>
+            <numerusform>Liste téléchargée&gt; %n fichier (%1) au total</numerusform>
+            <numerusform>Liste téléchargée&gt; %n fichiers (%1) au total</numerusform>
+        </translation>
     </message>
     <message>
         <source>Downloading list...</source>
         <translation>Téléchargement de la liste...</translation>
-    </message>
-    <message>
-        <source>Finished downloading list&gt; %1 files (%2) total</source>
-        <translation>Liste téléchargée&gt; fichiers au total : %1 (%2)</translation>
     </message>
     <message>
         <source>You are about to download
@@ -16082,9 +16510,12 @@ Le télécharger quand même ?
         <source>Untick every file, then tick only the ones you want.</source>
         <translation>Décocher tous les fichiers, puis cocher seulement ceux que vous voulez.</translation>
     </message>
-    <message>
-        <source>%1 of %2 files selected, %3</source>
-        <translation>Fichiers sélectionnés : %1 sur %2, %3</translation>
+    <message numerus="yes">
+        <source>%1 of %n file(s) selected, %2</source>
+        <translation>
+            <numerusform>Fichiers sélectionnés : %1 sur %n, %2</numerusform>
+            <numerusform>Fichiers sélectionnés : %1 sur %n, %2</numerusform>
+        </translation>
     </message>
     <message numerus="yes">
         <source>%n file(s)</source>
@@ -16180,12 +16611,15 @@ Le télécharger quand même ?
         <translation>Retirer</translation>
     </message>
     <message>
-        <source>Join %1 Channels</source>
-        <translation>Rejoindre %1 canaux</translation>
-    </message>
-    <message>
         <source>Join Channel</source>
         <translation>Rejoindre le canal</translation>
+    </message>
+    <message numerus="yes">
+        <source>Join %n Channels</source>
+        <translation>
+            <numerusform>Rejoindre %n canal</numerusform>
+            <numerusform>Rejoindre %n canaux</numerusform>
+        </translation>
     </message>
     <message>
         <source>Add To Favorites</source>
@@ -16236,9 +16670,12 @@ Le télécharger quand même ?
         <source>The list of chat rooms of this network</source>
         <translation>La liste des salons de chat de ce réseau</translation>
     </message>
-    <message>
-        <source>You can not be in more than %1 channels at once.</source>
-        <translation>Vous ne pouvez pas être dans plus de %1 canaux à la fois.</translation>
+    <message numerus="yes">
+        <source>You can not be in more than %n channel(s) at once.</source>
+        <translation>
+            <numerusform>Vous ne pouvez pas être dans plus de %n canal à la fois.</numerusform>
+            <numerusform>Vous ne pouvez pas être dans plus de %n canaux à la fois.</numerusform>
+        </translation>
     </message>
     <message>
         <source>Joining %1...</source>
@@ -16833,21 +17270,19 @@ Sélectionnez une ligne pour voir ce qu&apos;elle signifie et ce qu&apos;il faut
         <source>Edit Trackers</source>
         <translation>Modifier les trackers</translation>
     </message>
-    <message>
-        <source>Trackers of 1 torrent</source>
-        <translation>Trackers d&apos;un torrent</translation>
+    <message numerus="yes">
+        <source>Trackers of %n torrent(s)</source>
+        <translation>
+            <numerusform>Trackers de %n torrent</numerusform>
+            <numerusform>Trackers de %n torrents</numerusform>
+        </translation>
     </message>
-    <message>
-        <source>Trackers of %1 torrents</source>
-        <translation>Trackers de %1 torrents</translation>
-    </message>
-    <message>
-        <source>(1 selected download is no torrent and stays as it is)</source>
-        <translation>(1 téléchargement sélectionné n&apos;est pas un torrent et reste tel quel)</translation>
-    </message>
-    <message>
-        <source>(%1 selected downloads are no torrents and stay as they are)</source>
-        <translation>(%1 téléchargements sélectionnés ne sont pas des torrents et restent tels quels)</translation>
+    <message numerus="yes">
+        <source>(%n selected downloads are no torrents and stay as they are)</source>
+        <translation>
+            <numerusform>(%n téléchargement sélectionné n&apos;est pas un torrent et reste tel quel)</numerusform>
+            <numerusform>(%n téléchargements sélectionnés ne sont pas des torrents et restent tels quels)</numerusform>
+        </translation>
     </message>
     <message>
         <source>Address</source>
@@ -16933,25 +17368,35 @@ Sélectionnez une ligne pour voir ce qu&apos;elle signifie et ce qu&apos;il faut
         <source>Nothing changes yet.</source>
         <translation>Rien ne change pour l&apos;instant.</translation>
     </message>
-    <message>
-        <source>Changes %1 of %2 torrents: %3 added, %4 removed.</source>
-        <translation>Torrents modifiés : %1 sur %2 ; trackers ajoutés : %3, retirés : %4.</translation>
+    <message numerus="yes">
+        <source>Changes %1 of %n torrent(s): %2, %3.</source>
+        <translation>
+            <numerusform>Torrents modifiés : %1 sur %n ; %2, %3.</numerusform>
+            <numerusform>Torrents modifiés : %1 sur %n ; %2, %3.</numerusform>
+        </translation>
     </message>
-    <message>
-        <source>1 tracker</source>
-        <translation>1 tracker</translation>
+    <message numerus="yes">
+        <source>%n tracker(s) added</source>
+        <translation>
+            <numerusform>%n tracker ajouté</numerusform>
+            <numerusform>%n trackers ajoutés</numerusform>
+        </translation>
     </message>
-    <message>
-        <source>%1 trackers</source>
-        <translation>%1 trackers</translation>
+    <message numerus="yes">
+        <source>%n removed</source>
+        <extracomment>Edit Trackers, the summary under the preview: trackers removed (&quot;3 trackers added, 2 removed&quot;)</extracomment>
+        <translation>
+            <numerusform>%n retiré</numerusform>
+            <numerusform>%n retirés</numerusform>
+        </translation>
     </message>
-    <message>
-        <source>1 did not answer yet and is left out.</source>
-        <translation>1 n&apos;a pas encore répondu et est laissé de côté.</translation>
-    </message>
-    <message>
-        <source>%1 did not answer yet and are left out.</source>
-        <translation>%1 n&apos;ont pas encore répondu et sont laissés de côté.</translation>
+    <message numerus="yes">
+        <source>%n did not answer yet and are left out.</source>
+        <extracomment>Edit Trackers, the summary under the preview: torrents whose tracker lists are not read yet (English 1: &quot;is left out&quot;)</extracomment>
+        <translation>
+            <numerusform>%n n&apos;a pas encore répondu et est laissé de côté.</numerusform>
+            <numerusform>%n n&apos;ont pas encore répondu et sont laissés de côté.</numerusform>
+        </translation>
     </message>
 </context>
 <context>
@@ -17628,6 +18073,25 @@ Reprendre poursuit ce téléchargement à partir de ses données (son lien est c
         <translation> - %1 env. @ %2</translation>
     </message>
     <message>
+        <source>Networks: %1, %2</source>
+        <translation>Réseaux : %1, %2</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n net(s) online</source>
+        <translation>
+            <numerusform>%n réseau en ligne</numerusform>
+            <numerusform>%n réseaux en ligne</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n pending</source>
+        <extracomment>the status bar: networks switched on that are not online yet (&quot;Networks: 3 nets online, 2 pending&quot;)</extracomment>
+        <translation>
+            <numerusform>%n en attente</numerusform>
+            <numerusform>%n en attente</numerusform>
+        </translation>
+    </message>
+    <message>
         <source>Pinging %1...</source>
         <translation>Ping vers %1...</translation>
     </message>
@@ -17750,10 +18214,6 @@ Reprendre poursuit ce téléchargement à partir de ses données (son lien est c
     <message>
         <source>Connecting</source>
         <translation>Connexion</translation>
-    </message>
-    <message>
-        <source>Networks: %1 nets online, %2 pending</source>
-        <translation>Réseaux : %1 en ligne, %2 en attente</translation>
     </message>
     <message numerus="yes">
         <source>%n user(s)</source>
@@ -17994,14 +18454,6 @@ Reprendre poursuit ce téléchargement à partir de ses données (son lien est c
         <translation>En ligne</translation>
     </message>
     <message>
-        <source>%1 Primary Connections</source>
-        <translation>%1 connexions primaires</translation>
-    </message>
-    <message>
-        <source>%1 Incoming Secondary Connections</source>
-        <translation>%1 connexions secondaires entrantes</translation>
-    </message>
-    <message>
         <source>%1 / %2 SPPM</source>
         <translation>%1 / %2 SPPM</translation>
     </message>
@@ -18058,6 +18510,20 @@ Reprendre poursuit ce téléchargement à partir de ses données (son lien est c
         <translation>
             <numerusform>Retirer ce serveur ?</numerusform>
             <numerusform>Retirer ces %n serveurs ?</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n Primary Connection(s)</source>
+        <translation>
+            <numerusform>%n connexion primaire</numerusform>
+            <numerusform>%n connexions primaires</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n Incoming Secondary Connection(s)</source>
+        <translation>
+            <numerusform>%n connexion secondaire entrante</numerusform>
+            <numerusform>%n connexions secondaires entrantes</numerusform>
         </translation>
     </message>
     <message numerus="yes">
@@ -18636,20 +19102,17 @@ Utiliser plutôt le nom &quot;%2&quot; ?</translation>
         <translation>Faux probable : %1</translation>
     </message>
     <message>
+        <source>Available users: %1 + %2</source>
+        <extracomment>the Status column of a search result that several users have: the users with a free upload slot, the fast ones and the slow ones (the numbers take the colours of the Speed column). A label: no word follows the numbers</extracomment>
+        <translation>Utilisateurs disponibles : %1 + %2</translation>
+    </message>
+    <message>
         <source>Listed by: %1</source>
         <translation>Signalé par : %1</translation>
     </message>
     <message>
-        <source>%1 + %2 available users</source>
-        <translation>%1 + %2 utilisateurs disponibles</translation>
-    </message>
-    <message>
         <source>%1 in lowest queues</source>
         <translation>%1 dans les files les plus courtes</translation>
-    </message>
-    <message>
-        <source> available users</source>
-        <translation> utilisateurs disponibles</translation>
     </message>
     <message numerus="yes">
         <source>%n user(s)</source>
@@ -18980,9 +19443,19 @@ Utiliser plutôt le nom &quot;%2&quot; ?</translation>
         <source>Getting the file list of the selected download...</source>
         <translation>Lecture de la liste des fichiers du téléchargement sélectionné...</translation>
     </message>
-    <message>
-        <source>%1 of %2 results shown (Filter results: %3)</source>
-        <translation>%1 sur %2 résultats affichés (Filtrer les résultats : %3)</translation>
+    <message numerus="yes">
+        <source>%n match(es), %1 fetched</source>
+        <translation>
+            <numerusform>%n correspondance, reçues : %1</numerusform>
+            <numerusform>%n correspondances, reçues : %1</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n match(es)</source>
+        <translation>
+            <numerusform>%n correspondance</numerusform>
+            <numerusform>%n correspondances</numerusform>
+        </translation>
     </message>
     <message>
         <source>Waiting for results...</source>
@@ -19005,14 +19478,6 @@ Utiliser plutôt le nom &quot;%2&quot; ?</translation>
         <translation>La liste contient les premiers résultats de chaque source. Ces sources en avaient d&apos;autres :</translation>
     </message>
     <message>
-        <source>%1 matches, %2 fetched</source>
-        <translation>Correspondances : %1, reçues : %2</translation>
-    </message>
-    <message>
-        <source>%1 matches</source>
-        <translation>Correspondances : %1</translation>
-    </message>
-    <message>
         <source>more pages than were fetched</source>
         <translation>plus de pages que celles reçues</translation>
     </message>
@@ -19021,12 +19486,15 @@ Utiliser plutôt le nom &quot;%2&quot; ?</translation>
         <translation>la dernière page reçue était pleine</translation>
     </message>
     <message>
-        <source>the limit of %1 results was reached</source>
-        <translation>la limite de %1 résultats a été atteinte</translation>
-    </message>
-    <message>
         <source>a result limit was reached</source>
         <translation>une limite de résultats a été atteinte</translation>
+    </message>
+    <message numerus="yes">
+        <source>the limit of %n result(s) was reached</source>
+        <translation>
+            <numerusform>la limite de %n résultat a été atteinte</numerusform>
+            <numerusform>la limite de %n résultats a été atteinte</numerusform>
+        </translation>
     </message>
     <message>
         <source>%1: %2</source>
@@ -19175,6 +19643,13 @@ Le fichier est plus grand que le téléchargement, ne peut pas être lu ou est d
         <translation>
             <numerusform>%n résultat</numerusform>
             <numerusform>%n résultats</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%1 of %n result(s) shown (Filter results: %2)</source>
+        <translation>
+            <numerusform>Résultats affichés : %1 sur %n (Filtrer les résultats : %2)</numerusform>
+            <numerusform>Résultats affichés : %1 sur %n (Filtrer les résultats : %2)</numerusform>
         </translation>
     </message>
     <message numerus="yes">
@@ -19820,10 +20295,6 @@ Fichiers reçus :  %6</translation>
         <translation>%1 Mo</translation>
     </message>
     <message>
-        <source>%1 of %2 files hashed</source>
-        <translation>Fichiers hachés : %1 sur %2</translation>
-    </message>
-    <message>
         <source>  (no sub folders)</source>
         <translation>  (sans sous-dossiers)</translation>
     </message>
@@ -19860,20 +20331,19 @@ Fichiers reçus :  %6</translation>
         <translation>Ouvrir le dossier</translation>
     </message>
     <message>
-        <source>Un-share %1 Items</source>
-        <translation>Ne plus partager %1 éléments</translation>
-    </message>
-    <message>
         <source>Un-share Folder</source>
         <translation>Ne plus partager le dossier</translation>
     </message>
     <message>
-        <source>Delete %1 Items...</source>
-        <translation>Supprimer %1 éléments...</translation>
-    </message>
-    <message>
         <source>Delete Folder...</source>
         <translation>Supprimer le dossier...</translation>
+    </message>
+    <message numerus="yes">
+        <source>Delete %n Items...</source>
+        <translation>
+            <numerusform>Supprimer %n élément...</numerusform>
+            <numerusform>Supprimer %n éléments...</numerusform>
+        </translation>
     </message>
     <message>
         <source>Delete this folder and everything in it from the disk (to the trash or Recycle Bin where there is one); it also leaves the share. You are asked first.</source>
@@ -19898,10 +20368,6 @@ Fichiers reçus :  %6</translation>
     <message>
         <source>Copy Name</source>
         <translation>Copier le nom</translation>
-    </message>
-    <message>
-        <source>Un-share %1 Files</source>
-        <translation>Ne plus partager %1 fichiers</translation>
     </message>
     <message>
         <source>Un-share File</source>
@@ -19948,6 +20414,27 @@ Fichiers reçus :  %6</translation>
         <translation>
             <numerusform>%n fichier partagé (%1)</numerusform>
             <numerusform>%n fichiers partagés (%1)</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%1 of %n file(s) hashed</source>
+        <translation>
+            <numerusform>Fichiers hachés : %1 sur %n</numerusform>
+            <numerusform>Fichiers hachés : %1 sur %n</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>Un-share %n Items</source>
+        <translation>
+            <numerusform>Ne plus partager %n élément</numerusform>
+            <numerusform>Ne plus partager %n éléments</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>Un-share %n Files</source>
+        <translation>
+            <numerusform>Ne plus partager %n fichier</numerusform>
+            <numerusform>Ne plus partager %n fichiers</numerusform>
         </translation>
     </message>
     <message numerus="yes">
@@ -20073,13 +20560,12 @@ Fichiers reçus :  %6</translation>
         <source>One address per line, a blank line starts the next tier.</source>
         <translation>Une adresse par ligne ; une ligne vide commence le niveau suivant.</translation>
     </message>
-    <message>
-        <source>1 tracker</source>
-        <translation>1 tracker</translation>
-    </message>
-    <message>
-        <source>%1 trackers</source>
-        <translation>%1 trackers</translation>
+    <message numerus="yes">
+        <source>%n tracker(s)</source>
+        <translation>
+            <numerusform>%n tracker</numerusform>
+            <numerusform>%n trackers</numerusform>
+        </translation>
     </message>
 </context>
 <context>
@@ -20456,14 +20942,6 @@ Fichiers reçus :  %6</translation>
         <translation>%1 ne peut pas démarrer cet envoi en file d&apos;attente maintenant ; il démarre quand un slot se libère.</translation>
     </message>
     <message>
-        <source>%1 of %2 uploads shown</source>
-        <translation>Envois affichés : %1 sur %2</translation>
-    </message>
-    <message>
-        <source>%1 of %2 downloads shown</source>
-        <translation>Téléchargements affichés : %1 sur %2</translation>
-    </message>
-    <message>
         <source>Removed &quot;%1&quot; from the list; its file stays on the disk.</source>
         <translation>&quot;%1&quot; retiré de la liste ; son fichier reste sur le disque.</translation>
     </message>
@@ -20472,16 +20950,8 @@ Fichiers reçus :  %6</translation>
         <translation>Déplacé dans la %2 : &quot;%1&quot;.</translation>
     </message>
     <message>
-        <source>Moved the files of %1 downloads to the %2.</source>
-        <translation>Fichiers de %1 téléchargements déplacés dans la %2.</translation>
-    </message>
-    <message>
         <source>Deleted &quot;%1&quot; for good.</source>
         <translation>Supprimé définitivement : &quot;%1&quot;.</translation>
-    </message>
-    <message>
-        <source>Deleted the files of %1 downloads for good.</source>
-        <translation>Fichiers de %1 téléchargements supprimés définitivement.</translation>
     </message>
     <message>
         <source>These files could not be deleted and are still on the disk:
@@ -20502,14 +20972,6 @@ Fichiers reçus :  %6</translation>
     <message>
         <source>The destination of &apos;%1&apos; cannot be changed (finished downloads and running torrents keep their place).</source>
         <translation>La destination de &apos;%1&apos; ne peut pas être changée (les téléchargements terminés et les torrents en cours restent où ils sont).</translation>
-    </message>
-    <message>
-        <source>The destination of these %1 downloads cannot be changed (finished downloads and running torrents keep their place):
-
-%2</source>
-        <translation>La destination de ces %1 téléchargements ne peut pas être changée (les téléchargements terminés et les torrents en cours restent où ils sont) :
-
-%2</translation>
     </message>
     <message>
         <source>OctoMX</source>
@@ -20636,10 +21098,45 @@ Tout est alors téléchargé de nouveau depuis zéro, avec les mêmes sources, l
         <translation>Coller un lien...</translation>
     </message>
     <message numerus="yes">
+        <source>%1 of %n upload(s) shown</source>
+        <translation>
+            <numerusform>Envois affichés : %1 sur %n</numerusform>
+            <numerusform>Envois affichés : %1 sur %n</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%1 of %n download(s) shown</source>
+        <translation>
+            <numerusform>Téléchargements affichés : %1 sur %n</numerusform>
+            <numerusform>Téléchargements affichés : %1 sur %n</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>Moved the files of %n downloads to the %1.</source>
+        <translation>
+            <numerusform>Fichiers de %n téléchargement déplacés dans la %1.</numerusform>
+            <numerusform>Fichiers de %n téléchargements déplacés dans la %1.</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>Deleted the files of %n downloads for good.</source>
+        <translation>
+            <numerusform>Fichiers de %n téléchargement supprimés définitivement.</numerusform>
+            <numerusform>Fichiers de %n téléchargements supprimés définitivement.</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
         <source>and %n more</source>
         <translation>
             <numerusform>et %n autre</numerusform>
             <numerusform>et %n autres</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>The destination of these %n downloads cannot be changed (finished downloads and running torrents keep their place):</source>
+        <translation>
+            <numerusform>La destination de ce téléchargement ne peut pas être changée (les téléchargements terminés et les torrents en cours restent où ils sont) :</numerusform>
+            <numerusform>La destination de ces %n téléchargements ne peut pas être changée (les téléchargements terminés et les torrents en cours restent où ils sont) :</numerusform>
         </translation>
     </message>
     <message>
@@ -20679,12 +21176,15 @@ Tout est alors téléchargé de nouveau depuis zéro, avec les mêmes sources, l
         <translation>Retirer le téléchargement de la liste ; vous choisissez si son fichier est conservé ou supprimé</translation>
     </message>
     <message>
-        <source>Delete %1 Files...</source>
-        <translation>Supprimer %1 fichiers...</translation>
-    </message>
-    <message>
         <source>Delete File...</source>
         <translation>Supprimer le fichier...</translation>
+    </message>
+    <message numerus="yes">
+        <source>Delete %n Files...</source>
+        <translation>
+            <numerusform>Supprimer %n fichier...</numerusform>
+            <numerusform>Supprimer %n fichiers...</numerusform>
+        </translation>
     </message>
     <message>
         <source>Remove the download from the list and choose to delete its file (finished or partial); you are always asked first</source>
@@ -21373,10 +21873,6 @@ Les versions sont répertoriées sur %1</translation>
         <translation>son theme.ini n&apos;est pas du texte UTF-8</translation>
     </message>
     <message>
-        <source>its theme.ini has more than %1 lines</source>
-        <translation>son theme.ini a plus de %1 lignes</translation>
-    </message>
-    <message>
         <source>line %1 of its theme.ini is not a [section]</source>
         <translation>la ligne %1 de son theme.ini n&apos;est pas une [section]</translation>
     </message>
@@ -21391,10 +21887,6 @@ Les versions sont répertoriées sur %1</translation>
     <message>
         <source>line %1 of its theme.ini has a key that is not allowed</source>
         <translation>la ligne %1 de son theme.ini a une clé non autorisée</translation>
-    </message>
-    <message>
-        <source>line %1 of its theme.ini is longer than %2 characters</source>
-        <translation>la ligne %1 de son theme.ini dépasse %2 caractères</translation>
     </message>
     <message>
         <source>line %1 of its theme.ini holds a control character</source>
@@ -21412,13 +21904,33 @@ Les versions sont répertoriées sur %1</translation>
         <source>the theme&apos;s files are larger than %1 together</source>
         <translation>les fichiers du thème dépassent %1 au total</translation>
     </message>
-    <message>
-        <source>it has more than %1 files</source>
-        <translation>il a plus de %1 fichiers</translation>
+    <message numerus="yes">
+        <source>its theme.ini has more than %n line(s)</source>
+        <translation>
+            <numerusform>son theme.ini a plus de %n ligne</numerusform>
+            <numerusform>son theme.ini a plus de %n lignes</numerusform>
+        </translation>
     </message>
-    <message>
-        <source>%1: it lies more than %2 folders deep</source>
-        <translation>%1 : il se trouve à plus de %2 niveaux de dossiers</translation>
+    <message numerus="yes">
+        <source>line %1 of its theme.ini is longer than %n character(s)</source>
+        <translation>
+            <numerusform>la ligne %1 de son theme.ini dépasse %n caractère</numerusform>
+            <numerusform>la ligne %1 de son theme.ini dépasse %n caractères</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>it has more than %n file(s)</source>
+        <translation>
+            <numerusform>il a plus de %n fichier</numerusform>
+            <numerusform>il a plus de %n fichiers</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%1: it lies more than %n folder(s) deep</source>
+        <translation>
+            <numerusform>%1 : il se trouve à plus de %n niveau de dossiers</numerusform>
+            <numerusform>%1 : il se trouve à plus de %n niveaux de dossiers</numerusform>
+        </translation>
     </message>
     <message>
         <source>%1: %2</source>
@@ -21540,13 +22052,40 @@ Les versions sont répertoriées sur %1</translation>
         <source>Hard to read: %1</source>
         <translation>Difficile à lire : %1</translation>
     </message>
-    <message>
-        <source>the name is empty or longer than %1 characters</source>
-        <translation>le nom est vide ou dépasse %1 caractères</translation>
+    <message numerus="yes">
+        <source>the name is empty or longer than %n character(s)</source>
+        <translation>
+            <numerusform>le nom est vide ou dépasse %n caractère</numerusform>
+            <numerusform>le nom est vide ou dépasse %n caractères</numerusform>
+        </translation>
     </message>
-    <message>
-        <source>it lies more than %1 folders deep</source>
-        <translation>il se trouve à plus de %1 niveaux de dossiers</translation>
+    <message numerus="yes">
+        <source>it lies more than %n folder(s) deep</source>
+        <translation>
+            <numerusform>il se trouve à plus de %n niveau de dossiers</numerusform>
+            <numerusform>il se trouve à plus de %n niveaux de dossiers</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%1 is packed more than %n time(s) smaller than it is, as an archive bomb is</source>
+        <translation>
+            <numerusform>%1 est compressé plus de %n fois en dessous de sa taille, comme une bombe de décompression</numerusform>
+            <numerusform>%1 est compressé plus de %n fois en dessous de sa taille, comme une bombe de décompression</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>the picture has more than %n part(s)</source>
+        <translation>
+            <numerusform>l&apos;image a plus de %n partie</numerusform>
+            <numerusform>l&apos;image a plus de %n parties</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>the sound is longer than %n second(s)</source>
+        <translation>
+            <numerusform>le son dure plus de %n seconde</numerusform>
+            <numerusform>le son dure plus de %n secondes</numerusform>
+        </translation>
     </message>
     <message>
         <source>%1 is the name of a device on Windows</source>
@@ -21621,10 +22160,6 @@ Les versions sont répertoriées sur %1</translation>
         <translation>les tailles de %1 ne correspondent pas (un fichier endommagé ?)</translation>
     </message>
     <message>
-        <source>%1 is packed more than %2 times smaller than it is, as an archive bomb is</source>
-        <translation>%1 est compressé plus de %2 fois en dessous de sa taille, comme une bombe de décompression</translation>
-    </message>
-    <message>
         <source>its files are larger than %1 together when unpacked</source>
         <translation>ses fichiers dépassent %1 au total une fois décompressés</translation>
     </message>
@@ -21655,10 +22190,6 @@ Les versions sont répertoriées sur %1</translation>
     <message>
         <source>it is not a PNG picture</source>
         <translation>ce n&apos;est pas une image PNG</translation>
-    </message>
-    <message>
-        <source>the picture has more than %1 parts</source>
-        <translation>l&apos;image a plus de %1 parties</translation>
     </message>
     <message>
         <source>the picture file ends too early (a truncated file?)</source>
@@ -21767,10 +22298,6 @@ Les versions sont répertoriées sur %1</translation>
     <message>
         <source>the sound holds no samples</source>
         <translation>le son ne contient aucun échantillon</translation>
-    </message>
-    <message>
-        <source>the sound is longer than %1 seconds</source>
-        <translation>le son dure plus de %1 secondes</translation>
     </message>
     <message>
         <source>Window text on the window</source>
@@ -21977,13 +22504,20 @@ Les versions sont répertoriées sur %1</translation>
 </context>
 <context>
     <name>selmenu</name>
-    <message>
-        <source>Works on one item at a time: %1 are selected. Right-click one of them alone to use it.</source>
-        <translation>Ne fonctionne que sur un élément à la fois : %1 sont sélectionnés. Cliquez avec le bouton droit sur un seul d&apos;entre eux pour l&apos;utiliser.</translation>
+    <message numerus="yes">
+        <source>Works on one item at a time: %n are selected. Right-click one of them alone to use it.</source>
+        <extracomment>the tool tip of a menu entry that works on one row only: the rows selected now (2 or more)</extracomment>
+        <translation>
+            <numerusform>Ne fonctionne que sur un élément à la fois : %n est sélectionné. Cliquez avec le bouton droit sur un seul élément pour l&apos;utiliser.</numerusform>
+            <numerusform>Ne fonctionne que sur un élément à la fois : %n sont sélectionnés. Cliquez avec le bouton droit sur un seul d&apos;entre eux pour l&apos;utiliser.</numerusform>
+        </translation>
     </message>
-    <message>
-        <source>%1 items</source>
-        <translation>%1 éléments</translation>
+    <message numerus="yes">
+        <source>%n item(s)</source>
+        <translation>
+            <numerusform>%n élément</numerusform>
+            <numerusform>%n éléments</numerusform>
+        </translation>
     </message>
 </context>
 </TS>

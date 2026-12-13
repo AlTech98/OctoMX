@@ -173,7 +173,7 @@ void HttpRangeSource::onProbeDone(const ProbeOutcome &o)
         ++m_probeAttempts;
         ++m_retries;
         if (m_probeAttempts > m_cfg.maxRetries) {
-            failSource(MX_TT("%1 (after %2 attempts)").arg(r.why).num(m_probeAttempts));
+            failSource(MX_TT("%1 (after %2)").arg(r.why).arg(mx::typedNoun(m_probeAttempts, MX_TR("attempt"))));
             return;
         }
         const int delay = qMin(60000, m_cfg.retryBaseMs << qMin(10, m_probeAttempts - 1));
@@ -195,8 +195,8 @@ void HttpRangeSource::onProbeDone(const ProbeOutcome &o)
     updateExtra();
 
     if (m_expectedSize > 0 && m_remoteSize >= 0 && m_remoteSize != m_expectedSize) {
-        failSource(MX_TT("Size mismatch: the server's file is %1 bytes, expected %2")
-                       .num(m_remoteSize).num(m_expectedSize));
+        failSource(MX_TT("Size mismatch: the server's file is %1, expected %2")
+                       .arg(mx::typedNoun(m_remoteSize, MX_TR("byte"))).num(m_expectedSize));
         return;
     }
     if (isStrongEtag(m_prevEtag) && isStrongEtag(m_etag) && m_prevEtag != m_etag) {
@@ -233,7 +233,7 @@ void HttpRangeSource::request(qint64 offset, qint64 length)
     if (offset < 0 || length <= 0) { deferFail(offset, length, MX_TR("Invalid range")); return; }
     const qint64 sz = effectiveSize();
     if (sz >= 0 && offset + length > sz) {
-        deferFail(offset, length, MX_TR("Range %1+%2 outside the file (%3 bytes)").arg(QString::number(offset), QString::number(length), QString::number(sz)));
+        deferFail(offset, length, MX_TR("Range %1+%2 outside the file (%3)").arg(QString::number(offset), QString::number(length), countNoun(sz, MX_TR("byte"))));
         return;
     }
     if (!m_supportsRanges && offset != 0) {
@@ -612,7 +612,7 @@ void HttpRangeSource::onReplyDone(Req *q)
     }
     const TypedText why = err != QNetworkReply::NoError
         ? describeErrorTyped(r)
-        : MX_TT("Connection closed early (%1 of %2 bytes)").num(q->delivered).num(q->length);
+        : MX_TN("Connection closed early (%1 of %n byte)", "Connection closed early (%1 of %n bytes)", q->length).num(q->delivered);
     retryReq(q, why);
 }
 
@@ -648,7 +648,7 @@ void HttpRangeSource::retryReq(Req *q, const TypedText &why, bool countAttempt)
     }
     if (q->attempts > m_cfg.maxRetries) {
         ++m_failStreak;
-        const TypedText err = MX_TT("%1 (gave up after %2 attempts)").arg(why).num(q->attempts);
+        const TypedText err = MX_TT("%1 (gave up after %2)").arg(why).arg(mx::typedNoun(q->attempts, MX_TR("attempt")));
         if (m_failStreak >= 3) { failSource(err); return; }
         failReq(q, err.english());
         return;

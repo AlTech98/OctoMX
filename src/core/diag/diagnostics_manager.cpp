@@ -678,7 +678,7 @@ DiagGroup DiagnosticsManager::generalGroup(const QList<NetFacts> &nets) const
                         MX_TT("%1 to %2: %3 / %4 KB/s").user(m_settings->s(keys::bandwidth::ScheduleStart)).user(m_settings->s(keys::bandwidth::ScheduleEnd)).num(m_settings->i(keys::bandwidth::ScheduleDownKBs)).num(m_settings->i(keys::bandwidth::ScheduleUpKBs)),
                         MX_TT("down / up, 0 = unlimited"));
     g.items << item(QStringLiteral("general.slots"), MX_TT("Download slots"), DiagLevel::Ok,
-                    MX_TT("%1 active of %2, torrents %3 at once").num(m_engine ? m_engine->activeDownloadCount() : 0).num(m_settings->i(keys::transfers::MaxDownloads)).num(m_settings->i(keys::bt::MaxActiveDownloads)),
+                    /*: Connection Test, General, Download slots. %n: downloads running now; %1: how many may run at once (Settings, File Transfers, Max total downloads); %2: how many torrent downloads may run at once (Settings, BitTorrent, Active torrent downloads) */ MX_TN("%n active of %1, torrents %2 at once", "%n active of %1, torrents %2 at once", m_engine ? m_engine->activeDownloadCount() : 0).num(m_settings->i(keys::transfers::MaxDownloads)).num(m_settings->i(keys::bt::MaxActiveDownloads)),
                     MX_TT("sources per download %1").num(m_settings->i(keys::transfers::MaxSourcesPerDownload)),
                     MX_TT("More torrents than \"Active torrent downloads\" wait as \"Queued by BitTorrent\" until one finishes or is paused."));
     g.items << item(QStringLiteral("general.connections"), MX_TT("Connection limits"), DiagLevel::Ok,
@@ -884,20 +884,21 @@ DiagGroup DiagnosticsManager::networkGroup(const NetFacts &n) const
         }
         if (good + bad.size() == 0)
             g.items << item(p + QStringLiteral(".dns"), MX_TT("Name lookups (DNS)"), DiagLevel::Unknown,
-                            MX_TT("Not tested"), MX_TT("%1 host names").num(hosts.size()),
+                            MX_TT("Not tested"), typedNoun(hosts.size(), MX_TR("host name")),
                             MX_TT("Press Test Now to check that the server and tracker names of this network resolve."));
         else if (bad.isEmpty())
             g.items << item(p + QStringLiteral(".dns"), MX_TT("Name lookups (DNS)"), DiagLevel::Ok,
-                            MX_TT("%1 of %2 resolve").num(good).num(good + bad.size()), unknown.isEmpty() ? TypedText() : MX_TT("%1 not tested").num(unknown.size()));
+                            /*: Connection Test, a network's Name lookups (DNS). %n: host names of servers and trackers that resolve; %1: all host names tested */ MX_TN("%n of %1 resolve", "%n of %1 resolve", good).num(good + bad.size()),   // [plural-1] the verb follows the first count
+                            unknown.isEmpty() ? TypedText() : /*: Connection Test, a network's Name lookups (DNS): host names of servers and trackers not tested yet */ MX_TN("%n not tested", "%n not tested", unknown.size()));
         else
             g.items << item(p + QStringLiteral(".dns"), MX_TT("Name lookups (DNS)"), good == 0 ? DiagLevel::Broken : DiagLevel::Limited,
-                            MX_TT("%1 of %2 do not resolve").num(bad.size()).num(good + bad.size()), TypedText::outside(bad.mid(0, 6).join(QStringLiteral(", "))),
+                            /*: Connection Test, a network's Name lookups (DNS). %n: host names of servers and trackers that do not resolve; %1: all host names tested */ MX_TN("%n of %1 do not resolve", "%n of %1 do not resolve", bad.size()).num(good + bad.size()), TypedText::outside(bad.mid(0, 6).join(QStringLiteral(", "))),
                             MX_TT("These names do not resolve: %1. If they work elsewhere, your provider's DNS may block them: use another DNS server (Settings, Internet Connection, or your router).").user(bad.join(QStringLiteral(", "))));
     }
     if (n.d.dhtNodes >= 0) {
         const bool replies = n.d.dhtReplies != 0;
         const DiagLevel lv = n.d.dhtNodes > 0 ? DiagLevel::Ok : (n.st.state == ConnState::Connected || m_started.secsTo(QDateTime::currentDateTime()) > 60 ? DiagLevel::Broken : DiagLevel::Unknown);
-        const TypedText det = n.d.dhtReplies >= 0 ? MX_TT("%1 answers received").num(n.d.dhtReplies) : TypedText();
+        const TypedText det = n.d.dhtReplies >= 0 ? MX_TN("%n answer received", "%n answers received", n.d.dhtReplies) : TypedText();
         g.items << item(p + QStringLiteral(".dht"), net == Net::Kad ? MX_TT("Kad contacts") : TypedText::outside(QStringLiteral("DHT")), lv,
                         typedNoun(n.d.dhtNodes, MX_TR("node")), det,
                         lv == DiagLevel::Broken ? MX_TT("No %1 node answers: UDP seems blocked (firewall, VPN, or a router that drops UDP). Magnet links and serverless search need it.").user(net == Net::Kad ? QStringLiteral("Kad") : QStringLiteral("DHT"))
@@ -906,7 +907,7 @@ DiagGroup DiagnosticsManager::networkGroup(const NetFacts &n) const
     if (n.d.connectAttempts > 0) {
         const int pct = n.d.connectOk * 100 / qMax(1, n.d.connectAttempts);
         g.items << item(p + QStringLiteral(".tcpout"), MX_TT("Outgoing connections"), pct >= 5 || n.d.connectAttempts < 20 ? DiagLevel::Ok : DiagLevel::Limited,
-                        MX_TT("%1 of %2 connected (%3 %)").num(n.d.connectOk).num(n.d.connectAttempts).num(pct), TypedText(),
+                        /*: Connection Test, a network's Outgoing connections. %n: connection attempts that connected; %1: all connection attempts; %2: the percentage */ MX_TN("%n of %1 connected (%2 %)", "%n of %1 connected (%2 %)", n.d.connectOk).num(n.d.connectAttempts).num(pct), TypedText(),
                         pct < 5 && n.d.connectAttempts >= 20 ? MX_TT("Almost no outgoing connection succeeds: a firewall or security program may block OctoMX.") : TypedText());
     }
     if (n.d.incomingConnections >= 0)
@@ -984,7 +985,7 @@ QList<DiagGroup> DiagnosticsManager::downloadGroups() const
         if (!v.sentence.isEmpty()) g.items << item(dp + QStringLiteral("diagnosis"), MX_TT("Diagnosis"), v.level, v.sentence);
         if (!f.active && !f.finished && !f.paused)
             g.items << item(dp + QStringLiteral("slot"), MX_TT("Slot"), DiagLevel::Limited, MX_TT("Locally queued"),
-                            MX_TT("%1 of %2 active").num(c.activeDownloads).num(c.maxDownloads));
+                            /*: Connection Test, a download's Slot. %n: downloads running now; %1: how many may run at once */ MX_TN("%n of %1 active", "%n of %1 active", c.activeDownloads).num(c.maxDownloads));
         if (f.indexSeeds >= 0 || f.indexPeers >= 0)
             g.items << item(dp + QStringLiteral("index"), MX_TT("Index numbers"), DiagLevel::Unknown,
                             typedList({typedNoun(qMax(0, f.indexSeeds), MX_TR("seed")), typedNoun(qMax(0, f.indexPeers), MX_TR("peer"))}),
@@ -1009,16 +1010,20 @@ QList<DiagGroup> DiagnosticsManager::downloadGroups() const
                             from.isEmpty() ? TypedText() : MX_TT("from %1").arg(typedList(from)));
             const int failed = t.failedTimeout + t.failedRefused + t.failedHandshake + t.failedBanned + t.failedOther;
             g.items << item(dp + QStringLiteral("connect"), MX_TT("Connections"), t.connectedNow > 0 ? DiagLevel::Ok : (t.connectAttempts > 10 ? DiagLevel::Limited : DiagLevel::Unknown),
-                            MX_TT("%1 connected (%2), %3 attempts").num(t.connectedNow).arg(mx::typedNoun(t.seedsConnected, MX_TR("seed"))).num(t.connectAttempts),
-                            failed ? MX_TT("failed: %1 timed out, %2 refused, %3 handshake, %4 banned, %5 other").num(t.failedTimeout).num(t.failedRefused).num(t.failedHandshake).num(t.failedBanned).num(t.failedOther)
+                            /*: Connection Test, a torrent's Connections. %n: peers connected now; %1: the seeds among them ("1 seed"); %2: the connection attempts so far ("61 attempts") */ MX_TN("%n connected (%1), %2", "%n connected (%1), %2", t.connectedNow).arg(mx::typedNoun(t.seedsConnected, MX_TR("seed"))).arg(mx::typedNoun(t.connectAttempts, MX_TR("attempt"))),
+                            failed ? MX_TT("failed: %1").arg(typedList({/*: connection attempts to peers of a torrent that timed out (Connection Test, a torrent's Connections, "failed: 44 timed out, 9 refused"; a download's diagnosis, "12 addresses tried, 10 timed out") */ MX_TN("%n timed out", "%n timed out", t.failedTimeout),   // [plural-1] each count its own form
+                                                                /*: connection attempts to peers of a torrent that the peer refused (Connection Test, a torrent's Connections: "failed: 44 timed out, 9 refused") */ MX_TN("%n refused", "%n refused", t.failedRefused),
+                                                                /*: connection attempts to peers of a torrent that failed in the handshake (Connection Test, a torrent's Connections: "failed: 44 timed out, 4 handshake") */ MX_TN("%n handshake", "%n handshake", t.failedHandshake),
+                                                                /*: connection attempts to peers of a torrent that failed because the peer is banned (IP filter) (Connection Test, a torrent's Connections: "failed: 44 timed out, 1 banned") */ MX_TN("%n banned", "%n banned", t.failedBanned, "connections"),
+                                                                /*: connection attempts to peers of a torrent that failed for another reason (Connection Test, a torrent's Connections: "failed: 44 timed out, 2 other") */ MX_TN("%n other", "%n other", t.failedOther)}))
                                    : TypedText());
             if (t.connectedNow > 0)
                 g.items << item(dp + QStringLiteral("choke"), MX_TT("Peers that choke us"), t.interesting > 0 && t.chokingUs >= t.interesting ? DiagLevel::Limited : DiagLevel::Ok,
-                                MX_TT("%1 of %2 that have pieces we need").num(t.chokingUs).num(t.interesting),
-                                t.slowPeers ? MX_TT("%1 slow (under 2 KB/s)").num(t.slowPeers) : TypedText());
+                                /*: Connection Test, a torrent's Peers that choke us. %n: connected peers that have pieces we need; %1: those of them that keep us waiting (choke us) */ MX_TN("%1 of %n that has pieces we need", "%1 of %n that have pieces we need", t.interesting).num(t.chokingUs),
+                                t.slowPeers ? /*: Connection Test, a torrent's Peers that choke us: connected peers that send us less than 2 KB/s */ MX_TN("%n slow (under 2 KB/s)", "%n slow (under 2 KB/s)", t.slowPeers) : TypedText());
             if (t.dhtEnabled)
                 g.items << item(dp + QStringLiteral("dht"), MX_TT("DHT lookup"), t.dhtPeers > 0 ? DiagLevel::Ok : (t.dhtLookups > 0 ? DiagLevel::Limited : DiagLevel::Unknown),
-                                t.dhtLookups == 0 ? MX_TT("No answer yet") : MX_TT("%1 returned %2").arg(mx::typedNoun(t.dhtLookups, MX_TR("lookup"))).arg(mx::typedNoun(t.dhtPeers, MX_TR("peer"))),
+                                t.dhtLookups == 0 ? MX_TT("No answer yet") : MX_TN("%n lookup returned %1", "%n lookups returned %1", t.dhtLookups).arg(mx::typedNoun(t.dhtPeers, MX_TR("peer"))),
                                 MX_TT("%1 in the routing table").arg(mx::typedNoun(qMax(0, t.dhtNodes), MX_TR("node"))));
             else
                 g.items << item(dp + QStringLiteral("dht"), MX_TT("DHT lookup"), DiagLevel::Off, MX_TT("DHT switched off"));
@@ -1047,7 +1052,9 @@ QList<DiagGroup> DiagnosticsManager::downloadGroups() const
                 nets << QStringLiteral("%1 %2").arg(netName(Net(it.key()))).arg(it.value());
             nets.sort();   // [lang-1] network names and counts: no words of ours
             g.items << item(dp + QStringLiteral("sources"), MX_TT("Other sources"), f.sourcesTransferring > 0 ? DiagLevel::Ok : (f.sourcesKnown > 0 ? DiagLevel::Unknown : DiagLevel::Unknown),
-                            MX_TT("%1 known, %2 open, %3 queued, %4 sending, %5 failed").num(f.sourcesKnown).num(f.sourcesOpen).num(f.sourcesQueued).num(f.sourcesTransferring).num(f.sourcesFailed),
+                            typedList({/*: Connection Test, a download's Other sources: the download sources known */ MX_TN("%n known", "%n known", f.sourcesKnown),   // [plural-1] each count its own form
+                                       /*: Connection Test, a download's Other sources: the download sources with a connection open */ MX_TN("%n open", "%n open", f.sourcesOpen), /*: download sources that have us in their upload queue (Connection Test, a download's Other sources; Transfers, the "+ 3 more sources" row of a download) */ MX_TN("%n queued", "%n queued", f.sourcesQueued),
+                                       /*: Connection Test, a download's Other sources: the download sources sending us data */ MX_TN("%n sending", "%n sending", f.sourcesTransferring), /*: Connection Test, a download's Other sources: the download sources that failed */ MX_TN("%n failed", "%n failed", f.sourcesFailed, "sources")}),
                             TypedText::outside(nets.join(QStringLiteral(", "))));
             QList<TypedText> reasons;
             QList<QPair<QString, int>> sorted;

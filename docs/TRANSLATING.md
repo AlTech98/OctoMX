@@ -44,7 +44,14 @@ Rules the check enforces:
   different letter. `&&` is a plain "&". In a language with its own alphabet (Russian) the letter is one of
   your word, Cyrillic ("&Файл"), as Windows and Qt's own Russian texts do; no Latin letter in brackets.
 - **Plural forms**: a text with `%n` has one form per plural form of your language (Italian, Spanish,
-  French, German, Portuguese: 2; Russian: 3; Japanese, Chinese: 1). Write all of them.
+  French, German, Portuguese: 2; Russian: 3; Japanese, Chinese: 1). Write all of them. The first form may
+  say "this item" without `%n` only where it serves 1 alone: Russian uses it for 21, 31 ... too, French and
+  Brazilian Portuguese for 0 too, so there it keeps `%n` unless `tools/lang/never_zero.txt` lists the text
+  (its count is never 0).
+- **Comments**: a short text that does not say what it counts ("%n banned", "%n of %1 resolve") comes with a
+  comment in the `.ts` file (Qt Linguist shows it): what is counted and where it is shown. The noun's gender
+  and number follow it. The same English that counts two different things is two texts, told apart by a
+  disambiguation ("sources", "connections").
 - **Tags and links**: HTML tags (`<b>`, `<a href=...>`) stay as they are; only the words between them change.
 - **Chat commands**: the commands and their `<user>`, `<room>`, `<text>` ... stay as they are; translate the
   words around them ("Usage: /join <room>" -> "Uso: /join <room>").
@@ -168,6 +175,17 @@ in the source). It never changes the files in `translations/`.
     texts whole. The lines people see all the time are typed (the Transfers status column, the network status
     lines, the Connection Test, the search suspect reasons, the chat room lines); a template only ever made
     typed is not tried when a plain string is read. New lines may be either.
+  - A sentence whose other words follow a count is counted as a whole: `MX_TN("%n download is active",
+    "%n downloads are active", n)` (typed only, the English forms written out; the translations get the plural
+    forms of their language). A text with two counts that both decide words is two counted pieces
+    (`MX_TT("%1, %2").arg(MX_TN(...)).arg(MX_TN(...))`); in "%1 of %n files" the noun follows the whole. A word
+    after the sum of two numbers ("3 + 18 available users") cannot be right in every language: use a label
+    ("Available users: %1 + %2").
+  - A counted piece that names nothing it counts ("%n banned") gets a translator comment right before it,
+    `/*: download sources (Transfers, ...) */ MX_TN(...)` or a `//:` line, as lupdate reads them in the
+    interface; `collect.py` carries it into the `.ts` files and fails when such a piece has none (its English
+    forms are the same). The same English that counts two things takes a disambiguation, MX_TN's fourth
+    argument: `MX_TN("%n banned", "%n banned", n, "sources")`.
   - The ctest `lang_shown_italian` reads every text the tests showed (what the screen showed, in Italian)
     and writes what stayed English to `lang_shown_it.txt` in the build folder; it is a report, it fails only
     when nothing was captured.

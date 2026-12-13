@@ -45,6 +45,15 @@ QString fill(const QString &tmpl, const QList<QString> &values)
     return out;
 }
 
+// [plural-1] the English template a node fills: a counted one in its English form for its count, %n written
+QString baseOf(const TypedNode &n)
+{
+    if (!n.counted)
+        return n.text;
+    QString t = n.n == 1 ? n.one : n.text;
+    return t.replace(QLatin1String("%n"), QString::number(n.n));
+}
+
 QString render(const TypedNode &n, bool marked)
 {
     switch (n.type) {
@@ -58,7 +67,7 @@ QString render(const TypedNode &n, bool marked)
     QList<QString> vals;
     for (const TypedValue &v : n.values)
         vals << (v.kind == 't' && v.node ? render(*v.node, true) : v.kind == 'o' ? userText(v.text) : v.text);
-    return fill(n.text, vals);
+    return fill(baseOf(n), vals);
 }
 
 } // namespace
@@ -88,8 +97,19 @@ TypedText &TypedText::add(char kind, const QString &text, std::shared_ptr<const 
     vals.reserve(d->values.size());
     for (const TypedValue &v : std::as_const(d->values))
         vals << v.text;
-    d->english = fill(d->text, vals);
+    d->english = fill(baseOf(*d), vals);
     return *this;
+}
+
+TypedText TypedText::counted(const QString &one, const QString &many, qint64 n, const char *disambiguation)
+{
+    TypedText t(many);
+    t.d->counted = true;
+    t.d->one = one;
+    t.d->n = n;
+    t.d->disambiguation = disambiguation;
+    t.d->english = baseOf(*t.d);
+    return t;
 }
 
 TypedText &TypedText::arg(const TypedText &ours)

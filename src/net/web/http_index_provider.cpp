@@ -308,7 +308,7 @@ void HttpIndexProvider::pageFinished(quint64 serial, QNetworkReply *reply, bool 
     j->reply = nullptr;
     const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
     if (tooLarge) {
-        const TypedText err = MX_TT("response larger than %1 bytes").num(j->def.maxBytes);
+        const TypedText err = MX_TT("response larger than %1").arg(mx::typedNoun(j->def.maxBytes, MX_TR("byte")));
         markFailed(err, int(latency));
         finishJob(j, j->anyOk, err.english());
         return;

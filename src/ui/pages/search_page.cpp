@@ -807,7 +807,7 @@ QStringList SearchTab::statusFields() const
     // [ui-g] the results filter: the count is what is shown
     if (m_list && !m_list->filterText().isEmpty() && n > 0) {
         const int shown = m_list->filterMatches();
-        out.prepend(tr("%1 of %2 results shown (Filter results: %3)").arg(shown).arg(n).arg(m_list->filterText()));
+        out.prepend(tr("%1 of %n result(s) shown (Filter results: %2)", nullptr, n).arg(shown).arg(m_list->filterText()));
     } else if (m_running && n == 0)
         out.prepend(tr("Waiting for results..."));
     else if (moreExist() && n > 0) {
@@ -857,9 +857,9 @@ QString SearchTab::cutsToolTip(const QList<SearchCut> &cuts)
         switch (c.reason) {
         case SearchCut::SourceTotal:
             if (c.total >= 0 && c.delivered >= 0)
-                what = tr("%1 matches, %2 fetched").arg(c.total).arg(c.delivered);
+                what = tr("%n match(es), %1 fetched", nullptr, int(qMin<qint64>(c.total, INT_MAX))).arg(c.delivered);
             else if (c.total >= 0)
-                what = tr("%1 matches").arg(c.total);
+                what = tr("%n match(es)", nullptr, int(qMin<qint64>(c.total, INT_MAX)));
             else
                 what = tr("more pages than were fetched");
             break;
@@ -867,7 +867,7 @@ QString SearchTab::cutsToolTip(const QList<SearchCut> &cuts)
             what = tr("the last page fetched was full");
             break;
         case SearchCut::OurLimit:
-            what = c.limit > 0 ? tr("the limit of %1 results was reached").arg(c.limit) : tr("a result limit was reached");
+            what = c.limit > 0 ? tr("the limit of %n result(s) was reached", nullptr, c.limit) : tr("a result limit was reached");
             break;
         }
         lines << tr("%1: %2").arg(who, what);

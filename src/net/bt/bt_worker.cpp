@@ -3088,7 +3088,7 @@ void Worker::refreshChannels(Torrent &t, qint64 nowMs, const std::vector<lt::pee
     if (m_cfg.dht) {
         TypedText st;
         if (!m_online || paused) st = MX_TT("Idle");
-        else if (fromDht > 0) st = MX_TT("%1 connected").arg(typedNoun(fromDht, MX_TR("peer")));
+        else if (fromDht > 0) st = MX_TN("%n peer connected", "%n peers connected", fromDht);
         else if (m_dhtNodes > 0) st = MX_TT("Waiting for Network Reply... (%1)").arg(typedNoun(m_dhtNodes, MX_TR("node")));
         else st = MX_TT("Connecting to the DHT...");
         t.channels << row(QStringLiteral("DHT"), QStringLiteral("DHT"), st);
@@ -3155,9 +3155,9 @@ void Worker::refreshChannels(Torrent &t, qint64 nowMs, const std::vector<lt::pee
     if (fromTracker > 0 && !t.trackerRows.isEmpty())
         t.channels.last().statusText = MX_TT("%1, %2 via trackers").arg(t.channels.last().statusText.toTyped()).arg(typedNoun(fromTracker, MX_TR("peer")));   // [lang-1] review 2
     if (fromPex > 0)
-        t.channels << row(MX_TR("Peer exchange"), QStringLiteral("PEX"), MX_TT("%1 connected").arg(typedNoun(fromPex, MX_TR("peer"))));
+        t.channels << row(MX_TR("Peer exchange"), QStringLiteral("PEX"), MX_TN("%n peer connected", "%n peers connected", fromPex));
     if (fromLsd > 0)
-        t.channels << row(MX_TR("Local peers"), QStringLiteral("LSD"), MX_TT("%1 connected").arg(typedNoun(fromLsd, MX_TR("peer"))));
+        t.channels << row(MX_TR("Local peers"), QStringLiteral("LSD"), MX_TN("%n peer connected", "%n peers connected", fromLsd));
     if (t.ti && webConnected == 0 && m_cfg.webSeeds) {
         int n = 0;
         for (const QString &url : std::as_const(t.webSeeds)) {
@@ -3806,7 +3806,7 @@ void Worker::postDiag()
             e.result = MX_TT("Off");
         } else {
             e.level = all > 0 ? DiagLevel::Ok : DiagLevel::Unknown;
-            e.result = all > 0 ? MX_TT("%1 of %2 encrypted").num(encPeers).arg(typedNoun(all, MX_TR("peer"))) : MX_TT("No peers connected");
+            e.result = all > 0 ? /*: Connection Test, BitTorrent, Encryption. %n: connected peers whose connection is encrypted; %1: all connected peers ("12 peers") */ MX_TN("%n of %1 encrypted", "%n of %1 encrypted", encPeers).arg(typedNoun(all, MX_TR("peer"))) : MX_TT("No peers connected");
         }
         e.details = all > 0 ? MX_TT("protocol encryption %1, %2 over uTP").arg(mode).num(utpPeers)
                             : MX_TT("protocol encryption %1").arg(mode);

@@ -302,7 +302,7 @@ struct TransferInfo {
     int       autoEnterQueue = -1;
     // [diag-1] downloads: one plain sentence on why this download is slow or stuck (empty = nothing
     // to say), shown in the status tooltip; level = int(mx::DiagLevel) (diagnostics.h)
-    QString   diagnosis;
+    ShownText diagnosis;   // [plural-1] typed: its pieces reach the interface (a counted sentence is never read back)
     int       diagnosisLevel = 0;
     // [dl-1] downloads: the two order flags (TransferService::setSequentialDownload /
     // setFirstLastPiecesFirst; priorities, never conditions) and, for the status tool tip, which

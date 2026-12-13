@@ -57,6 +57,12 @@ namespace coretext {
 QStringList templates();
 QStringList nouns();
 QStringList nounPlurals();
+// [plural-1] the counted sentences (MX_TN): the plural template (the source), [plural-2] its disambiguation (empty
+// when none) and the English for 1
+struct CountedText {
+    QString numerus, disambiguation, one;
+};
+QList<CountedText> countedTexts();
 // the kinds of a template's places, %1 first ("to": %1 our text, %2 as it is); empty: every place as it is
 QString placeKinds(const QString &english);
 // [lang-1] review 3: a template only ever made typed (MX_TT): the reading of strings does not try it

@@ -11,11 +11,18 @@
 namespace mx::ui::fmt {
 
 namespace {
+// [plural-1] a count for tr(.., n): a number past int keeps its last six digits (what plural rules look at)
+int pluralCount(qint64 n)
+{
+    if (n >= 0 && n <= INT_MAX) return int(n);
+    return n < 0 ? -1 : int(1000000 + n % 1000000);
+}
+
 // [lang-1] the words and units of this file in the language shown (looked up once per change of the
 // translators: the lists paint these thousands of times)
 struct Words {
     int generation = -1;
-    QString units[5], kbs, mbs, of, ofUnknown, ofUnit, pctOf, sec, minSec, min, hMin, dH, byte, bytes;
+    QString units[5], kbs, mbs, of, ofUnknown, ofUnit, pctOf, sec, minSec, min, hMin, dH;
 };
 const Words &words()
 {
@@ -39,8 +46,6 @@ const Words &words()
     w.min = QCoreApplication::translate("Format", "%1 min", "time left: minutes");
     w.hMin = QCoreApplication::translate("Format", "%1 h %2 min", "time left: hours and minutes");
     w.dH = QCoreApplication::translate("Format", "%1 d %2 h", "time left: days and hours");
-    w.byte = QCoreApplication::translate("Format", "1 byte");
-    w.bytes = QCoreApplication::translate("Format", "%1 bytes", "more than one byte, the number has digit groups");
     w.generation = g;
     return w;
 }
@@ -270,7 +275,8 @@ QString exactBytes(qint64 bytes)
 {
     if (bytes < 0)
         return QString();
-    return bytes == 1 ? words().byte : words().bytes.arg(number(bytes));
+    // [plural-1] the language's form for the count (%1: the number with digit groups)
+    return QCoreApplication::translate("Format", "%1 byte(s)", "the number has digit groups", pluralCount(bytes)).arg(number(bytes));
 }
 
 QString rate(qint64 bps)
@@ -286,7 +292,7 @@ QString rate(qint64 bps)
 QString rateLong(qint64 bps)
 {
     if (g_exact)
-        return QCoreApplication::translate("Format", "%1 bytes per second").arg(number(bps));
+        return QCoreApplication::translate("Format", "%1 byte(s) per second", "the number has digit groups", pluralCount(bps)).arg(number(bps));
     return rate(bps);
 }
 

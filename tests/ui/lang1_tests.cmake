@@ -118,3 +118,6 @@ if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.28)
 else()
     message(STATUS "OctoMX: CMake ${CMAKE_VERSION} < 3.28, the screen test (lang_shown_italian) reads only what it finds")
 endif()
+
+# [plural-1] the texts that count: each family with 0, 1, 2, 5 and 21 in English, Italian and Russian
+mx_ui_test(tst_plural)

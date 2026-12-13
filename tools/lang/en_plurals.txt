@@ -13,3 +13,25 @@ Restart these %n downloads from the beginning?	Restart these %n downloads from t
 %n items	%n items	%n items
 %n copy(s)	%n copy	%n copies
 %n index(s)	%n index	%n indexes
+# [plural-1] the counted texts of the interface whose English does not follow "(s)" (several only, or "one")
+Delete %n Items...	Delete %n Items...	Delete %n Items...
+Delete %n Items	Delete %n Items	Delete %n Items
+Delete these %n items from your disk?	Delete these %n items from your disk?	Delete these %n items from your disk?
+Delete %n Files...	Delete %n Files...	Delete %n Files...
+Un-share %n Items	Un-share %n Items	Un-share %n Items
+Un-share %n Files	Un-share %n Files	Un-share %n Files
+Join %n Channels	Join %n Channels	Join %n Channels
+Moved the files of %n downloads to the %1.	Moved the files of %n downloads to the %1.	Moved the files of %n downloads to the %1.
+Deleted the files of %n downloads for good.	Deleted the files of %n downloads for good.	Deleted the files of %n downloads for good.
+The destination of these %n downloads cannot be changed (finished downloads and running torrents keep their place):	The destination of these %n downloads cannot be changed (finished downloads and running torrents keep their place):	The destination of these %n downloads cannot be changed (finished downloads and running torrents keep their place):
+Remove these %n downloads from the download list?	Remove these %n downloads from the download list?	Remove these %n downloads from the download list?
+Works on one item at a time: %n are selected. Right-click one of them alone to use it.	Works on one item at a time: %n are selected. Right-click one of them alone to use it.	Works on one item at a time: %n are selected. Right-click one of them alone to use it.
+... and %n more note(s).	... and %n more note.	... and %n more notes.
+You changed %n colours or fonts of this theme.	You changed one colour or font of this theme.	You changed %n colours or fonts of this theme.
+(%n selected downloads are no torrents and stay as they are)	(%n selected download is no torrent and stays as it is)	(%n selected downloads are no torrents and stay as they are)
+%n did not answer yet and are left out.	%n did not answer yet and is left out.	%n did not answer yet and are left out.
+%n pending	%n pending	%n pending
+ (%n complete)	 (%n complete)	 (%n complete)
+%n of %1 available	%n of %1 available	%n of %1 available
+%n removed	%n removed	%n removed
+%n address(s)	%n address	%n addresses

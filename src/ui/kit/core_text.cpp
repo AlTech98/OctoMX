@@ -30,6 +30,15 @@ struct CoreNoun {
     const char *plural;     // "peers"
 };
 
+// [plural-1] a counted sentence (MX_TN): its plural template is the source, `one` its English for 1
+struct CoreCounted {
+    struct {
+        const char *numerus;          // "%n downloads are active"
+        const char *disambiguation;   // [plural-2] "" or what tells two texts with the same English apart
+    } key;
+    const char *one;       // "%n download is active"
+};
+
 struct CorePlaces {
     const char *text;    // a template
     const char *kinds;   // per place, %1 first: t (a text of ours), n (number, size), e (ours or other), o (as it is)
@@ -153,6 +162,7 @@ const QRegularExpression &clockForm()
 }
 
 bool isTemplateText(const QString &t);
+QString translateNoun(const QString &s);
 
 // a value inside a text: a number with a decimal point gets the language's ("4.2 MB" -> "4,2 MB"), the unit the
 // language's (the catalog's "%1 MiB", or the units of kit/format.cpp)
@@ -167,6 +177,11 @@ QString localValue(const QString &v)
     if (!m.capturedLength(4))
         return num;
     QString unit = m.captured(4);
+    if ((unit == QLatin1String("bytes") || unit == QLatin1String("byte")) && !m.capturedLength(2) && m.capturedLength(3)) {
+        const QString counted = translateNoun(v);   // [plural-1] "512 bytes": the counted noun, in the language's form
+        if (!counted.isEmpty())
+            return counted;
+    }
     if (unit.startsWith(QLatin1String("kB")))   // QLocale::formattedDataSize writes "kB": the same unit as our "KB"
         unit.replace(0, 1, QLatin1Char('K'));
     const QString tmpl = QStringLiteral("%1") + m.captured(3) + unit;
@@ -624,6 +639,35 @@ QString kept(const QString &v)
     return g_markKept && !v.isEmpty() ? QChar(1) + v + QChar(2) : v;
 }
 
+QString renderNode(const TypedNode &n, int depth);
+
+QString renderValue(const TypedValue &v, int depth)
+{
+    switch (v.kind) {
+    case 't': return v.node && depth < 64 ? renderNode(*v.node, depth + 1) : kept(v.text);
+    case 'n': return numberLike(v.text) ? localValue(v.text) : kept(v.text);
+    case 'e': return isExactOrNoun(v.text) ? translateExactOrNoun(v.text) : kept(v.text);
+    case 'r': return g_markKept ? coretext::keptMarked(v.text) : readText(v.text, false);
+    default: return kept(v.text);
+    }
+}
+
+// the places of a translated template in one pass (a value that holds "%1" stays as it is)
+QString fillPlaces(const QString &tr, const QHash<int, QString> &values)
+{
+    QString r;
+    r.reserve(tr.size() + 32);
+    for (qsizetype i = 0; i < tr.size(); ++i) {
+        if (tr.at(i) == QLatin1Char('%') && i + 1 < tr.size() && tr.at(i + 1).isDigit() && values.contains(tr.at(i + 1).digitValue())) {
+            r += values.value(tr.at(i + 1).digitValue());
+            ++i;
+        } else {
+            r += tr.at(i);
+        }
+    }
+    return r;
+}
+
 QString renderNode(const TypedNode &n, int depth)
 {
     switch (n.type) {
@@ -644,34 +688,27 @@ QString renderNode(const TypedNode &n, int depth)
     case TypedNode::Type::Template:
         break;
     }
+    if (n.counted) {
+        // [plural-1] the language's form for the count; past int, the form of a number with the same last
+        // six digits (what the plural rules read), the count written as it is
+        const int c = n.n >= 0 && n.n <= INT_MAX ? int(n.n) : n.n < 0 ? -1 : int(1000000 + n.n % 1000000);
+        QString tr = tx(kCtx, n.text.toUtf8().constData(), n.disambiguation, c);
+        if (c != n.n)
+            tr.replace(QString::number(c), QString::number(n.n));
+        const QList<int> places = placesOf(n.text);
+        QHash<int, QString> values;
+        for (qsizetype i = 0; i < n.values.size() && i < places.size(); ++i)
+            values.insert(places.at(i), renderValue(n.values.at(i), depth));
+        return fillPlaces(tr, values);
+    }
     const QList<int> places = placesOf(n.text);
     QHash<int, QString> values;
-    for (qsizetype i = 0; i < n.values.size() && i < places.size(); ++i) {
-        const TypedValue &v = n.values.at(i);
-        QString out;
-        switch (v.kind) {
-        case 't': out = v.node && depth < 64 ? renderNode(*v.node, depth + 1) : kept(v.text); break;
-        case 'n': out = numberLike(v.text) ? localValue(v.text) : kept(v.text); break;
-        case 'e': out = isExactOrNoun(v.text) ? translateExactOrNoun(v.text) : kept(v.text); break;
-        case 'r': out = g_markKept ? coretext::keptMarked(v.text) : readText(v.text, false); break;
-        default: out = kept(v.text); break;
-        }
-        values.insert(places.at(i), out);
-    }
+    for (qsizetype i = 0; i < n.values.size() && i < places.size(); ++i)
+        values.insert(places.at(i), renderValue(n.values.at(i), depth));
     const QString tr = isTemplateText(n.text) || tables().exact.contains(n.text)
                            ? tx(kCtx, n.text.toUtf8().constData())
                            : n.text;
-    QString r;
-    r.reserve(tr.size() + 32);
-    for (qsizetype i = 0; i < tr.size(); ++i) {
-        if (tr.at(i) == QLatin1Char('%') && i + 1 < tr.size() && tr.at(i + 1).isDigit() && values.contains(tr.at(i + 1).digitValue())) {
-            r += values.value(tr.at(i + 1).digitValue());
-            ++i;
-        } else {
-            r += tr.at(i);
-        }
-    }
-    return r;
+    return fillPlaces(tr, values);
 }
 
 QString renderTyped(const TypedText &t)
@@ -771,6 +808,15 @@ QStringList matchingTemplates(const QString &english)
     for (const Parse &p : parsesOf(english))
         if (out.isEmpty() || out.last() != p.tp->text)
             out << p.tp->text;
+    return out;
+}
+
+QList<CountedText> countedTexts()
+{
+    QList<CountedText> out;
+    for (const CoreCounted &c : kCoreCounted)
+        if (*c.key.numerus)
+            out << CountedText{QString::fromUtf8(c.key.numerus), QString::fromUtf8(c.key.disambiguation), QString::fromUtf8(c.one)};
     return out;
 }
 

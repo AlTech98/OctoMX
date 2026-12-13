@@ -70,8 +70,6 @@ Torrents
 Torrent "%1"
 Tracker
 trackers %1
-1 tracker
-%1 trackers
 scrape %1, %2
 Seeds
 Web seed
@@ -125,3 +123,6 @@ image
 %n torrents
 %n trackers
 %n ultrapeers
+# the torrent count of a BitTorrent index line: "torrent" is the same in French, the rest are places
+%1 torrents, %2, %3
+%1 torrents, %2, %3/%4

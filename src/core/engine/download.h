@@ -314,7 +314,7 @@ public:
     QVariantMap debugInfo() const;
     // [diag-1] counters for the Connection Test, and the sentence it derived (TransferInfo::diagnosis)
     diag::DownloadFacts diagFacts() const;
-    bool setDiagnosis(const QString &text, int level);   // true = changed
+    bool setDiagnosis(const ShownText &text, int level);   // true = changed
     // partial sharing (thread-safe parts are inside PartStore)
     PartStore *partStore() const { return m_part.get(); }
     // [up-1] What others may be served of this running download: the identity, the byte ranges
@@ -499,6 +499,7 @@ private:
     void onVerifyWhole(const VerifyJob::Whole &w);
     void onVerifyFinished(bool stopped);
     void endVerify(const QString &text, const QString &status);
+    void endVerify(const QString &text, const TypedText &status);   // [plural-1] a counted status
     void stopVerify();
     bool startTorrentVerify();
     // [iss-5] a finished torrent no longer in the BitTorrent session (the seed limit removed it, ...): its file
@@ -653,7 +654,7 @@ private:
     bool m_dirtyBlob = false;
     bool m_seenSourceSinceActivation = false;
     double m_rateEma = 0;
-    QString m_diagnosis;          // [diag-1]
+    ShownText m_diagnosis;        // [diag-1]; [plural-1] typed
     int m_diagnosisLevel = 0;
     qint64 m_lastRateSampleMs = 0;
     QHash<int, qint64> m_verifiedByNet;        // verified bytes per mx::Net (foreign + part)

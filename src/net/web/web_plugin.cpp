@@ -315,13 +315,13 @@ NetworkStatus WebSearchPlugin::status() const
         st.statusText = MX_TT("No search indexes enabled");
     } else if (ok > 0) {
         st.state = ConnState::Connected;
-        st.statusText = MX_TT("%1 of %2 indexes responding").num(ok).num(enabled);
+        st.statusText = MX_TN("%1 of %n index responding", "%1 of %n indexes responding", enabled).num(ok);
     } else if (tried < enabled) {
         st.state = ConnState::Connecting;
         st.statusText = MX_TT("Checking %1...").arg(typedNoun(enabled, MX_TR("index"), MX_TR("indexes")));
     } else {
         st.state = ConnState::Error;
-        st.statusText = MX_TT("0 of %1 indexes responding").num(enabled);
+        st.statusText = MX_TN("0 of %n index responding", "0 of %n indexes responding", enabled);
     }
     return st;
 }

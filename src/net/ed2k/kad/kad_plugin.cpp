@@ -290,13 +290,13 @@ mx::PluginDiagnostics KadPlugin::diagnostics() const
     } else {
         if (f.tcpAcks >= 2) {
             d.tcpIn = mx::Reach::Yes;
-            d.tcpEvidence = MX_TT("Kad firewall check: %1 nodes connected back").num(f.tcpAcks);
+            d.tcpEvidence = MX_TN("Kad firewall check: %n node connected back", "Kad firewall check: %n nodes connected back", f.tcpAcks);
         } else if (f.tcpChecked) {
             d.tcpIn = m_node->firewalled() ? mx::Reach::No : mx::Reach::Yes;
-            d.tcpEvidence = m_node->firewalled() ? MX_TT("Kad firewall check: %1 nodes answered, none could connect back").num(f.tcpAnswers)
+            d.tcpEvidence = m_node->firewalled() ? MX_TN("Kad firewall check: %n node answered, none could connect back", "Kad firewall check: %n nodes answered, none could connect back", f.tcpAnswers)
                                                  : MX_TT("Kad firewall check passed");
         } else {
-            d.tcpEvidence = MX_TT("Kad firewall check running (%1 of %2 answers)").num(f.tcpAnswers).num(f.tcpNeeded);
+            d.tcpEvidence = MX_TN("Kad firewall check running (%1 of %n answer)", "Kad firewall check running (%1 of %n answers)", f.tcpNeeded).num(f.tcpAnswers);
         }
         if (f.udpVerified) {
             d.udpIn = mx::Reach::Yes;
@@ -328,8 +328,8 @@ mx::PluginDiagnostics KadPlugin::diagnostics() const
     // [lang-1] numbers as numbers; the lookup kinds are protocol names (as they are)
     const QString lookups = m_node->lookupSummary();
     d.items << mx::DiagItem{QStringLiteral("kad.publish"), MX_TT("Published"), mx::DiagLevel::Ok,
-                            MX_TT("%1 of %2 files, %3 of %4 keywords").num(m_node->publishedFileCount()).num(m_node->sharedFileCount())
-                                .num(m_node->storedKeywordCount()).num(m_node->publishedKeywordCount()),
+                            MX_TT("%1, %2").arg(MX_TN("%1 of %n file", "%1 of %n files", m_node->sharedFileCount()).num(m_node->publishedFileCount()))
+                                .arg(MX_TN("%1 of %n keyword", "%1 of %n keywords", m_node->publishedKeywordCount()).num(m_node->storedKeywordCount())),
                             lookups.isEmpty() ? MX_TT("lookups: none; buddy searches %1, offers %2").num(qint64(m_node->counters().buddyRequests)).num(qint64(m_node->counters().buddyOffers))
                                               : MX_TT("lookups: %1; buddy searches %2, offers %3").user(lookups).num(qint64(m_node->counters().buddyRequests)).num(qint64(m_node->counters().buddyOffers)),
                             MX_TT("Files and keywords a Kad node stored for this session. Firewalled, nothing is published while there is no buddy.")};
@@ -338,8 +338,8 @@ mx::PluginDiagnostics KadPlugin::diagnostics() const
         const quint64 inAll = k.obfuscatedIn + k.plainIn;
         mx::DiagItem e{QStringLiteral("kad.encryption"), MX_TT("Obfuscation"),
                        k.packetsOut > 0 ? mx::DiagLevel::Ok : mx::DiagLevel::Unknown,
-                       MX_TT("%1 of %2 packets sent obfuscated").num(qint64(k.obfuscatedOut)).num(qint64(k.packetsOut)),
-                       MX_TT("%1 of %2 received").num(qint64(k.obfuscatedIn)).num(qint64(inAll)),
+                       MX_TN("%1 of %n packet sent obfuscated", "%1 of %n packets sent obfuscated", qint64(k.packetsOut)).num(qint64(k.obfuscatedOut)),
+                       /*: Connection Test, Kad, Obfuscation. %n: Kad packets received obfuscated; %1: all Kad packets received */ MX_TN("%n of %1 received", "%n of %1 received", qint64(k.obfuscatedIn)).num(qint64(inAll)),
                        MX_TT("Kad packets to contacts whose Kad ID is known are obfuscated (eMule Kad 2); bootstrap and "
                                       "first contact packets are plain. This hides the content from simple filtering, not your IP address.")};
         d.items << e;
@@ -399,7 +399,6 @@ mx::NetworkStatus KadPlugin::status() const
         const quint64 answered = k.answeredHello + k.answeredReq + k.answeredBootstrap + k.answeredPing + k.answeredSearch
                                  + k.answeredPublish + k.answeredFirewall + k.answeredBuddy;
         // [lang-1] review 2: whole texts with counted nouns, the node's status a text of ours
-        const mx::TypedText requests = mx::typedNoun(qint64(answered), MX_TR("request"));
         // [iss-11] how far the shared files are on Kad; firewalled without a buddy nothing is published
         // (eMule does the same: nobody could reach us), and the line says so
         mx::TypedText publish;
@@ -413,10 +412,10 @@ mx::NetworkStatus KadPlugin::status() const
             else if (n->publishWaitsForBuddy())
                 publish = MX_TT("shared files not published: firewalled, no buddy found (nobody can reach you through Kad)");
             else
-                publish = MX_TT("%1 of %2 published").num(n->publishedFileCount()).arg(mx::typedNoun(shared, MX_TR("shared file")));
+                publish = /*: Networks, the Kad status. %n: shared files published on Kad; %1: all shared files ("12 shared files") */ MX_TN("%n of %1 published", "%n of %1 published", n->publishedFileCount()).arg(mx::typedNoun(shared, MX_TR("shared file")));
         }
-        text = publish.isEmpty() ? MX_TT("%1, %2 answered").arg(text).arg(requests)
-                                 : MX_TT("%1, %2 answered, %3").arg(text).arg(requests).arg(publish);
+        text = publish.isEmpty() ? MX_TN("%1, %n request answered", "%1, %n requests answered", qint64(answered)).arg(text)
+                                 : MX_TN("%1, %n request answered, %2", "%1, %n requests answered, %2", qint64(answered)).arg(text).arg(publish);
     }
     if (mx::netpolicy::loopbackOnly()) text = MX_TT("%1, restricted to this computer (MX_LOOPBACK_ONLY)").arg(text);   // [iss-11] G-2
     st.statusText = text;

@@ -2065,7 +2065,7 @@ QList<diag::DownloadFacts> DownloadEngine::diagFacts() const
     return out;
 }
 
-void DownloadEngine::setDiagnosis(const QString &id, const QString &text, int level)
+void DownloadEngine::setDiagnosis(const QString &id, const ShownText &text, int level)
 {
     Download *x = d->byId.value(id);
     if (x && x->setDiagnosis(text, level)) d->emitNow(x);

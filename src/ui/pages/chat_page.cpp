@@ -302,7 +302,7 @@ void ChannelListView::showRowMenu(const QModelIndex &vi, const QPoint &globalPos
     auto *menu = new QMenu(this);
     menu->setObjectName(QStringLiteral("channelMenu"));
     menu->setAttribute(Qt::WA_DeleteOnClose);
-    QAction *join = menu->addAction(names.size() > 1 ? tr("Join %1 Channels").arg(names.size()) : tr("Join Channel"), this, [this, names] {
+    QAction *join = menu->addAction(names.size() > 1 ? tr("Join %n Channels", nullptr, int(names.size())) : tr("Join Channel"), this, [this, names] {
         for (const QString &nm : names)
             emit joinRequested(nm);
     });
@@ -1134,7 +1134,7 @@ void ChatPage::join(const QString &roomIdOrName)
             return;
         }
     if (m_rooms.size() >= kMaxRooms) {
-        setTransientStatus(tr("You can not be in more than %1 channels at once.").arg(kMaxRooms));
+        setTransientStatus(tr("You can not be in more than %n channel(s) at once.", nullptr, int(kMaxRooms)));
         return;
     }
     m_pendingJoins << r.toLower();

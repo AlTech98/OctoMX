@@ -366,7 +366,7 @@ mx::NetworkStatus GnutellaPlugin::status() const
         st.statusText = MX_TT("Connected to %1").arg(mx::typedNoun(n, MX_TR("ultrapeer")));
     } else {
         st.state = mx::ConnState::Connecting;
-        st.statusText = MX_TT("Connecting... (%1 known)").arg(mx::typedNoun(m_hosts.size(), MX_TR("host")));
+        st.statusText = MX_TN("Connecting... (%n host known)", "Connecting... (%n hosts known)", m_hosts.size());
     }
     st.peers = n;
     st.firewalled = m_started ? firewalled() : false;
@@ -430,10 +430,12 @@ QList<mx::ServerEntry> GnutellaPlugin::servers() const
         e.name = !h.hostName.isEmpty() ? h.hostName : (!h.vendor.isEmpty() ? h.vendor : e.id);
         e.state = mx::ConnState::Disconnected;
         e.isStatic = h.isStatic;
-        e.description = h.lastSuccess ? MX_TT("%1 ok / %2 failed, last connected %3")
-                                            .num(h.successes).num(h.totalFailures)
+        // [plural-1] each count its own form
+        const mx::TypedText okFailed = MX_TT("%1 / %2").arg(/*: Networks, a Gnutella host's Description: our connection attempts to this host that worked ("3 ok / 2 failed") */ MX_TN("%n ok", "%n ok", h.successes))
+                                        .arg(/*: Networks, a Gnutella host's Description: our connection attempts to this host that failed ("3 ok / 2 failed") */ MX_TN("%n failed", "%n failed", h.totalFailures, "connections"));
+        e.description = h.lastSuccess ? MX_TT("%1, last connected %2").arg(okFailed)
                                             .user(QDateTime::fromSecsSinceEpoch(h.lastSuccess).toString(QStringLiteral("yyyy-MM-dd HH:mm")))
-                                      : MX_TT("%1 ok / %2 failed").num(h.successes).num(h.totalFailures);
+                                      : okFailed;
         e.ownDescription = true;   // [lang-1]
         out << e;
     }

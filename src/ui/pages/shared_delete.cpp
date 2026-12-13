@@ -232,7 +232,7 @@ DeleteTexts texts(const QList<Item> &items, const Plan &p)
         t.effect = p.trash ? effectTrash : effectGood;
     } else {
         t.title = QObject::tr("Delete Files");
-        t.question = QObject::tr("Delete these %1 items from your disk?").arg(p.paths.size());
+        t.question = QObject::tr("Delete these %n items from your disk?", nullptr, int(p.paths.size()));
         QStringList lines;
         for (int i = 0; i < p.paths.size() && i < 6; ++i) {
             const QFileInfo fi(p.paths.at(i));
@@ -251,7 +251,7 @@ DeleteTexts texts(const QList<Item> &items, const Plan &p)
                                             : QObject::tr("%n of them are shared folders: their shares are removed and their content deleted.", nullptr, int(p.roots.size()));
             t.hint = QObject::tr("To stop sharing a folder without deleting anything, use Unshare Folder instead.");
         }
-        t.button = QObject::tr("Delete %1 Items").arg(p.paths.size());
+        t.button = QObject::tr("Delete %n Items", nullptr, int(p.paths.size()));
     }
     if (t.forGood)
         t.warning = t.warning.isEmpty() ? QObject::tr("Deleted for good: this cannot be undone.")

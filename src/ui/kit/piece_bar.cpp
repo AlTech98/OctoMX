@@ -201,10 +201,8 @@ QString tipLine(qint64 done, qint64 size, const QByteArray &state)
     else
         line = fmt::size(done);
     const int runs = activeRuns(state);
-    if (runs == 1)
-        line += QCoreApplication::translate("PieceBar", ", 1 part downloading");
-    else if (runs > 1)
-        line += QCoreApplication::translate("PieceBar", ", %1 parts downloading").arg(runs);
+    if (runs > 0)
+        line += QCoreApplication::translate("PieceBar", ", %n part(s) downloading", nullptr, runs);
     return line;
 }
 

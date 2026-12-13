@@ -92,12 +92,25 @@
         <translation>Параметр «Блокировать все входящие подключения» включен: никто не может подключиться к OctoMX. Выключите его здесь: %1.</translation>
     </message>
     <message>
+        <source>%1 (%2 %3) has entered</source>
+        <extracomment>a chat room line. %1: the user name; %2: the connection the user declared (&quot;DSL&quot;, &quot;T3 or Higher&quot;); %3: the files the user shares (&quot;178 files&quot;)</extracomment>
+        <translation>%1 (%2, %3) входит в комнату</translation>
+    </message>
+    <message>
+        <source>%1 (after %2)</source>
+        <translation>%1 (всего %2)</translation>
+    </message>
+    <message>
         <source>%1 (confirmed)</source>
         <translation>%1 (источник подтвержден)</translation>
     </message>
     <message>
         <source>%1 (encrypted)</source>
         <translation>%1 (с шифрованием)</translation>
+    </message>
+    <message>
+        <source>%1 (gave up after %2)</source>
+        <translation>%1 (прекращено, всего %2)</translation>
     </message>
     <message>
         <source>%1 (same name and size, checked while downloading)</source>
@@ -110,6 +123,10 @@
     <message>
         <source>%1 (verified: %2)</source>
         <translation>%1 (проверка: %2)</translation>
+    </message>
+    <message>
+        <source>%1 / %2</source>
+        <translation>%1 / %2</translation>
     </message>
     <message>
         <source>%1 Could not be removed and stays on the disk: %2 (%3).</source>
@@ -164,22 +181,6 @@
         <translation>%1 В брандмауэре Windows нет правила для OctoMX: разрешите OctoMX в разделе «Безопасность Windows» ▸ «Брандмауэр и безопасность сети» ▸ «Разрешить работу с приложением через брандмауэр».</translation>
     </message>
     <message>
-        <source>%1 active of %2, torrents %3 at once</source>
-        <translation>активно: %1 из %2, торрентов одновременно: %3</translation>
-    </message>
-    <message>
-        <source>%1 addresses tried, %2 refused the connection: most peers in the lists are gone, still looking for live ones.</source>
-        <translation>Проверено адресов: %1, отказали в соединении: %2. Большинства пиров из списков уже нет, идет поиск работающих.</translation>
-    </message>
-    <message>
-        <source>%1 answers received</source>
-        <translation>получено ответов: %1</translation>
-    </message>
-    <message>
-        <source>%1 bytes</source>
-        <translation>%1 байт</translation>
-    </message>
-    <message>
         <source>%1 cannot be verified yet: %2, and the whole file is checked when it is complete.</source>
         <translation>%1: проверка пока невозможна (%2), весь файл будет проверен, когда он будет получен полностью.</translation>
     </message>
@@ -192,48 +193,12 @@
         <translation>%1 не удалось переместить в %2, файл не удален</translation>
     </message>
     <message>
-        <source>%1 confirmed</source>
-        <translation>подтверждено: %1</translation>
-    </message>
-    <message>
-        <source>%1 connected</source>
-        <translation>подключено: %1</translation>
-    </message>
-    <message>
-        <source>%1 connected (%2), %3 attempts</source>
-        <translation>подключено: %1 (%2), попыток: %3</translation>
-    </message>
-    <message>
         <source>%1 copy</source>
         <translation>Копия (%1)</translation>
     </message>
     <message>
-        <source>%1 damaged, %2</source>
-        <translation>повреждено: %1, %2</translation>
-    </message>
-    <message>
-        <source>%1 damaged, downloaded again on resume</source>
-        <translation>повреждено: %1, будет скачано заново при продолжении</translation>
-    </message>
-    <message>
-        <source>%1 damaged, downloading again</source>
-        <translation>повреждено: %1, скачивается заново</translation>
-    </message>
-    <message>
-        <source>%1 delivering</source>
-        <translation>передают данные: %1</translation>
-    </message>
-    <message>
-        <source>%1 did not match, dropped</source>
-        <translation>не совпали, отброшены: %1</translation>
-    </message>
-    <message>
         <source>%1 does not exist</source>
         <translation>%1 не существует</translation>
-    </message>
-    <message>
-        <source>%1 failed the check</source>
-        <translation>не прошли проверку: %1</translation>
     </message>
     <message>
         <source>%1 h %2 min</source>
@@ -250,10 +215,6 @@
     <message>
         <source>%1 has the wrong size (%2, expected %3)</source>
         <translation>%1: неверный размер (%2, ожидалось %3)</translation>
-    </message>
-    <message>
-        <source>%1 host names</source>
-        <translation>имен узлов: %1</translation>
     </message>
     <message>
         <source>%1 in the last 15 min</source>
@@ -284,26 +245,6 @@
         <translation>Файл %1 слишком велик</translation>
     </message>
     <message>
-        <source>%1 known (%2)</source>
-        <translation>известно: %1 (%2)</translation>
-    </message>
-    <message>
-        <source>%1 known but no connection attempt yet: the connection limits may be too low (Settings, BitTorrent, Max connections).</source>
-        <translation>Известно: %1, но попыток соединения еще не было: возможно, ограничения соединений слишком низкие (Настройки, BitTorrent, Макс. соединений).</translation>
-    </message>
-    <message>
-        <source>%1 known, %2 open, %3 queued, %4 sending, %5 failed</source>
-        <translation>известно: %1, открыто: %2, в очереди: %3, передают: %4, ошибок: %5</translation>
-    </message>
-    <message>
-        <source>%1 known, %2 tried, none connected yet.</source>
-        <translation>Известно: %1, проверено: %2, пока ни одного соединения.</translation>
-    </message>
-    <message>
-        <source>%1 known, connecting to them.</source>
-        <translation>Известно: %1, идет подключение к ним.</translation>
-    </message>
-    <message>
         <source>%1 min</source>
         <translation>%1 мин</translation>
     </message>
@@ -316,48 +257,8 @@
         <translation>Сеть %1</translation>
     </message>
     <message>
-        <source>%1 not tested</source>
-        <translation>не проверено: %1</translation>
-    </message>
-    <message>
         <source>%1 of %2 (%3)</source>
         <translation>%1 из %2 (%3)</translation>
-    </message>
-    <message>
-        <source>%1 of %2 active</source>
-        <translation>активно: %1 из %2</translation>
-    </message>
-    <message>
-        <source>%1 of %2 connected</source>
-        <translation>подключено: %1 из %2</translation>
-    </message>
-    <message>
-        <source>%1 of %2 connected (%3 %)</source>
-        <translation>подключено: %1 из %2 (%3 %)</translation>
-    </message>
-    <message>
-        <source>%1 of %2 could not be reached: %3.</source>
-        <translation>Недоступно: %1 (всего %2); %3.</translation>
-    </message>
-    <message>
-        <source>%1 of %2 do not resolve</source>
-        <translation>не разрешаются: %1 из %2</translation>
-    </message>
-    <message>
-        <source>%1 of %2 encrypted</source>
-        <translation>зашифровано: %1 из %2</translation>
-    </message>
-    <message>
-        <source>%1 of %2 have us in their upload queue%3: normal for eD2k, the transfer starts when a slot frees.</source>
-        <translation>Нас поставили в очередь отдачи: %1 (всего %2)%3. Для eD2k это нормально: передача начнется, когда освободится слот.</translation>
-    </message>
-    <message>
-        <source>%1 of %2 resolve</source>
-        <translation>разрешаются: %1 из %2</translation>
-    </message>
-    <message>
-        <source>%1 of %2 that have pieces we need</source>
-        <translation>%1 из %2, у которых есть нужные нам фрагменты</translation>
     </message>
     <message>
         <source>%1 of the new package is not a 64-bit Linux program</source>
@@ -376,10 +277,6 @@
         <translation>%1 не поддерживает проброс портов</translation>
     </message>
     <message>
-        <source>%1 ok / %2 failed, last connected %3</source>
-        <translation>успешно: %1 / неудачно: %2, последнее подключение: %3</translation>
-    </message>
-    <message>
         <source>%1 profile, rule %2</source>
         <translation>профиль %1, правило %2</translation>
     </message>
@@ -390,10 +287,6 @@
     <message>
         <source>%1 reports %2 but neither the trackers nor the DHT know this torrent: the index numbers are probably out of date.</source>
         <translation>%1 сообщает: %2, но ни трекеры, ни DHT не знают этот торрент: данные индекса, вероятно, устарели.</translation>
-    </message>
-    <message>
-        <source>%1 returned %2</source>
-        <translation>%1, найдено: %2</translation>
     </message>
     <message>
         <source>%1 s</source>
@@ -408,28 +301,8 @@
         <translation>%1 сообщает: порт %2 %3 (%4)</translation>
     </message>
     <message>
-        <source>%1 slow (under 2 KB/s)</source>
-        <translation>медленных: %1 (меньше 2 КБ/с)</translation>
-    </message>
-    <message>
-        <source>%1 timed out</source>
-        <translation>без ответа: %1</translation>
-    </message>
-    <message>
-        <source>%1 times</source>
-        <translation>%1</translation>
-    </message>
-    <message>
         <source>%1 to %2: %3 / %4 KB/s</source>
         <translation>с %1 до %2: %3 / %4 КБ/с</translation>
-    </message>
-    <message>
-        <source>%1 torrents, %2 files, %3</source>
-        <translation>торрентов: %1, файлов: %2, %3</translation>
-    </message>
-    <message>
-        <source>%1 waiting</source>
-        <translation>ожидают: %1</translation>
     </message>
     <message>
         <source>%1 with the same size and name</source>
@@ -462,10 +335,6 @@
     <message>
         <source>%1, %2</source>
         <translation>%1, %2</translation>
-    </message>
-    <message>
-        <source>%1, %2 answered</source>
-        <translation>%1, ответили: %2</translation>
     </message>
     <message>
         <source>%1, %2 via trackers</source>
@@ -535,9 +404,119 @@
         <source>%1, verified intact</source>
         <translation>%1, проверено: без повреждений</translation>
     </message>
-    <message>
+    <message numerus="yes">
+        <source>%n user(s)</source>
+        <translation>
+            <numerusform>%n пользователь</numerusform>
+            <numerusform>%n пользователя</numerusform>
+            <numerusform>%n пользователей</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%1 files</source>
+        <translation>
+            <numerusform>%1 файл</numerusform>
+            <numerusform>%1 файла</numerusform>
+            <numerusform>%1 файлов</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%1 of %n files</source>
+        <translation>
+            <numerusform>%1 из %n файла</numerusform>
+            <numerusform>%1 из %n файлов</numerusform>
+            <numerusform>%1 из %n файлов</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%1 of %n indexes responding</source>
+        <translation>
+            <numerusform>на связи %1 из %n индекса</numerusform>
+            <numerusform>на связи %1 из %n индексов</numerusform>
+            <numerusform>на связи %1 из %n индексов</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%1 of %n keywords</source>
+        <translation>
+            <numerusform>%1 из %n ключевого слова</numerusform>
+            <numerusform>%1 из %n ключевых слов</numerusform>
+            <numerusform>%1 из %n ключевых слов</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%1 of %n packets sent obfuscated</source>
+        <translation>
+            <numerusform>отправлено с маскировкой: %1 из %n пакета</numerusform>
+            <numerusform>отправлено с маскировкой: %1 из %n пакетов</numerusform>
+            <numerusform>отправлено с маскировкой: %1 из %n пакетов</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%1 of %n that have pieces we need</source>
+        <extracomment>Connection Test, a torrent&apos;s Peers that choke us. %n: connected peers that have pieces we need; %1: those of them that keep us waiting (choke us)</extracomment>
+        <translation>
+            <numerusform>%1 из %n с нужными нам фрагментами</numerusform>
+            <numerusform>%1 из %n с нужными нам фрагментами</numerusform>
+            <numerusform>%1 из %n с нужными нам фрагментами</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%1 torrents, %2, %3</source>
+        <translation>
+            <numerusform>%1 торрент, %2, %3</numerusform>
+            <numerusform>%1 торрента, %2, %3</numerusform>
+            <numerusform>%1 торрентов, %2, %3</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%1 torrents, %2, %3/%4</source>
+        <translation>
+            <numerusform>%1 торрент, %2, %3/%4</numerusform>
+            <numerusform>%1 торрента, %2, %3/%4</numerusform>
+            <numerusform>%1 торрентов, %2, %3/%4</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%1 tried, %n refused the connection: most peers in the lists are gone, still looking for live ones.</source>
+        <extracomment>%n: peer addresses that refused the connection; %1: the peer addresses tried (&quot;12 addresses&quot;). A download&apos;s diagnosis (Transfers, the tool tip of the download; Connection Test, the download&apos;s Diagnosis)</extracomment>
+        <translation>
+            <numerusform>Проверено: %1, %n отказал в соединении. Большинства пиров из списков уже нет, идет поиск работающих.</numerusform>
+            <numerusform>Проверено: %1, %n отказали в соединении. Большинства пиров из списков уже нет, идет поиск работающих.</numerusform>
+            <numerusform>Проверено: %1, %n отказали в соединении. Большинства пиров из списков уже нет, идет поиск работающих.</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%1, %n requests answered</source>
+        <translation>
+            <numerusform>%1, получен ответ на %n запрос</numerusform>
+            <numerusform>%1, получен ответ на %n запроса</numerusform>
+            <numerusform>%1, получен ответ на %n запросов</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%1, %n requests answered, %2</source>
+        <translation>
+            <numerusform>%1, получен ответ на %n запрос, %2</numerusform>
+            <numerusform>%1, получен ответ на %n запроса, %2</numerusform>
+            <numerusform>%1, получен ответ на %n запросов, %2</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%1, %n trackers report no seeds</source>
+        <translation>
+            <numerusform>%1, %n трекер сообщает об отсутствии сидов</numerusform>
+            <numerusform>%1, %n трекера сообщают об отсутствии сидов</numerusform>
+            <numerusform>%1, %n трекеров сообщают об отсутствии сидов</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
         <source>%1, ~%2 torrents indexed</source>
-        <translation>%1, проиндексировано торрентов: ~%2</translation>
+        <translation>
+            <numerusform>%1, проиндексирован ~%2 торрент</numerusform>
+            <numerusform>%1, проиндексировано ~%2 торрента</numerusform>
+            <numerusform>%1, проиндексировано ~%2 торрентов</numerusform>
+        </translation>
     </message>
     <message>
         <source>%1. Transfers continue when it is back.</source>
@@ -578,14 +557,6 @@
     <message>
         <source>&apos;%1&apos; starts again from zero: its old data went to the %2.</source>
         <translation>«%1» начинается заново: старые данные перемещены в %2.</translation>
-    </message>
-    <message>
-        <source>+ %1 more peers</source>
-        <translation>+ еще пиров: %1</translation>
-    </message>
-    <message>
-        <source>+ %1 more sources</source>
-        <translation>+ еще источников: %1</translation>
     </message>
     <message>
         <source>, all slow</source>
@@ -972,10 +943,6 @@
         <translation>Подключено: %1</translation>
     </message>
     <message>
-        <source>Connected: %1, %2 users online</source>
-        <translation>Подключено: %1, пользователей в сети: %2</translation>
-    </message>
-    <message>
         <source>Connecting to %1...</source>
         <translation>Подключение к %1...</translation>
     </message>
@@ -992,10 +959,6 @@
         <translation>Подключение к сети I2P</translation>
     </message>
     <message>
-        <source>Connecting to the swarm (%1 known)...</source>
-        <translation>Подключение к рою (известно: %1)...</translation>
-    </message>
-    <message>
         <source>Connecting to your I2P router</source>
         <translation>Подключение к вашему маршрутизатору I2P</translation>
     </message>
@@ -1006,14 +969,6 @@
     <message>
         <source>Connecting... (DHT: %1, no rats-search peers found yet)</source>
         <translation>Подключение... (DHT: %1, пиры rats-search пока не найдены)</translation>
-    </message>
-    <message>
-        <source>Connecting... (DHT: %1; %2 closed at once, no reason given)</source>
-        <translation>Подключение... (DHT: %1; сразу закрыто: %2, причина не указана)</translation>
-    </message>
-    <message>
-        <source>Connecting... (DHT: %1; %2 closed at once: %3)</source>
-        <translation>Подключение... (DHT: %1; сразу закрыто: %2, причина: %3)</translation>
     </message>
     <message>
         <source>Connecting: searching and downloading work in a moment...</source>
@@ -1348,10 +1303,6 @@
         <translation>Хеширование %1 из %2: %3</translation>
     </message>
     <message>
-        <source>Hashing paused, %1 of %2 done</source>
-        <translation>Хеширование приостановлено, готово %1 из %2</translation>
-    </message>
-    <message>
         <source>I2P is not supported</source>
         <translation>I2P не поддерживается</translation>
     </message>
@@ -1632,10 +1583,6 @@
         <translation>Сейчас ни одна сеть не может найти этот хеш.</translation>
     </message>
     <message>
-        <source>No peer answered: %1 addresses tried, %2. Outgoing connections may be blocked (firewall, VPN or security program).</source>
-        <translation>Ни один пир не ответил: проверено адресов: %1, %2. Возможно, исходящие соединения блокируются (брандмауэр, VPN или программа защиты).</translation>
-    </message>
-    <message>
         <source>No peers connected</source>
         <translation>Нет подключенных пиров</translation>
     </message>
@@ -1686,10 +1633,6 @@
     <message>
         <source>None (0.0.0.0)</source>
         <translation>Нет (0.0.0.0)</translation>
-    </message>
-    <message>
-        <source>None of the %1 tracker host names resolve and %2: your provider&apos;s DNS may block trackers, try another DNS server (Settings, Internet Connection).</source>
-        <translation>Ни одно из имен узлов трекеров (%1) не разрешается, и %2: возможно, DNS вашего провайдера блокирует трекеры, попробуйте другой DNS-сервер (Настройки, Подключение к Интернету).</translation>
     </message>
     <message>
         <source>Not asked</source>
@@ -1912,10 +1855,6 @@
         <translation>В сети P=%1 S=%2</translation>
     </message>
     <message>
-        <source>Only %1 of %2 peers accept connections%3. Being reachable from the internet (port forwarding) helps.</source>
-        <translation>Соединения принимают не все пиры (%1 из %2)%3. Поможет доступность из Интернета (проброс портов).</translation>
-    </message>
-    <message>
         <source>Only over I2P needs a torrent</source>
         <translation>Для режима «Только через I2P» нужен торрент</translation>
     </message>
@@ -1974,10 +1913,6 @@
     <message>
         <source>Peer exchange</source>
         <translation>Обмен пирами</translation>
-    </message>
-    <message>
-        <source>Peers close the connection during the handshake (%1 of %2 tried): check Settings, BitTorrent, Encryption (enabled works with everybody, forced does not).</source>
-        <translation>Пиры закрывают соединение во время рукопожатия (%1 из %2 проверенных): проверьте «Настройки, BitTorrent, Шифрование» («Предпочитать шифрование» работает со всеми, «Требовать шифрование» нет).</translation>
     </message>
     <message>
         <source>Peers known</source>
@@ -2046,10 +1981,6 @@
     <message>
         <source>Queued (%1 of %2)</source>
         <translation>В очереди (%1 из %2)</translation>
-    </message>
-    <message>
-        <source>Queued by BitTorrent: %1 torrent downloads may run at once (Settings, BitTorrent, Active torrent downloads). It starts when another one finishes or is paused.</source>
-        <translation>В очереди BitTorrent. Максимум одновременных загрузок торрентов: %1 (Настройки, BitTorrent, Активные загрузки торрентов). Загрузка начнется, когда другая завершится или будет приостановлена.</translation>
     </message>
     <message>
         <source>Range not available</source>
@@ -2177,7 +2108,7 @@
     </message>
     <message>
         <source>Searched %1, %2; blocks are checked by %3</source>
-        <translation>Поисков: %1, %2; проверка блоков: %3</translation>
+        <translation>Поиск выполнен %1, %2; проверка блоков: %3</translation>
     </message>
     <message>
         <source>Searching...</source>
@@ -2194,10 +2125,6 @@
     <message>
         <source>Seen from the internet as</source>
         <translation>Виден из Интернета как</translation>
-    </message>
-    <message>
-        <source>Server load: %1 users online</source>
-        <translation>Нагрузка сервера, пользователей в сети: %1</translation>
     </message>
     <message>
         <source>Sharing</source>
@@ -2292,12 +2219,40 @@
         <translation>Порт TCP %1 проброшен, но внешняя проверка все еще видит его закрытым</translation>
     </message>
     <message>
+        <source>Verifying %1%... (%2)</source>
+        <translation>Проверка %1%... (%2)</translation>
+    </message>
+    <message>
         <source>no UPnP router answered (a firewall on this computer can hide the router&apos;s answer)</source>
         <translation>ни один UPnP-маршрутизатор не ответил (брандмауэр на этом компьютере может скрывать ответ маршрутизатора)</translation>
     </message>
     <message>
         <source>no UPnP router answered, also not when asked directly (a firewall on this computer can hide the router&apos;s answer)</source>
         <translation>ни один UPnP-маршрутизатор не ответил, даже при прямом запросе (брандмауэр на этом компьютере может скрывать ответ маршрутизатора)</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n more peer(s)</source>
+        <translation>
+            <numerusform>еще %n пир</numerusform>
+            <numerusform>еще %n пира</numerusform>
+            <numerusform>еще %n пиров</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n more source(s)</source>
+        <translation>
+            <numerusform>еще %n источник</numerusform>
+            <numerusform>еще %n источника</numerusform>
+            <numerusform>еще %n источников</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n primary link(s)</source>
+        <translation>
+            <numerusform>%n основное соединение</numerusform>
+            <numerusform>%n основных соединения</numerusform>
+            <numerusform>%n основных соединений</numerusform>
+        </translation>
     </message>
     <message numerus="yes">
         <source>%n upload(s)</source>
@@ -2342,10 +2297,6 @@
         <translation>%1 на %2, интернет-адрес: %3</translation>
     </message>
     <message>
-        <source>%1 banned</source>
-        <translation>забанено: %1</translation>
-    </message>
-    <message>
         <source>%1 is now called %2.</source>
         <translation>%1 теперь называется %2.</translation>
     </message>
@@ -2354,52 +2305,24 @@
         <translation>%1 не в сети</translation>
     </message>
     <message>
-        <source>%1 known (%2), asking %3</source>
-        <translation>известно: %1 (%2), опрашиваются: %3</translation>
-    </message>
-    <message>
-        <source>%1 of %2 files, %3 of %4 keywords</source>
-        <translation>файлов: %1 из %2, ключевых слов: %3 из %4</translation>
-    </message>
-    <message>
-        <source>%1 of %2 published</source>
-        <translation>опубликовано: %1, всего %2</translation>
-    </message>
-    <message>
         <source>%1 on %2</source>
         <translation>%1 на %2</translation>
-    </message>
-    <message>
-        <source>%1 queued</source>
-        <translation>в очереди: %1</translation>
-    </message>
-    <message>
-        <source>%1 torrents, %2 files, %3/%4</source>
-        <translation>торрентов: %1, файлов: %2, %3/%4</translation>
-    </message>
-    <message>
-        <source>%1 unavailable</source>
-        <translation>недоступно: %1</translation>
     </message>
     <message>
         <source>%1 x %2</source>
         <translation>%2: %1</translation>
     </message>
     <message>
-        <source>%1, %2 answered, %3</source>
-        <translation>%1, ответили: %2, %3</translation>
-    </message>
-    <message>
         <source>%1, %2 last search</source>
         <translation>%1, в последнем поиске: %2</translation>
     </message>
     <message>
-        <source>%1, %2 report no seeds</source>
-        <translation>%1, нет сидов по данным трекеров: %2</translation>
-    </message>
-    <message>
         <source>%1, %2, in</source>
         <translation>%1, %2, вх.</translation>
+    </message>
+    <message>
+        <source>%1, %2, none connected yet.</source>
+        <translation>%1, %2, пока ни одного соединения.</translation>
     </message>
     <message>
         <source>%1, %2, out</source>
@@ -2408,6 +2331,10 @@
     <message>
         <source>%1, asking again every few minutes</source>
         <translation>%1, повторный запрос каждые несколько минут</translation>
+    </message>
+    <message>
+        <source>%1, last connected %2</source>
+        <translation>%1, последнее подключение: %2</translation>
     </message>
     <message>
         <source>%1, restricted to this computer (MX_LOOPBACK_ONLY)</source>
@@ -2424,6 +2351,10 @@
     <message>
         <source>%1, waiting to verify</source>
         <translation>%1, ожидает проверки</translation>
+    </message>
+    <message>
+        <source>+ %1</source>
+        <translation>+ %1</translation>
     </message>
     <message>
         <source>2.5 Gbit</source>
@@ -2522,6 +2453,10 @@
         <translation>Подключено к %1 (LowID); %2</translation>
     </message>
     <message>
+        <source>Connected: %1, %2 online</source>
+        <translation>Подключено: %1, в сети %2</translation>
+    </message>
+    <message>
         <source>Connecting to %1...; %2</source>
         <translation>Подключение к %1...; %2</translation>
     </message>
@@ -2572,6 +2507,10 @@
     <message>
         <source>HTTP server does not support byte ranges</source>
         <translation>HTTP-сервер не поддерживает диапазоны байтов</translation>
+    </message>
+    <message>
+        <source>Hashing paused at %1 of %2</source>
+        <translation>Хеширование приостановлено на %1 из %2</translation>
     </message>
     <message>
         <source>In your internet router (%1), forward %2 to %3.</source>
@@ -2670,6 +2609,11 @@
         <translation>Ни одно устройство не ответило ни на одном адаптере: возможно, UPnP выключен в %1, сеть (например, точка доступа Wi-Fi) не пропускает эти сообщения или брандмауэр на этом компьютере скрывает ответ маршрутизатора.</translation>
     </message>
     <message>
+        <source>No peer answered: %1 tried, %2. Outgoing connections may be blocked (firewall, VPN or security program).</source>
+        <extracomment>%1: the peer addresses tried (&quot;12 addresses&quot;); %2: how many of them timed out (&quot;all timed out&quot;, &quot;10 timed out&quot;). A download&apos;s diagnosis</extracomment>
+        <translation>Ни один пир не ответил (проверено: %1, %2). Возможно, исходящие соединения блокируются (брандмауэр, VPN или программа защиты).</translation>
+    </message>
+    <message>
         <source>No peers found yet</source>
         <translation>Пиры пока не найдены</translation>
     </message>
@@ -2706,8 +2650,32 @@
         <translation>Опубликовано</translation>
     </message>
     <message>
+        <source>Range %1+%2 outside the file (%3)</source>
+        <translation>Диапазон %1+%2 за пределами файла (%3)</translation>
+    </message>
+    <message>
+        <source>Ready (%1)</source>
+        <translation>Готово (%1)</translation>
+    </message>
+    <message>
+        <source>Ready (%1, %2)</source>
+        <translation>Готово (%1, %2)</translation>
+    </message>
+    <message>
+        <source>Ready (%1, %2) High ID</source>
+        <translation>Готово (%1, %2), High ID</translation>
+    </message>
+    <message>
         <source>Refused the login: &quot;%1&quot;</source>
         <translation>Вход отклонен: «%1»</translation>
+    </message>
+    <message>
+        <source>Resource too large (%1, limit %2)</source>
+        <translation>Ресурс слишком велик (%1, предел %2)</translation>
+    </message>
+    <message>
+        <source>Resource too large (more than %1)</source>
+        <translation>Ресурс слишком велик (предел: %1)</translation>
     </message>
     <message>
         <source>Satellite</source>
@@ -2728,6 +2696,14 @@
     <message>
         <source>Server busy (HTTP 503 Service Unavailable)</source>
         <translation>Сервер занят (HTTP 503 Service Unavailable)</translation>
+    </message>
+    <message>
+        <source>Server load: %1 online</source>
+        <translation>Нагрузка сервера: в сети %1</translation>
+    </message>
+    <message>
+        <source>Size mismatch: the server&apos;s file is %1, expected %2</source>
+        <translation>Размер не совпадает: размер файла на сервере %1, ожидалось %2</translation>
     </message>
     <message>
         <source>Stopped by the other side: it refused our data</source>
@@ -3214,6 +3190,10 @@
         <translation>Проверка %1 остановлена: BitTorrent проверит остальное, когда вы продолжите загрузку (прежний результат для фрагментов, которые он еще не перечитал, не сохраняется).</translation>
     </message>
     <message>
+        <source>Verification of %1 stopped: damage found in %2; the damaged data will be downloaded again when you resume it.</source>
+        <translation>Проверка %1 остановлена, найдены повреждения: %2; поврежденные данные будут скачаны заново, когда вы продолжите загрузку.</translation>
+    </message>
+    <message>
         <source>Verification of %1 stopped: the %2 checked so far are intact.</source>
         <translation>Проверка %1 остановлена: проверенные данные (%2) целы.</translation>
     </message>
@@ -3234,6 +3214,14 @@
         <translation>Проверено: файл %1 цел.</translation>
     </message>
     <message>
+        <source>Verified: damage found in %1; the damaged data is being downloaded again.</source>
+        <translation>Проверка завершена, найдены повреждения: %1; поврежденные данные скачиваются заново.</translation>
+    </message>
+    <message>
+        <source>Verified: damage found in %1; the damaged data will be downloaded again when you resume it.</source>
+        <translation>Проверка завершена, найдены повреждения: %1; поврежденные данные будут скачаны заново, когда вы продолжите загрузку.</translation>
+    </message>
+    <message>
         <source>Verified: the %1 of %2 received so far are intact.</source>
         <translation>Проверено: данные %2, полученные на данный момент (%1), целы.</translation>
     </message>
@@ -3241,9 +3229,695 @@
         <source>Verifying %1%...</source>
         <translation>Проверка %1%...</translation>
     </message>
-    <message>
-        <source>Verifying %1%... (%2 damaged so far)</source>
-        <translation>Проверка %1%... (повреждено: %2)</translation>
+    <message numerus="yes">
+        <source>%n active of %1, torrents %2 at once</source>
+        <extracomment>Connection Test, General, Download slots. %n: downloads running now; %1: how many may run at once (Settings, File Transfers, Max total downloads); %2: how many torrent downloads may run at once (Settings, BitTorrent, Active torrent downloads)</extracomment>
+        <translation>
+            <numerusform>активна %n из %1, торрентов одновременно: %2</numerusform>
+            <numerusform>активны %n из %1, торрентов одновременно: %2</numerusform>
+            <numerusform>активно %n из %1, торрентов одновременно: %2</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n answers received</source>
+        <translation>
+            <numerusform>получен %n ответ</numerusform>
+            <numerusform>получено %n ответа</numerusform>
+            <numerusform>получено %n ответов</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n blocks damaged so far</source>
+        <translation>
+            <numerusform>пока поврежден %n блок</numerusform>
+            <numerusform>пока повреждено %n блока</numerusform>
+            <numerusform>пока повреждено %n блоков</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n blocks damaged, downloaded again on resume</source>
+        <translation>
+            <numerusform>поврежден %n блок, будет скачан заново при продолжении</numerusform>
+            <numerusform>повреждено %n блока, будут скачаны заново при продолжении</numerusform>
+            <numerusform>повреждено %n блоков, будут скачаны заново при продолжении</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n blocks damaged, downloading again</source>
+        <translation>
+            <numerusform>поврежден %n блок, скачивается заново</numerusform>
+            <numerusform>повреждено %n блока, скачиваются заново</numerusform>
+            <numerusform>повреждено %n блоков, скачиваются заново</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n confirmed</source>
+        <extracomment>copies of the file found by name and size on one network, sources not checked by a hash yet (Transfers, a download&apos;s row &quot;By name and size: eD2k&quot;): those confirmed as the same file</extracomment>
+        <translation>
+            <numerusform>подтверждена %n</numerusform>
+            <numerusform>подтверждено %n</numerusform>
+            <numerusform>подтверждено %n</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n connected</source>
+        <extracomment>download sources (Transfers, the &quot;+ 3 more sources&quot; row of a download: the sources not shown one per row): connected</extracomment>
+        <translation>
+            <numerusform>подключен %n</numerusform>
+            <numerusform>подключено %n</numerusform>
+            <numerusform>подключено %n</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n connected (%1), %2</source>
+        <extracomment>Connection Test, a torrent&apos;s Connections. %n: peers connected now; %1: the seeds among them (&quot;1 seed&quot;); %2: the connection attempts so far (&quot;61 attempts&quot;)</extracomment>
+        <translation>
+            <numerusform>подключен %n (%1), %2</numerusform>
+            <numerusform>подключено %n (%1), %2</numerusform>
+            <numerusform>подключено %n (%1), %2</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n delivering</source>
+        <extracomment>copies of the file found by name and size on one network, sources not checked by a hash yet (Transfers, a download&apos;s row &quot;By name and size: eD2k&quot;): those whose swarm delivers data now</extracomment>
+        <translation>
+            <numerusform>передает данные %n</numerusform>
+            <numerusform>передают данные %n</numerusform>
+            <numerusform>передают данные %n</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n did not match, dropped</source>
+        <extracomment>copies of the file found by name and size on one network, sources not checked by a hash yet (Transfers, a download&apos;s row &quot;By name and size: eD2k&quot;): those that did not match and were dropped</extracomment>
+        <translation>
+            <numerusform>не совпала и отброшена %n</numerusform>
+            <numerusform>не совпали и отброшены %n</numerusform>
+            <numerusform>не совпали и отброшены %n</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n fell back to plain</source>
+        <extracomment>Connection Test, Gnutella, Encryption (TLS): outgoing connections that went on without encryption</extracomment>
+        <translation>
+            <numerusform>переход без шифрования у %n</numerusform>
+            <numerusform>переход без шифрования у %n</numerusform>
+            <numerusform>переход без шифрования у %n</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n handshake</source>
+        <extracomment>connection attempts to peers of a torrent that failed in the handshake (Connection Test, a torrent&apos;s Connections: &quot;failed: 44 timed out, 4 handshake&quot;)</extracomment>
+        <translation>
+            <numerusform>сбой рукопожатия у %n</numerusform>
+            <numerusform>сбой рукопожатия у %n</numerusform>
+            <numerusform>сбой рукопожатия у %n</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n incoming</source>
+        <extracomment>Networks, the OctoMX network&apos;s status: incoming links (the demo)</extracomment>
+        <translation>
+            <numerusform>%n входящее</numerusform>
+            <numerusform>%n входящих</numerusform>
+            <numerusform>%n входящих</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n incoming TLS</source>
+        <extracomment>Connection Test, Gnutella, Encryption (TLS): incoming connections with TLS</extracomment>
+        <translation>
+            <numerusform>%n входящее по TLS</numerusform>
+            <numerusform>%n входящих по TLS</numerusform>
+            <numerusform>%n входящих по TLS</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n incoming plain refused</source>
+        <extracomment>Connection Test, Gnutella, Encryption (TLS): incoming connections without encryption that were refused (Require encryption)</extracomment>
+        <translation>
+            <numerusform>%n входящее без шифрования отклонено</numerusform>
+            <numerusform>%n входящих без шифрования отклонено</numerusform>
+            <numerusform>%n входящих без шифрования отклонено</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n known</source>
+        <extracomment>Connection Test, a download&apos;s Other sources: the download sources known</extracomment>
+        <translation>
+            <numerusform>известен %n</numerusform>
+            <numerusform>известно %n</numerusform>
+            <numerusform>известно %n</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n known (%1)</source>
+        <extracomment>Transfers, the Status of a download looking for sources. %n: the download sources known; %1: how many per network, as network names and numbers (&quot;Gnut 3, eD2k 2&quot;)</extracomment>
+        <translation>
+            <numerusform>известен %n (%1)</numerusform>
+            <numerusform>известно %n (%1)</numerusform>
+            <numerusform>известно %n (%1)</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n known (%1), Auto Find Sources off</source>
+        <extracomment>Transfers, the Status of a download looking for sources. %n: the download sources known; %1: how many per network, as network names and numbers (&quot;Gnut 3, eD2k 2&quot;)</extracomment>
+        <translation>
+            <numerusform>известен %n (%1), автопоиск источников выключен</numerusform>
+            <numerusform>известно %n (%1), автопоиск источников выключен</numerusform>
+            <numerusform>известно %n (%1), автопоиск источников выключен</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n known (%1), asking %2</source>
+        <extracomment>Transfers, the Status of a download looking for sources. %n: the download sources known; %1: how many per network, as network names and numbers (&quot;Gnut 3, eD2k 2&quot;); %2: the networks asked now</extracomment>
+        <translation>
+            <numerusform>известен %n (%1), опрашиваются: %2</numerusform>
+            <numerusform>известно %n (%1), опрашиваются: %2</numerusform>
+            <numerusform>известно %n (%1), опрашиваются: %2</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n known (%1), next search in %2 min</source>
+        <extracomment>Transfers, the Status of a download looking for sources. %n: the download sources known; %1: how many per network, as network names and numbers (&quot;Gnut 3, eD2k 2&quot;); %2: minutes</extracomment>
+        <translation>
+            <numerusform>известен %n (%1), следующий поиск через %2 мин</numerusform>
+            <numerusform>известно %n (%1), следующий поиск через %2 мин</numerusform>
+            <numerusform>известно %n (%1), следующий поиск через %2 мин</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n known (%1), next search in &lt;1 min</source>
+        <extracomment>Transfers, the Status of a download looking for sources. %n: the download sources known; %1: how many per network, as network names and numbers (&quot;Gnut 3, eD2k 2&quot;)</extracomment>
+        <translation>
+            <numerusform>известен %n (%1), следующий поиск менее чем через 1 мин</numerusform>
+            <numerusform>известно %n (%1), следующий поиск менее чем через 1 мин</numerusform>
+            <numerusform>известно %n (%1), следующий поиск менее чем через 1 мин</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n known (%1), searching by name</source>
+        <extracomment>Transfers, the Status of a download looking for sources. %n: the download sources known; %1: how many per network, as network names and numbers (&quot;Gnut 3, eD2k 2&quot;)</extracomment>
+        <translation>
+            <numerusform>известен %n (%1), поиск по имени</numerusform>
+            <numerusform>известно %n (%1), поиск по имени</numerusform>
+            <numerusform>известно %n (%1), поиск по имени</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n known hosts offer TLS</source>
+        <translation>
+            <numerusform>%n известный узел поддерживает TLS</numerusform>
+            <numerusform>%n известных узла поддерживают TLS</numerusform>
+            <numerusform>%n известных узлов поддерживают TLS</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n links encrypted (Noise), private messages end-to-end</source>
+        <translation>
+            <numerusform>%n соединение зашифровано (Noise), личные сообщения со сквозным шифрованием</numerusform>
+            <numerusform>%n соединения зашифрованы (Noise), личные сообщения со сквозным шифрованием</numerusform>
+            <numerusform>%n соединений зашифровано (Noise), личные сообщения со сквозным шифрованием</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n lookups returned %1</source>
+        <translation>
+            <numerusform>%n запрос, результат: %1</numerusform>
+            <numerusform>%n запроса, результат: %1</numerusform>
+            <numerusform>%n запросов, результат: %1</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n not tested</source>
+        <extracomment>Connection Test, a network&apos;s Name lookups (DNS): host names of servers and trackers not tested yet</extracomment>
+        <translation>
+            <numerusform>не проверено %n</numerusform>
+            <numerusform>не проверено %n</numerusform>
+            <numerusform>не проверено %n</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n of %1 active</source>
+        <extracomment>Connection Test, a download&apos;s Slot. %n: downloads running now; %1: how many may run at once</extracomment>
+        <translation>
+            <numerusform>активна %n из %1</numerusform>
+            <numerusform>активны %n из %1</numerusform>
+            <numerusform>активно %n из %1</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n of %1 connected</source>
+        <extracomment>Transfers, the Status of a torrent download. %n: peers connected; %1: the peers known (&quot;40 peers&quot;)</extracomment>
+        <translation>
+            <numerusform>%1, из них подключен %n</numerusform>
+            <numerusform>%1, из них подключено %n</numerusform>
+            <numerusform>%1, из них подключено %n</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n of %1 connected (%2 %)</source>
+        <extracomment>Connection Test, a network&apos;s Outgoing connections. %n: connection attempts that connected; %1: all connection attempts; %2: the percentage</extracomment>
+        <translation>
+            <numerusform>успешно %n из %1 (%2 %)</numerusform>
+            <numerusform>успешно %n из %1 (%2 %)</numerusform>
+            <numerusform>успешно %n из %1 (%2 %)</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n of %1 could not be reached: %2.</source>
+        <extracomment>%n: download sources that could not be reached; %1: all sources known (&quot;12 sources&quot;); %2: why (&quot;they did not answer&quot;). A download&apos;s diagnosis (Transfers, the tool tip of the download; Connection Test, the download&apos;s Diagnosis)</extracomment>
+        <translation>
+            <numerusform>Всего %1, из них недоступен %n: %2.</numerusform>
+            <numerusform>Всего %1, из них недоступно %n: %2.</numerusform>
+            <numerusform>Всего %1, из них недоступно %n: %2.</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n of %1 do not resolve</source>
+        <extracomment>Connection Test, a network&apos;s Name lookups (DNS). %n: host names of servers and trackers that do not resolve; %1: all host names tested</extracomment>
+        <translation>
+            <numerusform>%n из %1 не разрешается</numerusform>
+            <numerusform>%n из %1 не разрешаются</numerusform>
+            <numerusform>%n из %1 не разрешаются</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n of %1 encrypted</source>
+        <extracomment>Connection Test, BitTorrent, Encryption. %n: connected peers whose connection is encrypted; %1: all connected peers (&quot;12 peers&quot;)</extracomment>
+        <translation>
+            <numerusform>%1, из них с шифрованием %n</numerusform>
+            <numerusform>%1, из них с шифрованием %n</numerusform>
+            <numerusform>%1, из них с шифрованием %n</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n of %1 have us in their upload queue%2: normal for eD2k, the transfer starts when a slot frees.</source>
+        <extracomment>%n: eD2k sources that have us in their upload queue; %1: all sources known (&quot;12 sources&quot;); %2: &quot; (best place 3)&quot; or nothing. A download&apos;s diagnosis (Transfers, the tool tip of the download; Connection Test, the download&apos;s Diagnosis)</extracomment>
+        <translation>
+            <numerusform>Всего %1, из них %n держит нас в своей очереди отдачи%2. Для eD2k это нормально: передача начнется, когда освободится слот.</numerusform>
+            <numerusform>Всего %1, из них %n держат нас в своей очереди отдачи%2. Для eD2k это нормально: передача начнется, когда освободится слот.</numerusform>
+            <numerusform>Всего %1, из них %n держат нас в своей очереди отдачи%2. Для eD2k это нормально: передача начнется, когда освободится слот.</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n of %1 published</source>
+        <extracomment>Networks, the Kad status. %n: shared files published on Kad; %1: all shared files (&quot;12 shared files&quot;)</extracomment>
+        <translation>
+            <numerusform>%1, из них опубликован %n</numerusform>
+            <numerusform>%1, из них опубликовано %n</numerusform>
+            <numerusform>%1, из них опубликовано %n</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n of %1 received</source>
+        <extracomment>Connection Test, Kad, Obfuscation. %n: Kad packets received obfuscated; %1: all Kad packets received</extracomment>
+        <translation>
+            <numerusform>получен %n из %1</numerusform>
+            <numerusform>получено %n из %1</numerusform>
+            <numerusform>получено %n из %1</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n of %1 resolve</source>
+        <extracomment>Connection Test, a network&apos;s Name lookups (DNS). %n: host names of servers and trackers that resolve; %1: all host names tested</extracomment>
+        <translation>
+            <numerusform>%n из %1 разрешается</numerusform>
+            <numerusform>%n из %1 разрешаются</numerusform>
+            <numerusform>%n из %1 разрешаются</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n ok</source>
+        <extracomment>Networks, a Gnutella host&apos;s Description: our connection attempts to this host that worked (&quot;3 ok / 2 failed&quot;)</extracomment>
+        <translation>
+            <numerusform>успешно %n</numerusform>
+            <numerusform>успешно %n</numerusform>
+            <numerusform>успешно %n</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n open</source>
+        <extracomment>Connection Test, a download&apos;s Other sources: the download sources with a connection open</extracomment>
+        <translation>
+            <numerusform>открыт %n</numerusform>
+            <numerusform>открыто %n</numerusform>
+            <numerusform>открыто %n</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n other</source>
+        <extracomment>connection attempts to peers of a torrent that failed for another reason (Connection Test, a torrent&apos;s Connections: &quot;failed: 44 timed out, 2 other&quot;)</extracomment>
+        <translation>
+            <numerusform>прочие причины у %n</numerusform>
+            <numerusform>прочие причины у %n</numerusform>
+            <numerusform>прочие причины у %n</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n parts damaged so far</source>
+        <translation>
+            <numerusform>пока повреждена %n часть</numerusform>
+            <numerusform>пока повреждено %n части</numerusform>
+            <numerusform>пока повреждено %n частей</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n parts damaged, downloaded again on resume</source>
+        <translation>
+            <numerusform>повреждена %n часть, будет скачана заново при продолжении</numerusform>
+            <numerusform>повреждено %n части, будут скачаны заново при продолжении</numerusform>
+            <numerusform>повреждено %n частей, будут скачаны заново при продолжении</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n parts damaged, downloading again</source>
+        <translation>
+            <numerusform>повреждена %n часть, скачивается заново</numerusform>
+            <numerusform>повреждено %n части, скачиваются заново</numerusform>
+            <numerusform>повреждено %n частей, скачиваются заново</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n peers connected</source>
+        <translation>
+            <numerusform>подключен %n пир</numerusform>
+            <numerusform>подключено %n пира</numerusform>
+            <numerusform>подключено %n пиров</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n peers known</source>
+        <translation>
+            <numerusform>Известен %n пир</numerusform>
+            <numerusform>Известно %n пира</numerusform>
+            <numerusform>Известно %n пиров</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n peers known but no connection attempt yet: the connection limits may be too low (Settings, BitTorrent, Max connections).</source>
+        <translation>
+            <numerusform>Известен %n пир, но попыток соединения еще не было: возможно, ограничения соединений слишком низкие (Настройки, BitTorrent, Макс. соединений).</numerusform>
+            <numerusform>Известно %n пира, но попыток соединения еще не было: возможно, ограничения соединений слишком низкие (Настройки, BitTorrent, Макс. соединений).</numerusform>
+            <numerusform>Известно %n пиров, но попыток соединения еще не было: возможно, ограничения соединений слишком низкие (Настройки, BitTorrent, Макс. соединений).</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n pieces damaged, downloaded again on resume</source>
+        <translation>
+            <numerusform>поврежден %n фрагмент, будет скачан заново при продолжении</numerusform>
+            <numerusform>повреждено %n фрагмента, будут скачаны заново при продолжении</numerusform>
+            <numerusform>повреждено %n фрагментов, будут скачаны заново при продолжении</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n pieces damaged, downloading again</source>
+        <translation>
+            <numerusform>поврежден %n фрагмент, скачивается заново</numerusform>
+            <numerusform>повреждено %n фрагмента, скачиваются заново</numerusform>
+            <numerusform>повреждено %n фрагментов, скачиваются заново</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n queued</source>
+        <extracomment>download sources that have us in their upload queue (Connection Test, a download&apos;s Other sources; Transfers, the &quot;+ 3 more sources&quot; row of a download)</extracomment>
+        <translation>
+            <numerusform>в очереди %n</numerusform>
+            <numerusform>в очереди %n</numerusform>
+            <numerusform>в очереди %n</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n rats-search peers connected to us over TCP</source>
+        <translation>
+            <numerusform>%n пир rats-search подключился к нам по TCP</numerusform>
+            <numerusform>%n пира rats-search подключились к нам по TCP</numerusform>
+            <numerusform>%n пиров rats-search подключились к нам по TCP</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n rats-search peers connected to us over UDP (may be a hole punch)</source>
+        <translation>
+            <numerusform>%n пир rats-search подключился к нам по UDP (возможно, пробивка NAT)</numerusform>
+            <numerusform>%n пира rats-search подключились к нам по UDP (возможно, пробивка NAT)</numerusform>
+            <numerusform>%n пиров rats-search подключились к нам по UDP (возможно, пробивка NAT)</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n refused</source>
+        <extracomment>connection attempts to peers of a torrent that the peer refused (Connection Test, a torrent&apos;s Connections: &quot;failed: 44 timed out, 9 refused&quot;)</extracomment>
+        <translation>
+            <numerusform>отказ у %n</numerusform>
+            <numerusform>отказ у %n</numerusform>
+            <numerusform>отказ у %n</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n refused (not encrypted)</source>
+        <extracomment>Connection Test, Gnutella, Encryption (TLS): outgoing connections given up because they could not be encrypted (Require encryption)</extracomment>
+        <translation>
+            <numerusform>отклонено %n (без шифрования)</numerusform>
+            <numerusform>отклонено %n (без шифрования)</numerusform>
+            <numerusform>отклонено %n (без шифрования)</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n sending</source>
+        <extracomment>Connection Test, a download&apos;s Other sources: the download sources sending us data</extracomment>
+        <translation>
+            <numerusform>передает %n</numerusform>
+            <numerusform>передают %n</numerusform>
+            <numerusform>передают %n</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n slow (under 2 KB/s)</source>
+        <extracomment>Connection Test, a torrent&apos;s Peers that choke us: connected peers that send us less than 2 KB/s</extracomment>
+        <translation>
+            <numerusform>%n медленный (меньше 2 КБ/с)</numerusform>
+            <numerusform>%n медленных (меньше 2 КБ/с)</numerusform>
+            <numerusform>%n медленных (меньше 2 КБ/с)</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n sources known, connecting to them.</source>
+        <translation>
+            <numerusform>Известен %n источник, идет подключение к нему.</numerusform>
+            <numerusform>Известно %n источника, идет подключение к ним.</numerusform>
+            <numerusform>Известно %n источников, идет подключение к ним.</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n timed out</source>
+        <extracomment>connection attempts to peers of a torrent that timed out (Connection Test, a torrent&apos;s Connections, &quot;failed: 44 timed out, 9 refused&quot;; a download&apos;s diagnosis, &quot;12 addresses tried, 10 timed out&quot;)</extracomment>
+        <translation>
+            <numerusform>тайм-аут у %n</numerusform>
+            <numerusform>тайм-аут у %n</numerusform>
+            <numerusform>тайм-аут у %n</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n times</source>
+        <translation>
+            <numerusform>%n раз</numerusform>
+            <numerusform>%n раза</numerusform>
+            <numerusform>%n раз</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n tried</source>
+        <extracomment>connection attempts to peers so far (&quot;40 peers known, 12 tried, none connected yet.&quot;). A download&apos;s diagnosis (Transfers, the tool tip of the download; Connection Test, the download&apos;s Diagnosis)</extracomment>
+        <translation>
+            <numerusform>сделана %n попытка</numerusform>
+            <numerusform>сделано %n попытки</numerusform>
+            <numerusform>сделано %n попыток</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n unavailable</source>
+        <extracomment>download sources (Transfers, the &quot;+ 3 more sources&quot; row of a download: the sources not shown one per row): unavailable</extracomment>
+        <translation>
+            <numerusform>недоступен %n</numerusform>
+            <numerusform>недоступно %n</numerusform>
+            <numerusform>недоступно %n</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>0 of %n indexes responding</source>
+        <translation>
+            <numerusform>на связи 0 из %n индекса</numerusform>
+            <numerusform>на связи 0 из %n индексов</numerusform>
+            <numerusform>на связи 0 из %n индексов</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>Connecting to the swarm (%n peers known)...</source>
+        <translation>
+            <numerusform>Подключение к рою (известен %n пир)...</numerusform>
+            <numerusform>Подключение к рою (известно %n пира)...</numerusform>
+            <numerusform>Подключение к рою (известно %n пиров)...</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>Connecting... (%1 of %n ultrapeers)</source>
+        <translation>
+            <numerusform>Подключение... (%1 из %n ультрапира)</numerusform>
+            <numerusform>Подключение... (%1 из %n ультрапиров)</numerusform>
+            <numerusform>Подключение... (%1 из %n ультрапиров)</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>Connecting... (%n hosts known)</source>
+        <translation>
+            <numerusform>Подключение... (известен %n узел)</numerusform>
+            <numerusform>Подключение... (известно %n узла)</numerusform>
+            <numerusform>Подключение... (известно %n узлов)</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>Connecting... (DHT: %1; %n rats-search links closed at once, no reason given)</source>
+        <translation>
+            <numerusform>Подключение... (DHT: %1; %n соединение rats-search сразу закрыто, причина не указана)</numerusform>
+            <numerusform>Подключение... (DHT: %1; %n соединения rats-search сразу закрыты, причина не указана)</numerusform>
+            <numerusform>Подключение... (DHT: %1; %n соединений rats-search сразу закрыто, причина не указана)</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>Connecting... (DHT: %1; %n rats-search links closed at once: %2)</source>
+        <translation>
+            <numerusform>Подключение... (DHT: %1; %n соединение rats-search сразу закрыто, причина: %2)</numerusform>
+            <numerusform>Подключение... (DHT: %1; %n соединения rats-search сразу закрыты, причина: %2)</numerusform>
+            <numerusform>Подключение... (DHT: %1; %n соединений rats-search сразу закрыто, причина: %2)</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>Connection closed early (%1 of %n bytes)</source>
+        <translation>
+            <numerusform>Соединение закрыто раньше времени (%1 из %n байта)</numerusform>
+            <numerusform>Соединение закрыто раньше времени (%1 из %n байт)</numerusform>
+            <numerusform>Соединение закрыто раньше времени (%1 из %n байт)</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>Finding sources... (%n unverified sources wait for %1) - %2</source>
+        <translation>
+            <numerusform>Поиск источников... (%n непроверенный источник ждет %1; %2)</numerusform>
+            <numerusform>Поиск источников... (%n непроверенных источника ждут %1; %2)</numerusform>
+            <numerusform>Поиск источников... (%n непроверенных источников ждут %1; %2)</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>Kad firewall check running (%1 of %n answers)</source>
+        <translation>
+            <numerusform>Идет проверка брандмауэра Kad (%1 из %n ответа)</numerusform>
+            <numerusform>Идет проверка брандмауэра Kad (%1 из %n ответов)</numerusform>
+            <numerusform>Идет проверка брандмауэра Kad (%1 из %n ответов)</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>Kad firewall check: %n nodes answered, none could connect back</source>
+        <translation>
+            <numerusform>Проверка брандмауэра Kad: ответил %n узел, но ни один не смог подключиться обратно</numerusform>
+            <numerusform>Проверка брандмауэра Kad: ответили %n узла, но ни один не смог подключиться обратно</numerusform>
+            <numerusform>Проверка брандмауэра Kad: ответили %n узлов, но ни один не смог подключиться обратно</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>Kad firewall check: %n nodes connected back</source>
+        <translation>
+            <numerusform>Проверка брандмауэра Kad: обратно подключился %n узел</numerusform>
+            <numerusform>Проверка брандмауэра Kad: обратно подключились %n узла</numerusform>
+            <numerusform>Проверка брандмауэра Kad: обратно подключились %n узлов</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>None of the %n tracker host names resolve and %1: your provider&apos;s DNS may block trackers, try another DNS server (Settings, Internet Connection).</source>
+        <translation>
+            <numerusform>Ни одно из %n имени узлов трекеров не разрешается, и %1: возможно, DNS вашего провайдера блокирует трекеры, попробуйте другой DNS-сервер (Настройки, Подключение к Интернету).</numerusform>
+            <numerusform>Ни одно из %n имен узлов трекеров не разрешается, и %1: возможно, DNS вашего провайдера блокирует трекеры, попробуйте другой DNS-сервер (Настройки, Подключение к Интернету).</numerusform>
+            <numerusform>Ни одно из %n имен узлов трекеров не разрешается, и %1: возможно, DNS вашего провайдера блокирует трекеры, попробуйте другой DNS-сервер (Настройки, Подключение к Интернету).</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>Only %1 of %n peers accept connections%2. Being reachable from the internet (port forwarding) helps.</source>
+        <translation>
+            <numerusform>Соединения принимают только %1 из %n пира%2. Поможет доступность из Интернета (проброс портов).</numerusform>
+            <numerusform>Соединения принимают только %1 из %n пиров%2. Поможет доступность из Интернета (проброс портов).</numerusform>
+            <numerusform>Соединения принимают только %1 из %n пиров%2. Поможет доступность из Интернета (проброс портов).</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>Queued by BitTorrent: %n torrent downloads may run at once (Settings, BitTorrent, Active torrent downloads). It starts when another one finishes or is paused.</source>
+        <translation>
+            <numerusform>В очереди BitTorrent: одновременно может идти %n загрузка торрентов (Настройки, BitTorrent, Активные загрузки торрентов). Загрузка начнется, когда другая завершится или будет приостановлена.</numerusform>
+            <numerusform>В очереди BitTorrent: одновременно могут идти %n загрузки торрентов (Настройки, BitTorrent, Активные загрузки торрентов). Загрузка начнется, когда другая завершится или будет приостановлена.</numerusform>
+            <numerusform>В очереди BitTorrent: одновременно может идти %n загрузок торрентов (Настройки, BitTorrent, Активные загрузки торрентов). Загрузка начнется, когда другая завершится или будет приостановлена.</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>Waiting (%n sources already open)</source>
+        <translation>
+            <numerusform>Ожидание (уже открыт %n источник)</numerusform>
+            <numerusform>Ожидание (уже открыто %n источника)</numerusform>
+            <numerusform>Ожидание (уже открыто %n источников)</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>Waiting for a free download slot: %n downloads are active and the limit is %1 (Settings, File Transfers, Max total downloads).</source>
+        <translation>
+            <numerusform>Ожидание свободного слота загрузки: активна %n загрузка при пределе %1 (Настройки, Передача файлов, Макс. число загрузок).</numerusform>
+            <numerusform>Ожидание свободного слота загрузки: активны %n загрузки при пределе %1 (Настройки, Передача файлов, Макс. число загрузок).</numerusform>
+            <numerusform>Ожидание свободного слота загрузки: активно %n загрузок при пределе %1 (Настройки, Передача файлов, Макс. число загрузок).</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>Windows found a UPnP router (%n mappings listed)</source>
+        <translation>
+            <numerusform>Windows нашла UPnP-маршрутизатор (в списке %n проброс)</numerusform>
+            <numerusform>Windows нашла UPnP-маршрутизатор (в списке %n проброса)</numerusform>
+            <numerusform>Windows нашла UPnP-маршрутизатор (в списке %n пробросов)</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>none (searched %n times)</source>
+        <translation>
+            <numerusform>нет (поиск выполнен %n раз)</numerusform>
+            <numerusform>нет (поиск выполнен %n раза)</numerusform>
+            <numerusform>нет (поиск выполнен %n раз)</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>none (searched %n times), %1 with this name but another size</source>
+        <translation>
+            <numerusform>нет (поиск выполнен %n раз), с этим именем, но другим размером: %1</numerusform>
+            <numerusform>нет (поиск выполнен %n раза), с этим именем, но другим размером: %1</numerusform>
+            <numerusform>нет (поиск выполнен %n раз), с этим именем, но другим размером: %1</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>obfuscation %1, %n of %2 obfuscated</source>
+        <extracomment>Connection Test, eD2k, Obfuscation. %1: the mode (preferred, required); %n: peer connections that are obfuscated; %2: all peer connections (&quot;12 peer connections&quot;)</extracomment>
+        <translation>
+            <numerusform>маскировка: %1; %2, из них с маскировкой %n</numerusform>
+            <numerusform>маскировка: %1; %2, из них с маскировкой %n</numerusform>
+            <numerusform>маскировка: %1; %2, из них с маскировкой %n</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>outgoing TLS %n of %1 worked</source>
+        <extracomment>Connection Test, Gnutella, Encryption (TLS). %n: outgoing connections set up with TLS; %1: all outgoing connections that tried TLS</extracomment>
+        <translation>
+            <numerusform>исходящий TLS: успешно %n из %1</numerusform>
+            <numerusform>исходящий TLS: успешно %n из %1</numerusform>
+            <numerusform>исходящий TLS: успешно %n из %1</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>same complete-source count (%1) on %n different eD2k files</source>
+        <translation>
+            <numerusform>одинаковое число полных источников (%1) у %n разного файла eD2k</numerusform>
+            <numerusform>одинаковое число полных источников (%1) у %n разных файлов eD2k</numerusform>
+            <numerusform>одинаковое число полных источников (%1) у %n разных файлов eD2k</numerusform>
+        </translation>
     </message>
     <message>
         <source>Verifying...</source>
@@ -3252,10 +3926,6 @@
     <message>
         <source>WMV/ASF &quot;release&quot; (classic DRM/codec fake)</source>
         <translation>«Релиз» WMV/ASF (классическая подделка с DRM или кодеком)</translation>
-    </message>
-    <message>
-        <source>Waiting (%1 already open)</source>
-        <translation>Ожидание (уже открыто: %1)</translation>
     </message>
     <message>
         <source>Waiting for I2P</source>
@@ -3272,10 +3942,6 @@
     <message>
         <source>Waiting for Network Reply... (%1)</source>
         <translation>Ожидание ответа сети... (%1)</translation>
-    </message>
-    <message>
-        <source>Waiting for a free download slot: %1 downloads are active and the limit is %2 (Settings, File Transfers, Max total downloads).</source>
-        <translation>Ожидание свободного слота загрузки: активных загрузок: %1, предел: %2 (Настройки, Передача файлов, Макс. число загрузок).</translation>
     </message>
     <message>
         <source>Waiting for a peer to send them</source>
@@ -3360,10 +4026,6 @@
     <message>
         <source>Windows error %1</source>
         <translation>Ошибка Windows %1</translation>
-    </message>
-    <message>
-        <source>Windows found a UPnP router (%1 mappings listed)</source>
-        <translation>Windows нашла UPnP-маршрутизатор (пробросов в списке: %1)</translation>
     </message>
     <message>
         <source>Windows found no UPnP router either</source>
@@ -3738,6 +4400,10 @@
         <translation>операторский NAT (CGNAT)</translation>
     </message>
     <message>
+        <source>check failed: %1</source>
+        <translation>не прошли проверку: %1</translation>
+    </message>
+    <message>
         <source>check goes on when resumed</source>
         <translation>проверка продолжится после снятия паузы</translation>
     </message>
@@ -3790,6 +4456,10 @@
         <translation>маршрут по умолчанию</translation>
     </message>
     <message>
+        <source>descriptor too large (%1, type 0x%2)</source>
+        <translation>дескриптор слишком велик (%1, тип 0x%2)</translation>
+    </message>
+    <message>
         <source>devices answered, but none is an internet gateway</source>
         <translation>ответили устройства, но ни одно из них не является интернет-шлюзом</translation>
     </message>
@@ -3812,14 +4482,6 @@
     <message>
         <source>down / up, 0 = unlimited</source>
         <translation>загрузка / отдача, 0 = без ограничений</translation>
-    </message>
-    <message>
-        <source>downloaded again on resume</source>
-        <translation>повторная загрузка после снятия паузы</translation>
-    </message>
-    <message>
-        <source>downloading again</source>
-        <translation>идет повторная загрузка</translation>
     </message>
     <message>
         <source>eD2k and Kad are restricted to this computer by MX_LOOPBACK_ONLY=1 (a test setting in the environment)</source>
@@ -3854,10 +4516,6 @@
         <translation>исполняемый файл с именем как у медиафайла</translation>
     </message>
     <message>
-        <source>failed: %1 timed out, %2 refused, %3 handshake, %4 banned, %5 other</source>
-        <translation>неудачно: тайм-аут %1, отказ %2, рукопожатие %3, бан %4, прочее %5</translation>
-    </message>
-    <message>
         <source>fake bait words in the name</source>
         <translation>типичные для подделок слова-приманки в имени</translation>
     </message>
@@ -3872,10 +4530,6 @@
     <message>
         <source>gateway %1</source>
         <translation>шлюз %1</translation>
-    </message>
-    <message>
-        <source>gave no file list in %1 s (%2 connected)</source>
-        <translation>список файлов не получен за %1 с (подключено: %2)</translation>
     </message>
     <message>
         <source>gave up after %1</source>
@@ -4187,7 +4841,7 @@
     </message>
     <message>
         <source>once</source>
-        <translation>1</translation>
+        <translation>один раз</translation>
     </message>
     <message>
         <source>only a block hash set nobody vouches for is known</source>
@@ -4282,16 +4936,16 @@
         <translation>запрос уже ожидает ответа</translation>
     </message>
     <message>
+        <source>response larger than %1</source>
+        <translation>ответ превышает %1</translation>
+    </message>
+    <message>
         <source>router description %1: %2</source>
         <translation>описание маршрутизатора %1: %2</translation>
     </message>
     <message>
         <source>router without internet address</source>
         <translation>маршрутизатор без интернет-адреса</translation>
-    </message>
-    <message>
-        <source>same complete-source count (%1) on %2 different eD2k files</source>
-        <translation>одинаковое число полных источников (%1) у %2 разных файлов eD2k</translation>
     </message>
     <message>
         <source>schedule in force</source>
@@ -4336,10 +4990,6 @@
     <message>
         <source>shared files not published: firewalled, no buddy found (nobody can reach you through Kad)</source>
         <translation>общие файлы не опубликованы: вы за брандмауэром, посредник не найден (через Kad к вам никто не может подключиться)</translation>
-    </message>
-    <message>
-        <source>short response (%1 of %2 bytes)</source>
-        <translation>короткий ответ (%1 из %2 байт)</translation>
     </message>
     <message>
         <source>size does not match %1 kbps × %2 s</source>
@@ -4670,14 +5320,6 @@
         <translation>слишком мал (%1) для видео %2</translation>
     </message>
     <message>
-        <source>too small for a video (%1 bytes)</source>
-        <translation>слишком мал для видео (%1 байт)</translation>
-    </message>
-    <message>
-        <source>too small for an audio file (%1 bytes)</source>
-        <translation>слишком мал для аудиофайла (%1 байт)</translation>
-    </message>
-    <message>
         <source>torrent %1 %2</source>
         <translation>торрент %1 %2</translation>
     </message>
@@ -4762,11 +5404,27 @@
         <translation>ошибка zlib</translation>
     </message>
     <message numerus="yes">
+        <source>%n DHT node(s)</source>
+        <translation>
+            <numerusform>%n узел DHT</numerusform>
+            <numerusform>%n узла DHT</numerusform>
+            <numerusform>%n узлов DHT</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
         <source>%n adapter(s)</source>
         <translation>
             <numerusform>%n адаптер</numerusform>
             <numerusform>%n адаптера</numerusform>
             <numerusform>%n адаптеров</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n address(s)</source>
+        <translation>
+            <numerusform>%n адрес</numerusform>
+            <numerusform>%n адреса</numerusform>
+            <numerusform>%n адресов</numerusform>
         </translation>
     </message>
     <message numerus="yes">
@@ -4778,11 +5436,35 @@
         </translation>
     </message>
     <message numerus="yes">
+        <source>%n attempt(s)</source>
+        <translation>
+            <numerusform>%n попытка</numerusform>
+            <numerusform>%n попытки</numerusform>
+            <numerusform>%n попыток</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
         <source>%n block(s)</source>
         <translation>
             <numerusform>%n блок</numerusform>
             <numerusform>%n блока</numerusform>
             <numerusform>%n блоков</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n byte(s)</source>
+        <translation>
+            <numerusform>%n байт</numerusform>
+            <numerusform>%n байта</numerusform>
+            <numerusform>%n байт</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n connected peer(s)</source>
+        <translation>
+            <numerusform>%n подключенный пир</numerusform>
+            <numerusform>%n подключенных пира</numerusform>
+            <numerusform>%n подключенных пиров</numerusform>
         </translation>
     </message>
     <message numerus="yes">
@@ -4818,14 +5500,6 @@
         </translation>
     </message>
     <message numerus="yes">
-        <source>%n host(s)</source>
-        <translation>
-            <numerusform>%n узел</numerusform>
-            <numerusform>%n узла</numerusform>
-            <numerusform>%n узлов</numerusform>
-        </translation>
-    </message>
-    <message numerus="yes">
         <source>%n host name(s)</source>
         <translation>
             <numerusform>%n имя узла</numerusform>
@@ -4847,22 +5521,6 @@
             <numerusform>%n индекс</numerusform>
             <numerusform>%n индекса</numerusform>
             <numerusform>%n индексов</numerusform>
-        </translation>
-    </message>
-    <message numerus="yes">
-        <source>%n link(s)</source>
-        <translation>
-            <numerusform>%n соединение</numerusform>
-            <numerusform>%n соединения</numerusform>
-            <numerusform>%n соединений</numerusform>
-        </translation>
-    </message>
-    <message numerus="yes">
-        <source>%n lookup(s)</source>
-        <translation>
-            <numerusform>%n запрос</numerusform>
-            <numerusform>%n запроса</numerusform>
-            <numerusform>%n запросов</numerusform>
         </translation>
     </message>
     <message numerus="yes">
@@ -4922,30 +5580,6 @@
         </translation>
     </message>
     <message numerus="yes">
-        <source>%n rats-search link(s)</source>
-        <translation>
-            <numerusform>%n соединение rats-search</numerusform>
-            <numerusform>%n соединения rats-search</numerusform>
-            <numerusform>%n соединений rats-search</numerusform>
-        </translation>
-    </message>
-    <message numerus="yes">
-        <source>%n rats-search peer(s)</source>
-        <translation>
-            <numerusform>%n пир rats-search</numerusform>
-            <numerusform>%n пира rats-search</numerusform>
-            <numerusform>%n пиров rats-search</numerusform>
-        </translation>
-    </message>
-    <message numerus="yes">
-        <source>%n request(s)</source>
-        <translation>
-            <numerusform>%n запрос</numerusform>
-            <numerusform>%n запроса</numerusform>
-            <numerusform>%n запросов</numerusform>
-        </translation>
-    </message>
-    <message numerus="yes">
         <source>%n result(s)</source>
         <translation>
             <numerusform>%n результат</numerusform>
@@ -4994,14 +5628,6 @@
         </translation>
     </message>
     <message numerus="yes">
-        <source>%n tracker(s)</source>
-        <translation>
-            <numerusform>%n трекер</numerusform>
-            <numerusform>%n трекера</numerusform>
-            <numerusform>%n трекеров</numerusform>
-        </translation>
-    </message>
-    <message numerus="yes">
         <source>%n ultrapeer(s)</source>
         <translation>
             <numerusform>%n ультрапир</numerusform>
@@ -5017,14 +5643,6 @@
             <numerusform>%n соединений с ультрапирами</numerusform>
         </translation>
     </message>
-    <message numerus="yes">
-        <source>%n unverified source(s)</source>
-        <translation>
-            <numerusform>%n непроверенный источник</numerusform>
-            <numerusform>%n непроверенных источника</numerusform>
-            <numerusform>%n непроверенных источников</numerusform>
-        </translation>
-    </message>
     <message>
         <source> (and, with Require encryption, refused)</source>
         <translation> (а при «Требовать шифрование» отклонены)</translation>
@@ -5038,24 +5656,12 @@
         <translation>нет «%1»</translation>
     </message>
     <message>
-        <source>%1 (%2 %3 files) has entered</source>
-        <translation>%1 (%2, файлов: %3) входит в комнату</translation>
-    </message>
-    <message>
         <source>%1 (OctoMX was not closed properly)</source>
         <translation>%1 (OctoMX был закрыт некорректно)</translation>
     </message>
     <message>
-        <source>%1 (after %2 attempts)</source>
-        <translation>%1 (попыток: %2)</translation>
-    </message>
-    <message>
         <source>%1 (cannot start at offset %2)</source>
         <translation>%1 (нельзя начать со смещения %2)</translation>
-    </message>
-    <message>
-        <source>%1 (gave up after %2 attempts)</source>
-        <translation>%1 (прекращено, попыток: %2)</translation>
     </message>
     <message>
         <source>%1 (server answered a range request with the whole file)</source>
@@ -5082,14 +5688,6 @@
         <translation>Нельзя просмотреть файлы пользователя %1: %2</translation>
     </message>
     <message>
-        <source>%1 connected to us over TCP</source>
-        <translation>%1: входящее подключение по TCP</translation>
-    </message>
-    <message>
-        <source>%1 connected to us over UDP (may be a hole punch)</source>
-        <translation>%1: входящее подключение по UDP (возможно, пробивка NAT)</translation>
-    </message>
-    <message>
         <source>%1 could not reach port %2 (%3)</source>
         <translation>%1: порт %2 недоступен (%3)</translation>
     </message>
@@ -5100,14 +5698,6 @@
     <message>
         <source>%1 does not allow browsing: only users on their Hotlist may browse</source>
         <translation>%1 не разрешает просматривать свои файлы: это могут только пользователи из избранного этого пользователя</translation>
-    </message>
-    <message>
-        <source>%1 encrypted (Noise), private messages end-to-end</source>
-        <translation>зашифровано (Noise): %1, личные сообщения со сквозным шифрованием</translation>
-    </message>
-    <message>
-        <source>%1 fell back to plain</source>
-        <translation>переход на соединение без шифрования: %1</translation>
     </message>
     <message>
         <source>%1 from other devices</source>
@@ -5140,14 +5730,6 @@
     <message>
         <source>%1 in a row: %2</source>
         <translation>%1 подряд: %2</translation>
-    </message>
-    <message>
-        <source>%1 incoming TLS</source>
-        <translation>входящих TLS: %1</translation>
-    </message>
-    <message>
-        <source>%1 incoming plain refused</source>
-        <translation>отклонено входящих без шифрования: %1</translation>
     </message>
     <message>
         <source>%1 is flooding the room and has been muted.</source>
@@ -5184,34 +5766,6 @@
     <message>
         <source>%1 is online.</source>
         <translation>%1 в сети.</translation>
-    </message>
-    <message>
-        <source>%1 known hosts offer TLS</source>
-        <translation>известных узлов с TLS: %1</translation>
-    </message>
-    <message>
-        <source>%1 of %2 indexes responding</source>
-        <translation>отвечающих индексов: %1 из %2</translation>
-    </message>
-    <message>
-        <source>%1 of %2 packets sent obfuscated</source>
-        <translation>пакетов отправлено с маскировкой: %1 из %2</translation>
-    </message>
-    <message>
-        <source>%1 of %2 received</source>
-        <translation>получено %1 из %2</translation>
-    </message>
-    <message>
-        <source>%1 ok / %2 failed</source>
-        <translation>успешно: %1 / неудачно: %2</translation>
-    </message>
-    <message>
-        <source>%1 refused (not encrypted)</source>
-        <translation>отклонено (без шифрования): %1</translation>
-    </message>
-    <message>
-        <source>%1 results</source>
-        <translation>результатов: %1</translation>
     </message>
     <message>
         <source>%1 through a relay</source>
@@ -5252,10 +5806,6 @@
     <message>
         <source>%1: you do not have access to this command in this channel</source>
         <translation>%1: у вас нет доступа к этой команде в этом канале</translation>
-    </message>
-    <message>
-        <source>0 of %1 indexes responding</source>
-        <translation>отвечающих индексов: 0 из %1</translation>
     </message>
     <message>
         <source>10 Gbit+</source>
@@ -5410,10 +5960,6 @@
         <translation>Подключение к серверу...</translation>
     </message>
     <message>
-        <source>Connecting... (%1 known)</source>
-        <translation>Подключение... (известно: %1)</translation>
-    </message>
-    <message>
         <source>Connecting... (%1)</source>
         <translation>Подключение... (%1)</translation>
     </message>
@@ -5436,10 +5982,6 @@
     <message>
         <source>Connection closed by the server</source>
         <translation>Соединение закрыто сервером</translation>
-    </message>
-    <message>
-        <source>Connection closed early (%1 of %2 bytes)</source>
-        <translation>Соединение закрыто раньше времени (%1 из %2 байт)</translation>
     </message>
     <message>
         <source>Connection refused</source>
@@ -5598,20 +6140,8 @@
         <translation>Проверка брандмауэра Kad пройдена</translation>
     </message>
     <message>
-        <source>Kad firewall check running (%1 of %2 answers)</source>
-        <translation>Идет проверка брандмауэра Kad (ответов: %1 из %2)</translation>
-    </message>
-    <message>
         <source>Kad firewall check, eD2k peers</source>
         <translation>Проверка брандмауэра Kad, пиры eD2k</translation>
-    </message>
-    <message>
-        <source>Kad firewall check: %1 nodes answered, none could connect back</source>
-        <translation>Проверка брандмауэра Kad: ответивших узлов: %1, но ни один не смог подключиться обратно</translation>
-    </message>
-    <message>
-        <source>Kad firewall check: %1 nodes connected back</source>
-        <translation>Проверка брандмауэра Kad: обратно подключилось узлов: %1</translation>
     </message>
     <message>
         <source>Kad firewall checks are switched off</source>
@@ -5822,10 +6352,6 @@
         <translation>В очереди (место %1 из %2)</translation>
     </message>
     <message>
-        <source>Range %1+%2 outside the file (%3 bytes)</source>
-        <translation>Диапазон %1+%2 за пределами файла (%3 байт)</translation>
-    </message>
-    <message>
         <source>Ready (no range support)</source>
         <translation>Готово (диапазоны не поддерживаются)</translation>
     </message>
@@ -5856,14 +6382,6 @@
     <message>
         <source>Requesting hashset...</source>
         <translation>Запрос набора хешей...</translation>
-    </message>
-    <message>
-        <source>Resource too large (%1 bytes, limit %2)</source>
-        <translation>Ресурс слишком велик (%1 байт, предел %2)</translation>
-    </message>
-    <message>
-        <source>Resource too large (more than %1 bytes)</source>
-        <translation>Ресурс слишком велик (более %1 байт)</translation>
     </message>
     <message>
         <source>Server busy for too long</source>
@@ -5900,10 +6418,6 @@
     <message>
         <source>Server sent the wrong range (bytes %1-%2, requested %3-%4)</source>
         <translation>Сервер прислал не тот диапазон (байты %1-%2, запрошено %3-%4)</translation>
-    </message>
-    <message>
-        <source>Size mismatch: the server&apos;s file is %1 bytes, expected %2</source>
-        <translation>Размер не совпадает: файл на сервере имеет размер %1 байт, ожидалось %2</translation>
     </message>
     <message>
         <source>Soulseek is off</source>
@@ -6170,38 +6684,6 @@
         <translation>Пользователь недоступен: %1</translation>
     </message>
     <message>
-        <source>Verification of %1 stopped: %2 are damaged; they will be downloaded again when you resume it.</source>
-        <translation>Проверка %1 остановлена, повреждено: %2; эти данные будут скачаны заново, когда вы продолжите загрузку.</translation>
-    </message>
-    <message>
-        <source>Verification of %1 stopped: %2 is damaged; it will be downloaded again when you resume it.</source>
-        <translation>Проверка %1 остановлена, повреждено: %2; эти данные будут скачаны заново, когда вы продолжите загрузку.</translation>
-    </message>
-    <message>
-        <source>Verified: %1 are damaged; they are being downloaded again.</source>
-        <translation>Проверка завершена, повреждено: %1; эти данные скачиваются заново.</translation>
-    </message>
-    <message>
-        <source>Verified: %1 is damaged; it is being downloaded again.</source>
-        <translation>Проверка завершена, повреждено: %1; эти данные скачиваются заново.</translation>
-    </message>
-    <message>
-        <source>Verified: %1 was damaged; it is being downloaded again.</source>
-        <translation>Проверка завершена, было повреждено: %1; эти данные скачиваются заново.</translation>
-    </message>
-    <message>
-        <source>Verified: %1 was damaged; it will be downloaded again when you resume it.</source>
-        <translation>Проверка завершена, было повреждено: %1; эти данные будут скачаны заново, когда вы продолжите загрузку.</translation>
-    </message>
-    <message>
-        <source>Verified: %1 were damaged; they are being downloaded again.</source>
-        <translation>Проверка завершена, было повреждено: %1; эти данные скачиваются заново.</translation>
-    </message>
-    <message>
-        <source>Verified: %1 were damaged; they will be downloaded again when you resume it.</source>
-        <translation>Проверка завершена, было повреждено: %1; эти данные будут скачаны заново, когда вы продолжите загрузку.</translation>
-    </message>
-    <message>
         <source>Waiting</source>
         <translation>Ожидание</translation>
     </message>
@@ -6422,10 +6904,6 @@
         <translation>теперь доставлено</translation>
     </message>
     <message>
-        <source>descriptor too large (%1 bytes, type 0x%2)</source>
-        <translation>дескриптор слишком велик (%1 байт, тип 0x%2)</translation>
-    </message>
-    <message>
         <source>disabled</source>
         <translation>отключено</translation>
     </message>
@@ -6466,6 +6944,10 @@
         <translation>слишком глубокая вложенность выражения</translation>
     </message>
     <message>
+        <source>failed: %1</source>
+        <translation>неудачно: %1</translation>
+    </message>
+    <message>
         <source>field %1 has no path/template/value</source>
         <translation>у поля %1 нет path/template/value</translation>
     </message>
@@ -6504,6 +6986,10 @@
     <message>
         <source>framing overflow</source>
         <translation>переполнение кадрирования</translation>
+    </message>
+    <message>
+        <source>gave no file list in %1 s (%2)</source>
+        <translation>список файлов не получен за %1 с (%2)</translation>
     </message>
     <message>
         <source>handshake rejected: %1 %2</source>
@@ -6698,14 +7184,6 @@
         <translation>нет допустимых записей серверов</translation>
     </message>
     <message>
-        <source>none (searched %1 times)</source>
-        <translation>нет (поисков: %1)</translation>
-    </message>
-    <message>
-        <source>none (searched %1 times), %2 with this name but another size</source>
-        <translation>нет (поисков: %1), с этим именем, но другим размером: %2</translation>
-    </message>
-    <message>
         <source>none (searched once)</source>
         <translation>нет (поиск выполнен один раз)</translation>
     </message>
@@ -6766,10 +7244,6 @@
         <translation>нечего переименовывать</translation>
     </message>
     <message>
-        <source>obfuscation %1, %2 of %3 obfuscated</source>
-        <translation>маскировка: %1, с маскировкой: %2, всего %3</translation>
-    </message>
-    <message>
         <source>obfuscation: %1</source>
         <translation>маскировка: %1</translation>
     </message>
@@ -6812,10 +7286,6 @@
     <message>
         <source>out</source>
         <translation>исх.</translation>
-    </message>
-    <message>
-        <source>outgoing TLS %1 of %2 worked</source>
-        <translation>исходящий TLS удался: %1 из %2</translation>
     </message>
     <message>
         <source>output backlog</source>
@@ -6926,10 +7396,6 @@
         <translation>обязательно</translation>
     </message>
     <message>
-        <source>response larger than %1 bytes</source>
-        <translation>ответ больше %1 байт</translation>
-    </message>
-    <message>
         <source>response too large</source>
         <translation>ответ слишком велик</translation>
     </message>
@@ -6956,6 +7422,10 @@
     <message>
         <source>server refused the login (ID 0)</source>
         <translation>сервер отклонил вход (ID 0)</translation>
+    </message>
+    <message>
+        <source>short response (%1 of %2)</source>
+        <translation>короткий ответ (получено %1, всего %2)</translation>
     </message>
     <message>
         <source>source closed</source>
@@ -7082,6 +7552,14 @@
         <translation>слишком много строк заголовка</translation>
     </message>
     <message>
+        <source>too small for a video (%1)</source>
+        <translation>слишком мал для видео (%1)</translation>
+    </message>
+    <message>
+        <source>too small for an audio file (%1)</source>
+        <translation>слишком мал для аудиофайла (%1)</translation>
+    </message>
+    <message>
         <source>truncated part status</source>
         <translation>обрезанный статус частей</translation>
     </message>
@@ -7117,6 +7595,75 @@
         <source>you are not connected to the OctoMX network</source>
         <translation>вы не подключены к сети OctoMX</translation>
     </message>
+    <message numerus="yes">
+        <source>%n banned</source>
+        <comment>connections</comment>
+        <extracomment>connection attempts to peers of a torrent that failed because the peer is banned (IP filter) (Connection Test, a torrent&apos;s Connections: &quot;failed: 44 timed out, 1 banned&quot;)</extracomment>
+        <translation>
+            <numerusform>блокировка у %n</numerusform>
+            <numerusform>блокировка у %n</numerusform>
+            <numerusform>блокировка у %n</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n banned</source>
+        <comment>sources</comment>
+        <extracomment>download sources (Transfers, the &quot;+ 3 more sources&quot; row of a download: the sources not shown one per row): banned</extracomment>
+        <translation>
+            <numerusform>заблокирован %n</numerusform>
+            <numerusform>заблокировано %n</numerusform>
+            <numerusform>заблокировано %n</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n failed</source>
+        <comment>connections</comment>
+        <extracomment>Networks, a Gnutella host&apos;s Description: our connection attempts to this host that failed (&quot;3 ok / 2 failed&quot;)</extracomment>
+        <translation>
+            <numerusform>с ошибкой %n</numerusform>
+            <numerusform>с ошибкой %n</numerusform>
+            <numerusform>с ошибкой %n</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n failed</source>
+        <comment>sources</comment>
+        <extracomment>Connection Test, a download&apos;s Other sources: the download sources that failed</extracomment>
+        <translation>
+            <numerusform>с ошибкой %n</numerusform>
+            <numerusform>с ошибкой %n</numerusform>
+            <numerusform>с ошибкой %n</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n waiting</source>
+        <comment>copies</comment>
+        <extracomment>copies of the file found by name and size on one network, sources not checked by a hash yet (Transfers, a download&apos;s row &quot;By name and size: eD2k&quot;): those waiting to be checked</extracomment>
+        <translation>
+            <numerusform>ожидает проверки %n</numerusform>
+            <numerusform>ожидают проверки %n</numerusform>
+            <numerusform>ожидают проверки %n</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n waiting</source>
+        <comment>sources</comment>
+        <extracomment>download sources (Transfers, the &quot;+ 3 more sources&quot; row of a download: the sources not shown one per row): waiting</extracomment>
+        <translation>
+            <numerusform>ожидает %n</numerusform>
+            <numerusform>ожидают %n</numerusform>
+            <numerusform>ожидают %n</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>Peers close the connection during the handshake (%1 of %n tried): check Settings, BitTorrent, Encryption (Prefer encryption works with everybody, Require encryption does not).</source>
+        <extracomment>%n: connection attempts to peers; %1: those the peer closed during the handshake. A download&apos;s diagnosis (Transfers, the tool tip of the download; Connection Test, the download&apos;s Diagnosis). The settings named as the Settings window names them: the BitTorrent page, its Encryption box and its choices Prefer encryption and Require encryption</extracomment>
+        <translation>
+            <numerusform>Пиры закрывают соединение во время рукопожатия (%1 из %n проверенного): проверьте «Настройки, BitTorrent, Шифрование» («Предпочитать шифрование» работает со всеми, «Требовать шифрование» нет).</numerusform>
+            <numerusform>Пиры закрывают соединение во время рукопожатия (%1 из %n проверенных): проверьте «Настройки, BitTorrent, Шифрование» («Предпочитать шифрование» работает со всеми, «Требовать шифрование» нет).</numerusform>
+            <numerusform>Пиры закрывают соединение во время рукопожатия (%1 из %n проверенных): проверьте «Настройки, BitTorrent, Шифрование» («Предпочитать шифрование» работает со всеми, «Требовать шифрование» нет).</numerusform>
+        </translation>
+    </message>
     <message>
         <source>%1 (%2)</source>
         <translation>%1 (%2)</translation>
@@ -7124,22 +7671,6 @@
     <message>
         <source>%1 cannot be reached now</source>
         <translation>%1: сейчас нет связи</translation>
-    </message>
-    <message>
-        <source>%1 known (%2), Auto Find Sources off</source>
-        <translation>известно: %1 (%2), автопоиск источников выключен</translation>
-    </message>
-    <message>
-        <source>%1 known (%2), next search in %3 min</source>
-        <translation>известно: %1 (%2), следующий поиск через %3 мин</translation>
-    </message>
-    <message>
-        <source>%1 known (%2), next search in &lt;1 min</source>
-        <translation>известно: %1 (%2), следующий поиск менее чем через 1 мин</translation>
-    </message>
-    <message>
-        <source>%1 known (%2), searching by name</source>
-        <translation>известно: %1 (%2), поиск по имени</translation>
     </message>
     <message>
         <source>%1 last time</source>
@@ -7158,20 +7689,12 @@
         <translation>На связи %1, ни у кого пока нет недостающих частей</translation>
     </message>
     <message>
-        <source>Connecting... (%1 of %2 ultrapeers)</source>
-        <translation>Подключение... (ультрапиров: %1 из %2)</translation>
-    </message>
-    <message>
         <source>Domain</source>
         <translation>Доменная сеть</translation>
     </message>
     <message>
         <source>Finding sources... %1</source>
         <translation>Поиск источников... %1</translation>
-    </message>
-    <message>
-        <source>Finding sources... (%1 wait for %2) - %3</source>
-        <translation>Поиск источников... (%1, ожидается: %2), %3</translation>
     </message>
     <message>
         <source>Finding sources... - %1</source>
@@ -7196,22 +7719,6 @@
     <message>
         <source>Queued (%1 in line)</source>
         <translation>В очереди (место %1)</translation>
-    </message>
-    <message>
-        <source>Ready (%1 DHT nodes)</source>
-        <translation>Готово (узлов DHT: %1)</translation>
-    </message>
-    <message>
-        <source>Ready (%1 index sources)</source>
-        <translation>Готово (источников индекса: %1)</translation>
-    </message>
-    <message>
-        <source>Ready (%1 primary links, %2 incoming)</source>
-        <translation>Готово (основных соединений: %1, входящих: %2)</translation>
-    </message>
-    <message>
-        <source>Ready (%1 users, %2 files) High ID</source>
-        <translation>Готово (пользователей: %1, файлов: %2) High ID</translation>
     </message>
     <message>
         <source>Timed out (Waiting for incoming connection)</source>
@@ -7356,18 +7863,23 @@
         <comment>time left: days and hours</comment>
         <translation>%1 д %2 ч</translation>
     </message>
-    <message>
-        <source>1 byte</source>
-        <translation>1 байт</translation>
+    <message numerus="yes">
+        <source>%1 byte(s)</source>
+        <comment>the number has digit groups</comment>
+        <translation>
+            <numerusform>%1 байт</numerusform>
+            <numerusform>%1 байта</numerusform>
+            <numerusform>%1 байт</numerusform>
+        </translation>
     </message>
-    <message>
-        <source>%1 bytes</source>
-        <comment>more than one byte, the number has digit groups</comment>
-        <translation>%1 байт</translation>
-    </message>
-    <message>
-        <source>%1 bytes per second</source>
-        <translation>%1 байт/с</translation>
+    <message numerus="yes">
+        <source>%1 byte(s) per second</source>
+        <comment>the number has digit groups</comment>
+        <translation>
+            <numerusform>%1 байт в секунду</numerusform>
+            <numerusform>%1 байта в секунду</numerusform>
+            <numerusform>%1 байт в секунду</numerusform>
+        </translation>
     </message>
 </context>
 <context>
@@ -7672,13 +8184,13 @@
         <source>%1 of %2 (%3 %)</source>
         <translation>%1 из %2 (%3 %)</translation>
     </message>
-    <message>
-        <source>, 1 part downloading</source>
-        <translation>, скачивается 1 часть</translation>
-    </message>
-    <message>
-        <source>, %1 parts downloading</source>
-        <translation>, скачивается частей: %1</translation>
+    <message numerus="yes">
+        <source>, %n part(s) downloading</source>
+        <translation>
+            <numerusform>, скачивается %n часть</numerusform>
+            <numerusform>, скачиваются %n части</numerusform>
+            <numerusform>, скачивается %n частей</numerusform>
+        </translation>
     </message>
 </context>
 <context>
@@ -7783,9 +8295,13 @@
         <source>Remove Downloads</source>
         <translation>Убрать загрузки</translation>
     </message>
-    <message>
-        <source>Remove these %1 downloads from the download list?</source>
-        <translation>Убрать эти загрузки (%1) из списка загрузок?</translation>
+    <message numerus="yes">
+        <source>Remove these %n downloads from the download list?</source>
+        <translation>
+            <numerusform>Убрать %n загрузку из списка загрузок?</numerusform>
+            <numerusform>Убрать %n загрузки из списка загрузок?</numerusform>
+            <numerusform>Убрать %n загрузок из списка загрузок?</numerusform>
+        </translation>
     </message>
     <message>
         <source>Remove from the list, keep the files</source>
@@ -10660,23 +11176,23 @@ OctoMX never replaces its own files here.</source>
         <translation>Прием подключений: %1, порт %2.</translation>
     </message>
     <message>
-        <source> %1 open, %2 reading.</source>
-        <translation> Открыто: %1, чтение: %2.</translation>
+        <source> %1, %2.</source>
+        <translation> %1, %2.</translation>
     </message>
     <message numerus="yes">
-        <source>%n stream(s)</source>
+        <source>%n stream(s) open</source>
         <translation>
-            <numerusform>%n поток</numerusform>
-            <numerusform>%n потока</numerusform>
-            <numerusform>%n потоков</numerusform>
+            <numerusform>открыт %n поток</numerusform>
+            <numerusform>открыто %n потока</numerusform>
+            <numerusform>открыто %n потоков</numerusform>
         </translation>
     </message>
     <message numerus="yes">
-        <source>%n player(s)</source>
+        <source>%n player(s) reading</source>
         <translation>
-            <numerusform>%n проигрыватель</numerusform>
-            <numerusform>%n проигрывателя</numerusform>
-            <numerusform>%n проигрывателей</numerusform>
+            <numerusform>читает %n проигрыватель</numerusform>
+            <numerusform>читают %n проигрывателя</numerusform>
+            <numerusform>читают %n проигрывателей</numerusform>
         </translation>
     </message>
     <message>
@@ -11839,13 +12355,13 @@ OctoMX never replaces its own files here.</source>
         <source>No preview</source>
         <translation>Нет предпросмотра</translation>
     </message>
-    <message>
-        <source>... and one more note.</source>
-        <translation>... и еще одно примечание.</translation>
-    </message>
-    <message>
-        <source>... and %1 more notes.</source>
-        <translation>... и еще примечаний: %1.</translation>
+    <message numerus="yes">
+        <source>... and %n more note(s).</source>
+        <translation>
+            <numerusform>... и еще %n примечание.</numerusform>
+            <numerusform>... и еще %n примечания.</numerusform>
+            <numerusform>... и еще %n примечаний.</numerusform>
+        </translation>
     </message>
     <message>
         <source>by %1</source>
@@ -12019,13 +12535,13 @@ OctoMX never replaces its own files here.</source>
         <source>You use the theme&apos;s own colours and fonts.</source>
         <translation>Используются собственные цвета и шрифты темы.</translation>
     </message>
-    <message>
-        <source>You changed one colour or font of this theme.</source>
-        <translation>Вы изменили один цвет или шрифт этой темы.</translation>
-    </message>
-    <message>
-        <source>You changed %1 colours or fonts of this theme.</source>
-        <translation>Изменено цветов и шрифтов этой темы: %1.</translation>
+    <message numerus="yes">
+        <source>You changed %n colours or fonts of this theme.</source>
+        <translation>
+            <numerusform>Вы изменили %n цвет или шрифт этой темы.</numerusform>
+            <numerusform>Вы изменили %n цвета или шрифта этой темы.</numerusform>
+            <numerusform>Вы изменили %n цветов или шрифтов этой темы.</numerusform>
+        </translation>
     </message>
     <message>
         <source>A theme file is tried in this run and nothing of it is stored. Reset gives your settings the values of %1.</source>
@@ -12459,13 +12975,23 @@ Open it all the same?
         <source>same name and size, checked while downloading</source>
         <translation>то же имя и размер, проверяется во время загрузки</translation>
     </message>
-    <message>
-        <source> (%1 complete)</source>
-        <translation> (полных: %1)</translation>
+    <message numerus="yes">
+        <source> (%n complete)</source>
+        <extracomment>Search, the Status of an eD2k or Kad source of a torrent-like result: the sources that have the complete file (&quot;12 sources (3 complete)&quot;)</extracomment>
+        <translation>
+            <numerusform> (%n полный)</numerusform>
+            <numerusform> (%n полных)</numerusform>
+            <numerusform> (%n полных)</numerusform>
+        </translation>
     </message>
-    <message>
-        <source>%1 of %2 available</source>
-        <translation>свободно %1 из %2</translation>
+    <message numerus="yes">
+        <source>%n of %1 available</source>
+        <extracomment>Search, the Status of one user&apos;s result: %n: free upload slots; %1: all upload slots of the user</extracomment>
+        <translation>
+            <numerusform>свободен %n из %1</numerusform>
+            <numerusform>свободно %n из %1</numerusform>
+            <numerusform>свободно %n из %1</numerusform>
+        </translation>
     </message>
     <message>
         <source>%1 in queue (0 of %2 available)</source>
@@ -12607,9 +13133,13 @@ Open it all the same?
         <source>Delete Files</source>
         <translation>Удаление файлов</translation>
     </message>
-    <message>
-        <source>Delete these %1 items from your disk?</source>
-        <translation>Удалить с диска эти объекты (%1)?</translation>
+    <message numerus="yes">
+        <source>Delete %n Items</source>
+        <translation>
+            <numerusform>Удалить %n элемент</numerusform>
+            <numerusform>Удалить %n элемента</numerusform>
+            <numerusform>Удалить %n элементов</numerusform>
+        </translation>
     </message>
     <message>
         <source>%1 (folder)</source>
@@ -12634,10 +13164,6 @@ Open it all the same?
     <message>
         <source>To stop sharing a folder without deleting anything, use Unshare Folder instead.</source>
         <translation>Чтобы закрыть доступ к папке, ничего не удаляя, используйте вместо этого «Закрыть доступ».</translation>
-    </message>
-    <message>
-        <source>Delete %1 Items</source>
-        <translation>Удалить объекты (%1)</translation>
     </message>
     <message>
         <source>Deleted for good: this cannot be undone.</source>
@@ -13065,6 +13591,14 @@ Your transfers continue after the restart.</source>
             <numerusform>%n файл, %1</numerusform>
             <numerusform>%n файла, %1</numerusform>
             <numerusform>%n файлов, %1</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>Delete these %n items from your disk?</source>
+        <translation>
+            <numerusform>Удалить с диска %n элемент?</numerusform>
+            <numerusform>Удалить с диска %n элемента?</numerusform>
+            <numerusform>Удалить с диска %n элементов?</numerusform>
         </translation>
     </message>
     <message numerus="yes">
@@ -16020,17 +16554,25 @@ Demo mode: no network connections are made.</source>
         <source>Unable to browse&gt; %1</source>
         <translation>Не удалось просмотреть файлы&gt; %1</translation>
     </message>
-    <message>
-        <source>Downloading list&gt; %1 files (%2) so far</source>
-        <translation>Получение списка&gt; пока файлов: %1 (%2)</translation>
+    <message numerus="yes">
+        <source>Downloading list&gt; %n file(s) (%1) so far</source>
+        <translation>
+            <numerusform>Получение списка&gt; пока %n файл (%1)</numerusform>
+            <numerusform>Получение списка&gt; пока %n файла (%1)</numerusform>
+            <numerusform>Получение списка&gt; пока %n файлов (%1)</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>Finished downloading list&gt; %n file(s) (%1) total</source>
+        <translation>
+            <numerusform>Список получен&gt; всего %n файл (%1)</numerusform>
+            <numerusform>Список получен&gt; всего %n файла (%1)</numerusform>
+            <numerusform>Список получен&gt; всего %n файлов (%1)</numerusform>
+        </translation>
     </message>
     <message>
         <source>Downloading list...</source>
         <translation>Получение списка...</translation>
-    </message>
-    <message>
-        <source>Finished downloading list&gt; %1 files (%2) total</source>
-        <translation>Список получен&gt; всего файлов: %1 (%2)</translation>
     </message>
     <message>
         <source>You are about to download
@@ -16145,9 +16687,13 @@ Download it all the same?
         <source>Untick every file, then tick only the ones you want.</source>
         <translation>Снять отметку со всех файлов, чтобы затем отметить только нужные.</translation>
     </message>
-    <message>
-        <source>%1 of %2 files selected, %3</source>
-        <translation>Выбрано файлов: %1 из %2, %3</translation>
+    <message numerus="yes">
+        <source>%1 of %n file(s) selected, %2</source>
+        <translation>
+            <numerusform>Выбрано: %1 из %n файла, %2</numerusform>
+            <numerusform>Выбрано: %1 из %n файлов, %2</numerusform>
+            <numerusform>Выбрано: %1 из %n файлов, %2</numerusform>
+        </translation>
     </message>
     <message numerus="yes">
         <source>%n file(s)</source>
@@ -16244,12 +16790,16 @@ Download it all the same?
         <translation>Убрать</translation>
     </message>
     <message>
-        <source>Join %1 Channels</source>
-        <translation>Войти в каналы: %1</translation>
-    </message>
-    <message>
         <source>Join Channel</source>
         <translation>Войти в канал</translation>
+    </message>
+    <message numerus="yes">
+        <source>Join %n Channels</source>
+        <translation>
+            <numerusform>Войти в %n канал</numerusform>
+            <numerusform>Войти в %n канала</numerusform>
+            <numerusform>Войти в %n каналов</numerusform>
+        </translation>
     </message>
     <message>
         <source>Add To Favorites</source>
@@ -16301,9 +16851,13 @@ Download it all the same?
         <source>The list of chat rooms of this network</source>
         <translation>Список комнат чата этой сети</translation>
     </message>
-    <message>
-        <source>You can not be in more than %1 channels at once.</source>
-        <translation>Нельзя находиться в большем числе каналов одновременно (максимум: %1).</translation>
+    <message numerus="yes">
+        <source>You can not be in more than %n channel(s) at once.</source>
+        <translation>
+            <numerusform>Нельзя находиться больше чем в %n канале одновременно.</numerusform>
+            <numerusform>Нельзя находиться больше чем в %n каналах одновременно.</numerusform>
+            <numerusform>Нельзя находиться больше чем в %n каналах одновременно.</numerusform>
+        </translation>
     </message>
     <message>
         <source>Joining %1...</source>
@@ -16898,21 +17452,21 @@ Select a row to see what it means and what to do.</source>
         <source>Edit Trackers</source>
         <translation>Изменить трекеры</translation>
     </message>
-    <message>
-        <source>Trackers of 1 torrent</source>
-        <translation>Трекеры 1 торрента</translation>
+    <message numerus="yes">
+        <source>Trackers of %n torrent(s)</source>
+        <translation>
+            <numerusform>Трекеры %n торрента</numerusform>
+            <numerusform>Трекеры %n торрентов</numerusform>
+            <numerusform>Трекеры %n торрентов</numerusform>
+        </translation>
     </message>
-    <message>
-        <source>Trackers of %1 torrents</source>
-        <translation>Трекеры торрентов: %1</translation>
-    </message>
-    <message>
-        <source>(1 selected download is no torrent and stays as it is)</source>
-        <translation>(1 выбранная загрузка не является торрентом и остается как есть)</translation>
-    </message>
-    <message>
-        <source>(%1 selected downloads are no torrents and stay as they are)</source>
-        <translation>(выбранные загрузки, которые не являются торрентами, остаются как есть: %1)</translation>
+    <message numerus="yes">
+        <source>(%n selected downloads are no torrents and stay as they are)</source>
+        <translation>
+            <numerusform>(%n выбранная загрузка не является торрентом и остается как есть)</numerusform>
+            <numerusform>(%n выбранные загрузки не являются торрентами и остаются как есть)</numerusform>
+            <numerusform>(%n выбранных загрузок не являются торрентами и остаются как есть)</numerusform>
+        </translation>
     </message>
     <message>
         <source>Address</source>
@@ -16998,25 +17552,39 @@ Select a row to see what it means and what to do.</source>
         <source>Nothing changes yet.</source>
         <translation>Пока ничего не меняется.</translation>
     </message>
-    <message>
-        <source>Changes %1 of %2 torrents: %3 added, %4 removed.</source>
-        <translation>Изменятся торренты: %1 из %2; добавлено %3, убрано: %4.</translation>
+    <message numerus="yes">
+        <source>Changes %1 of %n torrent(s): %2, %3.</source>
+        <translation>
+            <numerusform>Изменения затронут %1 из %n торрента: %2, %3.</numerusform>
+            <numerusform>Изменения затронут %1 из %n торрентов: %2, %3.</numerusform>
+            <numerusform>Изменения затронут %1 из %n торрентов: %2, %3.</numerusform>
+        </translation>
     </message>
-    <message>
-        <source>1 tracker</source>
-        <translation>1 трекер</translation>
+    <message numerus="yes">
+        <source>%n tracker(s) added</source>
+        <translation>
+            <numerusform>добавлен %n трекер</numerusform>
+            <numerusform>добавлено %n трекера</numerusform>
+            <numerusform>добавлено %n трекеров</numerusform>
+        </translation>
     </message>
-    <message>
-        <source>%1 trackers</source>
-        <translation>трекеров: %1</translation>
+    <message numerus="yes">
+        <source>%n removed</source>
+        <extracomment>Edit Trackers, the summary under the preview: trackers removed (&quot;3 trackers added, 2 removed&quot;)</extracomment>
+        <translation>
+            <numerusform>удален %n</numerusform>
+            <numerusform>удалено %n</numerusform>
+            <numerusform>удалено %n</numerusform>
+        </translation>
     </message>
-    <message>
-        <source>1 did not answer yet and is left out.</source>
-        <translation>1 торрент еще не ответил и не учитывается.</translation>
-    </message>
-    <message>
-        <source>%1 did not answer yet and are left out.</source>
-        <translation>Еще не ответили и не учитываются: %1.</translation>
+    <message numerus="yes">
+        <source>%n did not answer yet and are left out.</source>
+        <extracomment>Edit Trackers, the summary under the preview: torrents whose tracker lists are not read yet (English 1: &quot;is left out&quot;)</extracomment>
+        <translation>
+            <numerusform>%n торрент еще не ответил и не учитывается.</numerusform>
+            <numerusform>%n торрента еще не ответили и не учитываются.</numerusform>
+            <numerusform>%n торрентов еще не ответили и не учитываются.</numerusform>
+        </translation>
     </message>
 </context>
 <context>
@@ -17696,6 +18264,27 @@ Resume continues this download from its data (its link is known).</source>
         <translation> - отдача: %1 @ %2</translation>
     </message>
     <message>
+        <source>Networks: %1, %2</source>
+        <translation>Сети: %1, %2</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n net(s) online</source>
+        <translation>
+            <numerusform>подключена %n сеть</numerusform>
+            <numerusform>подключены %n сети</numerusform>
+            <numerusform>подключено %n сетей</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n pending</source>
+        <extracomment>the status bar: networks switched on that are not online yet (&quot;Networks: 3 nets online, 2 pending&quot;)</extracomment>
+        <translation>
+            <numerusform>ожидается %n</numerusform>
+            <numerusform>ожидаются %n</numerusform>
+            <numerusform>ожидается %n</numerusform>
+        </translation>
+    </message>
+    <message>
         <source>Pinging %1...</source>
         <translation>Пинг %1...</translation>
     </message>
@@ -17818,10 +18407,6 @@ Resume continues this download from its data (its link is known).</source>
     <message>
         <source>Connecting</source>
         <translation>Подключение</translation>
-    </message>
-    <message>
-        <source>Networks: %1 nets online, %2 pending</source>
-        <translation>Сети: подключено: %1, ожидается: %2</translation>
     </message>
     <message numerus="yes">
         <source>%n user(s)</source>
@@ -18066,14 +18651,6 @@ Resume continues this download from its data (its link is known).</source>
         <translation>В сети</translation>
     </message>
     <message>
-        <source>%1 Primary Connections</source>
-        <translation>Основных подключений: %1</translation>
-    </message>
-    <message>
-        <source>%1 Incoming Secondary Connections</source>
-        <translation>Входящих вторичных подключений: %1</translation>
-    </message>
-    <message>
         <source>%1 / %2 SPPM</source>
         <translation>%1 / %2 SPPM</translation>
     </message>
@@ -18131,6 +18708,22 @@ Resume continues this download from its data (its link is known).</source>
             <numerusform>Убрать %n сервер?</numerusform>
             <numerusform>Убрать %n сервера?</numerusform>
             <numerusform>Убрать %n серверов?</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n Primary Connection(s)</source>
+        <translation>
+            <numerusform>%n основное подключение</numerusform>
+            <numerusform>%n основных подключения</numerusform>
+            <numerusform>%n основных подключений</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n Incoming Secondary Connection(s)</source>
+        <translation>
+            <numerusform>%n входящее вторичное подключение</numerusform>
+            <numerusform>%n входящих вторичных подключения</numerusform>
+            <numerusform>%n входящих вторичных подключений</numerusform>
         </translation>
     </message>
     <message numerus="yes">
@@ -18710,20 +19303,17 @@ Use the name &quot;%2&quot; instead?</source>
         <translation>Возможная подделка: %1</translation>
     </message>
     <message>
+        <source>Available users: %1 + %2</source>
+        <extracomment>the Status column of a search result that several users have: the users with a free upload slot, the fast ones and the slow ones (the numbers take the colours of the Speed column). A label: no word follows the numbers</extracomment>
+        <translation>Доступные пользователи: %1 + %2</translation>
+    </message>
+    <message>
         <source>Listed by: %1</source>
         <translation>Найдено в: %1</translation>
     </message>
     <message>
-        <source>%1 + %2 available users</source>
-        <translation>%1 + %2 доступных пользователей</translation>
-    </message>
-    <message>
         <source>%1 in lowest queues</source>
         <translation>Кратчайшие очереди: %1</translation>
-    </message>
-    <message>
-        <source> available users</source>
-        <translation> доступных пользователей</translation>
     </message>
     <message numerus="yes">
         <source>%n user(s)</source>
@@ -19055,9 +19645,21 @@ Use the name &quot;%2&quot; instead?</source>
         <source>Getting the file list of the selected download...</source>
         <translation>Получение списка файлов выбранной загрузки...</translation>
     </message>
-    <message>
-        <source>%1 of %2 results shown (Filter results: %3)</source>
-        <translation>Показано результатов: %1 из %2 (фильтр результатов: %3)</translation>
+    <message numerus="yes">
+        <source>%n match(es), %1 fetched</source>
+        <translation>
+            <numerusform>%n совпадение, получено %1</numerusform>
+            <numerusform>%n совпадения, получено %1</numerusform>
+            <numerusform>%n совпадений, получено %1</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n match(es)</source>
+        <translation>
+            <numerusform>%n совпадение</numerusform>
+            <numerusform>%n совпадения</numerusform>
+            <numerusform>%n совпадений</numerusform>
+        </translation>
     </message>
     <message>
         <source>Waiting for results...</source>
@@ -19080,14 +19682,6 @@ Use the name &quot;%2&quot; instead?</source>
         <translation>Список содержит первые результаты от каждого источника. У этих источников было больше:</translation>
     </message>
     <message>
-        <source>%1 matches, %2 fetched</source>
-        <translation>совпадений: %1, получено: %2</translation>
-    </message>
-    <message>
-        <source>%1 matches</source>
-        <translation>совпадений: %1</translation>
-    </message>
-    <message>
         <source>more pages than were fetched</source>
         <translation>страниц больше, чем получено</translation>
     </message>
@@ -19096,12 +19690,16 @@ Use the name &quot;%2&quot; instead?</source>
         <translation>последняя полученная страница была заполнена</translation>
     </message>
     <message>
-        <source>the limit of %1 results was reached</source>
-        <translation>достигнут предел результатов: %1</translation>
-    </message>
-    <message>
         <source>a result limit was reached</source>
         <translation>достигнут предел результатов</translation>
+    </message>
+    <message numerus="yes">
+        <source>the limit of %n result(s) was reached</source>
+        <translation>
+            <numerusform>достигнут предел в %n результат</numerusform>
+            <numerusform>достигнут предел в %n результата</numerusform>
+            <numerusform>достигнут предел в %n результатов</numerusform>
+        </translation>
     </message>
     <message>
         <source>%1: %2</source>
@@ -19251,6 +19849,14 @@ The file is larger than the download, cannot be read, or is already used by anot
             <numerusform>%n результат</numerusform>
             <numerusform>%n результата</numerusform>
             <numerusform>%n результатов</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%1 of %n result(s) shown (Filter results: %2)</source>
+        <translation>
+            <numerusform>Показано: %1 из %n результата (фильтр результатов: %2)</numerusform>
+            <numerusform>Показано: %1 из %n результатов (фильтр результатов: %2)</numerusform>
+            <numerusform>Показано: %1 из %n результатов (фильтр результатов: %2)</numerusform>
         </translation>
     </message>
     <message numerus="yes">
@@ -19900,10 +20506,6 @@ Incoming files:  %6</source>
         <translation>%1 МБ</translation>
     </message>
     <message>
-        <source>%1 of %2 files hashed</source>
-        <translation>Хешировано файлов: %1 из %2</translation>
-    </message>
-    <message>
         <source>  (no sub folders)</source>
         <translation>  (без вложенных папок)</translation>
     </message>
@@ -19940,20 +20542,20 @@ Incoming files:  %6</source>
         <translation>Открыть папку</translation>
     </message>
     <message>
-        <source>Un-share %1 Items</source>
-        <translation>Закрыть доступ к элементам: %1</translation>
-    </message>
-    <message>
         <source>Un-share Folder</source>
         <translation>Закрыть доступ к папке</translation>
     </message>
     <message>
-        <source>Delete %1 Items...</source>
-        <translation>Удалить элементы: %1...</translation>
-    </message>
-    <message>
         <source>Delete Folder...</source>
         <translation>Удалить папку...</translation>
+    </message>
+    <message numerus="yes">
+        <source>Delete %n Items...</source>
+        <translation>
+            <numerusform>Удалить %n элемент...</numerusform>
+            <numerusform>Удалить %n элемента...</numerusform>
+            <numerusform>Удалить %n элементов...</numerusform>
+        </translation>
     </message>
     <message>
         <source>Delete this folder and everything in it from the disk (to the trash or Recycle Bin where there is one); it also leaves the share. You are asked first.</source>
@@ -19978,10 +20580,6 @@ Incoming files:  %6</source>
     <message>
         <source>Copy Name</source>
         <translation>Копировать имя</translation>
-    </message>
-    <message>
-        <source>Un-share %1 Files</source>
-        <translation>Закрыть доступ к файлам: %1</translation>
     </message>
     <message>
         <source>Un-share File</source>
@@ -20029,6 +20627,30 @@ Incoming files:  %6</source>
             <numerusform>%n общий файл (%1)</numerusform>
             <numerusform>%n общих файла (%1)</numerusform>
             <numerusform>%n общих файлов (%1)</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%1 of %n file(s) hashed</source>
+        <translation>
+            <numerusform>Хеш вычислен для %1 из %n файла</numerusform>
+            <numerusform>Хеш вычислен для %1 из %n файлов</numerusform>
+            <numerusform>Хеш вычислен для %1 из %n файлов</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>Un-share %n Items</source>
+        <translation>
+            <numerusform>Закрыть доступ к %n элементу</numerusform>
+            <numerusform>Закрыть доступ к %n элементам</numerusform>
+            <numerusform>Закрыть доступ к %n элементам</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>Un-share %n Files</source>
+        <translation>
+            <numerusform>Закрыть доступ к %n файлу</numerusform>
+            <numerusform>Закрыть доступ к %n файлам</numerusform>
+            <numerusform>Закрыть доступ к %n файлам</numerusform>
         </translation>
     </message>
     <message numerus="yes">
@@ -20156,13 +20778,13 @@ Incoming files:  %6</source>
         <source>One address per line, a blank line starts the next tier.</source>
         <translation>Один адрес на строку, пустая строка начинает следующий уровень.</translation>
     </message>
-    <message>
-        <source>1 tracker</source>
-        <translation>1 трекер</translation>
-    </message>
-    <message>
-        <source>%1 trackers</source>
-        <translation>Трекеров: %1</translation>
+    <message numerus="yes">
+        <source>%n tracker(s)</source>
+        <translation>
+            <numerusform>%n трекер</numerusform>
+            <numerusform>%n трекера</numerusform>
+            <numerusform>%n трекеров</numerusform>
+        </translation>
     </message>
 </context>
 <context>
@@ -20543,14 +21165,6 @@ Incoming files:  %6</source>
         <translation>%1: эту отдачу из очереди сейчас нельзя запустить; она начнется, когда освободится слот.</translation>
     </message>
     <message>
-        <source>%1 of %2 uploads shown</source>
-        <translation>Показано отдач: %1 из %2</translation>
-    </message>
-    <message>
-        <source>%1 of %2 downloads shown</source>
-        <translation>Показано загрузок: %1 из %2</translation>
-    </message>
-    <message>
         <source>Removed &quot;%1&quot; from the list; its file stays on the disk.</source>
         <translation>«%1» убрано из списка; файл остается на диске.</translation>
     </message>
@@ -20559,16 +21173,8 @@ Incoming files:  %6</source>
         <translation>Перемещено в %2: «%1».</translation>
     </message>
     <message>
-        <source>Moved the files of %1 downloads to the %2.</source>
-        <translation>Файлы загрузок (%1) перемещены в %2.</translation>
-    </message>
-    <message>
         <source>Deleted &quot;%1&quot; for good.</source>
         <translation>Удалено навсегда: «%1».</translation>
-    </message>
-    <message>
-        <source>Deleted the files of %1 downloads for good.</source>
-        <translation>Файлы загрузок (%1) удалены навсегда.</translation>
     </message>
     <message>
         <source>These files could not be deleted and are still on the disk:
@@ -20589,14 +21195,6 @@ Incoming files:  %6</source>
     <message>
         <source>The destination of &apos;%1&apos; cannot be changed (finished downloads and running torrents keep their place).</source>
         <translation>Для «%1» папку назначения изменить нельзя (завершенные загрузки и работающие торренты остаются на своем месте).</translation>
-    </message>
-    <message>
-        <source>The destination of these %1 downloads cannot be changed (finished downloads and running torrents keep their place):
-
-%2</source>
-        <translation>Папку назначения этих загрузок (%1) изменить нельзя (завершенные загрузки и работающие торренты остаются на своем месте):
-
-%2</translation>
     </message>
     <message>
         <source>OctoMX</source>
@@ -20723,11 +21321,51 @@ Everything is then downloaded again from zero, with the same sources, folder, na
         <translation>Вставить ссылку...</translation>
     </message>
     <message numerus="yes">
+        <source>%1 of %n upload(s) shown</source>
+        <translation>
+            <numerusform>Показано: %1 из %n отдачи</numerusform>
+            <numerusform>Показано: %1 из %n отдач</numerusform>
+            <numerusform>Показано: %1 из %n отдач</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%1 of %n download(s) shown</source>
+        <translation>
+            <numerusform>Показано: %1 из %n загрузки</numerusform>
+            <numerusform>Показано: %1 из %n загрузок</numerusform>
+            <numerusform>Показано: %1 из %n загрузок</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>Moved the files of %n downloads to the %1.</source>
+        <translation>
+            <numerusform>Файлы %n загрузки перемещены в %1.</numerusform>
+            <numerusform>Файлы %n загрузок перемещены в %1.</numerusform>
+            <numerusform>Файлы %n загрузок перемещены в %1.</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>Deleted the files of %n downloads for good.</source>
+        <translation>
+            <numerusform>Файлы %n загрузки удалены навсегда.</numerusform>
+            <numerusform>Файлы %n загрузок удалены навсегда.</numerusform>
+            <numerusform>Файлы %n загрузок удалены навсегда.</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
         <source>and %n more</source>
         <translation>
             <numerusform>и еще %n</numerusform>
             <numerusform>и еще %n</numerusform>
             <numerusform>и еще %n</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>The destination of these %n downloads cannot be changed (finished downloads and running torrents keep their place):</source>
+        <translation>
+            <numerusform>Папку назначения %n загрузки изменить нельзя (завершенные загрузки и работающие торренты остаются на своем месте):</numerusform>
+            <numerusform>Папку назначения %n загрузок изменить нельзя (завершенные загрузки и работающие торренты остаются на своем месте):</numerusform>
+            <numerusform>Папку назначения %n загрузок изменить нельзя (завершенные загрузки и работающие торренты остаются на своем месте):</numerusform>
         </translation>
     </message>
     <message>
@@ -20767,12 +21405,16 @@ Everything is then downloaded again from zero, with the same sources, folder, na
         <translation>Убрать загрузку из списка; вы выбираете, оставить ее файл или удалить его</translation>
     </message>
     <message>
-        <source>Delete %1 Files...</source>
-        <translation>Удалить файлы: %1...</translation>
-    </message>
-    <message>
         <source>Delete File...</source>
         <translation>Удалить файл...</translation>
+    </message>
+    <message numerus="yes">
+        <source>Delete %n Files...</source>
+        <translation>
+            <numerusform>Удалить %n файл...</numerusform>
+            <numerusform>Удалить %n файла...</numerusform>
+            <numerusform>Удалить %n файлов...</numerusform>
+        </translation>
     </message>
     <message>
         <source>Remove the download from the list and choose to delete its file (finished or partial); you are always asked first</source>
@@ -21467,10 +22109,6 @@ The releases are listed at %1</source>
         <translation>theme.ini не в кодировке UTF-8</translation>
     </message>
     <message>
-        <source>its theme.ini has more than %1 lines</source>
-        <translation>число строк в theme.ini больше %1</translation>
-    </message>
-    <message>
         <source>line %1 of its theme.ini is not a [section]</source>
         <translation>строка %1 в theme.ini не является [разделом]</translation>
     </message>
@@ -21485,10 +22123,6 @@ The releases are listed at %1</source>
     <message>
         <source>line %1 of its theme.ini has a key that is not allowed</source>
         <translation>строка %1 в theme.ini содержит недопустимый ключ</translation>
-    </message>
-    <message>
-        <source>line %1 of its theme.ini is longer than %2 characters</source>
-        <translation>строка %1 в theme.ini слишком длинная (предел в символах: %2)</translation>
     </message>
     <message>
         <source>line %1 of its theme.ini holds a control character</source>
@@ -21506,13 +22140,37 @@ The releases are listed at %1</source>
         <source>the theme&apos;s files are larger than %1 together</source>
         <translation>файлы темы вместе больше %1</translation>
     </message>
-    <message>
-        <source>it has more than %1 files</source>
-        <translation>число файлов больше %1</translation>
+    <message numerus="yes">
+        <source>its theme.ini has more than %n line(s)</source>
+        <translation>
+            <numerusform>в theme.ini больше %n строки</numerusform>
+            <numerusform>в theme.ini больше %n строк</numerusform>
+            <numerusform>в theme.ini больше %n строк</numerusform>
+        </translation>
     </message>
-    <message>
-        <source>%1: it lies more than %2 folders deep</source>
-        <translation>%1: глубина вложенности папок больше %2</translation>
+    <message numerus="yes">
+        <source>line %1 of its theme.ini is longer than %n character(s)</source>
+        <translation>
+            <numerusform>строка %1 в theme.ini длиннее %n символа</numerusform>
+            <numerusform>строка %1 в theme.ini длиннее %n символов</numerusform>
+            <numerusform>строка %1 в theme.ini длиннее %n символов</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>it has more than %n file(s)</source>
+        <translation>
+            <numerusform>в нем больше %n файла</numerusform>
+            <numerusform>в нем больше %n файлов</numerusform>
+            <numerusform>в нем больше %n файлов</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%1: it lies more than %n folder(s) deep</source>
+        <translation>
+            <numerusform>%1: вложенность больше %n папки</numerusform>
+            <numerusform>%1: вложенность больше %n папок</numerusform>
+            <numerusform>%1: вложенность больше %n папок</numerusform>
+        </translation>
     </message>
     <message>
         <source>%1: %2</source>
@@ -21634,13 +22292,45 @@ The releases are listed at %1</source>
         <source>Hard to read: %1</source>
         <translation>Трудно читать: %1</translation>
     </message>
-    <message>
-        <source>the name is empty or longer than %1 characters</source>
-        <translation>имя пустое или превышает предел длины (%1)</translation>
+    <message numerus="yes">
+        <source>the name is empty or longer than %n character(s)</source>
+        <translation>
+            <numerusform>имя пустое или длиннее %n символа</numerusform>
+            <numerusform>имя пустое или длиннее %n символов</numerusform>
+            <numerusform>имя пустое или длиннее %n символов</numerusform>
+        </translation>
     </message>
-    <message>
-        <source>it lies more than %1 folders deep</source>
-        <translation>глубина вложенности папок больше %1</translation>
+    <message numerus="yes">
+        <source>it lies more than %n folder(s) deep</source>
+        <translation>
+            <numerusform>вложенность больше %n папки</numerusform>
+            <numerusform>вложенность больше %n папок</numerusform>
+            <numerusform>вложенность больше %n папок</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%1 is packed more than %n time(s) smaller than it is, as an archive bomb is</source>
+        <translation>
+            <numerusform>%1: сжат более чем в %n раз, как архивная бомба</numerusform>
+            <numerusform>%1: сжат более чем в %n раза, как архивная бомба</numerusform>
+            <numerusform>%1: сжат более чем в %n раз, как архивная бомба</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>the picture has more than %n part(s)</source>
+        <translation>
+            <numerusform>в изображении больше %n части</numerusform>
+            <numerusform>в изображении больше %n частей</numerusform>
+            <numerusform>в изображении больше %n частей</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>the sound is longer than %n second(s)</source>
+        <translation>
+            <numerusform>звук длиннее %n секунды</numerusform>
+            <numerusform>звук длиннее %n секунд</numerusform>
+            <numerusform>звук длиннее %n секунд</numerusform>
+        </translation>
     </message>
     <message>
         <source>%1 is the name of a device on Windows</source>
@@ -21715,10 +22405,6 @@ The releases are listed at %1</source>
         <translation>размеры %1 не совпадают (файл поврежден?)</translation>
     </message>
     <message>
-        <source>%1 is packed more than %2 times smaller than it is, as an archive bomb is</source>
-        <translation>%1: степень сжатия больше %2, как у архивной бомбы</translation>
-    </message>
-    <message>
         <source>its files are larger than %1 together when unpacked</source>
         <translation>файлы после распаковки вместе больше %1</translation>
     </message>
@@ -21749,10 +22435,6 @@ The releases are listed at %1</source>
     <message>
         <source>it is not a PNG picture</source>
         <translation>это не изображение PNG</translation>
-    </message>
-    <message>
-        <source>the picture has more than %1 parts</source>
-        <translation>число частей изображения больше %1</translation>
     </message>
     <message>
         <source>the picture file ends too early (a truncated file?)</source>
@@ -21861,10 +22543,6 @@ The releases are listed at %1</source>
     <message>
         <source>the sound holds no samples</source>
         <translation>в звуке нет отсчетов</translation>
-    </message>
-    <message>
-        <source>the sound is longer than %1 seconds</source>
-        <translation>звук длиннее %1 с</translation>
     </message>
     <message>
         <source>Window text on the window</source>
@@ -22071,13 +22749,22 @@ The releases are listed at %1</source>
 </context>
 <context>
     <name>selmenu</name>
-    <message>
-        <source>Works on one item at a time: %1 are selected. Right-click one of them alone to use it.</source>
-        <translation>Действует только на один элемент: выбрано %1. Щелкните правой кнопкой мыши только по одному из них, чтобы использовать эту команду.</translation>
+    <message numerus="yes">
+        <source>Works on one item at a time: %n are selected. Right-click one of them alone to use it.</source>
+        <extracomment>the tool tip of a menu entry that works on one row only: the rows selected now (2 or more)</extracomment>
+        <translation>
+            <numerusform>Действует только на один элемент: выбран %n. Щелкните правой кнопкой мыши только по одному из них, чтобы использовать эту команду.</numerusform>
+            <numerusform>Действует только на один элемент: выбрано %n. Щелкните правой кнопкой мыши только по одному из них, чтобы использовать эту команду.</numerusform>
+            <numerusform>Действует только на один элемент: выбрано %n. Щелкните правой кнопкой мыши только по одному из них, чтобы использовать эту команду.</numerusform>
+        </translation>
     </message>
-    <message>
-        <source>%1 items</source>
-        <translation>Элементов: %1</translation>
+    <message numerus="yes">
+        <source>%n item(s)</source>
+        <translation>
+            <numerusform>%n элемент</numerusform>
+            <numerusform>%n элемента</numerusform>
+            <numerusform>%n элементов</numerusform>
+        </translation>
     </message>
 </context>
 </TS>

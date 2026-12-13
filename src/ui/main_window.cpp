@@ -556,7 +556,10 @@ QString MainWindow::stateText() const
         state = sum.state == ConnState::Connecting ? tr("Connecting") : tr("Offline");
     }
     if (sum.networksEnabled > 1 && sum.state != ConnState::Disabled) {
-        QString nets = tr("Networks: %1 nets online, %2 pending").arg(sum.networksOnline).arg(sum.networksEnabled - sum.networksOnline);
+        QString nets = tr("Networks: %1, %2")   // [plural-1] each count its own form
+                               .arg(tr("%n net(s) online", nullptr, sum.networksOnline),
+                                    /*: the status bar: networks switched on that are not online yet ("Networks: 3 nets online, 2 pending") */
+                                    tr("%n pending", nullptr, sum.networksEnabled - sum.networksOnline));
         if (sum.usersOnline > 0)
             nets += QLatin1Char(' ') + tr("%n user(s)", nullptr, sum.usersOnline);
         if (sum.filesOnline > 0)

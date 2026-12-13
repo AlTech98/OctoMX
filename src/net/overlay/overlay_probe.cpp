@@ -100,7 +100,7 @@ PluginDiagnostics OverlayPlugin::diagnostics() const
     // [enc-1] librats links always run the Noise protocol; private messages are end-to-end on top
     d.items << DiagItem{QStringLiteral("octomx.encryption"), MX_TT("Encryption"), DiagLevel::Ok,
                         MX_TT("Always on"),
-                        MX_TT("%1 encrypted (Noise), private messages end-to-end").arg(typedNoun(direct + relayed, MX_TR("link"))),
+                        MX_TN("%n link encrypted (Noise), private messages end-to-end", "%n links encrypted (Noise), private messages end-to-end", direct + relayed),
                         MX_TT("Every OctoMX network link is encrypted and cannot be switched off. Private messages are also "
                                        "encrypted end to end (X25519, ChaCha20-Poly1305). The DHT that finds peers is plain UDP. "
                                        "It does not hide your IP address from the users you talk to.")};

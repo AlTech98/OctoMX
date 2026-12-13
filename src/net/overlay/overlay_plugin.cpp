@@ -1692,7 +1692,7 @@ void OverlayPlugin::updateStatus(bool force)
             }
         } else {
             st.state = ConnState::Connected;
-            st.statusText = online > 0 ? MX_TT("Connected: %1, %2 users online").arg(typedNoun(peers, MX_TR("peer"))).num(online + 1)
+            st.statusText = online > 0 ? MX_TT("Connected: %1, %2 online").arg(typedNoun(peers, MX_TR("peer"))).arg(typedNoun(online + 1, MX_TR("user")))
                                        : MX_TT("Connected: %1").arg(typedNoun(peers, MX_TR("peer")));
         }
     }

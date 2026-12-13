@@ -175,7 +175,7 @@ ShownText suspectReason(const SearchHit &h, MediaType reportedType)
             const QRegularExpressionMatch m = movieWords().match(stem);
             static const QRegularExpression shortClip(QStringLiteral("(?:^|[^a-z])(trailer|teaser|sample|preview|clip|promo)"), CI);
             if (h.size < 1024 * 1024 && ext != QLatin1String("ts")) {   // (even trailers are > 1 MiB)
-                out = addReason(out, MX_TT("too small for a video (%1 bytes)").num(h.size));
+                out = addReason(out, MX_TT("too small for a video (%1)").arg(mx::typedNoun(h.size, MX_TR("byte"))));
             } else if (m.hasMatch() && !shortClip.match(stem).hasMatch()) {
                 const QString w = m.captured(1);
                 const qint64 min = isHighDefWord(w) ? 50LL << 20 : 20LL << 20;
@@ -187,7 +187,7 @@ ShownText suspectReason(const SearchHit &h, MediaType reportedType)
             const bool lossy = ext == QLatin1String("mp3") || ext == QLatin1String("ogg") || ext == QLatin1String("wma")
                                || ext == QLatin1String("m4a") || ext == QLatin1String("aac") || ext == QLatin1String("opus");
             if (lossy && h.size < 24 * 1024)
-                out = addReason(out, MX_TT("too small for an audio file (%1 bytes)").num(h.size));
+                out = addReason(out, MX_TT("too small for an audio file (%1)").arg(mx::typedNoun(h.size, MX_TR("byte"))));
             if (lossy && h.size > (700LL << 20))
                 out = addReason(out, MX_TT("too large (%1) for a single %2 file").arg(mib(h.size)).user(ext));
             if (lossy && h.durationSec > 0 && h.bitrateKbps > 0) {
@@ -251,8 +251,8 @@ QStringList ConstantSourceCountDetector::add(const QString &key, const QByteArra
 
 TypedText ConstantSourceCountDetector::reasonFor(int seeds) const
 {
-    return MX_TT("same complete-source count (%1) on %2 different eD2k files")
-        .num(seeds).num(m_files.value(seeds).size());
+    return MX_TN("same complete-source count (%1) on %n different eD2k file", "same complete-source count (%1) on %n different eD2k files",
+                 m_files.value(seeds).size()).num(seeds);
 }
 
 } // namespace mx::hygiene

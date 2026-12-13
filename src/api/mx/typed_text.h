@@ -17,6 +17,20 @@
 //   .maybe(text)     one of our texts as a whole, or something else (translated only when it is one of ours)
 //   .ours(text)      a text of ours held as plain text, read on its own by the interface (no pieces known)
 //
+// [plural-1] A sentence in which a number decides the form of its words (in English or in any other language) is
+// counted: MX_TN("%n download is active", "%n downloads are active", n). %n is the count; the other places are
+// %1, %2 ... filled as above (a count shown in another way, "~12k", is one of them: the forms then hold no %n).
+// The English is the first form for 1 and the second for every other number; the interface uses the plural
+// forms of the language shown (the translation is looked up with n). A counted noun alone ("3 files") stays
+// typedNoun() / countNoun().
+// [plural-2] A piece that does not name what it counts ("%n banned", "%n of %1 resolve") gets a translator comment
+// right before it, as lupdate reads them: //: or /*: ... */ (tools/lang/collect.py carries it into the .ts files):
+//
+//     parts << /*: download sources (Transfers, the "+ 3 more sources" row) */ MX_TN("%n queued", "%n queued", n);
+//
+// The same English that counts two different things is two texts: a fourth argument, the disambiguation, tells
+// them apart (MX_TN("%n banned", "%n banned", n, "sources")); the English shown is the same.
+//
 // The values fill the places like QString::arg: the lowest place number first. english() is the English text
 // (what the API, mxcli and the log get, exactly as MX_TR(...).arg(...) wrote it); the interface translates the
 // template and puts the values in by their kinds, so whatever a value holds, the sentence around it is
@@ -57,6 +71,11 @@ public:
     TypedText &user(const ShownText &) = delete;
     TypedText &maybe(const ShownText &) = delete;
     TypedText &ours(const ShownText &) = delete;
+
+    // [plural-1] a counted sentence (MX_TN): `many` is the template the translators see ("%n downloads are
+    // active"), `one` its English for 1; [plural-2] `disambiguation` (a string literal) tells apart two texts
+    // with the same English
+    static TypedText counted(const QString &one, const QString &many, qint64 n, const char *disambiguation = nullptr);
 
     // a whole text: of someone else (shown as it is), or of ours without its pieces (read by the interface)
     static TypedText outside(const QString &whole);
@@ -103,7 +122,10 @@ struct TypedNode {
     Type type = Type::Template;
     QString text;      // Template: the English template; Noun: the singular; Outside / Untyped: the whole text
     QString plural;    // Noun
-    qint64 n = 0;      // Noun
+    qint64 n = 0;      // Noun; a counted Template: the count
+    bool counted = false;   // [plural-1] Template made by MX_TN: text is the plural template, one its English for 1
+    QString one;
+    const char *disambiguation = nullptr;   // [plural-2] a counted Template: a string literal, or null
     QList<TypedValue> values;   // Template: in the order of the place numbers
     QString english;   // the whole text in English
 };
@@ -132,3 +154,6 @@ private:
 } // namespace mx
 
 #define MX_TT(text) ::mx::TypedText(QStringLiteral(text))
+// [plural-1] a counted sentence: MX_TN("%n file is shared", "%n files are shared", n); [plural-2] with a fourth
+// argument, the disambiguation: MX_TN("%n banned", "%n banned", n, "sources")
+#define MX_TN(one, many, ...) ::mx::TypedText::counted(QStringLiteral(one), QStringLiteral(many), __VA_ARGS__)

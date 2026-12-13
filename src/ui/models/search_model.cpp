@@ -4,6 +4,7 @@
 
 #include <algorithm>
 
+#include <QtCore/QRegularExpression>
 #include <QtCore/QSet>
 
 #include "mx/settings_keys.h"
@@ -622,6 +623,13 @@ static QString seedsPeersText(int seeds, int leechers)
 
 QVariant SearchModel::hitData(const SearchHit &h, int col, int role) const
 {
+    // [plural-2] a label: the sum of the two numbers decided the form of a noun after them, which no language can
+    // write right for every pair ("3 + 18")
+    const auto availableText = [] {
+        //: the Status column of a search result that several users have: the users with a free upload slot, the fast
+        //: ones and the slow ones (the numbers take the colours of the Speed column). A label: no word follows the numbers
+        return tr("Available users: %1 + %2");
+    };
     const QColor ovr = overrideColor(h);
     const bool torrent = allTorrent(h);
     if (col <= Freq) {
@@ -685,7 +693,7 @@ QVariant SearchModel::hitData(const SearchHit &h, int col, int role) const
             if (torrent)
                 return seedsPeersText(seeds, leechers);
             if (availFast + availSlow > 0)
-                return tr("%1 + %2 available users").arg(availFast).arg(availSlow);
+                return availableText().arg(availFast).arg(availSlow);
             return tr("%1 in lowest queues").arg(QStringLiteral("%1 %2").arg(queues.value(0)).arg(queues.value(1, queues.value(0))));
         default: return {};
         }
@@ -696,11 +704,25 @@ QVariant SearchModel::hitData(const SearchHit &h, int col, int role) const
                                  {QStringLiteral(" + "), white, {}},
                                  {QString::number(b), color(keys::colors::SpeedSlow), {}}});
         }
-        if (col == Status && !torrent && availFast + availSlow > 0)
-            return makeSegments({{QString::number(availFast), color(keys::colors::SpeedFast), {}},
-                                 {QStringLiteral(" + "), white, {}},
-                                 {QString::number(availSlow), color(keys::colors::SpeedSlow), {}},
-                                 {tr(" available users"), color(keys::colors::Available), {}}});
+        if (col == Status && !torrent && availFast + availSlow > 0) {
+            // [plural-2] the words in the Available colour, the two numbers in the colours of the Speed column, where
+            // the translation puts them
+            QList<Segment> segs;
+            static const QRegularExpression place(QStringLiteral("%([12])"));
+            const QString t = availableText();
+            qsizetype at = 0;
+            for (auto it = place.globalMatch(t); it.hasNext();) {
+                const QRegularExpressionMatch m = it.next();
+                if (m.capturedStart() > at)
+                    segs << Segment{t.mid(at, m.capturedStart() - at), color(keys::colors::Available), {}};
+                const bool fastPlace = m.captured(1) == QLatin1String("1");
+                segs << Segment{QString::number(fastPlace ? availFast : availSlow), color(fastPlace ? keys::colors::SpeedFast : keys::colors::SpeedSlow), {}};
+                at = m.capturedEnd();
+            }
+            if (at < t.size())
+                segs << Segment{t.mid(at), color(keys::colors::Available), {}};
+            return makeSegments(segs);
+        }
         return {};
     case Qt::ForegroundRole:
         if (col == User)
@@ -744,12 +766,14 @@ QString sourceStatus(const SearchSource &s, bool torrentSrc)
         const int complete = qMax(0, s.seeds);
         QString t = QObject::tr("%n source(s)", nullptr, all);
         if (complete > 0 && complete < all)
-            t += QObject::tr(" (%1 complete)").arg(complete);
+            //: Search, the Status of an eD2k or Kad source of a torrent-like result: the sources that have the complete file ("12 sources (3 complete)")
+            t += QObject::tr(" (%n complete)", nullptr, complete);
         parts << t;
     } else if (torrentSrc) {
         parts << seedsPeersText(qMax(0, s.seeds), qMax(0, s.peers));
     } else if (s.totalSlots > 0 && s.freeSlots > 0) {
-        parts << QObject::tr("%1 of %2 available").arg(s.freeSlots).arg(s.totalSlots);
+        //: Search, the Status of one user's result: %n: free upload slots; %1: all upload slots of the user
+        parts << QObject::tr("%n of %1 available", nullptr, s.freeSlots).arg(s.totalSlots);
     } else if (s.totalSlots > 0 && s.freeSlots == 0) {
         parts << QObject::tr("%1 in queue (0 of %2 available)").arg(queueOf(s)).arg(s.totalSlots);
     } else if (!serverLabel(s).isEmpty()) {

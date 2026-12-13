@@ -59,7 +59,6 @@ KB/s
 K/s
 ms
 min
-1 byte
 %1 KB
 %1 MB
 %1 GB
@@ -93,7 +92,6 @@ Torrent
 Torrent "%1"
 Max per torrent
 Tracker
-1 tracker
 scrape %1, %2
 %1, scrape %2, %3
 Web seed
@@ -170,3 +168,6 @@ FTTH
 Satellite
 VDSL
 [sounds] %1 (%2): %3
+%n handshake
+%n ok
+(%n complete)

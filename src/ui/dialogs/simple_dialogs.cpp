@@ -366,7 +366,7 @@ void BundleFilesDialog::updateTotal()
             ++n;
             total += m_files.value(i).size;
         }
-    m_total->setText(tr("%1 of %2 files selected, %3").arg(n).arg(m_files.size()).arg(fmt::exactSizes() ? fmt::exactBytes(total) : fmt::size(total)));
+    m_total->setText(tr("%1 of %n file(s) selected, %2", nullptr, int(m_files.size())).arg(n).arg(fmt::exactSizes() ? fmt::exactBytes(total) : fmt::size(total)));
 }
 
 QList<int> BundleFilesDialog::selectedIndexes() const

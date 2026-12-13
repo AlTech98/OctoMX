@@ -112,7 +112,7 @@ bool isPlaceholder(const SearchSource &s)
 // [merge-1] "12.3 MB" for status lines
 QString humanBytes(qint64 n)
 {
-    if (n < 1024) return MX_TR("%1 bytes").arg(QString::number(n));
+    if (n < 1024) return countNoun(n, MX_TR("byte"));   // [plural-1] "1 byte", "512 bytes"
     if (n < 1024 * 1024) return MX_TR("%1 KB").arg(n / 1024);
     if (n < (qint64(1) << 30)) return MX_TR("%1 MB").arg(double(n) / (1 << 20), 0, 'f', 1);
     return MX_TR("%1 GB").arg(double(n) / (qint64(1) << 30), 0, 'f', 2);
@@ -127,6 +127,9 @@ QString addressKey(const SearchSource &s)
 }
 
 } // namespace
+
+static TypedText damagedNote(qint64 n, int unit, bool onResume);   // [plural-1] below endVerify
+
 QString valueFormatBytes(qint64 n) { return humanBytes(n); }   // mx/value_formats.h
 
 // ============================================================================ construction
@@ -4316,7 +4319,7 @@ void Download::updateStatus()
         // the classic one ("<state> - <what discovery does>", as discoveryText began with "- ")
         if (waiting > 0)
             setState(TransferState::FindingSources,
-                     MX_TT("Finding sources... (%1 wait for %2) - %3").arg(mx::typedNoun(waiting, MX_TR("unverified source"))).ours(btihOnly ? MX_TT("the torrent's file list") : MX_TT("a part hash set")).ours(disc));
+                     MX_TN("Finding sources... (%n unverified source waits for %1) - %2", "Finding sources... (%n unverified sources wait for %1) - %2", waiting).ours(btihOnly ? MX_TT("the torrent's file list") : MX_TT("a part hash set")).ours(disc));
         else if (now - qMax(m_lastDataMs, m_activatedMs) > qint64(timeout) * 1000 && openSources() == 0)
             setState(TransferState::TimedOut, MX_TT("Timed Out (Waiting for Network Reply) - %1").ours(disc));
         else
@@ -4615,7 +4618,7 @@ diag::DownloadFacts Download::diagFacts() const
     return f;
 }
 
-bool Download::setDiagnosis(const QString &text, int level)
+bool Download::setDiagnosis(const ShownText &text, int level)
 {
     if (text == m_diagnosis && level == m_diagnosisLevel) return false;
     m_diagnosis = text;
@@ -5012,7 +5015,7 @@ TypedText Download::withSourceNotes(const TypedText &head, bool withTrackers) co
     }
     if (working == 0)
         return out;
-    return best <= 0 ? MX_TT("%1, %2 report no seeds").arg(out).arg(mx::typedNoun(working, MX_TR("tracker")))
+    return best <= 0 ? MX_TN("%1, %n tracker reports no seeds", "%1, %n trackers report no seeds", working).arg(out)
                      : MX_TT("%1, trackers report %2").arg(out).arg(mx::typedNoun(best, MX_TR("seed")));
 }
 
@@ -5160,7 +5163,7 @@ void Download::candidateFailed(SourceSlot *c, const TypedText &why)
     qCInfo(lcEngine) << m_rec.id << netName(Net(fam)) << "candidate" << userText(c->key) << "failed the check (" << cn.failed
                      << "of that network," << left << "left)";
     if (cn.failed >= qMax(1, m_host->tuning().candidateNetFailures) || left == 0)
-        dropNetwork(fam, MX_TR("%1 failed the check").arg(countNoun(cn.failed, MX_TR("source"))));
+        dropNetwork(fam, MX_TR("check failed: %1").arg(countNoun(cn.failed, MX_TR("source")))   /* [plural-1] no verb to agree */);
 }
 
 void Download::dropNetwork(int fam, const QString &why)
@@ -5423,7 +5426,7 @@ void Download::watchPromotion(qint64 now)
     }
     if (ran >= promoteLimitMs(now) && !m_promoteTrusted && btCandidateReady(now)) {
         setAsideTorrent(now, m_promotePeersMax > 0
-                                 ? MX_TR("gave no file list in %1 s (%2 connected)").arg(QString::number(ran / 1000)).arg(countNoun(m_promotePeersMax, MX_TR("peer")))
+                                 ? MX_TR("gave no file list in %1 s (%2)").arg(QString::number(ran / 1000)).arg(countNoun(m_promotePeersMax, MX_TR("connected peer")))
                                  : MX_TR("had no peers in %1 s").arg(QString::number(ran / 1000)));
     }
 }
@@ -5805,16 +5808,17 @@ TypedText Download::nameSearchNote(int net, qint64 now) const
         if (st.rounds == 1)
             return st.otherSize > 0 ? MX_TT("none (searched once), %1 with this name but another size").num(st.otherSize)
                                     : MX_TT("none (searched once)");
-        return st.otherSize > 0 ? MX_TT("none (searched %1 times), %2 with this name but another size").num(st.rounds).num(st.otherSize)
-                                : MX_TT("none (searched %1 times)").num(st.rounds);
+        return st.otherSize > 0 ? MX_TN("none (searched %n time), %1 with this name but another size",
+                                        "none (searched %n times), %1 with this name but another size", st.rounds).num(st.otherSize)
+                                : MX_TN("none (searched %n time)", "none (searched %n times)", st.rounds);
     }
     // [lang-1] review 2: the counts on lines of their own (each a whole text; the interface joins them with ", ")
     QList<TypedText> parts;
     parts << MX_TT("%1 with the same size and name").arg(typedNoun(qMax(st.copies, found), MX_TR("copy"), MX_TR("copies")));
-    if (delivering) parts << MX_TT("%1 delivering").num(delivering);
-    if (confirmed) parts << MX_TT("%1 confirmed").num(confirmed);
-    if (waiting) parts << MX_TT("%1 waiting").num(waiting);
-    if (failed) parts << MX_TT("%1 did not match, dropped").num(failed);
+    if (delivering) parts << /*: copies of the file found by name and size on one network, sources not checked by a hash yet (Transfers, a download's row "By name and size: eD2k"): those whose swarm delivers data now */ MX_TN("%n delivering", "%n delivering", delivering);
+    if (confirmed) parts << /*: copies of the file found by name and size on one network, sources not checked by a hash yet (Transfers, a download's row "By name and size: eD2k"): those confirmed as the same file */ MX_TN("%n confirmed", "%n confirmed", confirmed);
+    if (waiting) parts << /*: copies of the file found by name and size on one network, sources not checked by a hash yet (Transfers, a download's row "By name and size: eD2k"): those waiting to be checked */ MX_TN("%n waiting", "%n waiting", waiting, "copies");
+    if (failed) parts << /*: copies of the file found by name and size on one network, sources not checked by a hash yet (Transfers, a download's row "By name and size: eD2k"): those that did not match and were dropped */ MX_TN("%n did not match, dropped", "%n did not match, dropped", failed);
     if (found == 0 && st.copies > 0) parts << MX_TT("already known");
     return typedList(parts);   // [lang-1] review 3: typed, ", " between
 }
@@ -5916,7 +5920,7 @@ TypedText Download::sourceStatus(const SourceSlot *s, qint64 now, int *rank) con
     int limit = m_host->tuning().maxOpenSourcesPerDownload;
     if (m_host->settings()) limit = qMin(limit, qMax(1, m_host->settings()->i(keys::transfers::MaxSourcesPerDownload)));
     if (m_singleSource) limit = 1;
-    if (openSources() >= limit) return MX_TT("Waiting (%1 already open)").arg(mx::typedNoun(openSources(), MX_TR("source")));
+    if (openSources() >= limit) return MX_TN("Waiting (%n source already open)", "Waiting (%n sources already open)", openSources());
     return unv(MX_TT("Waiting for Network Reply..."));
 }
 
@@ -5970,15 +5974,15 @@ void Download::sourceRows(QList<TransferSource> &out, QSet<int> &nets, int *acti
         }
         more.net = moreNets.size() == 1 ? Net(*moreNets.begin()) : Net::Unknown;
         more.user.net = more.net;
-        more.user.name = MX_TR("+ %1 more sources").arg(QString::number(rows.size() - kMaxRows));
+        more.user.name = MX_TR("+ %1").arg(countNoun(rows.size() - kMaxRows, MX_TR("more source")));   // [plural-1]
         more.ownName = true;   // [lang-1]
         // [lang-1] review 3: typed (these words were English in every language)
         QList<TypedText> parts;
-        if (const int n = byState.value(QStringLiteral("connected"))) parts << MX_TT("%1 connected").num(n);
-        if (const int n = byState.value(QStringLiteral("queued"))) parts << MX_TT("%1 queued").num(n);
-        if (const int n = byState.value(QStringLiteral("waiting"))) parts << MX_TT("%1 waiting").num(n);
-        if (const int n = byState.value(QStringLiteral("unavailable"))) parts << MX_TT("%1 unavailable").num(n);
-        if (const int n = byState.value(QStringLiteral("banned"))) parts << MX_TT("%1 banned").num(n);
+        if (const int n = byState.value(QStringLiteral("connected"))) parts << /*: download sources (Transfers, the "+ 3 more sources" row of a download: the sources not shown one per row): connected */ MX_TN("%n connected", "%n connected", n);
+        if (const int n = byState.value(QStringLiteral("queued"))) parts << /*: download sources that have us in their upload queue (Connection Test, a download's Other sources; Transfers, the "+ 3 more sources" row of a download) */ MX_TN("%n queued", "%n queued", n);
+        if (const int n = byState.value(QStringLiteral("waiting"))) parts << /*: download sources (Transfers, the "+ 3 more sources" row of a download: the sources not shown one per row): waiting */ MX_TN("%n waiting", "%n waiting", n, "sources");
+        if (const int n = byState.value(QStringLiteral("unavailable"))) parts << /*: download sources (Transfers, the "+ 3 more sources" row of a download: the sources not shown one per row): unavailable */ MX_TN("%n unavailable", "%n unavailable", n);
+        if (const int n = byState.value(QStringLiteral("banned"))) parts << /*: download sources (Transfers, the "+ 3 more sources" row of a download: the sources not shown one per row): banned */ MX_TN("%n banned", "%n banned", n, "sources");
         more.statusText = typedList(parts);
         more.connection = more.net == Net::Unknown ? QString() : netName(more.net);
         out << more;
@@ -6021,11 +6025,12 @@ TypedText Download::btSwarmStatus() const
     const int known = qMax(qMax(dg.knownPeers, 0), qMax(0, sn.seedsTotal) + qMax(0, sn.peersTotal));
     if (connected == 0) {
         if (!m_active || sn.paused) return MX_TT("Idle");
-        return known > 0 ? MX_TT("Connecting to the swarm (%1 known)...").arg(mx::typedNoun(known, MX_TR("peer")))
+        return known > 0 ? MX_TN("Connecting to the swarm (%n peer known)...", "Connecting to the swarm (%n peers known)...", known)
                          : MX_TT("No peers for this torrent yet, asking DHT and trackers");
     }
-    const TypedText t = known > connected ? MX_TT("%1 of %2 connected").num(connected).arg(mx::typedNoun(known, MX_TR("peer")))
-                                          : MX_TT("%1 connected").arg(mx::typedNoun(connected, MX_TR("peer")));
+    // [plural-1] the participle follows the first count, the noun its own
+    const TypedText t = known > connected ? /*: Transfers, the Status of a torrent download. %n: peers connected; %1: the peers known ("40 peers") */ MX_TN("%n of %1 connected", "%n of %1 connected", connected).arg(mx::typedNoun(known, MX_TR("peer")))
+                                          : MX_TN("%n peer connected", "%n peers connected", connected);
     if (sn.rateDownBps > 0) return MX_TT("%1, %2").arg(t).arg(rateText(sn.rateDownBps));
     return t;
 }
@@ -6116,7 +6121,7 @@ void Download::torrentRows(QList<TransferSource> &out, QSet<int> &nets, int *act
             more.bytes += p.bytes;
             more.rateBps += p.rateBps;
         }
-        more.user.name = MX_TR("+ %1 more peers").arg(QString::number(peers.size() - kTopPeers));
+        more.user.name = MX_TR("+ %1").arg(countNoun(peers.size() - kTopPeers, MX_TR("more peer")));   // [plural-1]
         more.ownName = true;   // [lang-1]
         more.connection = QStringLiteral("BitTorrent");
         // [core-5] one clean status (original WinMX wording) for the summary row: empty while some of them send (the
@@ -6214,7 +6219,7 @@ void Download::discoveryRows(QList<TransferSource> &out) const
                            .num((m_nextNameSearchMs - now + 59999) / 60000);
             else
                 when = lacksSources(now) ? MX_TT("again shortly") : MX_TT("again when the download slows down");
-            r.statusText = MX_TT("Searched %1, %2; blocks are checked by %3").arg(m_nameSearches == 1 ? MX_TT("once") : MX_TT("%1 times").num(m_nameSearches)).arg(when).ours(judgeText());
+            r.statusText = MX_TT("Searched %1, %2; blocks are checked by %3").arg(m_nameSearches == 1 ? MX_TT("once") : MX_TN("%n time", "%n times", m_nameSearches)).arg(when).ours(judgeText());
         }
         out << r;
         // one row per network: what it gave (or why it was skipped)
@@ -6254,21 +6259,21 @@ TypedText Download::discoveryText(qint64 now) const
     for (int n : std::as_const(a)) asked << netShortName(Net(n));
     const QString askedList = asked.join(QStringLiteral(", "));
     if (m_nameSearchRunning)
-        return total > 0 ? MX_TT("%1 known (%2), searching by name").num(total).user(list) : MX_TT("none known yet, searching by name");
+        return total > 0 ? /*: Transfers, the Status of a download looking for sources. %n: the download sources known; %1: how many per network, as network names and numbers ("Gnut 3, eD2k 2") */ MX_TN("%n known (%1), searching by name", "%n known (%1), searching by name", total).user(list) : MX_TT("none known yet, searching by name");
     if (m_lastAskMs && now - m_lastAskMs < qMin(60000, m_host->tuning().afsMinuteMs) && !asked.isEmpty())
-        return total > 0 ? MX_TT("%1 known (%2), asking %3").num(total).user(list).user(askedList) : MX_TT("none known yet, asking %1").user(askedList);
+        return total > 0 ? /*: Transfers, the Status of a download looking for sources. %n: the download sources known; %1: how many per network, as network names and numbers ("Gnut 3, eD2k 2"); %2: the networks asked now */ MX_TN("%n known (%1), asking %2", "%n known (%1), asking %2", total).user(list).user(askedList) : MX_TT("none known yet, asking %1").user(askedList);
     const int afs = effectiveAfs();
     if (afs > 0 && m_lastFindMs) {
         const qint64 left = m_lastFindMs + qint64(afs) * m_host->tuning().afsMinuteMs - now;
         const qint64 min = (left + 59999) / 60000;
         if (left > 60000)
-            return total > 0 ? MX_TT("%1 known (%2), next search in %3 min").num(total).user(list).num(min)
+            return total > 0 ? /*: Transfers, the Status of a download looking for sources. %n: the download sources known; %1: how many per network, as network names and numbers ("Gnut 3, eD2k 2"); %2: minutes */ MX_TN("%n known (%1), next search in %2 min", "%n known (%1), next search in %2 min", total).user(list).num(min)
                              : MX_TT("none known yet, next search in %1 min").num(min);
-        return total > 0 ? MX_TT("%1 known (%2), next search in <1 min").num(total).user(list) : MX_TT("none known yet, next search in <1 min");
+        return total > 0 ? /*: Transfers, the Status of a download looking for sources. %n: the download sources known; %1: how many per network, as network names and numbers ("Gnut 3, eD2k 2") */ MX_TN("%n known (%1), next search in <1 min", "%n known (%1), next search in <1 min", total).user(list) : MX_TT("none known yet, next search in <1 min");
     }
     if (afs == 0)
-        return total > 0 ? MX_TT("%1 known (%2), Auto Find Sources off").num(total).user(list) : MX_TT("none known yet, Auto Find Sources off");
-    return total > 0 ? MX_TT("%1 known (%2)").num(total).user(list) : none;
+        return total > 0 ? /*: Transfers, the Status of a download looking for sources. %n: the download sources known; %1: how many per network, as network names and numbers ("Gnut 3, eD2k 2") */ MX_TN("%n known (%1), Auto Find Sources off", "%n known (%1), Auto Find Sources off", total).user(list) : MX_TT("none known yet, Auto Find Sources off");
+    return total > 0 ? /*: Transfers, the Status of a download looking for sources. %n: the download sources known; %1: how many per network, as network names and numbers ("Gnut 3, eD2k 2") */ MX_TN("%n known (%1)", "%n known (%1)", total).user(list) : none;
 }
 
 
@@ -6504,7 +6509,9 @@ TypedText Download::verifyStatusText() const
     if (m_verify.total <= 0) return MX_TT("Verifying...");
     const int pct = int(qBound<qint64>(0, m_verify.done * 100 / m_verify.total, qint64(100)));
     if (m_verify.badUnits > 0)   // [lang-1] review 2: one text
-        return MX_TT("Verifying %1%... (%2 damaged so far)").num(pct).ours(m_verify.unitWord == MX_TR("block") ? countNoun(m_verify.badUnits, MX_TR("block")) : countNoun(m_verify.badUnits, MX_TR("part")));
+        return MX_TT("Verifying %1%... (%2)").num(pct)   // [plural-1] the participle follows the count
+            .arg(m_verify.unitWord == MX_TR("block") ? MX_TN("%n block damaged so far", "%n blocks damaged so far", m_verify.badUnits)
+                                                     : MX_TN("%n part damaged so far", "%n parts damaged so far", m_verify.badUnits));
     return MX_TT("Verifying %1%...").num(pct);
 }
 
@@ -6788,12 +6795,9 @@ void Download::onVerifyFinished(bool stopped)
         }
         const RangeSet bad = m_verify.bad, good = m_verify.good;
         const QString found = MX_TR("%1 (%2)").arg((inBlocks ? countNoun(m_verify.badUnits, MX_TR("block")) : countNoun(m_verify.badUnits, MX_TR("part"))), humanBytes(m_verify.badBytes));
-        // [lang-1] one text for one and one for several (no English words put into places)
-        const bool one = m_verify.badUnits == 1;
-        const QString text = stop ? (one ? MX_TR("Verification of %1 stopped: %2 is damaged; it will be downloaded again when you resume it.").arg(n, programText(found))
-                                         : MX_TR("Verification of %1 stopped: %2 are damaged; they will be downloaded again when you resume it.").arg(n, programText(found)))
-                                  : one ? MX_TR("Verified: %1 is damaged; it is being downloaded again.").arg(programText(damage))
-                                        : MX_TR("Verified: %1 are damaged; they are being downloaded again.").arg(programText(damage));
+        // [plural-1] one text whatever the count (only the counted noun follows it: Russian has three forms)
+        const QString text = stop ? MX_TR("Verification of %1 stopped: damage found in %2; the damaged data will be downloaded again when you resume it.").arg(n, programText(found))
+                                  : MX_TR("Verified: damage found in %1; the damaged data is being downloaded again.").arg(programText(damage));
         enterRepair(bad, good, stop, false);
         endVerify(text, QString());
         return;
@@ -6810,13 +6814,9 @@ void Download::onVerifyFinished(bool stopped)
         return;
     }
     const bool paused = m_userPaused;
-    const bool one = m_verify.badUnits == 1;
-    const QString text = paused ? (one ? MX_TR("Verified: %1 was damaged; it will be downloaded again when you resume it.").arg(programText(damage))
-                                       : MX_TR("Verified: %1 were damaged; they will be downloaded again when you resume it.").arg(programText(damage)))
-                                : one ? MX_TR("Verified: %1 was damaged; it is being downloaded again.").arg(programText(damage))
-                                      : MX_TR("Verified: %1 were damaged; they are being downloaded again.").arg(programText(damage));
-    endVerify(text, paused ? MX_TR("%1 damaged, downloaded again on resume").arg((inBlocks ? countNoun(m_verify.badUnits, MX_TR("block")) : countNoun(m_verify.badUnits, MX_TR("part"))))
-                           : MX_TR("%1 damaged, downloading again").arg((inBlocks ? countNoun(m_verify.badUnits, MX_TR("block")) : countNoun(m_verify.badUnits, MX_TR("part")))));
+    const QString text = paused ? MX_TR("Verified: damage found in %1; the damaged data will be downloaded again when you resume it.").arg(programText(damage))
+                                : MX_TR("Verified: damage found in %1; the damaged data is being downloaded again.").arg(programText(damage));
+    endVerify(text, damagedNote(m_verify.badUnits, inBlocks ? 0 : 1, paused));
 }
 
 void Download::onVerifyWhole(const VerifyJob::Whole &w)
@@ -6853,6 +6853,24 @@ void Download::onVerifyWhole(const VerifyJob::Whole &w)
 
 void Download::endVerify(const QString &text, const QString &status)
 {
+    endVerify(text, status.isEmpty() ? TypedText() : TypedText::untyped(status));
+}
+
+// [plural-1] "3 parts damaged, downloading again": the participle follows the count (unit: 0 block, 1 part, 2 piece)
+static TypedText damagedNote(qint64 n, int unit, bool onResume)
+{
+    if (onResume) {
+        if (unit == 0) return MX_TN("%n block damaged, downloaded again on resume", "%n blocks damaged, downloaded again on resume", n);
+        if (unit == 1) return MX_TN("%n part damaged, downloaded again on resume", "%n parts damaged, downloaded again on resume", n);
+        return MX_TN("%n piece damaged, downloaded again on resume", "%n pieces damaged, downloaded again on resume", n);
+    }
+    if (unit == 0) return MX_TN("%n block damaged, downloading again", "%n blocks damaged, downloading again", n);
+    if (unit == 1) return MX_TN("%n part damaged, downloading again", "%n parts damaged, downloading again", n);
+    return MX_TN("%n piece damaged, downloading again", "%n pieces damaged, downloading again", n);
+}
+
+void Download::endVerify(const QString &text, const TypedText &status)
+{
     m_verify.running = false;
     // [safe-1] the check after an unclean stop: the flag goes only when it ran to its end; no notice of
     // its own (the program says once that the downloads are checked), the status text tells the outcome
@@ -6865,9 +6883,9 @@ void Download::endVerify(const QString &text, const QString &status)
         m_verifyJob.release()->deleteLater();   // may be inside one of its signals
     }
     if (isFinished()) {
-        if (!status.isEmpty()) setState(TransferState(m_rec.state), TypedText::untyped(status));
+        if (!status.isEmpty()) setState(TransferState(m_rec.state), status);
     } else {
-        if (!status.isEmpty()) setVerifyNote(TypedText::untyped(status), m_userPaused);
+        if (!status.isEmpty()) setVerifyNote(status, m_userPaused);
         updateStatus();
     }
     qCInfo(lcEngine).noquote() << m_rec.id << (firstRun ? "check after an unclean stop:" : "Verify File:") << valuesMarked(m_rec, m_partPath, text);   // [iss-10]
@@ -7042,7 +7060,7 @@ void Download::enterRepair(const RangeSet &bad, const RangeSet &good, bool pause
     m_rec.state = int(paused ? TransferState::Paused : TransferState::Queued);
     m_rec.statusText = transferStateTyped(TransferState(m_rec.state));
     if (!awaitSets)
-        setVerifyNote(MX_TT("%1 damaged, %2").arg(mx::typedNoun(m_verify.badUnits, m_verify.unitWord.isEmpty() ? MX_TR("part") : m_verify.unitWord)).arg(paused ? MX_TT("downloaded again on resume") : MX_TT("downloading again")),
+        setVerifyNote(damagedNote(m_verify.badUnits, m_verify.unitWord == MX_TR("block") ? 0 : m_verify.unitWord == MX_TR("piece") ? 2 : 1, paused),
                       paused);
     qCInfo(lcEngine) << m_rec.id << "repair in place:" << userText(m_repairPath) << "missing" << bad.total() << "bytes," << (awaitSets ? "waiting for block hashes" : "");
     persist(true);
@@ -7206,18 +7224,14 @@ void Download::finishTorrentVerify(bool stopped)
         m_rec.statusText = transferStateTyped(TransferState::Queued);
         m_userPaused = false;
         m_damaged = false;
-        setVerifyNote(MX_TT("%1 damaged, downloading again").arg(mx::typedNoun(lost, MX_TR("piece"))), false);
-        endVerify(lost == 1 ? MX_TR("Verified: %1 was damaged; it is being downloaded again.").arg(programText(damage))
-                            : MX_TR("Verified: %1 were damaged; they are being downloaded again.").arg(programText(damage)),
-                  QString());
+        setVerifyNote(damagedNote(lost, 2, false), false);
+        endVerify(MX_TR("Verified: damage found in %1; the damaged data is being downloaded again.").arg(programText(damage)), QString());
         return;
     }
     const bool paused = m_userPaused;
-    endVerify(paused ? (lost == 1 ? MX_TR("Verified: %1 was damaged; it will be downloaded again when you resume it.").arg(programText(damage))
-                                  : MX_TR("Verified: %1 were damaged; they will be downloaded again when you resume it.").arg(programText(damage)))
-                     : lost == 1 ? MX_TR("Verified: %1 was damaged; it is being downloaded again.").arg(programText(damage))
-                                 : MX_TR("Verified: %1 were damaged; they are being downloaded again.").arg(programText(damage)),
-              MX_TR("%1 damaged, %2").arg(countNoun(lost, MX_TR("piece")), paused ? MX_TR("downloaded again on resume") : MX_TR("downloading again")));
+    endVerify(paused ? MX_TR("Verified: damage found in %1; the damaged data will be downloaded again when you resume it.").arg(programText(damage))
+                     : MX_TR("Verified: damage found in %1; the damaged data is being downloaded again.").arg(programText(damage)),
+              damagedNote(lost, 2, paused));
 }
 
 // ============================================================================ [ver-1] Restart Download

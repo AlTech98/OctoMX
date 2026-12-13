@@ -241,7 +241,26 @@ SOCKS, Tor, Big Buck Bunny, Ubuntu, Debian und Programmnamen (VLC, Windows Media
 ## Pluralformen
 
 Deutsch hat zwei Formen: Singular (1) und Plural (0, 2, 3 ...). In Texten mit `%n` werden beide geschrieben:
-„%n Datei“ / „%n Dateien“, „%n Quelle“ / „%n Quellen“.
+„%n Datei“ / „%n Dateien“, „%n Quelle“ / „%n Quellen“. Partizipien und Adjektive nach der Zahl ändern sich
+nicht („%n bekannt“, „%n verbunden“); Verben schon („%n wartet“ / „%n warten“, „%n liefert“ / „%n liefern“).
+
+| Englisch | Deutsch | Anmerkungen |
+|---|---|---|
+| %1 of %n files | %1 von %n Datei / %1 von %n Dateien | „von“ verlangt den Dativ: „von %n Stichwörtern“, „von %n Paketen“, „von %n Ergebnissen“; „mehr als %n Kanälen“ nach „in“ |
+| %1 of %n ... (Verb hängt an %1) | Bezeichnung voran: „Antwortend: %1 von %n Indizes“, „Verschleiert gesendet: %1 von %n Paketen“ | so hängt kein Wort von %1 ab; beschreibt der Zusatz aber die Gesamtmenge %n, steht er nach %n: „%1 von %n mit Stücken, die uns fehlen“ (%n: Peers mit solchen Stücken, %1: die davon, die uns warten lassen) |
+| %n of %1 active | %n von %1 aktiv (beide Formen gleich) | |
+| %n times | %n-mal | „keine (%n-mal gesucht)“ |
+| %n timed out | %n Timeout / %n Timeouts | |
+| %n ok | %n erfolgreich | „%n OK“ wäre wie das Englische |
+| %n other (Fehlerart) | %n sonstiger / %n sonstige | |
+| %n attempt(s) als eingesetzter Teil (%2) | %n Versuch / %n Versuche; im Satz „(%2 erfolglos)“, nie „nach %2“ (Dativ) | |
+| primary link, rats-search link | primäre Verbindung, rats-search-Link | |
+| lookup | Abfrage | |
+| mapping (UPnP) | Zuordnung | |
+| a counted piece after a preposition (damage found in %2) | Klammer statt Präposition: „Schäden gefunden (%2)“ | der eingesetzte Teil steht im Nominativ |
+| Pronomen, Artikel, Adjektive mit Endung | nach dem Gezählten im `<extracomment>`: „hat uns in ihrer Upload-Warteschlange“ (Quelle), „%n weiterer Peer“, „%n weitere Quelle“, „%n sonstiger“ (Versuch) | Partizipien bleiben gleich |
+| and %n more | Dateien: „und %n weitere“; gemischt (Dateien, Downloads, Torrents): „und noch %n“; Fehler, Tracker: „und %n weiterer“ / „und %n weitere“ | „and 1 more of this kind“ (Dateien) = „und 1 weitere dieser Art“ |
+| Available users: %1 + %2 | Verfügbare Benutzer: %1 + %2 | Bezeichnung, kein Wort nach der Summe |
 
 ## Tastenkürzel (&)
 

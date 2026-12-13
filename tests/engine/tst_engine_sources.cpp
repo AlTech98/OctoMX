@@ -616,7 +616,7 @@ void TstEngineSources::provisionalNeedsWholeFileHash()
     const QString id = env.engine->download(req(QStringLiteral("btih-only.mp4"), data, h, {cand}));
     QTest::qWait(2500);
     QVERIFY(gn->stats.isEmpty());   // never opened
-    QVERIFY2(env.info(id).statusText.contains(QLatin1String("wait for the torrent's file list")), qPrintable(env.info(id).statusText));
+    QVERIFY2(env.info(id).statusText.contains(QLatin1String("waits for the torrent's file list")), qPrintable(env.info(id).statusText));   // [plural-1] one source: "waits"
     QCOMPARE(rowStatus(env.info(id), QStringLiteral("cand")), QStringLiteral("Not used yet: unverified (waiting for the torrent's file list to check it)"));
 }
 
