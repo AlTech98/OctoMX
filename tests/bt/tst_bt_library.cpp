@@ -33,7 +33,8 @@ mx::bt::BtPlugin::Counts countsOf(const Node &n)
 }
 
 // n small files, every one different
-QList<mx::SharedFile> makeLibrary(const QString &dir, int n)
+// salt: makes the info hashes this run's own (librarySeedsQuietOnTheLan)
+QList<mx::SharedFile> makeLibrary(const QString &dir, int n, const QByteArray &salt = {})
 {
     QDir().mkpath(dir);
     QList<mx::SharedFile> out;
@@ -41,7 +42,7 @@ QList<mx::SharedFile> makeLibrary(const QString &dir, int n)
         const QString path = QStringLiteral("%1/file%2.bin").arg(dir).arg(i, 5, 10, QLatin1Char('0'));
         QFile f(path);
         if (!f.open(QIODevice::WriteOnly)) return {};
-        f.write(QByteArray(8000, char(i & 0xff)) + QByteArray::number(i));
+        f.write(QByteArray(8000, char(i & 0xff)) + QByteArray::number(i) + salt);
         f.close();
         mx::SharedFile s;
         s.path = path;
@@ -594,21 +595,52 @@ void TstBtLibrary::librarySeedsRunOutsideTheQueue()
 // the announces of a torrent that starts come first, about one a second with 300 torrents (libtorrent's interval:
 // 5 minutes divided by the number of torrents). A LAN peer that downloads a shared file still finds the seed:
 // its own announce reaches the seed's session, which connects to it. After a restart the same holds for seeds
-// saved without the flag (6.01 and older)
+// saved without the flag (6.00 and older).
+// [bt-3] Both halves need multicast that comes back on the loopback: checked first, by one datagram to the LSD
+// group; where it does not come back the test is skipped and says what was not proven (a count of 0 would prove
+// nothing there). The LAN peer's announce is sent by the test from 127.0.0.1, in the form libtorrent's lsd.cpp
+// sends (render_lsd_packet): with the peer's own LSD at 127.0.0.2 the macOS runner never got the file (most
+// likely the source address: the seed connects to the address an announce comes from, and macOS need not send
+// from the address given as the multicast interface, 127.0.0.2, but from the first one of lo0, 127.0.0.1)
 void TstBtLibrary::librarySeedsQuietOnTheLan()
 {
-    const int n = 300;
-    const QString root = freshDir(QStringLiteral("lsd"));
-    const QList<mx::SharedFile> lib = makeLibrary(root + QStringLiteral("/lib"), n);
-    QCOMPARE(int(lib.size()), n);
-    const QString mine = root + QStringLiteral("/dl/mine.bin");
-    makeFile(mine, 300000, 12);
     QNetworkInterface lo;
     for (const QNetworkInterface &i : QNetworkInterface::allInterfaces())
         if (i.flags() & QNetworkInterface::IsLoopBack) lo = i;
+    const QHostAddress lsdGroup(QStringLiteral("239.192.152.143"));
     QUdpSocket group;
     QVERIFY(group.bind(QHostAddress::AnyIPv4, 6771, QUdpSocket::ShareAddress | QUdpSocket::ReuseAddressHint));
-    QVERIFY(group.joinMulticastGroup(QHostAddress(QStringLiteral("239.192.152.143")), lo));
+    QVERIFY(group.joinMulticastGroup(lsdGroup, lo));
+    QUdpSocket out;   // what a LAN peer sends, from 127.0.0.1
+    QVERIFY(out.bind(QHostAddress::LocalHost, 0));
+    out.setMulticastInterface(lo);
+    out.setSocketOption(QAbstractSocket::MulticastLoopbackOption, 1);
+    {
+        const QByteArray probe = QByteArrayLiteral("OctoMX multicast probe ") + QByteArray::number(QRandomGenerator::global()->generate64(), 16);
+        bool back = false;
+        if (out.writeDatagram(probe, lsdGroup, 6771) == probe.size())
+            back = QTest::qWaitFor([&] {
+                while (group.hasPendingDatagrams())
+                    if (group.receiveDatagram().data() == probe) return true;
+                return false;
+            }, 3000);
+        if (!back)
+            QSKIP("multicast on the loopback does not come back on this machine (a datagram to 239.192.152.143:6771 "
+                  "was not received in 3 s): not proven here that shared files are not announced on the LAN, nor "
+                  "that a LAN peer still finds their seed");
+    }
+    // Loopback multicast is shared by the whole machine: another program that seeds the same torrents (this test in
+    // another build or ctest at the same time) would answer the LAN peer's announce too, and the peer keeps one
+    // connection from 127.0.0.1: measured, the other test's seed connected to this test's peer in the same
+    // millisecond and was refused only because it came second. So this run's files, and their info hashes, are
+    // its own; the announces are counted by the seed's port, and the file must come from this seed (below)
+    const QByteArray salt = QByteArray::number(QRandomGenerator::global()->generate64(), 16);
+    const int n = 300;
+    const QString root = freshDir(QStringLiteral("lsd"));
+    const QList<mx::SharedFile> lib = makeLibrary(root + QStringLiteral("/lib"), n, salt);
+    QCOMPARE(int(lib.size()), n);
+    const QString mine = root + QStringLiteral("/dl/mine.bin");
+    makeFile(mine, 300000, quint32(QRandomGenerator::global()->generate()));
     QHash<QString, int> heard;   // info hash -> announces of the seed
     int seedPort = 0;
     auto listen = [&] {
@@ -656,35 +688,65 @@ void TstBtLibrary::librarySeedsQuietOnTheLan()
         int library = 0;
         for (const QString &id : std::as_const(seeded)) library += heard.value(id);
         qInfo("round %d: announces on the LAN: own torrent %d, shared files %d (%d info hashes heard)", round, heard.value(own), library, int(heard.size()));
-        if (!heard.value(own))
-            QSKIP("no multicast on the loopback here (the own torrent's announce did not arrive)");
+        // multicast comes back here (the probe above): the session's own announces must arrive, else a count of 0
+        // for the shared files would say nothing
+        QVERIFY2(heard.value(own) > 0, "the own torrent was not announced on the LAN");
         QCOMPARE(library, 0);
         if (round == 0) {
-            // a LAN peer that downloads a shared file announces it itself: the seed connects to it
+            // a LAN peer that downloads a shared file announces it itself: the seed connects to it. The peer has
+            // no LSD of its own (the announce is the test's, above), nobody gives it the seed's address
             lt::settings_pack p;
-            p.set_str(lt::settings_pack::listen_interfaces, "127.0.0.2:0");
-            p.set_str(lt::settings_pack::outgoing_interfaces, "127.0.0.2");
+            p.set_str(lt::settings_pack::listen_interfaces, "127.0.0.1:0");
+            p.set_str(lt::settings_pack::outgoing_interfaces, "127.0.0.1");
             p.set_bool(lt::settings_pack::enable_dht, false);
-            p.set_bool(lt::settings_pack::enable_lsd, true);
+            p.set_bool(lt::settings_pack::enable_lsd, false);
             p.set_bool(lt::settings_pack::enable_upnp, false);
             p.set_bool(lt::settings_pack::enable_natpmp, false);
             p.set_bool(lt::settings_pack::disable_hash_checks, true);   // it keeps no data
             lt::session_params sp(p);
             sp.disk_io_constructor = lt::disabled_disk_io_constructor;
             lt::session peer(std::move(sp));
+            QVERIFY(QTest::qWaitFor([&] { return peer.listen_port() != 0; }, 10000));
             const QString want = seeded.value(QFileInfo(lib.first().path).canonicalFilePath());
             QVERIFY(!want.isEmpty());
             lt::add_torrent_params atp = lt::parse_magnet_uri(QStringLiteral("magnet:?xt=urn:btih:%1").arg(want).toStdString());
             atp.save_path = (root + QStringLiteral("/peer")).toStdString();
+            // started at once: an announce made while the torrent waits for the queue (paused, auto managed: half
+            // a second) brings the seed's connection to a session that refuses it ("no active torrents"), and the
+            // seed tries again only about 15 s later (measured here)
+            atp.flags &= ~(lt::torrent_flags::paused | lt::torrent_flags::auto_managed);
             lt::torrent_handle h = peer.add_torrent(std::move(atp));
-            QVERIFY2(QTest::qWaitFor([&] { return h.status().is_seeding; }, 30000), "the LAN peer did not get the shared file");
+            // as libtorrent's lsd.cpp writes it, again every 5 s as long as the file has not come (libtorrent
+            // repeats its own announce too)
+            const QByteArray search = QStringLiteral("BT-SEARCH * HTTP/1.1\r\nHost: 239.192.152.143:6771\r\nPort: %1\r\n"
+                                                     "Infohash: %2\r\n\r\n\r\n").arg(peer.listen_port()).arg(want).toLatin1();
+            int sent = 0;
+            QElapsedTimer w;
+            w.start();
+            const bool got = QTest::qWaitFor([&] {
+                if (h.status().is_seeding) return true;
+                if (w.elapsed() >= sent * 5000) {
+                    if (out.writeDatagram(search, lsdGroup, 6771) != search.size())
+                        qWarning("the LAN peer's announce was not sent: %s", qPrintable(out.errorString()));
+                    ++sent;
+                }
+                return false;
+            }, 30000);
+            const lt::torrent_status st = h.status();
+            QVERIFY2(got, qPrintable(QStringLiteral("the LAN peer did not get the shared file (%1 announces from 127.0.0.1:%2, "
+                                                    "%3 peers connected, %4 bytes)")
+                                         .arg(sent).arg(peer.listen_port()).arg(st.num_peers).arg(st.total_wanted_done)));
+            qInfo("the LAN peer got the shared file after %d announces, %lld ms", sent, qint64(w.elapsed()));
+            // and from this seed (any other seed of the same torrent on this machine would have answered as well)
+            QVERIFY2(QTest::qWaitFor([&] { return a.snap(want).uploadedBytes >= lib.first().size; }, 10000),
+                     qPrintable(QStringLiteral("the seed sent %1 of %2 bytes").arg(a.snap(want).uploadedBytes).arg(lib.first().size)));
         } else {
             QCOMPARE(a.snap(own).state, mx::TransferState::Seeding);
         }
         a.plugin->stop();
         a.destroy();
         if (round == 0) {
-            // as 6.01 and older saved them: no "disable_lsd" in the resume data of the shared files
+            // as 6.00 and older saved them: no "disable_lsd" in the resume data of the shared files
             int rewritten = 0;
             for (const QString &id : std::as_const(seeded)) {
                 QFile f(root + QStringLiteral("/a/bt/torrents/") + id + QStringLiteral(".fastresume"));
