@@ -33,6 +33,9 @@ if(NOT CMAKE_CROSSCOMPILING)
     if(MX_PYTHON3)
         add_test(NAME mxversion_matches_cmake
                  COMMAND ${MX_PYTHON3} -I ${CMAKE_SOURCE_DIR}/tools/release/mxversion.py check ${PROJECT_VERSION} ${MX_VERSION_SHOWN})
+        # [small-1] the site check's version rule: only "OctoMX <older> and newer" may differ from the release
+        add_test(NAME site_check_versions COMMAND ${MX_PYTHON3} -I ${CMAKE_SOURCE_DIR}/tools/site/check.py --self-test)
+        set_tests_properties(site_check_versions PROPERTIES ENVIRONMENT "PYTHONDONTWRITEBYTECODE=1")
     endif()
 endif()
 # [pkg-1c] a copy installed by a system package: its texts translated, the package file's values (manager, upgrade)

@@ -452,6 +452,7 @@ public:
     // [i2p-3] tests
     int heldPresenceCount() const { return int(m_heldPresence.size()); }
     QString knownName(const QString &userId) const { return m_users.value(userId).name; }
+    int sharedCount() const { return int(m_shared.size()); }   // [small-1] the list searches are answered from
     void controlForTest(const QString &nodeId, const QJsonObject &o) { handleControl(nodeId, o); }
     void topicForTest(const QString &topic, const QByteArray &env) { onTopic(topic, QString(), env); }
     static constexpr qint64 kCoarseStepMs = 30000, kCoarseShiftMinMs = 30000, kCoarseShiftMaxMs = 270000;

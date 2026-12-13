@@ -18,7 +18,8 @@
 #   * a page does not parse cleanly (unclosed or crossed elements, duplicate ids or attributes), or
 #     breaks the Content-Security-Policy (inline script or style);
 #   * the site is larger than 5 MB or holds an archive;
-#   * with --release: version, file names or SHA-256 in the page differ from the release dir;
+#   * with --release: version, file names or SHA-256 in the page differ from the release dir (the one
+#     other version allowed: "OctoMX <x> and newer" with x not newer than the release);
 #   * a torrent of the release does not parse, its info is not exactly name / length / piece length /
 #     pieces, name, length or pieces (re-hashed from the archive, with --release) do not match, its
 #     first web seed is not the GitHub release address, or the magnet link in the page carries
@@ -32,7 +33,7 @@ set -euo pipefail
 export PYTHONDONTWRITEBYTECODE=1   # no __pycache__ next to the scripts
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
-[ $# -ge 1 ] || { sed -n '3,30p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+[ $# -ge 1 ] || { sed -n '3,31p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 rc=0
 python3 "$HERE/check.py" "$@" || rc=1
 for s in check-no-dashes.sh check-names.sh check-content.sh; do

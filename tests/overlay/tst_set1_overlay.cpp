@@ -188,8 +188,9 @@ private slots:
         A.settings.setValue(QString(mx::keys::library::SharedTypes), types);
         QVERIFY(A.lib->waitIdle(30000));
         QTRY_COMPARE_WITH_TIMEOUT(A.lib->sharedFiles().size(), 1, 10000);
-        QSignalSpy pushed(A.lib.get(), &mx::Library::sharedFilesUpdated);
-        QVERIFY(pushed.wait(5000));   // the plugin got the new list
+        // [small-1] the plugin holds the new list (the Library pushes a removal at once, in the same step
+        // that changes its own list, so a spy on sharedFilesUpdated made now may come after the push)
+        QTRY_COMPARE_WITH_TIMEOUT(A.plugin->sharedCount(), 1, 10000);
         QCOMPARE(search(2), QStringList{QStringLiteral("bunny public.mkv")});
 
         QSignalSpy res(B->plugin, &mx::NetworkPlugin::browseResults);

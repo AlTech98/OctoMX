@@ -40,7 +40,7 @@ part	2	jobs=2
 part	3	jobs=2 new
 part	4	jobs=2 run=offscreen,cocoa,live base=1130
 
-# ---- part 1: about 18 min
+# ---- part 1: about 21 min
 stream_stream_play	1	199
 soulseek_review	1	158	pin
 i2p_privacy	1	151
@@ -112,7 +112,7 @@ ui_langfit_de_100	1	25
 ui_langfit_pt_BR_100	1	25
 ui_langfit_ru_100	1	25
 
-# ---- part 2: about 18 min
+# ---- part 2: about 24 min
 # [iss-14] ed2k_publish: 610 s measured on Linux at -j2 (no Mac run yet); the planner moves it after a run
 ed2k_publish	2	610
 soulseek_engine	2	296	pin
@@ -184,7 +184,7 @@ ui_langfit_de_125	2	25
 ui_langfit_pt_BR_125	2	25
 ui_langfit_ru_125	2	25
 
-# ---- part 3: about 18 min
+# ---- part 3: about 22 min
 # [iss-14] ed2k_netguard: Linux only (LD_PRELOAD), a note on the Mac
 ed2k_netguard	3	0
 kad_unit	3	195
@@ -261,7 +261,7 @@ ui_langfit_de_150	3	25
 ui_langfit_pt_BR_150	3	25
 ui_langfit_ru_150	3	25
 
-# ---- part 4: about 19 min, offscreen+cocoa+live
+# ---- part 4: about 21 min, offscreen+cocoa+live
 ui_tst_lang	3	3
 ui_tst_lang_values	3	2
 lang_checks	3	3
@@ -271,3 +271,25 @@ ui_langfit_it_100	2	25
 ui_langfit_it_125	3	25
 ui_langfit_it_150	1	25
 ui_langfit_pseudo	2	25
+# [small-1] the tests added after the last plan (until now they ran in part 3, the part marked new): seconds
+# measured on Linux (no Mac run yet), each put where the planner puts a new test (the part that ends first with
+# it); the next plan from a Mac run moves them. Linux only, in tools/mac/test-skips.txt: engine_engine_rename_race,
+# netpolicy_netns
+engine_engine_rename_review2	3	316
+engine_engine_names	1	231
+engine_engine_rename_review	4	125
+engine_engine_rename	4	19
+ui_langfit_markup	4	18
+bt_rename	4	15
+engine_engine_netcol	4	11
+ui_tst_themes_review	4	8
+engine_mxcli_no_marks	4	4
+ui_tst_shown_text	4	3
+ui_tst_pkg_texts	4	3
+ui_tst_themes	4	2
+ui_tst_iss10	4	1
+ui_tst_iss12	4	1
+ui_tst_iss15	4	1
+ui_tst_log_privacy	4	0
+mxversion_matches_cmake	4	0
+site_check_versions	4	0

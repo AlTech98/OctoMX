@@ -56,6 +56,55 @@ def bad(msg):
     problems.append(msg)
 
 
+# [small-1] every "OctoMX <version>" on index.html is the release's version. The one other mention
+# allowed is an older version followed by "and newer" (the eD2k note of a build with --ed2k-web-source,
+# tools/site/build.py ED2K_NOTE_WEB: "OctoMX 5.15 and newer fetch from it"): the version must not be
+# newer than the release. Versions compare as numbers (5.9 < 5.15 < 6.00 < 6.01 < 6.10).
+VERSION_MENTION = re.compile(r"OctoMX (?:v)?(\d+\.\d+(?:\.\d+)?)(\s+and\s+newer\b)?")
+
+
+def version_key(v):
+    return tuple(int(x) for x in v.split("."))
+
+
+def version_mentions(index, version):
+    """The problems of the "OctoMX <version>" mentions in index against the release version."""
+    out = []
+    for v, newer in sorted(set(VERSION_MENTION.findall(index))):
+        if v == version:
+            continue
+        if newer and re.fullmatch(r"\d+\.\d+(?:\.\d+)?", version) and version_key(v) <= version_key(version):
+            continue
+        what = f"OctoMX {v} and newer" if newer else f"OctoMX {v}"
+        out.append(f"index.html names {what}, the release is {version}")
+    return out
+
+
+def self_test():
+    """--self-test: the version rule on known good and bad pages."""
+    note = "The eD2k link names GitHub as a web source too: OctoMX 5.15 and newer fetch from it"
+    cases = [  # (page, release, problems expected)
+        (f"<h1>OctoMX 6.00</h1><p>{note}</p>", "6.00", 0),
+        (f"<h1>OctoMX 6.00</h1><p>The eD2k link: OctoMX 5.15 and\n  newer fetch from it</p>", "6.00", 0),
+        ("<h1>OctoMX 6.00</h1><p>OctoMX 6.00 and newer</p>", "6.00", 0),
+        ("<h1>OctoMX 6.10</h1><p>OctoMX 6.01 and newer; OctoMX 5.9 and newer</p>", "6.10", 0),
+        (f"<h1>OctoMX 6.00</h1><p>{note}</p><p>Download OctoMX 5.15</p>", "6.00", 1),
+        ("<h1>OctoMX 6.00</h1><p>OctoMX 7.00 and newer fetch from it</p>", "6.00", 1),
+        ("<h1>OctoMX 6.00</h1><p>OctoMX 6.01 and newer</p>", "6.00", 1),
+        ("<h1>OctoMX 5.15</h1><p>OctoMX 5.9 and newer</p><p>OctoMX 5.15.1</p>", "5.15", 1),
+        ("<h1>OctoMX 6.00</h1><p>OctoMX 5.15 and older</p>", "6.00", 1),
+        ("<h1>OctoMX 6.00</h1><p>OctoMX 5.15 and newerish</p>", "6.00", 1),
+    ]
+    fails = 0
+    for page, release, want in cases:
+        got = version_mentions(page, release)
+        if len(got) != want:
+            fails += 1
+            print(f"check.py self-test: release {release}, {page!r}: {len(got)} problem(s), want {want}: {got}")
+    print(f"check.py self-test: {len(cases) - fails} of {len(cases)} cases right")
+    return 1 if fails else 0
+
+
 def load_ed2k():
     spec = importlib.util.spec_from_file_location("ed2k_link", Path(__file__).with_name("ed2k-link.py"))
     mod = importlib.util.module_from_spec(spec)
@@ -495,9 +544,14 @@ def check_apt(site, info, index):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("site")
+    ap.add_argument("site", nargs="?")
     ap.add_argument("--release")
+    ap.add_argument("--self-test", action="store_true", help="check the version rule on known pages and stop")
     a = ap.parse_args()
+    if a.self_test:
+        return self_test()
+    if not a.site:
+        ap.error("the built site folder is needed")
     site = Path(a.site).resolve()
     if not (site / "index.html").is_file():
         print(f"check: {site} has no index.html", file=sys.stderr)
@@ -761,9 +815,8 @@ def main():
         for h in set(re.findall(r"(?<![0-9a-f])[0-9a-f]{64}(?![0-9a-f])", index)):
             if h not in sums.values():
                 bad(f"index.html has a SHA-256 that is not in SHA256SUMS: {h}")
-        for v in set(re.findall(r"OctoMX (?:v)?(\d+\.\d+(?:\.\d+)?)", index)):
-            if v != version:
-                bad(f"index.html names OctoMX {v}, the release is {version}")
+        for msg in version_mentions(index, version):
+            bad(msg)
         if f"OctoMX {version}" not in index:
             bad(f"index.html does not name OctoMX {version}")
     else:

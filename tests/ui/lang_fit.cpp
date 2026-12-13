@@ -574,6 +574,7 @@ int main(int argc, char **argv)
     qputenv("MX_PORT_MAPPING", "0");
     // an offscreen screen large enough for 150 % (the default 800x600 one limits the scale to 100 %)
     QTemporaryDir screenDir;
+    QString startDir;
     if (qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM") || qgetenv("QT_QPA_PLATFORM") == "offscreen") {
         const QString cfg = screenDir.filePath(QStringLiteral("screen.json"));
         QFile f(cfg);
@@ -581,11 +582,23 @@ int main(int argc, char **argv)
             f.write("{ \"synchronousWindowSystemEvents\": false, \"windowFrameMargins\": false, \"screens\": [ { \"name\": \"fit\", "
                     "\"x\": 0, \"y\": 0, \"width\": 2560, \"height\": 1600, \"logicalDpi\": 96, \"logicalBaseDpi\": 96, \"dpr\": 1 } ] }");
         f.close();
-        qputenv("QT_QPA_PLATFORM", QByteArray("offscreen:configfile=") + cfg.toUtf8());
+#ifdef Q_OS_WIN
+        // [wine-fit] Qt cuts the platform's arguments at every ':', so "C:\...\screen.json" was the file "C": a
+        // fatal error before the first line (exit 2 under wine, nothing on stderr). The file is named from its own
+        // folder, the current one while the application starts (the temporary folder can be on another drive)
+        const QString arg = QStringLiteral("screen.json");
+        startDir = QDir::currentPath();
+        QDir::setCurrent(screenDir.path());
+#else
+        const QString arg = cfg;
+#endif
+        qputenv("QT_QPA_PLATFORM", QByteArray("offscreen:configfile=") + arg.toUtf8());
     }
 
     preApplicationSetup();
     QApplication app(argc, argv);
+    if (!startDir.isEmpty())
+        QDir::setCurrent(startDir);   // relative --report, --known and --shots paths
     // the same profile folder and free space in every run: pictures of two runs can be compared pixel by pixel
     qputenv("MX_FREE_SPACE_BYTES", "149250000000");
     const QString profile = QDir(QDir::tempPath()).filePath(QStringLiteral("mx_langfit-%1-%2/profile").arg(g.lang).arg(g.scale));
@@ -607,6 +620,9 @@ int main(int argc, char **argv)
         QCoreApplication::installTranslator(&markup);   // the last one installed is asked first
     applyUiScale(core->settings());
     installClassicLook(&app);
+    // [wine-fit] what the texts were measured with (a run on another system can be compared)
+    fprintf(stderr, "font %s from %s, platform %s\n", qPrintable(uiFontFamily()), qPrintable(uiFontSource()),
+            qPrintable(QGuiApplication::platformName()));
     core->start();
     SettingsBinder::setMessageHook([](QWidget *, const QString &, const QString &) {});
     SettingsBinder::setAskHook([](QWidget *, const QString &, const QString &, int, int def) { return def; });
