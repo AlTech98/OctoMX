@@ -18,6 +18,10 @@
 
 #include <atomic>
 #include <memory>
+#include <mutex>
+#include <set>
+
+#include <libtorrent/info_hash.hpp>
 
 namespace libtorrent { struct plugin; }
 
@@ -52,6 +56,25 @@ struct PacingState {
 };
 
 std::shared_ptr<libtorrent::plugin> makePacingPlugin(std::shared_ptr<PacingState> state);
+
+// [iss-12] The torrents whose file names are not decided yet (Worker::holdForNames): every file is at priority 0, so
+// libtorrent takes one for finished the moment its metadata arrives and drops the seeds that just gave it (or they
+// drop it). A connection of such a torrent that ends is marked for a fast reconnect (libtorrent's own mark, at most
+// twice per peer): once the names are decided, its seeds are connected again at once instead of after
+// min_reconnect_time (60 s; Worker::recountPeers makes libtorrent count them as candidates again). Filled by the
+// worker, read in libtorrent's network thread.
+class NamesWait {
+public:
+    void add(const libtorrent::info_hash_t &ih);
+    void remove(const libtorrent::info_hash_t &ih);
+    bool has(const libtorrent::info_hash_t &ih) const;
+
+private:
+    mutable std::mutex m_mutex;
+    std::set<libtorrent::sha1_hash> m_ids;   // v1 and the truncated v2 of each (a hybrid shows its v2 only after the metadata)
+};
+
+std::shared_ptr<libtorrent::plugin> makeNamesWaitPlugin(std::shared_ptr<NamesWait> wait);
 
 } // namespace bt
 } // namespace mx

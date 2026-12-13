@@ -76,6 +76,9 @@ add_library(mxapi STATIC
     # [i2p-1] the I2P router (a program of its own), off by default
     mx/i2p.h
     i2p_router.cpp
+    # [iss-12] the names a download can be renamed to (Rename..., issue #43)
+    mx/file_names.h
+    file_names.cpp
 )
 target_include_directories(mxapi PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 # [iss-11] L-d the crash handler's pthread_create wrapper (Linux) is left out of sanitizer builds (their runtime

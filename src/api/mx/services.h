@@ -303,6 +303,29 @@ public:
     // ---- [added by ui-l] the traffic of the file behind every row of both lists (key: the transfer id),
     // over all networks, each byte counted once. Built on every call: ask only while it is shown.
     virtual QHash<QString, FileTraffic> fileTraffic() const { return {}; }
+
+    // ---- [added by iss-12] "Rename..." (issue #43) of a download in any state or a finished one. The name
+    // shown and the name on the disk change: the file of a plain download or of a torrent of one file,
+    // the top folder of a torrent of several files; `inner` names a file or folder inside such a torrent
+    // instead (a path as in TransferInfo::files, or the folder part of one). What identifies the download
+    // does not change: no hash, no source, the torrent's info-hash and what peers and trackers see stay,
+    // nothing is hashed again. newName is one name (mx/file_names.h: repaired names are taken as they are
+    // repaired, a folder or an existing file is refused, never overwritten). A plain file is renamed at
+    // once; a torrent's files are renamed by BitTorrent: true = started, the outcome arrives in
+    // downloadRenamed (and the row). false = refused at once, *error says why in plain words.
+    // canRenameDownload: false with *why (tool tip) when it cannot be renamed now. Default: not supported.
+    virtual bool canRenameDownload(const QString &id, QString *why = nullptr) const
+    {
+        Q_UNUSED(id)
+        if (why) *why = tr("This core cannot rename downloads.");
+        return false;
+    }
+    virtual bool renameDownload(const QString &id, const QString &newName, const QString &inner = QString(), QString *error = nullptr)
+    {
+        Q_UNUSED(id) Q_UNUSED(newName) Q_UNUSED(inner)
+        if (error) *error = tr("This core cannot rename downloads.");
+        return false;
+    }
 signals:
     void transferAdded(const mx::TransferInfo &t);
     void transferChanged(const mx::TransferInfo &t);          // throttled to ~1/s per transfer
@@ -321,6 +344,8 @@ signals:
     // ("Verified: 'name' is intact."), for the Transfers page's notice
     void downloadNotice(const QString &id, const QString &text);
     void downloadTrackers(const QString &id, const mx::TorrentTrackers &trackers);   // [trk-1] answer to requestTrackers()
+    // [iss-12] the outcome of renameDownload(): ok, or why nothing changed (also in downloadNotice)
+    void downloadRenamed(const QString &id, bool ok, const QString &text);
 };
 
 // ---------------------------------------------------------------- shared files page

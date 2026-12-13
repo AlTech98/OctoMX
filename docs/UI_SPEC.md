@@ -1845,6 +1845,52 @@ Fidelity checks must treat these as intentional (the classic forms stay reachabl
   other servers are added. A torrent only over I2P [i2p-1] keeps only trackers inside I2P (`.i2p` addresses): others
   the user adds are not used by it (also not after a restart or a move there); its planned list shows those inside I2P
   and those of `Trackers inside I2P`.
+* **Rename** [iss-12] (issue #43): `Rename...` (shortcut `F2`, shown in the menu) after `Change Destination...` in the
+  download file-row menu; F2 on the downloads list renames the one selected download. One row only (greyed with
+  "Works on one item at a time" for several, greyed with the reason for a download that cannot be renamed now: being
+  finished, moved, verified, restarted, streamed, a torrent without its file list or outside the BitTorrent session).
+  The `Rename` window (`renameDialog`, fixed 400 x 196 design px, 226 with the choice box): `New name for "<name>":`,
+  the name box (`renameEdit`, the name without its extension selected), a hint line (`renameHint`: what is wrong with
+  the name, or `Not every system can store this name; it will be: <repaired>`), a note (`renameNote`: what the
+  networks keep: the torrent's info-hash and magnet name, or the hashes and the name searches use), `OK` (`renameOk`,
+  greyed while the name cannot be used) and `Cancel` (`renameCancel`). The rules (`src/api/mx/file_names.h`) are
+  those of Windows on every system: refused are an empty name, `.`, `..` and names with `/` or `\`; repaired are
+  `< > : " | ? *` and control characters (to `_`), leading / trailing spaces and trailing dots (removed), the device
+  names `CON PRN AUX NUL COM1-9 LPT1-9`, also with `¹ ² ³` (a `_` after the base) and names over 255 characters or
+  bytes (cut before the extension). Refused too is a name of the form OctoMX and BitTorrent give their working files
+  (ending in `.part`, `.part.met`, `.part.moving`, `.renaming`, `.parts`, `.!mx`; the hint says so), except the item's
+  own name (the name it had before a rename, or a torrent file's own name), which can always be given back. On the disk a
+  change of case only on a disk that does not tell case apart and a path the system cannot take are refused; a name
+  another download in that folder uses now or when it is finished (any network) is refused with a message box.
+  Names that differ only in Unicode form (and in case on such a disk) are the same name. A rename never replaces
+  what is on the disk, also when it appears in the moment of the rename, and never copies. A torrent is paused
+  while its files move (trackers see a stop and a start) and runs on as before (running, queued or paused, also
+  after OctoMX was stopped in the middle); a pause, resume, removal or check given meanwhile is done when the rename
+  ends, `Change Destination` is refused until then. The names of a torrent's files are decided before it can write
+  (a `.torrent` at the add, a magnet link at its metadata, before any download): a file that another torrent
+  (open or I2P) has or will write, unless that one is complete and of the same size, or that is another
+  download's or a shared library file of another size, gets the free name `<name> (2).<ext>`, and the status
+  line says so ("A file of that name in this folder belongs to another download, another torrent or the
+  library: this torrent writes "a.bin" as "a (2).bin"."); anything else is as before (a file of its name and
+  size on the disk is taken as its data and checked: a torrent added where its data is seeds it). Limits,
+  said plainly: a file of the same name and exactly the same size is taken as the torrent's data, checked
+  and rewritten where it differs, also when OctoMX knows it as another torrent's complete file or a finished
+  download (that one is not checked again; the log names both); a file of the torrent's name that OctoMX
+  does not know, of any size, is taken as its data too, rewritten where it differs and cut or extended to
+  the torrent's size; files other programs put there later cannot be protected. When the names cannot be
+  put in effect (the folder `.<id>.names` beside the files cannot be made: no write access, a file of that
+  name in the way) the row downloads nothing and its error text says why ("Cannot prepare the names in
+  <folder>: <reason>"); the step runs again after 10 s, 30 s, 90 s and 270 s, at Resume and at the next
+  start, and the error goes once it succeeds. Pause and Resume while it waits, and its metadata, are kept
+  over a stop of OctoMX. A download that finishes takes the next free name `<name> (1).<ext>` also where a
+  torrent will write, and `Change Destination` of a torrent is refused where another download or torrent
+  has or will write one of its files. A name that is taken in the folder
+  is never overwritten: a question offers the free name
+  `<name> (2).<ext>` (`Use "..."`) or `Another Name...` (back to the window). What the disk refuses (the file open in
+  a player, a read-only folder or disk) is a message box; nothing is changed then. A torrent's rename ends a moment
+  later (the status line says it; a failure is a message box). `Select Files...` gets a `Rename...` button
+  (`bundleRename`, after `Select None`) for the selected file; its window has a `Rename:` box (`renameWhat`) with the
+  file and each folder it is in. The magnet link copied from a renamed torrent keeps the torrent's own name.
 * **Trackers Added To Every Torrent** [iss-4] (Settings, BitTorrent, `Trackers and Peers`, a group under the check boxes):
   `Add these trackers to every torrent` (`bt/autoTrackers`, off) and a box with one tracker per line
   (`bt/autoTrackerList`, empty; a list pasted from a site works: blank lines are skipped, trackers separated by `;` or

@@ -140,6 +140,29 @@ QVariantMap Record::toVariant() const
         m.insert(QStringLiteral("notRun"), true);
     if (takeNothing)
         m.insert(QStringLiteral("takeNothing"), true);
+    auto namesMap = [](const QMap<int, QString> &n) {   // [iss-12]
+        QVariantMap o;
+        for (auto it = n.cbegin(); it != n.cend(); ++it)
+            o.insert(QString::number(it.key()), it.value());
+        return o;
+    };
+    if (!names.isEmpty())
+        m.insert(QStringLiteral("names"), namesMap(names));
+    if (!namesTo.isEmpty())
+        m.insert(QStringLiteral("namesTo"), namesMap(namesTo));
+    if (heldRun)
+        m.insert(QStringLiteral("heldRun"), heldRun);
+    if (afterRename)
+        m.insert(QStringLiteral("afterRename"), afterRename);
+    m.insert(QStringLiteral("namesDecided"), namesDecided);
+    if (namesRun)
+        m.insert(QStringLiteral("namesRun"), namesRun);
+    if (!wantFiles.isEmpty()) {
+        QVariantList w;
+        for (int i : wantFiles)
+            w << i;
+        m.insert(QStringLiteral("wantFiles"), w);
+    }
     return m;
 }
 
@@ -162,6 +185,26 @@ Record Record::fromVariant(const QVariantMap &m)
     r.startAfter = m.value(QStringLiteral("startAfter")).toLongLong();
     r.notRun = m.value(QStringLiteral("notRun")).toBool();
     r.takeNothing = m.value(QStringLiteral("takeNothing")).toBool();
+    auto namesOf = [](const QVariantMap &o) {   // [iss-12]
+        QMap<int, QString> n;
+        for (auto it = o.cbegin(); it != o.cend(); ++it) {
+            bool ok = false;
+            const int i = it.key().toInt(&ok);
+            const QString p = it.value().toString();
+            if (ok && i >= 0 && !p.isEmpty())
+                n.insert(i, p);
+        }
+        return n;
+    };
+    r.names = namesOf(m.value(QStringLiteral("names")).toMap());
+    r.namesTo = namesOf(m.value(QStringLiteral("namesTo")).toMap());
+    r.heldRun = qBound(0, m.value(QStringLiteral("heldRun")).toInt(), 3);
+    r.afterRename = m.value(QStringLiteral("afterRename")).toInt() & 15;
+    r.namesDecided = m.value(QStringLiteral("namesDecided"), true).toBool();   // a record of an earlier version: decided
+    r.namesRun = qBound(0, m.value(QStringLiteral("namesRun")).toInt(), 3);
+    for (const QVariant &v : m.value(QStringLiteral("wantFiles")).toList())
+        if (v.toInt() >= 0)
+            r.wantFiles << v.toInt();
     return r;
 }
 

@@ -136,6 +136,13 @@ removed  # count
 failures.join(QStringLiteral(", "))  # protocols, ports and errors
 userValuesIn(why, routerValues())  # program: the port mapping verdict, the routers' names, addresses and links marked
 
+[src/core/engine/download_rename.cpp]
+m_rec.id  # id
+err  # error: what the system said about a rename (mx::names::moveResultText), no names in it
+text.logged()  # marked where built: a Sentence (mx/log_text.h), the old and the new name marked
+userPathsIn(err)  # error of the BitTorrent backend, the home and program folders in it marked
+userValuesIn(why, {m_keepName, m_rec.name})  # program: why the name a promoted download keeps waits, the names marked
+
 [src/core/engine/download.cpp]
 m_rec.id  # id
 err  # error
@@ -344,6 +351,22 @@ id.left(8)  # id
 t.id.left(8)  # id
 added  # number
 
+[src/net/bt/bt_rename.cpp]
+id  # id
+userPathsIn(err)  # error of writing the record, the home and program folders in it marked
+rec.id.left(8)  # id
+t.id.left(8)  # id
+id.left(8)  # id
+userValuesIn(why, values)  # program: why a torrent is not renamed, every path and name of the rename marked
+userValuesIn(err, r.logValues)  # program and system error: why a file is not renamed, the names of the files and folders marked
+userValuesIn(text, r->logValues)  # program and system error: how a rename ended, the names of the files and folders marked
+t.rec.heldRun  # number: the run state held for a rename
+changes.size()  # number: the files that get free names
+userValuesIn(text, values)  # program: the free names the files of a torrent get, every name marked
+userPathsIn(reason)  # system error: why the names step failed, the home and program folders in it marked
+next  # number: the seconds until the names step is tried again
+sharedWith  # program: "torrent " and an id, or a fixed text (whose file a torrent takes as its data)
+
 [src/net/bt/bt_worker.cpp]
 cfg.i2pTunnels.samOptions()  # program: the numbers of the tunnel settings
 qs(ec.message())  # error
@@ -376,6 +399,7 @@ qs(ra->error.message())  # error
 qs(da->error.message())  # error
 lt::socket_type_name(la->socket_type)  # library: the kind of socket ("TCP", "uTP")
 what  # program: libtorrent's error words, what the tracker said marked
+userPathsIn(err)  # error of writing the .torrent of a held torrent, the home and program folders in it marked
 
 [src/net/ed2k/ed2k_core.cpp]
 what  # program: a literal naming the connection ("server callback request", "upload slot", ...)
@@ -619,6 +643,9 @@ s->dropped.value(b)  # number
 error  # error
 s->perBackend.value(b->id())  # number
 userPathsIn(m)  # program: a provider file message, the home and program folders marked
+
+[src/ui/dialogs/rename_dialog.cpp]
+title  # program: the title of a message of the Rename window
 
 [src/ui/dialogs/closing_window.cpp]
 capMs / 1000  # number

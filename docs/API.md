@@ -66,8 +66,11 @@ is treated as a door:
 * The API reads and writes nothing but its own streams and the downloads of the Transfers list: it
   cannot read or change settings, reach the shared folders or any other file. A download goes where a
   download of the window goes (the incoming folder, under the name its network gives): no request
-  names a folder, a file name or a path, a link is a magnet:, ed2k:// or http(s):// link (never a file
-  of this computer), ids from the path are looked up in the list (never used as a path). Deleting
+  names a folder or a path, a link is a magnet:, ed2k:// or http(s):// link (never a file of this
+  computer), ids from the path are looked up in the list (never used as a path). The one call that
+  takes a file name is [rename](#post-apiv1downloadsidrename): one name (never a folder or a path, no
+  `..`, nothing the system cannot store) for a download of the list, in the folder where it is; a file
+  of that name is never overwritten. Deleting
   removes only what the download created (see [DELETE](#delete-apiv1downloadsid)).
 * The full form of a download (`path`) and the answer of a removal name the folders on this computer
   where the files are: they show a folder name of the user (often the user's name) to whoever holds
@@ -388,7 +391,8 @@ with or without its files. What the user changes in the window shows in the next
 program changes shows in the window at once.
 
 A download goes where a download of the window goes: the incoming folder, under the name its network
-gives, with the user's own limits (downloads at once, speed limits). No call names a folder or a file.
+gives, with the user's own limits (downloads at once, speed limits). No call names a folder; only
+`rename` gives a download of the list another name, as the window's Rename... does.
 
 In the examples, as above:
 
@@ -410,6 +414,7 @@ where an answer is long (`...`); the profile folder of that run is shown as
 | `POST /api/v1/downloads/<id>/pause` | Pause it (the new status; pausing a paused one changes nothing) |
 | `POST /api/v1/downloads/<id>/resume` | Continue it (a download that failed is tried again, as with the window's Resume) |
 | `POST /api/v1/downloads/<id>/sources` | Ask every network for more sources now ("Find More Sources") |
+| `POST /api/v1/downloads/<id>/rename` | Give it another name, also on the disk: `{"name": "..."}`, a file or folder inside a torrent with `"file": "<path as in files>"` (the window's Rename...) |
 | `DELETE /api/v1/downloads/<id>` | Take it off the list. `?files=keep` (the default): its files stay; `?files=delete`: its files are deleted for good; `?files=trash`: they go to the trash / Recycle Bin. `delete` and `trash` need "Programs may delete downloaded files" |
 | `POST /api/v1/downloads/pause`, `/resume` | Pause or continue every download of the list |
 | `DELETE /api/v1/downloads?state=completed` | Clear the finished downloads off the list (their files stay), like the window's Clear Completed |
@@ -772,6 +777,73 @@ indexes; `409 files_unknown` while its file list is not known; the files no long
 they hold stays), `sequential` and `firstLastFirst` (`true` / `false`). Nothing else is changed here
 (no folder, no name).
 
+### POST /api/v1/downloads/&lt;id&gt;/rename
+
+    curl -s -H "Authorization: Bearer $T" -H "Content-Type: application/json" \
+         -d '{"name": "Ubuntu 24.04 desktop.iso"}' $A/downloads/dc6083110ca84e240/rename
+
+    {
+        "id": "dc6083110ca84e240",
+        "name": "Ubuntu 24.04 desktop.iso",
+        "originalName": "ubuntu-24.04-desktop-amd64.iso",
+        "path": "/home/user/Downloads/OctoMX/incoming/Ubuntu 24.04 desktop.iso",
+        "renaming": false,
+        ...
+    }
+
+The name shown and the name on the disk change: the file of a download of one file, the top folder of
+a torrent of several files, or with `"file"` one file or folder inside a torrent (a path as in
+`files`, for example `"file": "Big Buck Bunny/extras"`). What identifies the download does not change:
+its hashes, its sources, a torrent's info-hash and pieces; nothing is fetched or checked again. An
+unfinished download of a part file only gets the new name for when it is finished (its data is in the
+folder for unfinished files until then).
+
+* `name` is one name: `400 name` for an empty name, `.` or `..`, a `/` or `\`, and for a name not every
+  system can store (`< > : " | ? *`, control characters, a trailing dot or space, `CON`, `NUL`, `COM1`
+  ..., also `COM¹`, `LPT²` ..., longer than 255 characters); the answer then has `repaired`, the name the window
+  would use. Also `400 name` (without `repaired`) for a name of the form OctoMX and BitTorrent give their own
+  working files: ending in `.part`, `.part.met`, `.part.moving`, `.renaming`, `.parts`, `.!mx`, except
+  the download's own name (the name before a rename, or a torrent file's own name at that place): it can
+  always be given back.
+* `409 not_renamed` with `message` when it cannot be renamed now or there: a file or folder of that
+  name is there already (it is never overwritten; names that differ only in Unicode form, and on a disk
+  that does not tell case apart only in case, are the same name), another download in that folder uses
+  the name now or will when it is finished (any network), the file is open in another program, the folder is
+  read-only, the path would be too long, only upper and lower case change on a disk that does not tell
+  them apart, the download is being finished, moved, verified or streamed, a torrent's file list is
+  not known yet. Nothing was changed then.
+* A torrent's files are renamed by BitTorrent a moment later: the answer is `202` with
+  `"renaming": true`; `GET` the download until `renaming` is `false`; when it could not be done the
+  name stays as it was. Every other download answers `200` at once.
+* While a torrent's files are renamed, a pause, a resume, `DELETE` and a check given meanwhile are kept
+  and done when the rename ends, also over a stop of OctoMX; a move to another folder is refused then.
+* The names of a torrent's files are decided once, before it can write a byte (a `.torrent` when it is
+  added, a magnet link when its metadata comes: it downloads nothing before), from what OctoMX knows,
+  without reading a file. A file gets the free name `<name> (2).<ext>` (`name` and `files` show it, the
+  download's notice names it) when another torrent of either session (open and I2P) has or will write a
+  file of that path, unless that file is complete and of the same size (then both use it), or when it is
+  the file of another download of the list (finished or not, any network) or of the shared library and
+  the sizes differ. Anything else is as before: a file of the torrent's name on the disk is taken as the
+  torrent's data and checked (it seeds what is there, goes on from another client's partial data).
+  Limits, said plainly: a file of the same name and exactly the same size as a torrent's file is taken
+  as its data, checked and rewritten where it differs, as BitTorrent programs do, also when OctoMX
+  knows it as another torrent's complete file or as a finished download (that torrent or download is
+  not checked again; the log names both). A file of the torrent's name that OctoMX does not know (put
+  there by another program, or there before), of any size, is taken as its data too: rewritten where
+  it differs and cut or extended to the torrent's size. A file another program puts in the folder
+  later cannot be protected. When the names cannot be put in effect (the folder
+  `.<id>.names` beside the files cannot be made, e.g. no write access, or a file of that name is in the
+  way) the download downloads nothing, its `error` says why ("Cannot prepare the names in <folder>:
+  <reason>"), and the step runs again after 10 s, 30 s, 90 s and 270 s, at a resume
+  (`POST .../resume`) and at the next start; once it succeeds the error goes and it downloads. A pause
+  or resume while it waits, and its metadata, are kept over a stop of OctoMX. A download that finishes
+  into a folder never takes a name a torrent has or will write there (it takes the next free one,
+  `<name> (1).<ext>`), and a torrent is not moved
+  (`Change Destination`) where another download or torrent has or will write one of its files.
+* `originalName` (in every form of a download that was renamed): the name the networks know it by.
+  The magnet link (`magnet`) keeps it, peers and trackers of a torrent see only it, a name search for
+  more sources uses it.
+
 ### DELETE /api/v1/downloads/&lt;id&gt;
 
 "Stop" in the owner's words: the download leaves the list. What happens to its files:
@@ -1022,6 +1094,7 @@ A removed download's record (`410`) says `"state": "removed"`.
 | 400 | `files`, `file` | `files` is not a list of indexes, the result is one file, or an index the bundle does not have |
 | 400 | `paused`, `priority`, `sequential`, `firstLastFirst` | Not `true` / `false`, or a priority other than -1, 0, 1 |
 | 400 | `nothing` | A change with nothing to change |
+| 400 | `name` | `rename`: not one name the system can store (`repaired`: the name that could be used) |
 | 400 | `state` | An unknown state word, or `DELETE /downloads` without `state=completed` |
 | 400 | `files` | `?files=` other than keep, trash, delete |
 | 400 | `json` | A body that is not a JSON object |
@@ -1032,6 +1105,7 @@ A removed download's record (`410`) says `"state": "removed"`.
 | 409 | `no_sources` | The result names no source and no hash |
 | 409 | `files_unknown` | `files` given and the bundle's file list is not known yet (it was asked for) |
 | 409 | `not_started` | The engine did not start it; `message` is its reason ("Invalid link", ...) |
+| 409 | `not_renamed` | `rename` cannot be done now or there; `message` says why, nothing was changed |
 | 410 | `removed` | Removed through the API (the record of what happened) |
 | 415 | `content_type` | A body that is not sent as JSON (the action calls take an empty body) |
 
@@ -1153,6 +1227,8 @@ this document shows for it.
 
 * New: the downloads calls (`/api/v1/downloads...`) and the setting "Programs may delete downloaded
   files" (off).
+* New after 5.15: `POST /api/v1/downloads/<id>/rename`; the download forms gained `renaming` and, for a
+  renamed download, `originalName`.
 * `GET /api/v1/status`: gained `downloads`, `types`, `deleteFilesAllowed`.
 * `POST /api/v1/searches`: gained `types`; the answer gained `networks`, `skipped` and `note`. `networks`
   left out or empty now means every network as this document always said (before, the Advanced setting

@@ -5,11 +5,13 @@
 #include "mxhash/multi_hasher.h"
 #include "mxhash/tiger_tree.h"
 #include "mx/durable_file.h"
+#include "mx/file_names.h"
 #include "mx/log_text.h"
 
 #include <QtCore/QCoreApplication>
 #include <QtCore/QCryptographicHash>
 #include <QtCore/QDir>
+#include <QtCore/QSet>
 #include <QtCore/QFile>
 #include <QtCore/QFileInfo>
 #include <QtCore/QStorageInfo>
@@ -26,27 +28,44 @@ bool looksLikeDiskFull(const QString &path, qint64 need)
     return si.isValid() && si.bytesAvailable() >= 0 && si.bytesAvailable() < qMax<qint64>(need, 1 << 20);
 }
 
-QString uniqueTarget(const QString &dir, const QString &name)
+// [iss-12] avoid: names a torrent will write there (not on the disk yet), as taken as the files on the disk
+QString uniqueTarget(const QString &dir, const QString &name, const QStringList &avoid)
 {
     const QFileInfo fi(name);
     QString base = fi.completeBaseName();
     QString ext = fi.suffix();
     if (base.isEmpty()) { base = name; ext.clear(); }
+    const bool cs = avoid.isEmpty() || names::caseSensitiveAt(dir);
+    QSet<QString> avoided;
+    for (const QString &a : avoid) avoided.insert(names::sameNameKey(a, cs));
+    auto taken = [&](const QString &cand) {
+        return QFileInfo::exists(cand) || avoided.contains(names::sameNameKey(QFileInfo(cand).fileName(), cs));
+    };
     QString cand = QDir(dir).filePath(name);
-    for (int i = 1; QFileInfo::exists(cand) && i < 10000; ++i)
+    for (int i = 1; taken(cand) && i < 10000; ++i)
         cand = QDir(dir).filePath(ext.isEmpty() ? QStringLiteral("%1 (%2)").arg(base).arg(i)
                                                 : QStringLiteral("%1 (%2).%3").arg(base).arg(i).arg(ext));
     return cand;
 }
 
-bool moveFile(const QString &from, const QString &to, QString *err, bool allowCopy = true)
+bool moveFile(const QString &from, const QString &to, QString *err, bool allowCopy = true, bool *taken = nullptr)
 {
     // [safe-1] test seam: MX_TEST_COPY_MOVE=1 behaves as if the target folder were on another volume
     static const bool copyOnly = qEnvironmentVariableIntValue("MX_TEST_COPY_MOVE") > 0;
-    if (!copyOnly && QFile::rename(from, to)) {
+    if (taken) *taken = false;
+    // [iss-12] never over a file that appeared under the name after it was chosen (another download that
+    // finished, a file the user put there): QFile::rename would copy over it when its own rename fails
+    names::MoveResult mr = names::MoveResult::OtherVolume;
+    if (!copyOnly) mr = names::renameNoReplace(from, to);
+    if (mr == names::MoveResult::Done) {
         durable::noteRenamed(from, to);
         durable::syncDir(QFileInfo(to).absolutePath());
         return true;
+    }
+    if (mr == names::MoveResult::Exists) {
+        if (taken) *taken = true;
+        *err = QStringLiteral("target exists: %1").arg(to);
+        return false;
     }
     if (!allowCopy) {   // [dl-1] a preview player still holds the file (Windows): wait instead of copying it
         *err = QStringLiteral("the file is open in another program");
@@ -519,11 +538,11 @@ void PartStore::finalCheck(std::function<void(const FinalResult &)> done)
 }
 
 void PartStore::moveTo(const QString &dir, const QString &name, std::function<void(bool, const QString &, const QString &)> done,
-                       bool allowCopy)
+                       bool allowCopy, const QStringList &avoid)
 {
     m_closed = true;
     auto sh = m_sh;
-    m_io.run([this, sh, dir, name, done, allowCopy] {
+    m_io.run([this, sh, dir, name, done, allowCopy, avoid] {
         testHold(QStringLiteral("move"), nullptr);
         QString err, target;
         bool ok = false;
@@ -533,13 +552,17 @@ void PartStore::moveTo(const QString &dir, const QString &name, std::function<vo
             sh->file.reset();
             sh->verified.clear();
             QDir().mkpath(dir);
-            target = uniqueTarget(dir, name);
             const QString part = sh->path;
-            if (!writeMoveMarker(part, target)) {   // [safe-1]
-                err = QStringLiteral("cannot write to the incomplete folder");
-            } else {
-                ok = moveFile(part, target, &err, allowCopy);
+            for (int tries = 0; tries < 50; ++tries) {   // [iss-12] a name taken meanwhile: the next free one
+                target = uniqueTarget(dir, name, avoid);
+                if (!writeMoveMarker(part, target)) {   // [safe-1]
+                    err = QStringLiteral("cannot write to the incomplete folder");
+                    break;
+                }
+                bool taken = false;
+                ok = moveFile(part, target, &err, allowCopy, &taken);
                 if (ok) sh->path = target;
+                if (ok || !taken) break;
             }
         }
         IoQueue::post(this, [ok, target, err, done] { done(ok, target, err); });
@@ -562,7 +585,7 @@ void PartStore::moveExact(const QString &target, std::function<void(bool, const 
             if (QFileInfo::exists(target)) {
                 err = QStringLiteral("target exists: %1").arg(target);
             } else {
-                ok = moveFile(sh->path, target, &err);
+                ok = moveFile(sh->path, target, &err);   // [iss-12] no replace, also when it appears now
                 if (ok) sh->path = target;
             }
         }

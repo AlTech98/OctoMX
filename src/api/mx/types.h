@@ -317,6 +317,9 @@ struct TransferInfo {
     // 1 = shared now (Pause stops that), 0 = paused by the user (Resume shares it again), -1 = nothing to
     // pause (not finished, not a torrent, or it does not seed for another reason, said in statusText)
     int       sharing = -1;
+    // [iss-12] downloads renamed by the user: the name the networks know it by (a torrent's own name, which
+    // its magnet links and .torrent keep); empty when it was never renamed
+    QString   originalName;
 };
 
 // [ui-l] What moves for the file of a transfer row now and what was uploaded of it, over every network

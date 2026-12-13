@@ -19,6 +19,7 @@
 #include <libtorrent/load_torrent.hpp>
 #include <libtorrent/torrent_info.hpp>
 
+#include "../core/torrent_files.h"   // [iss-12] the files in one order on every system
 #include "bt_plugin.h"
 #include "mx/settings_keys.h"
 #include "mx/simple_settings.h"
@@ -80,10 +81,10 @@ inline QByteArray readRange(const QString &path, qint64 offset, qint64 len)
     return f.read(len);
 }
 
-// .torrent (v1) for a file or directory, created with libtorrent directly.
+// .torrent (v1) for a file or directory, created with libtorrent directly (the files of a directory sorted by path).
 inline QByteArray makeTorrent(const QString &root, int pieceSize)
 {
-    lt::create_torrent ct(lt::list_files(QDir::toNativeSeparators(root).toStdString()), pieceSize, lt::create_torrent::v1_only);
+    lt::create_torrent ct(mxtest::torrentFiles(QDir::toNativeSeparators(root).toStdString()), pieceSize, lt::create_torrent::v1_only);
     lt::set_piece_hashes(ct, QDir::toNativeSeparators(QFileInfo(root).absolutePath()).toStdString());
     std::vector<char> out;
     lt::bencode(std::back_inserter(out), ct.generate());

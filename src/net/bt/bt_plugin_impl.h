@@ -95,6 +95,9 @@ public:
     bool requestTrackers(const QString &id) override;   // [trk-1]
     bool editTrackers(const QString &id, const TrackerEdit &edit) override;
     TorrentTrackers trackersIn(const QString &uri) const override;
+    bool renameTorrentFiles(const QString &id, const QMap<int, QString> &paths, QString *error) override;   // [iss-12] bt_rename.cpp
+    bool followRenamedFile(const QString &from, const QString &to) override;
+    void setKnownFiles(KnownFiles knownFiles) override;   // [iss-12] bt_rename.cpp
     void injectPiece(const QString &id, int piece, const QByteArray &data) override;
     bool seedLocalFile(const QString &path, QString *error) override { return startSeed(path, error, false); }
     QObject *torrentEvents() override { return m_events; }
@@ -108,8 +111,10 @@ public:
     // WorkerSink (called on the main thread)
     void wTorrentAdded(const TorrentSnapshot &snap, const QString &seededPath) override;
     void wTorrentMetadata(const QString &id, const QByteArray &pieceHashes, const TorrentSnapshot &snap,
-                          const std::shared_ptr<const lt::torrent_info> &ti) override;
+                          const std::shared_ptr<const lt::torrent_info> &ti, bool decide = false) override;
+    void wNamesDecided(const QString &id, const TorrentSnapshot &snap, const QString &text) override;   // [iss-12]
     void wLibraryBatch(const QList<RestoredSeed> &seeds, const QList<QPair<QString, QString>> &notRestored) override;   // [iss-9]
+    void wRenamed(const QString &id, bool ok, const QString &error, const TorrentSnapshot &snap) override;   // [iss-12]
 
     // [iss-9] what the plugin did, for the tests (they count work instead of timing it)
     struct Counts {
@@ -202,6 +207,17 @@ private:
     QHash<QString, TrackerEdit> m_editsSent;
     QSet<QString> m_resumedHere;   // [flaky-1] resumed in the normal session, the worker has not said "ran openly" yet
     void keepRanOpenly(TorrentSnapshot &s);
+    QHash<QString, QMap<int, QString>> m_nameEdits;   // [iss-12] file names for torrents that are not added yet
+    // [iss-12] bt_rename.cpp: the names of a torrent's files, decided before it can write (TorrentBackend::setKnownFiles).
+    // files: index -> (path relative to the save folder, '/'; size), pads left out. Returns index -> free name for
+    // the files that get one; *told: "a" -> "a (2)" for each
+    QMap<int, QString> freeNames(const QString &id, const QString &save, const QMap<int, QPair<QString, qint64>> &files,
+                                 QStringList *told) const;
+    BtPlugin *openSide() const;   // the plugin of the open session (this one, or the parent of the hidden side)
+    void overlayNames(TorrentSnapshot &s) const;   // the decided names until the worker has them (m_namesOverlay)
+    KnownFiles m_knownFiles;   // on the open side
+    QHash<QString, QMap<int, QString>> m_namesOverlay;   // decided at the metadata, not in the worker's snapshots yet
+    QSet<QString> m_renaming;                         // [iss-12] a rename runs
     // the library files seeded as torrents: canonical path → id, and [iss-9] the other way (one lookup per id).
     // Every entry looked at is counted, so a test sees when something goes through all of them per file again
     class SeedIndex

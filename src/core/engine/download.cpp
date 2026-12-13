@@ -9,6 +9,7 @@
 #include "mx/settings_keys.h"
 #include "mx/trash.h"
 #include "mx/log_text.h"
+#include "mx/file_names.h"   // [iss-12]
 #include "mxhash/ed2k.h"
 #include "mxhash/encoding.h"
 #include "mxhash/links.h"
@@ -225,6 +226,7 @@ void Download::restoreState(const QByteArray &blob)
     m_trackers = m.value(QStringLiteral("trackers")).toStringList();
     const QVariantMap te = m.value(QStringLiteral("trackerEdit")).toMap();   // [trk-1]
     m_trackerEdit = TrackerEdit::fromVariant(te);
+    restoreRenameState(m);   // [iss-12]
     m_trackerTorrent = te.value(QStringLiteral("torrent")).toString();
     m_trackerPending = te.value(QStringLiteral("pending")).toBool();
     const QVariantMap vbn = m.value(QStringLiteral("verifiedByNet")).toMap();
@@ -350,6 +352,7 @@ QByteArray Download::saveState() const
     if (m_wholeFileFailures) m.insert(QStringLiteral("wholeFails"), m_wholeFileFailures);
     if (!m_trackers.isEmpty()) m.insert(QStringLiteral("trackers"), m_trackers);
     if (!m_trackerEdit.isEmpty()) m.insert(QStringLiteral("trackerEdit"), trackerEditState(m_trackerPending));   // [trk-1]
+    saveRenameState(m);   // [iss-12]
     QVariantMap vbn;
     for (auto it = m_verifiedByNet.constBegin(); it != m_verifiedByNet.constEnd(); ++it) vbn.insert(QString::number(it.key()), it.value());
     if (!vbn.isEmpty()) m.insert(QStringLiteral("verifiedByNet"), vbn);
@@ -488,6 +491,7 @@ void Download::ensureStore()
             l.trackers = m_trackers;
             QString err;
             giveTrackerEdit(m_fallbackTorrent);   // [trk-1]
+            giveTorrentNames(m_fallbackTorrent);   // [iss-12]
             m_host->backend()->addTorrent(hash::formatMagnet(l), QByteArray(), m_rec.saveDir.isEmpty() ? m_host->incomingDir() : m_rec.saveDir,
                                           false, {-1}, &err);
         }
@@ -579,14 +583,17 @@ bool Download::startTorrent(QString *error)
             hash::ParsedLink l;
             l.kind = hash::ParsedLink::Magnet;
             l.hashes.btih = m_rec.hashes.btih;
-            l.name = m_rec.name;
+            l.name = networkName();   // [iss-12] the torrent's own name
             if (m_rec.size > 0 && !m_rec.isBundle) l.size = m_rec.size;
             l.trackers = m_trackers;
             uri = hash::formatMagnet(l);
         }
         QString err;
         giveTrackerEdit(!id.isEmpty() ? id : m_rec.hashes.btih.isEmpty() ? QString() : hexId(m_rec.hashes.btih));   // [trk-1]
+        giveTorrentNames(!id.isEmpty() ? id : m_rec.hashes.btih.isEmpty() ? QString() : hexId(m_rec.hashes.btih));   // [iss-12]
+        m_addingTorrent = true;   // [iss-12] its own file is not another row's (knownFile)
         id = be->addTorrent(uri, QByteArray(), saveDir, true, m_rec.wantedFiles, &err);
+        m_addingTorrent = false;
         if (id.isEmpty()) {
             if (err.isEmpty() && uri.startsWith(QLatin1String("http"), Qt::CaseInsensitive)) {
                 m_pendingTorrentUrl = uri;   // the backend fetches it → urlTorrentAdded
@@ -701,12 +708,15 @@ void Download::setUserPaused(bool paused)
         return;
     }
     if (paused == m_userPaused && !(!paused && !m_rec.errorText.isEmpty())) return;
+    const bool hadError = !m_rec.errorText.isEmpty();
     m_userPaused = paused;
     if (!paused) {
         m_verifyNote.clear();   // [ver-1]
         m_rec.errorText.clear();
         m_errorState = false;
         resetBrokenStore();
+        // [iss-12] a running torrent that waits (its names step failed: the row says why): Resume tries it again
+        if (hadError && m_active && m_torrent && m_host->backend()) m_host->backend()->resumeTorrent(m_torrentId);
     }
     if (paused) deactivate();
     updateStatus();
@@ -2927,7 +2937,7 @@ void Download::findSources(bool force)
     const qint64 size = m_rec.isBundle ? 0 : m_rec.size;
     for (NetworkPlugin *p : m_host->plugins()) {
         if (!(p->capabilities() & NetworkPlugin::CanFindSources) || !m_host->pluginUsable(p)) continue;
-        p->findSources(m_rec.id, h, size, m_rec.name);
+        p->findSources(m_rec.id, h, size, networkName());   // [iss-12] the name the networks know
         if (netUsesHashOf(p->net(), h) && p->net() != Net::Http) m_askedNets.insert(int(p->net()));
     }
     markDirty();
@@ -2949,7 +2959,7 @@ void Download::networkCameUp(NetworkPlugin *p)
         m_lastReannounceMs = nowMs();
     }
     if (p->capabilities() & NetworkPlugin::CanFindSources) {
-        p->findSources(m_rec.id, h, m_rec.isBundle ? 0 : m_rec.size, m_rec.name);
+        p->findSources(m_rec.id, h, m_rec.isBundle ? 0 : m_rec.size, networkName());
         if (netUsesHashOf(p->net(), h) && p->net() != Net::Http) m_askedNets.insert(int(p->net()));
         m_lastAskMs = nowMs();
     }
@@ -2982,10 +2992,10 @@ void Download::publishLinks(const FileHashes &all)
     const QString key = QString::fromLatin1(QCborValue::fromVariant(all.toVariant()).toCbor().toHex());
     if (m_publishedLinks.contains(key)) return;
     m_publishedLinks.insert(key);
-    if (HashLinksDao *links = m_host->links()) links->upsert(all, m_rec.isBundle ? -1 : m_rec.size, m_rec.name, QStringLiteral("download"));
+    if (HashLinksDao *links = m_host->links()) links->upsert(all, m_rec.isBundle ? -1 : m_rec.size, networkName(), QStringLiteral("download"));
     for (NetworkPlugin *p : m_host->plugins())
         if ((p->capabilities() & NetworkPlugin::CanHashLinks) && m_host->pluginUsable(p))
-            p->publishHashLinks(all, m_rec.size, m_rec.name);
+            p->publishHashLinks(all, m_rec.size, networkName());
 }
 
 // ============================================================================ completion
@@ -3231,7 +3241,7 @@ void Download::finishPart(const FileHashes &all, const QList<QByteArray> &ed2kPa
     if (!m_repairPath.isEmpty() && QFileInfo(m_part->path()).absoluteFilePath() == QFileInfo(m_repairPath).absoluteFilePath())
         m_part->finishInPlace(done);
     else
-        m_part->moveTo(dir, safeFileName(m_rec.name), done, !previewed);
+        m_part->moveTo(dir, safeFileName(m_rec.name), done, !previewed, m_host->torrentNamesIn(this, dir));   // [iss-12] not a torrent's file
 }
 
 // [safe-1] the finished file is at `path` (synced before the rename or copy)
@@ -3292,7 +3302,8 @@ void Download::completeTorrent()
         paths << QDir(sn.savePath).filePath(f.path);
     }
     if (m_rec.isBundle || paths.size() != 1) {
-        QString top = sn.files.isEmpty() ? sn.name : sn.files.first().path.section(QLatin1Char('/'), 0, 0);
+        // [iss-12] libtorrent's paths have "\" on Windows: the top folder was the whole path of the first file there
+        QString top = sn.files.isEmpty() ? sn.name : QDir::fromNativeSeparators(sn.files.first().path).section(QLatin1Char('/'), 0, 0);
         m_rec.savePath = QDir(sn.savePath).filePath(top.isEmpty() ? sn.name : top);
     } else {
         m_rec.savePath = paths.first();
@@ -3359,6 +3370,7 @@ I2pMode Download::i2pMode() const { return m_view->hidden || m_view->mode != I2p
 bool Download::hidden() const { return m_view->hidden; }
 bool Download::canSetI2pMode() const
 {
+    if (isRenaming()) return false;   // [iss-12] its files are moving
     if (m_torrent || hidden()) return true;
     TorrentBackend *be = m_view->realBackend();
     if (!be || m_torrentId.isEmpty()) return false;
@@ -3685,7 +3697,7 @@ void Download::tryPromote()
     int idx = -1, hits = 0;
     for (int i = 0; i < sn.files.size(); ++i) {
         if (sn.files.at(i).size != m_rec.size) continue;
-        if (QFileInfo(sn.files.at(i).path).fileName() == m_rec.name || hits == 0) idx = i;
+        if (QFileInfo(sn.files.at(i).path).fileName() == networkName() || hits == 0) idx = i;
         ++hits;
     }
     if (m_rec.hashes.btFileIndex >= 0 && m_rec.hashes.btFileIndex < sn.files.size()
@@ -3785,6 +3797,7 @@ void Download::tryPromote()
             m_promoting = false;
             mapSourcesToFiles();
             publishLinks(m_rec.hashes);
+            keepNameInTorrent(idx);   // [iss-12] a renamed download keeps its name in the torrent
             persist(true);
             markDirty(true);
             emit needsSchedule();
@@ -3861,6 +3874,7 @@ void Download::onTorrentMetadata()
         m_rec.savePath = QDir(sn.savePath).filePath(real == 1 && !sn.files.isEmpty() ? sn.files.first().path : sn.name);
         changedRec = true;
     }
+    if (readTorrentNames(sn)) changedRec = true;   // [iss-12] renamed earlier (the backend kept the names)
     mapSourcesToFiles();
     if (changedRec) persist(true);
     applyTorrentOrder();   // [dl-1] the band pieces are known now
@@ -3871,6 +3885,7 @@ void Download::onTorrentMetadata()
 
 void Download::onTorrentChanged()
 {
+    syncTorrentNames();   // [iss-12] also a finished seed (no store): the names the backend has
     if (!m_torrent) return;
     const bool had = m_torrent->hasMetadata();
     m_torrent->refresh();
@@ -3903,6 +3918,12 @@ void Download::onTorrentFinished()
 
 void Download::onTorrentError(const QString &text)
 {
+    if (text.isEmpty()) {   // [iss-12] what it waited for is done (BtPlugin: the names step succeeded after a failure)
+        if (m_rec.errorText.isEmpty() || m_errorState) return;
+        m_rec.errorText.clear();
+        markDirty(true);
+        return;
+    }
     qCWarning(lcEngine).noquote() << m_rec.id << "torrent error:" << valuesMarked(m_rec, m_partPath, text);
     m_rec.errorText = text.left(300);
     markDirty(true);
@@ -4328,6 +4349,7 @@ TransferInfo Download::info() const
     const qint64 now = nowMs();
     t.id = m_rec.id;
     t.name = m_rec.name;
+    t.originalName = originalName();   // [iss-12]
     t.savePath = m_rec.savePath;
     if (t.savePath.isEmpty() || (!isFinished() && m_part)) t.savePath = isFinished() ? m_rec.savePath : (m_part ? m_part->path() : m_rec.savePath);
     t.size = m_rec.size;
@@ -4579,6 +4601,7 @@ TransferInfo Download::briefInfo() const
     TransferInfo t;
     t.id = m_rec.id;
     t.name = m_rec.name;
+    t.originalName = originalName();   // [iss-12]
     t.size = m_rec.size;
     t.done = m_rec.done;
     t.state = TransferState(m_rec.state);
@@ -4859,6 +4882,7 @@ void Download::onTorrentStorageMoved(const QString &path, bool ok, const QString
 bool Download::setTarget(const QString &dir, const QString &name)
 {
     if (!m_repairPath.isEmpty() || m_verify.running) return false;   // [ver-1] repaired where it is
+    if (isRenaming()) return false;   // [iss-12] its files are moving
     if (isFinished() || m_completing) return false;
     if (m_torrent) {
         // [engine-3] libtorrent owns the files: move them with move_storage (async; the
@@ -4866,9 +4890,18 @@ bool Download::setTarget(const QString &dir, const QString &name)
         const QString cur = m_torrent->snap().name;
         if (!name.trimmed().isEmpty() && name.trimmed() != cur && safeFileName(name.trimmed()) != cur) return false;
         if (dir.trimmed().isEmpty() || !m_movingTo.isEmpty()) return false;
+        if (!torrentClash().isEmpty()) return false;   // [iss-12] the move would take another torrent's file along
         const QString d = QDir::cleanPath(QDir(dir.trimmed()).absolutePath());
         const QString now = m_torrent->snap().savePath.isEmpty() ? m_rec.saveDir : m_torrent->snap().savePath;
         if (!now.isEmpty() && QDir::cleanPath(QDir(now).absolutePath()) == d) return true;
+        // [iss-12] none of its files where another download or torrent has or will write one
+        for (const TorrentFile &f : m_torrent->snap().files) {
+            const QString p = QDir::fromNativeSeparators(f.path);
+            if (!p.startsWith(QLatin1String(".pad/")) && !p.contains(QLatin1String("/.pad/")) && takenByOther(QDir(d).filePath(p))) {
+                qCInfo(lcEngine) << m_rec.id << "not moved: another download or torrent uses a file of it in" << userText(d);
+                return false;
+            }
+        }
         TorrentBackend *be = m_host->backend();
         if (!be || !be->moveStorage(m_torrentId, d)) return false;
         m_movingTo = d;
@@ -5471,9 +5504,10 @@ QList<Download::NameSubject> Download::nameSubjects() const
     // a torrent without its file list: what it holds (one file or a folder) is not known yet
     if (m_torrent && !m_torrent->hasMetadata()) return out;
     if (!m_rec.isBundle) {
-        if (m_rec.size >= minSize && !m_rec.name.isEmpty() && !SearchMerger::nameWords(m_rec.name).isEmpty()
-            && !SearchMerger::probableExtension(m_rec.name).isEmpty())
-            out << NameSubject{-1, m_rec.name, QString(), m_rec.size};
+        const QString n = networkName();   // [iss-12] a renamed download is searched for under the name others have
+        if (m_rec.size >= minSize && !n.isEmpty() && !SearchMerger::nameWords(n).isEmpty()
+            && !SearchMerger::probableExtension(n).isEmpty())
+            out << NameSubject{-1, n, QString(), m_rec.size};
         return out;
     }
     // a folder torrent: its large files, one search each (the largest first)
@@ -6239,6 +6273,64 @@ Download::ServeView Download::serveView() const
     return v;
 }
 
+// [iss-12] see download.h (Rename...: a name another download uses or will use is refused)
+bool Download::usesPath(const QString &absPath, bool caseSensitive) const
+{
+    if (m_removing || TransferState(m_rec.state) == TransferState::Cancelled) return false;
+    auto key = [caseSensitive](const QString &p) {
+        return names::sameNameKey(QDir::cleanPath(QDir::fromNativeSeparators(p)), caseSensitive);
+    };
+    const QString k = key(absPath);
+    auto hit = [&](const QString &p) {
+        if (p.isEmpty()) return false;
+        const QString x = key(p);
+        return x == k || x.startsWith(k + QLatin1Char('/'));   // the same, or inside a folder of that name
+    };
+    const QString dir = m_rec.saveDir.isEmpty() ? m_host->incomingDir() : m_rec.saveDir;
+    if (hit(m_rec.savePath)) return true;
+    TorrentBackend *be = m_host->backend();
+    const QString tid = !m_torrentId.isEmpty() ? m_torrentId : m_promoteTorrent;
+    if (!tid.isEmpty() && be) {
+        const TorrentSnapshot sn = be->snapshot(tid);
+        if (!sn.id.isEmpty()) {
+            const QString save = sn.savePath.isEmpty() ? dir : sn.savePath;
+            if (hit(QDir(save).filePath(QStringLiteral(".") + tid + QStringLiteral(".parts")))) return true;   // libtorrent's part file
+            if (!sn.hasMetadata) return hit(QDir(save).filePath(sn.name));
+            for (const TorrentFile &f : sn.files)
+                if (hit(QDir(save).filePath(QDir::fromNativeSeparators(f.path)))) return true;
+            return false;
+        }
+    }
+    if (!isFinished() && !m_torrent && m_torrentId.isEmpty())
+        return hit(QDir(dir).filePath(safeFileName(m_rec.name)));   // where it goes when it is done
+    return false;
+}
+
+// [iss-12] see download.h
+QString Download::knownFile(qint64 *size) const
+{
+    if (m_removing || m_addingTorrent || TransferState(m_rec.state) == TransferState::Cancelled || m_rec.isBundle) return QString();
+    const QString tid = !m_torrentId.isEmpty() ? m_torrentId : m_promoteTorrent;
+    if (TorrentBackend *be = m_host->backend(); !tid.isEmpty() && be && !be->snapshot(tid).id.isEmpty())
+        return QString();   // a torrent's file: the torrents count it
+    if (size) *size = m_rec.size > 0 ? m_rec.size : -2;
+    if (isFinished()) return QFileInfo(m_rec.savePath).isDir() ? QString() : m_rec.savePath;
+    if (m_torrent || !m_torrentId.isEmpty()) return QString();
+    const QString uri = m_rec.uri.trimmed();
+    if (uri.startsWith(QLatin1String("magnet:"), Qt::CaseInsensitive) || uri.endsWith(QLatin1String(".torrent"), Qt::CaseInsensitive)
+        || !m_pendingTorrentUrl.isEmpty())
+        return QString();   // a torrent's row that is not added yet: its names are decided when it is
+    const QString dir = m_rec.saveDir.isEmpty() ? m_host->incomingDir() : m_rec.saveDir;
+    return QDir(dir).filePath(safeFileName(m_rec.name));   // where it goes when it is done
+}
+
+bool Download::ownsTorrent(const QString &id) const
+{
+    if (id.isEmpty()) return false;
+    return m_torrentId == id || m_promoteTorrent == id
+           || (m_rec.hashes.btih.size() == 20 && QString::fromLatin1(m_rec.hashes.btih.toHex()) == id);
+}
+
 QStringList Download::busyPaths() const
 {
     // [ver-1] a finished file found damaged is not shared as a complete file (nor while it is repaired)
@@ -6303,6 +6395,7 @@ bool Download::canVerify(QString *why) const
     if (m_verify.running) return no(QStringLiteral("It is being verified now."));
     if (m_verifyWanted) return no(QStringLiteral("It waits to be verified: a few files are checked at a time."));   // [iss-11]
     if (m_restartPending) return no(QStringLiteral("It is starting again from zero now."));
+    if (isRenaming()) return no(QStringLiteral("It is being renamed now; verify it in a moment."));   // [iss-12]
     if (st == TransferState::Cancelled) return no(QStringLiteral("It was cancelled."));
     if (m_completing) return no(QStringLiteral("It is being finished now; try again in a moment."));
     if (m_promoting) return no(QStringLiteral("A torrent is taking it over now; try again in a moment."));
@@ -6739,6 +6832,7 @@ bool Download::startReaddedVerify()
     const QString n = quotedName(m_rec.name);
     QString err;
     const QString saveDir = m_rec.saveDir.isEmpty() ? m_host->incomingDir() : m_rec.saveDir;
+    giveTorrentNames(m_torrentId);   // [iss-12]
     const QString id = be->addTorrent(file, QByteArray(), saveDir, true, m_rec.wantedFiles, &err);
     if (id != m_torrentId) {
         if (!id.isEmpty()) be->removeTorrent(id, false);   // another torrent: not ours to keep
@@ -6772,6 +6866,7 @@ bool Download::startReaddedVerify()
         }
         if (sn.id.isEmpty() && b && *tries % 5 == 4) {   // an earlier removal of the same torrent ended after the add: again
             QString e;
+            giveTorrentNames(m_torrentId);   // [iss-12]
             b->addTorrent(keptTorrentFile(), QByteArray(), m_rec.saveDir.isEmpty() ? m_host->incomingDir() : m_rec.saveDir, true, m_rec.wantedFiles, &e);
         }
         if (++*tries > 150) {   // 30 s
@@ -7063,6 +7158,7 @@ bool Download::canRestart(QString *why) const
     if (streamRestricts())   // [str-1]
         return no(QStringLiteral("It is a stream: it fetches only what the player reads. Stop it and select the result again."));
     if (m_restartPending) return no(QStringLiteral("It is starting again from zero now."));
+    if (isRenaming()) return no(QStringLiteral("It is being renamed now; restart it in a moment."));   // [iss-12]
     if (TransferState(m_rec.state) == TransferState::Cancelled) return no(QStringLiteral("It was cancelled."));
     if (m_completing) return no(QStringLiteral("It is being finished now; try again in a moment."));
     if (!m_movingTo.isEmpty()) return no(QStringLiteral("Its files are being moved now; try again in a moment."));
@@ -7190,6 +7286,7 @@ QByteArray Download::restartBlob(bool keepTorrent) const
     if (!rej.isEmpty()) m.insert(QStringLiteral("rejected"), rej);
     if (!m_trackers.isEmpty()) m.insert(QStringLiteral("trackers"), m_trackers);
     if (!m_trackerEdit.isEmpty()) m.insert(QStringLiteral("trackerEdit"), trackerEditState(true));   // [trk-1]
+    saveRenameState(m);   // [iss-12] a restarted download keeps the names the user gave
     // the user's choices: per-source priorities, removed sources, AFS / AEQ, the download order
     QVariantMap prio;
     for (auto it = m_srcPriority.constBegin(); it != m_srcPriority.constEnd(); ++it) prio.insert(it.key(), it.value());

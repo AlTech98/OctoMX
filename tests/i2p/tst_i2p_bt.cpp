@@ -12,6 +12,9 @@
 #include <QtCore/QUrlQuery>
 #include <QtTest/QSignalSpy>
 
+#include <libtorrent/load_torrent.hpp>
+#include <libtorrent/torrent_info.hpp>
+
 using namespace bttest;
 using i2ptest::FakeSam;
 
@@ -88,6 +91,83 @@ private slots:
                      && now.value("outbound.quantity") == "1",
                  sam.creates().last().constData());
         QTRY_COMPARE_WITH_TIMEOUT(sam.sessionCount(), 1, 10000);   // the old session is closed
+    }
+
+    // [iss-12] review M3: names given before a torrent is added (a renamed download added again: Verify File,
+    // a restart, the fallback) hold also when it is added "only over I2P" (the hidden session's add), and a
+    // rename of a torrent that is there only over I2P reaches it
+    void renamedOnlyOverI2p()
+    {
+        FakeSam sam;
+        const QString dir = freshDir(QStringLiteral("i2p-renamed"));
+        makeFile(dir + QStringLiteral("/src/Pack/one.bin"), 200000, 21);
+        makeFile(dir + QStringLiteral("/src/Pack/sub/two.bin"), 150000, 22);
+        const QByteArray torrent = makeTorrent(dir + QStringLiteral("/src/Pack"), 32768);
+        const QString id = infoHashOf(torrent);
+        // the files as a rename left them: under "Pack 2"
+        makeFile(dir + QStringLiteral("/seed/Pack 2/one.bin"), 200000, 21);
+        makeFile(dir + QStringLiteral("/seed/Pack 2/sub/two.bin"), 150000, 22);
+        // index -> path with another top folder, in the torrent's own order of files
+        const auto renamedTo = [&torrent](const QString &top) {
+            lt::error_code ec;
+            const lt::add_torrent_params atp = lt::load_torrent_buffer(lt::span<char const>(torrent.constData(), torrent.size()), ec, lt::load_torrent_limits{});
+            QMap<int, QString> m;
+            for (int i = 0; atp.ti && i < atp.ti->num_files(); ++i) {
+                const QString p = QDir::fromNativeSeparators(QString::fromStdString(atp.ti->layout().file_path(lt::file_index_t(i))));
+                m.insert(i, top + p.mid(p.indexOf(QLatin1Char('/'))));
+            }
+            return m;
+        };
+        I2pNode a(dir + QStringLiteral("/a"), sam.address());
+        a.up({sam.tracker()});
+        QTRY_VERIFY(a.i2p->ready());
+        QString err;
+        QVERIFY2(a.be->renameTorrentFiles(id, renamedTo(QStringLiteral("Pack 2")), &err), qPrintable(err));
+        QCOMPARE(a.be->addTorrentI2p(QString(), torrent, dir + QStringLiteral("/seed"), false, {}, mx::I2pMode::Only, &err), id);
+        QCOMPARE(a.be->torrentI2pMode(id), mx::I2pMode::Only);
+        QTRY_VERIFY_WITH_TIMEOUT(a.snap(id).hasMetadata && a.snap(id).finished, 30000);
+        QCOMPARE(a.haveCount(id), a.snap(id).numPieces);   // found under the new names, nothing to download again
+        QCOMPARE(a.snap(id).name, QStringLiteral("Pack 2"));
+        QVERIFY(!QFileInfo::exists(dir + QStringLiteral("/seed/Pack")));
+        // renamed again while it is there only over I2P
+        QSignalSpy done(a.be->torrentEvents(), SIGNAL(torrentRenamed(QString, bool, QString)));
+        QVERIFY2(a.be->renameTorrentFiles(id, renamedTo(QStringLiteral("Pack 3")), &err), qPrintable(err));
+        QTRY_VERIFY_WITH_TIMEOUT(!done.isEmpty(), 20000);
+        QVERIFY2(done.first().at(1).toBool(), qPrintable(done.first().at(2).toString()));
+        QVERIFY(QFileInfo::exists(dir + QStringLiteral("/seed/Pack 3/sub/two.bin")));
+        QVERIFY(!QFileInfo::exists(dir + QStringLiteral("/seed/Pack 2")));
+        QCOMPARE(a.snap(id).name, QStringLiteral("Pack 3"));
+    }
+
+    // [iss-12] review 3: the names of a torrent's files are decided with the torrents of both sessions; one only over
+    // I2P, one of the open session and another only over I2P, each with a file "same.bin" of another size in one
+    // folder, never write one file
+    void namesAcrossSessions()
+    {
+        FakeSam sam;
+        const QString dir = freshDir(QStringLiteral("i2p-names"));
+        makeFile(dir + QStringLiteral("/s1/same.bin"), 200000, 31);
+        makeFile(dir + QStringLiteral("/s2/same.bin"), 150000, 32);
+        makeFile(dir + QStringLiteral("/s3/same.bin"), 120000, 33);
+        const QByteArray t1 = makeTorrent(dir + QStringLiteral("/s1/same.bin"), 32768), t2 = makeTorrent(dir + QStringLiteral("/s2/same.bin"), 32768),
+                         t3 = makeTorrent(dir + QStringLiteral("/s3/same.bin"), 32768);
+        I2pNode a(dir + QStringLiteral("/a"), sam.address());
+        a.up({sam.tracker()});
+        QTRY_VERIFY(a.i2p->ready());
+        const QString got = dir + QStringLiteral("/got");
+        const auto pathOf = [&a](const QString &id) { return QDir::fromNativeSeparators(a.snap(id).files.value(0).path); };
+        QString err;
+        const QString i1 = a.be->addTorrentI2p(QString(), t1, got, true, {}, mx::I2pMode::Only, &err);
+        QVERIFY2(!i1.isEmpty(), qPrintable(err));
+        QTRY_VERIFY(a.snap(i1).hasMetadata);
+        QCOMPARE(a.be->torrentI2pMode(i1), mx::I2pMode::Only);
+        const QString i2 = a.be->addTorrent(QString(), t2, got, true, {}, &err);   // the open session
+        QVERIFY2(!i2.isEmpty(), qPrintable(err));
+        QTRY_COMPARE(pathOf(i2), QStringLiteral("same (2).bin"));
+        const QString i3 = a.be->addTorrentI2p(QString(), t3, got, true, {}, mx::I2pMode::Only, &err);
+        QVERIFY2(!i3.isEmpty(), qPrintable(err));
+        QTRY_COMPARE(pathOf(i3), QStringLiteral("same (3).bin"));
+        QCOMPARE(pathOf(i1), QStringLiteral("same.bin"));
     }
 
     // off: nothing is started, listened on or connected to

@@ -7,8 +7,10 @@
 // Owner: coordinator. Additive changes only.
 #pragma once
 
+#include <functional>
 #include <memory>
 #include <QtCore/QBitArray>
+#include <QtCore/QMap>
 #include <QtCore/QObject>
 #include <QtCore/QPair>
 #include "mx/diagnostics.h"
@@ -429,6 +431,13 @@ struct TorrentSnapshot {
     // ("the seed limit was reached", "no longer shared"); empty while it seeds (or may)
     bool      seedPaused = false;
     QString   notSeeding;
+    // [iss-12] renamed by the user (TorrentBackend::renameTorrentFiles): `name` is the name on the disk now
+    // (the top folder, or the file of a torrent of one file), origName the torrent's own name (what its
+    // metadata, its magnet link and its peers say); empty when nothing was renamed. origPaths: the renamed
+    // files (index -> the path the torrent gives it; files[i].path is where it is). renaming: a rename runs.
+    QString   origName;
+    QMap<int, QString> origPaths;
+    bool      renaming = false;
 };
 
 // [diag-1] per-torrent connection counters for "why is this download slow" (cheap, cached).
@@ -561,6 +570,36 @@ public:
     virtual bool requestTrackers(const QString &id) { Q_UNUSED(id) return false; }
     virtual bool editTrackers(const QString &id, const TrackerEdit &edit) { Q_UNUSED(id) Q_UNUSED(edit) return false; }
     virtual TorrentTrackers trackersIn(const QString &uri) const { Q_UNUSED(uri) return {}; }
+    // [iss-12] Rename files of a torrent on the disk: `paths` = file index -> new path relative to the save
+    // folder, as TorrentFile::path (with the top folder of a torrent of several files). Only the names on
+    // the disk change: the info-hash, the metadata peers get and the pieces stay, nothing is checked again,
+    // the torrent goes on downloading or seeding. Async -> TorrentEvents::torrentRenamed. All or nothing: a
+    // file that cannot be renamed (in use, read-only disk, a file of that name there) undoes the ones
+    // renamed before it. Kept by the backend over a restart, a crash in the middle included (each file is
+    // found under its old or its new name). Folders left empty by a rename are removed. For a torrent
+    // that is not there yet the names hold from the moment it is added (no event). false = refused at
+    // once (unknown file index, a rename runs, no metadata), *error says why.
+    virtual bool renameTorrentFiles(const QString &id, const QMap<int, QString> &paths, QString *error)
+    {
+        Q_UNUSED(id) Q_UNUSED(paths)
+        if (error) *error = QStringLiteral("not supported");
+        return false;
+    }
+    // [iss-12] A shared file seeded as a torrent (seedLocalFile) was renamed on the disk (from -> to, the
+    // same folder): the torrent seeds it under the new name with the same info-hash (the name inside the
+    // torrent stays). false = no such seed.
+    virtual bool followRenamedFile(const QString &from, const QString &to) { Q_UNUSED(from) Q_UNUSED(to) return false; }
+    // [iss-12] The names of a torrent's files are decided once, before it can write a byte (a .torrent before the
+    // add, a magnet link at its metadata: it downloads nothing until then), from what OctoMX knows, without reading
+    // a file: a file another torrent of either session (open, I2P) has or will write gets a free name ("name
+    // (2).ext"), unless that file is complete and of the same size (then both use it); so does a file of another
+    // row of the transfer list or of the shared library of another size. Anything else is as in 5.15: a file on
+    // the disk under the torrent's name is taken as its data and checked. torrentRenamed tells the free names.
+    // knownFiles answers for the rows and the library: for each absolute path the size of the file that is or will
+    // be there (-2: of a size not known yet, -1: none); torrentId is the torrent being named (its own row does not
+    // count). Called on the main thread while a torrent is added or gets its metadata.
+    using KnownFiles = std::function<QList<qint64>(const QString &torrentId, const QStringList &absPaths)>;
+    virtual void setKnownFiles(KnownFiles knownFiles) { Q_UNUSED(knownFiles) }
 };
 // The QObject returned by TorrentBackend::torrentEvents() has these signals:
 class TorrentEvents : public QObject {
@@ -583,6 +622,8 @@ signals:
     void torrentError(const QString &id, const QString &text);
     // [engine-3] answer to moveStorage(): ok → files now under savePath; else error (old place kept)
     void torrentStorageMoved(const QString &id, const QString &savePath, bool ok, const QString &error);
+    // [iss-12] answer to renameTorrentFiles(): ok -> the files have their new names; else error (the old names kept)
+    void torrentRenamed(const QString &id, bool ok, const QString &error);
 };
 
 // ---------------------------------------------------------------- chat backend (CanChat)

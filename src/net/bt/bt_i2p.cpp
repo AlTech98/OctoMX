@@ -120,6 +120,7 @@ void BtPlugin::makeHiddenSide()
     connect(from, &TorrentEvents::torrentError, to, &TorrentEvents::torrentError);
     connect(from, &TorrentEvents::torrentStorageMoved, to, &TorrentEvents::torrentStorageMoved);
     connect(from, &TorrentEvents::torrentTrackers, to, &TorrentEvents::torrentTrackers);   // [trk-1]
+    connect(from, &TorrentEvents::torrentRenamed, to, &TorrentEvents::torrentRenamed);   // [iss-12]
     PluginContext ctx = m_ctx;
     ctx.dataDir = m_dataDir + QStringLiteral("/i2p");
     m_hidden->init(ctx);
@@ -189,6 +190,7 @@ bool BtPlugin::setTorrentI2pMode(const QString &id, I2pMode mode)
     if (!to) return false;
     const TorrentSnapshot sn = from->m_snap.value(id);
     if (!sn.seededPath.isEmpty()) return false;   // a library file seeded as a torrent
+    if (sn.renaming || from->m_renaming.contains(id)) return false;   // [iss-12] its files are moving: not now
     const QString base = Worker::torrentsDir(from->m_dataDir) + QLatin1Char('/') + id;
     const QByteArray torrent = sn.hasMetadata ? readFile(base + QStringLiteral(".torrent")) : QByteArray();
     const Record old = Record::fromVariant(QJsonDocument::fromJson(readFile(base + QStringLiteral(".json"))).object().toVariantMap());
@@ -204,12 +206,17 @@ bool BtPlugin::setTorrentI2pMode(const QString &id, I2pMode mode)
     if (ec) return false;
     Record rec;
     rec.uri = old.uri;
-    rec.name = sn.name;
+    rec.name = sn.origName.isEmpty() ? sn.name : sn.origName;   // [iss-12] the torrent's own name
     rec.savePath = sn.savePath;
     rec.priority = old.priority;
     // [trk-1] what the user changed goes along (the hidden session keeps only trackers inside I2P). [flaky-1] The last edit
     // sent to the worker first: the record holds it only once the worker got to it
     rec.trackers = from->m_editsSent.contains(id) ? from->m_editsSent.take(id) : old.trackers;
+    rec.names = old.names;         // [iss-12] and the names it gave the files
+    rec.namesTo = old.namesTo;
+    rec.namesDecided = old.namesDecided;   // decided once (a magnet link that waits for it: in the other session)
+    rec.namesRun = old.namesRun;
+    rec.wantFiles = old.wantFiles;
     rec.startAfter = QDateTime::currentMSecsSinceEpoch() + m_switchMinMs
                      + QRandomGenerator::system()->bounded(qMax(1, m_switchMaxMs - m_switchMinMs));
     QList<int> wanted;

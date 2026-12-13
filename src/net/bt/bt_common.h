@@ -6,6 +6,7 @@
 #include <QtCore/QByteArray>
 #include <QtCore/QDateTime>
 #include <QtCore/QLoggingCategory>
+#include <QtCore/QMap>
 #include <QtCore/QString>
 #include <QtCore/QStringList>
 #include <QtCore/QVariantMap>
@@ -106,6 +107,28 @@ struct Record {
     bool takeNothing = false;       // [i2p-1] a new magnet link in the hidden session, its metadata not seen yet: what lies on the
                                     // disk did not come over I2P, so libtorrent does not check the files when the metadata comes
                                     // (it would take them up while running; the engine stops such a download, Download::foreignDataStops)
+    // [iss-12] files the user renamed (bt_rename.h): file index -> path relative to the save folder ('/', the top
+    // folder of a torrent of several files included). namesTo: a rename that runs, written before its first file is
+    // touched (the names it goes to); a stop in the middle leaves each file under its old or its new name, the next
+    // start takes the one it finds and finishes the rename
+    QMap<int, QString> names;
+    QMap<int, QString> namesTo;
+    // [iss-12] while a rename runs (written with namesTo, kept when a stop cuts it, applied at the next add):
+    // heldRun: the run state it gets back (1 running, 2 auto managed: running or queued, 3 paused by the user;
+    // 0 nothing held); afterRename: what was asked for meanwhile (kAfter* bits)
+    int heldRun = 0;
+    int afterRename = 0;
+    static constexpr int kAfterRemove = 1, kAfterDeleteFiles = 2, kAfterQuiet = 4, kAfterRecheck = 8;
+    // [iss-12] the names of its files are decided (BtPlugin::freeNames: a file another torrent, another download or
+    // the library has gets a free name) before it can write a byte. A .torrent is decided before the add; a magnet
+    // link downloads nothing (all files priority 0) until its metadata is decided, wantFiles are then the files it
+    // fetches (empty: all). A record of an earlier version counts as decided; a record that is not repeats the
+    // decision at the start (nothing of it was written)
+    bool namesDecided = false;
+    QList<int> wantFiles;
+    // [iss-12] Pause or Resume while its resume data waits (the names not decided, or held for them): 2 runs (auto
+    // managed), 3 paused by the user, 0 none; given back at the start, cleared once a resume data of it is written
+    int namesRun = 0;
     QVariantMap toVariant() const;
     static Record fromVariant(const QVariantMap &m);
 };

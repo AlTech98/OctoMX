@@ -96,8 +96,9 @@ public:
     // Close the file and move it to dir/name (collision-safe "name (1).ext"). done(ok, path, error).
     // [dl-1] allowCopy = false: only a rename (same volume); fails while another program keeps the file
     // open without delete sharing (a preview player on Windows) instead of copying it
+    // [iss-12] avoid: names in dir that are not on the disk but taken (files torrents will write): skipped as well
     void moveTo(const QString &dir, const QString &name, std::function<void(bool, const QString &, const QString &)> done,
-                bool allowCopy = true);
+                bool allowCopy = true, const QStringList &avoid = {});
     // Close the file and hand it over at exactly `target` (promotion to a torrent). Overwrites
     // nothing: fails if target exists.
     void moveExact(const QString &target, std::function<void(bool, const QString &)> done);

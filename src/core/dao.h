@@ -102,6 +102,7 @@ public:
     bool lookup(const QString &path, qint64 size, qint64 mtimeMs, LibraryRecord *out) const;
     void store(const LibraryRecord &r);                      // deferred
     void removeFiles(const QStringList &paths);              // deferred
+    void renameFiles(const QList<QPair<QString, QString>> &moves);   // [iss-12] deferred: from -> to, hashes kept
     void addUpload(const QString &path, qint64 bytes);       // deferred: uploaded += bytes, requests++
     QList<LibraryRecord> all() const;
     // cache lookup from a worker thread with its own connection (see Database::openThreadConnection)

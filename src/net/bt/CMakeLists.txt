@@ -18,6 +18,8 @@ add_library(mxnet_bt STATIC
     bt_pacing.cpp
     bt_i2p.h
     bt_i2p.cpp
+    bt_rename.h
+    bt_rename.cpp
 )
 target_include_directories(mxnet_bt PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(mxnet_bt

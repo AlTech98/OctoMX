@@ -94,6 +94,10 @@ public:
     qint64 entriesListed() const { return m_listed.load(); }
     QStringList excludedPaths() const;
     void reshareFile(const QString &path);            // undo unshareFile
+    // [iss-12] A file, or a folder with everything below it, was renamed on the disk (Rename... of a download):
+    // its entries and cached hashes follow (nothing is read again), the networks get the new names at once.
+    // Returns the files that moved (from -> to).
+    QList<QPair<QString, QString>> renamePaths(const QString &from, const QString &to);
     // Hash a file now (front of the queue), whether shared or not; the result is cached in the DB
     // and reported with fileHashed(). Used by the engine on download completion. If the file lies in
     // a shared folder (or the shared incoming dir) it becomes shared.

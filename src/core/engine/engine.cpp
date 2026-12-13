@@ -21,6 +21,7 @@
 #include "mx/trash.h"
 #include "mx/log_text.h"
 #include "mx/durable_file.h"   // [safe-1]
+#include "mx/file_names.h"   // [iss-12]
 #include "mxhash/encoding.h"
 #include "mxhash/links.h"
 
@@ -138,6 +139,16 @@ bool pathOnDisk(const QString &p)
 {
     const QFileInfo fi(p);
     return !p.isEmpty() && (fi.exists() || fi.isSymLink());
+}
+
+// [iss-12] a marker PartStore wrote: two lines, a target path and the name of its temporary copy
+bool isMoveMarker(const QString &path)
+{
+    QFile f(path);
+    if (f.size() > 65536 || !f.open(QIODevice::ReadOnly)) return false;
+    const QStringList lines = QString::fromUtf8(f.readAll()).split(QLatin1Char('\n'));
+    return lines.size() == 3 && lines.at(2).isEmpty() && !lines.at(0).isEmpty() && QDir::isAbsolutePath(lines.at(0))
+           && lines.at(1) == durable::copyTempName(lines.at(0));
 }
 
 QString samePath(const QString &p)
@@ -362,6 +373,108 @@ struct DownloadEngine::Private : public engine::EngineHost {
         emit q->downloadNotice(d->id(), text);
     }
     void sharingChanged() override { updatePartials(); }   // [ver-1]
+    void renamed(Download *d, bool ok, const QString &text) override   // [iss-12]
+    {
+        emitNow(d, true);
+        if (!started || stopped) return;
+        shownText(text, "download renamed");   // [iss-10]
+        emit q->downloadRenamed(d->id(), ok, text);
+        emit q->downloadNotice(d->id(), text);   // the Transfers page's status line
+    }
+    // [iss-12] the markers of a running rename: in the profile, where no user's file is
+    QString renameMarkerDir() const override
+    {
+        return ctx.profileDir.isEmpty() ? QString() : QDir(ctx.profileDir).filePath(QStringLiteral("renames"));
+    }
+    // [iss-12] a name another download or torrent uses in that folder, now or once it is done
+    bool pathUsedByOther(const Download *self, const QString &absPath) const override
+    {
+        const QString dir = QFileInfo(absPath).absolutePath();
+        const bool cs = names::caseSensitiveAt(dir);
+        for (const Download *x : list)
+            if (x != self && x->usesPath(absPath, cs)) return true;
+        // torrents of the session that no download has (library seeds)
+        TorrentBackend *be = ctx.torrents;
+        if (!be) return false;
+        const QString key = names::sameNameKey(QDir::cleanPath(absPath), cs);
+        auto k = [cs](const QString &p) { return names::sameNameKey(QDir::cleanPath(QDir::fromNativeSeparators(p)), cs); };
+        for (const QString &id : be->torrents()) {
+            if (self && id == self->torrentId()) continue;
+            bool owned = false;
+            for (const Download *x : list) owned = owned || x->torrentId() == id;
+            if (owned) continue;
+            const TorrentSnapshot sn = be->snapshot(id);
+            if (!sn.seededPath.isEmpty() && k(sn.seededPath) == key) return true;
+            for (const TorrentFile &f : sn.files) {
+                const QString p = k(QDir(sn.savePath).filePath(QDir::fromNativeSeparators(f.path)));
+                if (p == key || p.startsWith(key + QLatin1Char('/'))) return true;
+            }
+        }
+        return false;
+    }
+    // [iss-12] the names in `dir` that a torrent of either session has or will write (a file there, or the folder its
+    // files are in), but the torrents of `self`: a completion there takes the next free name
+    QStringList torrentNamesIn(const Download *self, const QString &dir) const override
+    {
+        QStringList out;
+        TorrentBackend *be = ctx.torrents;
+        if (!be) return out;
+        const QString d0 = QDir::cleanPath(QDir::fromNativeSeparators(dir));
+        const bool cs = names::caseSensitiveAt(d0);
+        const QString dk = names::sameNameKey(d0, cs);
+        for (const QString &id : be->torrents()) {
+            if (self && self->ownsTorrent(id)) continue;
+            const TorrentSnapshot sn = be->snapshot(id);
+            if (!sn.hasMetadata || sn.savePath.isEmpty()) continue;
+            for (const TorrentFile &f : sn.files) {
+                const QString p = QDir::cleanPath(QDir(sn.savePath).filePath(QDir::fromNativeSeparators(f.path)));
+                if (!names::sameNameKey(p, cs).startsWith(dk + QLatin1Char('/'))) continue;
+                const QString first = QDir(d0).relativeFilePath(p).section(QLatin1Char('/'), 0, 0);
+                if (!first.isEmpty() && first != QLatin1String("..") && !out.contains(first)) out << first;
+            }
+        }
+        return out;
+    }
+    // [iss-12] TorrentBackend::setKnownFiles: the files of the rows and of the library, for the torrent `tid` that is
+    // being named (its own row, and the library files below that row's path, do not count)
+    QList<qint64> knownFiles(const QString &tid, const QStringList &paths) const
+    {
+        QList<qint64> out(paths.size(), qint64(-1));
+        if (stopped || paths.isEmpty()) return out;
+        QHash<QString, bool> csAt;
+        auto key = [&csAt](const QString &p) {
+            const QString clean = QDir::cleanPath(QDir::fromNativeSeparators(p));
+            const QString dir = QFileInfo(clean).absolutePath();
+            auto it = csAt.find(dir);
+            if (it == csAt.end()) it = csAt.insert(dir, names::caseSensitiveAt(dir));
+            return names::sameNameKey(clean, *it);
+        };
+        QMultiHash<QString, int> at;
+        for (int i = 0; i < paths.size(); ++i) at.insert(key(paths.at(i)), i);
+        QStringList ownRoots;
+        for (const Download *x : list) {
+            if (x->ownsTorrent(tid)) {
+                if (!x->record().savePath.isEmpty()) ownRoots << key(x->record().savePath);
+                continue;
+            }
+            qint64 size = -1;
+            const QString f = x->knownFile(&size);
+            if (f.isEmpty()) continue;
+            const QList<int> hits = at.values(key(f));
+            for (int i : hits)
+                if (out.at(i) == -1) out[i] = size;
+        }
+        if (!ctx.library) return out;
+        for (int i = 0; i < paths.size(); ++i) {
+            if (out.at(i) != -1) continue;
+            const QString k = key(paths.at(i));
+            bool own = false;
+            for (const QString &r : std::as_const(ownRoots)) own = own || k == r || k.startsWith(r + QLatin1Char('/'));
+            SharedFile sf;
+            if (!own && ctx.library->sharedFileAt(QFileInfo(paths.at(i)).absoluteFilePath(), &sf)) out[i] = sf.size;
+        }
+        return out;
+    }
 
     // ---- [ver-1] Restart Download: the old data goes (by the rules of removeDownload with delete),
     // the download starts again from zero under the same id, in the same place of the list
@@ -766,6 +879,16 @@ struct DownloadEngine::Private : public engine::EngineHost {
             q->dropStream(d->id());
             return;
         }
+        // [iss-12] a rename of its torrent runs: removed when it ended (its files are then all under one name)
+        if (d->isRenaming()) {
+            qCInfo(lcEngine) << d->id() << "removed while a rename of it runs: removed when the rename ends";
+            QPointer<Download> guard(d);
+            d->afterRename([this, guard, mode, keepIfFinished] {
+                if (guard && byId.value(guard->id()) == guard.data()) removeDownload(guard, mode, keepIfFinished);
+            });
+            d->noteRemovalAfterRename(mode, keepIfFinished);   // written down: a quit before the rename ends does not lose it
+            return;
+        }
         // [api-2] a download that is finishing: one of two clean outcomes (see DownloadEngine::removeDownload)
         switch (d->finishing()) {
         case Download::Finishing::FinalCheck:
@@ -1091,6 +1214,9 @@ struct DownloadEngine::Private : public engine::EngineHost {
                 QObject::connect(te, &TorrentEvents::torrentPieceFinished, q, [this](const QString &id, int piece) {
                     if (Download *d = findByTorrent(id)) d->onTorrentPieceFinished(piece);
                 });
+                QObject::connect(te, &TorrentEvents::torrentRenamed, q, [this](const QString &id, bool ok, const QString &err) {   // [iss-12]
+                    if (Download *d = findByTorrent(id)) d->onTorrentRenamed(ok, err);
+                });
                 QObject::connect(te, &TorrentEvents::torrentPieceFailed, q, [this](const QString &id, int piece) {
                     if (Download *d = findByTorrent(id)) d->onTorrentPieceFailed(piece);
                 });
@@ -1204,6 +1330,12 @@ void DownloadEngine::start()
     QDir(engine::Download::previewDirOf(d->incompleteDir())).removeRecursively();
     d->uploadTotals->load();   // [ui-l]
     d->connectPlugins();
+    if (d->ctx.torrents) {   // [iss-12] the names of a torrent's files are decided with the rows and the library
+        const QPointer<DownloadEngine> self(this);
+        d->ctx.torrents->setKnownFiles([self](const QString &tid, const QStringList &paths) {
+            return self ? self->d->knownFiles(tid, paths) : QList<qint64>(paths.size(), qint64(-1));
+        });
+    }
     d->installPartialProvider();
     d->loadKept();   // [ui-j]
     if (d->ctx.search) {   // [engine-4]
@@ -1223,6 +1355,7 @@ void DownloadEngine::start()
             x->restoreState(r.engineState);
             x->noteFinishedBefore();   // [ui-k] before anything finishes in this session
             x->resolveInterruptedMove();   // [safe-1]
+            x->resolveInterruptedRename();   // [iss-12]
             if (d->uncleanStart && !x->isFinished()) x->setCheckFirst(true);   // one with nothing to check is cleared at once
             QList<SearchSource> srcs;
             for (const SourceRecord &s : d->daoPtr->sources(r.id)) srcs << s.source;
@@ -1232,11 +1365,17 @@ void DownloadEngine::start()
     for (Download *x : std::as_const(d->list)) x->removeStaleParts();   // [slsk-1] when every one knows its file
     // [safe-1] markers of moves to the target folder whose download is gone (finished ones are
     // cleared by resolveInterruptedMove)
+    // [iss-12] only a file that is provably one of these markers ("<target>\n<its temporary copy>\n"): the
+    // incomplete folder may be a folder of the user's own files (Incoming = Incomplete) with a file of that form
     const QFileInfoList markers = QDir(d->incompleteDir()).entryInfoList({QStringLiteral("*.part.moving")}, QDir::Files);
     for (const QFileInfo &fi : markers) {
         const QString mid = fi.fileName().chopped(int(qstrlen(".part.moving")));
-        if (!d->byId.contains(mid)) QFile::remove(fi.absoluteFilePath());
+        if (!d->byId.contains(mid) && isMoveMarker(fi.absoluteFilePath())) QFile::remove(fi.absoluteFilePath());
     }
+    // [iss-12] markers of renames whose download is gone (in the profile: ours only)
+    if (const QString rd = d->renameMarkerDir(); !rd.isEmpty())
+        for (const QFileInfo &fi : QDir(rd).entryInfoList({QStringLiteral("*.renaming")}, QDir::Files))
+            if (!d->byId.contains(fi.completeBaseName())) QFile::remove(fi.absoluteFilePath());
     qCInfo(lcEngine) << "engine: restored" << d->list.size() << "downloads";
     // [api-2] removals that waited for a move when OctoMX was closed: done now, after loading (queued),
     // by the same rule as any removal (finished then: as finished; partial: as partial)
@@ -1969,6 +2108,29 @@ void DownloadEngine::cancelSource(const QString &id, const QString &sourceId)
 void DownloadEngine::setSourcePriority(const QString &id, const QString &sourceId, int priority)
 {
     if (Download *x = d->byId.value(id); x && x->setSourcePriority(sourceId, priority)) d->emitNow(x, true);   // [iss-3]
+}
+
+// [iss-12] Rename... (download_rename.cpp)
+bool DownloadEngine::canRenameDownload(const QString &id, QString *why) const
+{
+    Download *x = d->byId.value(id);
+    if (!x) {
+        if (why) *why = QStringLiteral("There is no such download.");
+        return false;
+    }
+    return x->canRename(why);
+}
+
+bool DownloadEngine::renameDownload(const QString &id, const QString &newName, const QString &inner, QString *error)
+{
+    Download *x = d->byId.value(id);
+    if (!x) {
+        if (error) *error = QStringLiteral("There is no such download.");
+        return false;
+    }
+    if (!x->rename(newName, inner, error)) return false;
+    d->emitNow(x, true);
+    return true;
 }
 
 bool DownloadEngine::setDownloadTarget(const QString &id, const QString &dir, const QString &name)

@@ -4,7 +4,7 @@
 find_package(Qt6 REQUIRED COMPONENTS Core Network Test)
 find_package(LibtorrentRasterbar 2.1 CONFIG REQUIRED)
 
-foreach(t transfer inject restart pacing library trackers autotrackers)
+foreach(t transfer inject restart pacing library trackers autotrackers rename)   # [iss-12] rename
     if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/tst_bt_${t}.cpp)
         add_executable(tst_bt_${t} tst_bt_${t}.cpp bt_test_util.h)
         target_link_libraries(tst_bt_${t} PRIVATE mxnet_bt mxapi Qt6::Core Qt6::Network Qt6::Test

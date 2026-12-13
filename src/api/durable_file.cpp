@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // [safe-1] see mx/durable_file.h
 #include "mx/durable_file.h"
+#include "mx/file_names.h"   // [iss-12] renameNoReplace
 
 #include <QtCore/QDir>
 #include <QtCore/QFile>
@@ -123,8 +124,11 @@ bool copyFile(const QString &from, const QString &to, QString *error, const std:
     if (!syncFile(out)) return fail(QStringLiteral("cannot write the copy to the disk"));
     out.close();
     in.close();
-    if (QFileInfo::exists(to)) return fail(QStringLiteral("%1 exists").arg(to));
-    if (!QFile::rename(tmp, to)) return fail(QStringLiteral("cannot rename the copy to %1").arg(to));
+    // [iss-12] never over a file that appeared under the name meanwhile (QFile::rename would copy over it)
+    QString sys;
+    const names::MoveResult mr = names::renameNoReplace(tmp, to, &sys);
+    if (mr == names::MoveResult::Exists) return fail(QStringLiteral("%1 exists").arg(to));
+    if (mr != names::MoveResult::Done) return fail(QStringLiteral("cannot rename the copy to %1: %2").arg(to, names::moveResultText(mr, sys)));
     syncDir(QFileInfo(to).absolutePath());
     return true;
 }

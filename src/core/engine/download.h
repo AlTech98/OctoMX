@@ -58,6 +58,15 @@ public:
     // from Shared Files), not by a download
     virtual bool librarySeeds(const QStringList &paths) const { Q_UNUSED(paths) return false; }
     virtual bool i2pReady() const { return false; }   // [iss-10] I2P is ready: torrents over I2P are reachable
+    // [iss-12] a rename ended (TransferService::downloadRenamed)
+    virtual void renamed(class Download *d, bool ok, const QString &text) { Q_UNUSED(d) Q_UNUSED(ok) Q_UNUSED(text) }
+    // [iss-12] where the markers of a running rename are kept (in the profile, never beside a user's files)
+    virtual QString renameMarkerDir() const { return QString(); }
+    // [iss-12] another download (or torrent of the session) uses this path: its file or folder, now or when done
+    virtual bool pathUsedByOther(const class Download *self, const QString &absPath) const { Q_UNUSED(self) Q_UNUSED(absPath) return false; }
+    // [iss-12] the names in a folder that torrents of either session have or will write, not self's (a completion
+    // there takes the next free name)
+    virtual QStringList torrentNamesIn(const class Download *self, const QString &dir) const { Q_UNUSED(self) Q_UNUSED(dir) return {}; }
 };
 
 class HostView;
@@ -261,6 +270,33 @@ public:
     bool canEditTrackers(QString *why) const;
     bool editTrackers(const TrackerEdit &edit);
     TorrentTrackers plannedTrackers() const;    // of a torrent that is not in the backend yet
+
+    // ---- [iss-12] Rename... (download_rename.cpp): the name shown and the name on the disk; what identifies
+    // the download (hashes, sources, the torrent's info-hash) never changes. inner: a file or folder inside a
+    // torrent of several files (a path as in TransferInfo::files), empty = the download itself. true = done
+    // (a plain file) or started (a torrent: onTorrentRenamed() ends it); false = refused, *error says why
+    bool canRename(QString *why) const;
+    bool rename(const QString &newName, const QString &inner, QString *error);
+    void onTorrentRenamed(bool ok, const QString &error);
+    void resolveInterruptedRename();   // at the start: a rename of a finished file that a stop cut
+    QString networkName() const { return m_origName.isEmpty() ? m_rec.name : m_origName; }   // the name the networks know
+    // [iss-12] a rename of it runs: one the engine started, or the rest of one a stop cut that the backend finishes
+    bool isRenaming() const;
+    // [iss-12] a removal that waits for the rename: stored with the state at once (pendingRemoval(), done at the
+    // next start after a quit, like a removal that waits for a move)
+    void noteRemovalAfterRename(FileRemoval mode, bool keepIfFinished);
+    // a path this download uses or will use in its folder (its file, its torrent's files and folders, the
+    // name an unfinished download gets): `key` as mx::names::sameNameKey() of the clean absolute path
+    bool usesPath(const QString &absPath, bool caseSensitive) const;
+    // [iss-12] TorrentBackend::setKnownFiles: the file this row has or will have when it is not a torrent's (the
+    // torrents count their own files): its path and *size (-2: not known yet), else empty; and whether the torrent
+    // `id` is this row's (its own, the one it is promoted to, the one its file is part of)
+    QString knownFile(qint64 *size) const;
+    bool ownsTorrent(const QString &id) const;
+    void afterRename(std::function<void()> op) { m_afterRename.push_back(std::move(op)); }   // remove waits for it
+    void syncTorrentNames();   // the names the backend has (a stop between its record and ours), and the record
+    QString originalName() const;      // TransferInfo::originalName
+    bool isOwnName(const QString &name, const QString &inner) const;   // [iss-12] the name it (or that file inside it) had before a rename
 
     // ---- library hand-over
     void onFileHashed(const SharedFile &f);
@@ -758,6 +794,35 @@ private:
     qint64 m_lastNameSearchMs = 0;
     QString nameSearchNote(int net, qint64 now) const;
     bool lacksSources(qint64 now) const;
+    // [iss-12] Rename... (download_rename.cpp)
+    QString m_origName;                        // the name before the first rename (empty: never renamed), persisted
+    QMap<int, QString> m_fileNames;            // a torrent's renamed files (index -> path, '/'), persisted: given to
+                                               // the backend whenever the torrent is added again
+    bool m_renaming = false;                   // a torrent rename runs (the backend answers)
+    QString m_renameOld;                       // the name the item had when it began
+    QString renameMarkerPath() const;          // <incomplete>/<id>.renaming: from and to of a plain file's rename
+    void finishFileRename(const QString &from, const QString &to);
+    bool renameTorrentFiles(const QString &newName, const QString &inner, QString *error);
+    QMap<int, QString> m_renameFrom;           // the running torrent rename: index -> path before it ('/')
+    QString m_renameFromAbs, m_renameToAbs;    // ... and what it renames on the disk (a file or a folder)
+    void adoptTorrentNames(bool ok);           // after a torrent rename: record, ownership, library
+    bool readTorrentNames(const TorrentSnapshot &sn);   // names and the original name from a snapshot
+    void giveTorrentNames(const QString &id);  // before the torrent is added again
+    void keepNameInTorrent(int fileIndex);     // a renamed download promoted to a torrent: the file gets its name
+    QString m_keepName;                        // ... the name it gets (tried again while the check holds the file)
+    int m_keepNameIdx = -1, m_keepNameTries = 0;
+    void keepNameLater(const QString &why);
+    bool m_addingTorrent = false;              // [iss-12] startTorrent() adds its torrent now
+    bool m_renameIsKeep = false;               // the running torrent rename is keepNameInTorrent's, not the user's
+    std::vector<std::function<void()>> m_afterRename;
+    void runAfterRename();
+    bool takenByOther(const QString &absPath) const;   // pathUsedByOther for a new path and its folders
+    // [iss-12] a file of this torrent that a file of another torrent of the session has too (two torrents would
+    // write one file): its path, else empty (the backend gives such a file a free name before it writes; a move
+    // meanwhile would take the other's file along)
+    QString torrentClash() const;
+    void saveRenameState(QVariantMap &m) const;
+    void restoreRenameState(const QVariantMap &m);
 };
 
 } // namespace mx::engine

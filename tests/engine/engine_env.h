@@ -54,10 +54,11 @@ inline engine::Tuning fastTuning()
 
 class Env {
 public:
-    explicit Env(const QString &name, bool withLibrary = false) : withLibrary(withLibrary)
+    // keep: the folder of an earlier run stays ([iss-12] a child process left it there)
+    explicit Env(const QString &name, bool withLibrary = false, bool keep = false) : withLibrary(withLibrary)
     {
         root = testRoot() + QLatin1Char('/') + name;
-        QDir(root).removeRecursively();
+        if (!keep) QDir(root).removeRecursively();
         QDir().mkpath(root);
         settings.setValue(QString(keys::transfers::IncomingDir), root + QStringLiteral("/incoming"));
         settings.setValue(QString(keys::transfers::IncompleteDir), root + QStringLiteral("/incomplete"));

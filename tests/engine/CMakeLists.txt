@@ -65,6 +65,30 @@ if(TARGET mxnet_bt)
     mx_engine_test(tst_engine_seedpause bt_node.h)   # [iss-5] Pause of a finished torrent (#31), Verify File of finished torrents (#29)
     find_package(LibtorrentRasterbar 2.1 CONFIG REQUIRED)   # the test makes its .torrent files (with a tracker)
     target_link_libraries(tst_engine_seedpause PRIVATE mxnet_bt Qt6::Network LibtorrentRasterbar::torrent-rasterbar)
+    mx_engine_test(tst_engine_rename bt_node.h)   # [iss-12] Rename... of downloads (#43), with the real BitTorrent plugin
+    target_link_libraries(tst_engine_rename PRIVATE mxnet_bt LibtorrentRasterbar::torrent-rasterbar)
+    mx_engine_test(tst_engine_rename_review bt_node.h)   # [iss-12] the scenarios of the review of Rename...
+    target_link_libraries(tst_engine_rename_review PRIVATE mxnet_bt LibtorrentRasterbar::torrent-rasterbar)
+    mx_engine_test(tst_engine_rename_review2 bt_node.h)   # [iss-12] the scenarios of the second review
+    target_link_libraries(tst_engine_rename_review2 PRIVATE mxnet_bt LibtorrentRasterbar::torrent-rasterbar)
+    set_tests_properties(engine_engine_rename_review2 PROPERTIES TIMEOUT 1800)   # seeds of 2000 files
+    mx_engine_test(tst_engine_names bt_node.h)   # [iss-12] the names of a torrent's files, decided before it writes
+    target_link_libraries(tst_engine_names PRIVATE mxnet_bt LibtorrentRasterbar::torrent-rasterbar)
+    set_tests_properties(engine_engine_names PROPERTIES TIMEOUT 1500)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        # the fallbacks of the no-replace rename, cut by a kill: fallback_shim in the children
+        add_library(mx_fallback_shim SHARED fallback_shim.c)
+        target_link_libraries(mx_fallback_shim PRIVATE ${CMAKE_DL_LIBS})
+        add_dependencies(tst_engine_rename_review2 mx_fallback_shim)
+        set_property(TEST engine_engine_rename_review2 APPEND PROPERTY ENVIRONMENT "MX_TEST_FALLBACK_SHIM=$<TARGET_FILE:mx_fallback_shim>")
+        # the target appears between the check and the rename: race_shim plants it inside rename() / renameat2()
+        add_library(mx_race_shim SHARED race_shim.c)
+        target_link_libraries(mx_race_shim PRIVATE ${CMAKE_DL_LIBS})
+        add_test(NAME engine_engine_rename_race COMMAND tst_engine_rename_review raceFinishedFile raceTorrentFile)
+        set_tests_properties(engine_engine_rename_race PROPERTIES
+            ENVIRONMENT "MX_PORT_MAPPING=0;TMPDIR=${MX_ENGINE_TEST_TMP};QT_QPA_PLATFORM=offscreen;HOME=${MX_TEST_HOME};XDG_DOWNLOAD_DIR=${MX_TEST_HOME}/Downloads;XDG_CONFIG_HOME=${MX_TEST_HOME}/.config;XDG_DATA_HOME=${MX_TEST_HOME}/.local/share;MX_OS_ROOT=${CMAKE_BINARY_DIR}/os-root;LD_PRELOAD=$<TARGET_FILE:mx_race_shim>"
+            TIMEOUT 600)
+    endif()
     # [safe-1] closing, kills and power cuts on every store: crash_child is the program that is
     # stopped; one ctest per way of stopping and store (each fits the 900 s timeout)
     add_executable(crash_child crash_child.cpp engine_fakes.h bt_node.h ${CMAKE_SOURCE_DIR}/tests/core/fake_plugin.h)

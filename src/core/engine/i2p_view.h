@@ -53,6 +53,10 @@ public:
     // [iss-10] issue #41: a hidden download has no library (its file is offered over I2P only)
     bool librarySeeds(const QStringList &paths) const override { return !hidden && m_real->librarySeeds(paths); }
     bool i2pReady() const override { return m_real->i2pReady(); }
+    void renamed(Download *d, bool ok, const QString &text) override { m_real->renamed(d, ok, text); }   // [iss-12]
+    QString renameMarkerDir() const override { return m_real->renameMarkerDir(); }
+    bool pathUsedByOther(const Download *self, const QString &p) const override { return m_real->pathUsedByOther(self, p); }
+    QStringList torrentNamesIn(const Download *self, const QString &dir) const override { return m_real->torrentNamesIn(self, dir); }
 
 private:
     // ---- TorrentBackend
@@ -105,6 +109,14 @@ private:
     // the user adds), and those of Settings, I2P come with it
     bool requestTrackers(const QString &id) override { return sees(id) && be()->requestTrackers(id); }
     bool editTrackers(const QString &id, const TrackerEdit &edit) override { return sees(id) && be()->editTrackers(id, edit); }
+    // [iss-12] Rename...: also for a torrent that is not added yet (its names hold from the add on)
+    bool renameTorrentFiles(const QString &id, const QMap<int, QString> &paths, QString *error) override
+    {
+        if (sees(id) || !be()->torrents().contains(id)) return be()->renameTorrentFiles(id, paths, error);
+        if (error) *error = QStringLiteral("no such torrent");
+        return false;
+    }
+    bool followRenamedFile(const QString &from, const QString &to) override { return !hidden && be()->followRenamedFile(from, to); }
     TorrentTrackers trackersIn(const QString &uri) const override
     {
         TorrentTrackers r = be()->trackersIn(uri);

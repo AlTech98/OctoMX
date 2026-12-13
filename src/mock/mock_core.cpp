@@ -19,6 +19,7 @@
 
 #include "mock/mock_data.h"
 #include "mx/download_order.h"
+#include "mx/file_names.h"   // [iss-12]
 #include "mx/settings_keys.h"
 #include "mx/simple_settings.h"
 #include "mx/trash.h"
@@ -1169,6 +1170,46 @@ public:
         return true;
     }
     QHash<QString, TorrentTrackers> m_trackers;
+    // [iss-12] Rename...: the name changes (a bundle's files follow), a torrent answers a moment later as the real core does
+    bool canRenameDownload(const QString &id, QString *why) const override
+    {
+        for (const TransferInfo &t : m_downloads)
+            if (t.id == id) {
+                if (t.state != TransferState::Cancelled) return true;
+                if (why) *why = QStringLiteral("It was cancelled.");
+                return false;
+            }
+        if (why) *why = QStringLiteral("There is no such download.");
+        return false;
+    }
+    bool renameDownload(const QString &id, const QString &newName, const QString &inner, QString *error) override
+    {
+        TransferInfo *t = find(id);
+        if (!t || names::problem(newName) != names::Problem::None || newName == t->name) {
+            if (error) *error = !t ? QStringLiteral("There is no such download.") : names::problemText(names::problem(newName), newName);
+            return false;
+        }
+        const QString old = t->name;
+        if (inner.isEmpty() || inner == old) {
+            if (t->originalName.isEmpty()) t->originalName = old;
+            for (BundleFile &f : t->files)
+                if (f.path.startsWith(old + QLatin1Char('/'))) f.path = newName + f.path.mid(old.size());
+            if (!t->savePath.isEmpty()) t->savePath = QFileInfo(t->savePath).absolutePath() + QLatin1Char('/') + newName;
+            t->name = newName;
+        } else {
+            const QString parent = inner.contains(QLatin1Char('/')) ? inner.section(QLatin1Char('/'), 0, -2) + QLatin1Char('/') : QString();
+            for (BundleFile &f : t->files)
+                if (f.path == inner || f.path.startsWith(inner + QLatin1Char('/'))) f.path = parent + newName + f.path.mid(inner.size());
+        }
+        const TransferInfo copy = *t;
+        const QString text = QStringLiteral("'%1' is now called '%2'.").arg(inner.isEmpty() ? old : inner.section(QLatin1Char('/'), -1), newName);
+        QTimer::singleShot(t->hashes.btih.isEmpty() ? 0 : 50, this, [this, copy, text] {
+            emit transferChanged(copy);
+            emit downloadRenamed(copy.id, true, text);
+            emit downloadNotice(copy.id, text);
+        });
+        return true;
+    }
     // ---- glue-2 per-transfer actions
     void findMoreSources(const QString &id) override
     {

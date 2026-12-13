@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // OctoMX: BitTorrent plugin facade (main thread side).
 #include "bt_plugin_impl.h"
+#include "bt_rename.h"
 
 #include <QtCore/QCoreApplication>
 #include <QtCore/QDir>
@@ -578,10 +579,39 @@ QString BtPlugin::addParams(std::shared_ptr<lt::add_torrent_params> atp, Record 
         return id;
     }
     rec.id = id;
+    auto *open = m_isHidden ? qobject_cast<BtPlugin *>(parent()) : nullptr;
     if (m_trackerEdits.contains(id))   // [trk-1] ([i2p-1] a torrent moved here brings its own in rec)
         rec.trackers = m_trackerEdits.take(id);
-    else if (auto *open = m_isHidden ? qobject_cast<BtPlugin *>(parent()) : nullptr; open && open->m_trackerEdits.contains(id))
+    else if (open && open->m_trackerEdits.contains(id))
         rec.trackers = open->m_trackerEdits.take(id);   // [i2p-1] changed before it was added, then added "only over I2P"
+    // [iss-12] renamed before it was added (the worker takes each file where it is), also when it is then
+    // added "only over I2P" (the names were given to the open side)
+    if (m_nameEdits.contains(id))
+        rec.names = m_nameEdits.take(id);
+    else if (open && open->m_nameEdits.contains(id))
+        rec.names = open->m_nameEdits.take(id);
+    // [iss-12] the names of its files, decided before it can write: a .torrent now, a magnet link at its metadata
+    // (it downloads nothing until then, Record::namesDecided); a library seed's file is the library's
+    QString namesText;
+    if (!rec.seededPath.isEmpty()) {
+        rec.namesDecided = true;
+    } else if (!rec.namesDecided && atp->ti && atp->ti->is_valid()) {
+        const lt::file_storage &fs = atp->ti->layout();
+        QMap<int, QPair<QString, qint64>> files;
+        for (int i = 0; i < fs.num_files(); ++i)
+            if (!fs.pad_file_at(lt::file_index_t(i)))
+                files.insert(i, qMakePair(cleanRel(filePathOf(fs, rec.names, i)), qint64(fs.file_size(lt::file_index_t(i)))));
+        QStringList told;
+        const QMap<int, QString> free = freeNames(id, rec.savePath, files, &told);
+        for (auto it = free.cbegin(); it != free.cend(); ++it) {
+            if (it.value() == cleanRel(QString::fromStdString(fs.file_path(lt::file_index_t(it.key())))))
+                rec.names.remove(it.key());
+            else
+                rec.names.insert(it.key(), it.value());
+        }
+        rec.namesDecided = true;
+        namesText = namesNotice(told);
+    }
     rec.i2p = m_addAlso ? 1 : 0;   // [i2p-1]
     if (m_addAlso)
         noteAlso(id, true);
@@ -600,7 +630,9 @@ QString BtPlugin::addParams(std::shared_ptr<lt::add_torrent_params> atp, Record 
     atp->max_connections = m_cfg.maxConnectionsPerTorrent;
     atp->max_uploads = m_cfg.maxUploadsPerTorrent;
     stripWebSeeds(*atp, m_cfg.webSeeds);   // [net-3]
-    if (!wanted.isEmpty()) {
+    if (!wanted.isEmpty() && !rec.namesDecided) {
+        rec.wantFiles = wanted;   // [iss-12] given when its names are decided (Worker::decideNames)
+    } else if (!wanted.isEmpty()) {
         int n = 0;
         if (atp->ti)
             n = atp->ti->num_files();
@@ -618,6 +650,7 @@ QString BtPlugin::addParams(std::shared_ptr<lt::add_torrent_params> atp, Record 
     if (m_isHidden && !m_addHeld && !atp->ti)   // [i2p-1] a new magnet link, not one moved here: see Record::takeNothing
         rec.takeNothing = true;
     TorrentSnapshot snap = snapshotFromParams(*atp, rec);
+    namesOnSnapshot(snap, rec.names);   // [iss-12] the next add sees them at once
     if (m_isHidden) snap.ranOpenly = false;
     if (m_started && !(atp->flags & lt::torrent_flags::paused) && rec.startAfter <= QDateTime::currentMSecsSinceEpoch()) {   // [i2p-1] see snapshotFromParams()
         snap.state = atp->ti ? TransferState::FindingSources : TransferState::FindingSources;
@@ -639,6 +672,7 @@ QString BtPlugin::addParams(std::shared_ptr<lt::add_torrent_params> atp, Record 
     req.torrentFile = torrentBytes;
     req.wantedFiles = wanted;
     req.held = m_addHeld;
+    req.namesText = namesText;
     Worker *w = m_worker;
     toWorker([w, req] { w->addTorrent(req); });
     if (error)
@@ -798,6 +832,8 @@ bool BtPlugin::moveStorage(const QString &id, const QString &newSaveDir)
     if (BtPlugin *h = hiddenSide(id))   // [i2p-1]
         return h->moveStorage(id, newSaveDir);
     if (!m_snap.contains(id) || newSaveDir.trimmed().isEmpty())
+        return false;
+    if (m_renaming.contains(id) || m_snap.value(id).renaming)   // [iss-12] its files are moving
         return false;
     const QString dir = QDir::cleanPath(QDir(newSaveDir).absolutePath());
     if (!QDir().mkpath(dir))
@@ -1243,9 +1279,26 @@ void BtPlugin::forgetQuietly(const QString &id)
     m_resumedHere.remove(id);   // [flaky-1]
 }
 
-void BtPlugin::wTorrentMetadata(const QString &id, const QByteArray &pieceHashes, const TorrentSnapshot &snap,
-                                const std::shared_ptr<const lt::torrent_info> &ti)
+void BtPlugin::wTorrentMetadata(const QString &id, const QByteArray &pieceHashes, const TorrentSnapshot &snapIn,
+                                const std::shared_ptr<const lt::torrent_info> &ti, bool decide)
 {
+    TorrentSnapshot snap = snapIn;
+    if (decide) {   // [iss-12] its names now, before it can write (the worker holds it until decideNames)
+        QMap<int, QPair<QString, qint64>> files;
+        for (int i = 0; i < snap.files.size(); ++i) {
+            const QString p = cleanRel(QDir::fromNativeSeparators(snap.files.at(i).path));
+            if (!p.startsWith(QLatin1String(".pad/")) && !p.contains(QLatin1String("/.pad/")))
+                files.insert(i, qMakePair(p, snap.files.at(i).size));
+        }
+        QStringList told;
+        const QMap<int, QString> free = freeNames(id, snap.savePath, files, &told);
+        const QString text = namesNotice(told);
+        if (!free.isEmpty())
+            m_namesOverlay.insert(id, free);   // until the worker has them: what the engine sees from now on
+        overlayNames(snap);
+        Worker *w = m_worker;
+        toWorker([w, id, free, text] { w->decideNames(id, free, text); });
+    }
     if (!m_snap.contains(id))
         return;
     if (ti) {   // [iss-9]
@@ -1282,6 +1335,7 @@ void BtPlugin::wSnapshots(const QList<TorrentSnapshot> &snaps)
             continue;
         *it = s;
         keepRanOpenly(*it);   // [flaky-1]
+        overlayNames(*it);   // [iss-12]
         showI2pWait(*it);
         noteChanged(s.id);
     }
@@ -1318,6 +1372,7 @@ void BtPlugin::wTorrentFinished(const TorrentSnapshot &snap)
         return;
     *it = snap;
     keepRanOpenly(*it);   // [flaky-1]
+    overlayNames(*it);   // [iss-12]
     showI2pWait(*it);
     it->finished = true;
     emit m_events->torrentFinished(snap.id);
@@ -1325,6 +1380,7 @@ void BtPlugin::wTorrentFinished(const TorrentSnapshot &snap)
 
 void BtPlugin::wTorrentRemoved(const QString &id)
 {
+    m_namesOverlay.remove(id);   // [iss-12]
     if (m_moving.remove(id)) {   // [i2p-1] its files are closed: the other session takes them
         BtPlugin *to = m_isHidden ? qobject_cast<BtPlugin *>(parent()) : m_hidden;
         Worker *w = to ? to->m_worker : nullptr;

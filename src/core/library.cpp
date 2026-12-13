@@ -1473,4 +1473,58 @@ void Library::setPartialProvider(PartialFinder finder, PartialReader reader)
     m_partialReader = std::move(reader);
 }
 
+// [iss-12] see library.h
+QList<QPair<QString, QString>> Library::renamePaths(const QString &fromIn, const QString &toIn)
+{
+    const QString from = normPath(fromIn), to = normPath(toIn);
+    QList<QPair<QString, QString>> moves;
+    if (from.isEmpty() || to.isEmpty() || from == to) return moves;
+    auto moved = [&](const QString &p) { return to + p.mid(from.size()); };
+    {
+        QWriteLocker l(&m_lock);
+        QStringList keys;
+        for (auto it = m_entries.cbegin(); it != m_entries.cend(); ++it)
+            if (isUnder(it.key(), from)) keys << it.key();
+        for (const QString &k : std::as_const(keys)) {
+            Entry e = m_entries.take(k);
+            unindexLocked(e);
+            const QString np = moved(k);
+            if (auto old = m_entries.find(np); old != m_entries.end()) {   // an entry of a file that was there once
+                unindexLocked(*old);
+                m_entries.erase(old);
+            }
+            e.file.path = np;
+            e.file.name = QFileInfo(np).fileName().normalized(QString::NormalizationForm_C);   // [mac-1]
+            e.file.type = mediaTypeForFileName(e.file.name);
+            if (e.file.hashed) indexEntryLocked(e);
+            m_entries.insert(np, e);
+            moves << qMakePair(k, np);
+        }
+        for (auto it = m_spellings.begin(); it != m_spellings.end();)   // asked for under another spelling: no longer
+            it = isUnder(it.key(), from) ? m_spellings.erase(it) : std::next(it);
+    }
+    // waiting to be hashed under the old name: under the new one
+    auto requeue = [&](QStringList &q) {
+        for (QString &p : q)
+            if (isUnder(p, from)) p = moved(p);
+    };
+    requeue(m_hashQueue);
+    requeue(m_promptQueue);
+    for (QSet<QString> *set : {&m_queued, &m_priority, &m_storedAside}) {
+        QStringList in;
+        for (const QString &p : std::as_const(*set))
+            if (isUnder(p, from)) in << p;
+        for (const QString &p : std::as_const(in)) {
+            set->remove(p);
+            set->insert(moved(p));
+        }
+    }
+    QList<QPair<QString, QString>> rows = moves;
+    if (rows.isEmpty()) rows << qMakePair(from, to);   // a cached row of a file that is not listed (not shared)
+    m_dao->renameFiles(rows);
+    qCInfo(lcLibrary) << "renamed on the disk:" << userText(from) << "->" << userText(to) << "," << moves.size() << "shared files follow without hashing";
+    if (!moves.isEmpty() && m_started) pushRemovalNow();   // the old name leaves every network at once
+    return moves;
+}
+
 } // namespace mx

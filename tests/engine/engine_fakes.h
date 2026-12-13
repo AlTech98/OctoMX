@@ -272,6 +272,7 @@ public:
     QList<std::shared_ptr<SourceStats>> stats;         // one per openSource()
     QList<SearchSource> onFind;                        // emitted as sourcesFound on findSources
     QList<QPair<FileHashes, qint64>> findCalls;
+    QStringList findNames;                             // [iss-12] the name each findSources call gave
     QList<QPair<qint64, QList<QByteArray>>> hashSetOnFind;  // (unit, set) emitted as "ed2k-parts"/"tth-leaves"
     QString hashSetKind = QStringLiteral("ed2k-parts");
     int findDelayMs = 10;
@@ -301,6 +302,7 @@ public:
     {
         FakePlugin::findSources(downloadId, h, size, name);
         findCalls << qMakePair(h, size);
+        findNames << name;
         if (findFilter && !findFilter(h)) return;
         QTimer::singleShot(findDelayMs, this, [this, downloadId] {
             for (const auto &hs : std::as_const(hashSetOnFind)) emit hashSetLearned(downloadId, hashSetKind, hs.first, hs.second);

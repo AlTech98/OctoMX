@@ -4,6 +4,7 @@
 #include <algorithm>
 
 #include <libtorrent/aux_/peer_connection.hpp>
+#include <libtorrent/aux_/torrent.hpp>
 #include <libtorrent/extensions.hpp>
 #include <libtorrent/peer_connection_handle.hpp>
 #include <libtorrent/torrent_handle.hpp>
@@ -91,11 +92,81 @@ private:
     std::shared_ptr<PacingState> m_st;
 };
 
+// [iss-12] see NamesWait
+class NamesWaitPeer final : public lt::peer_plugin {
+public:
+    NamesWaitPeer(lt::peer_connection_handle h, std::shared_ptr<NamesWait> w) : m_h(std::move(h)), m_w(std::move(w)) {}
+    void on_disconnect(lt::error_code const &) override
+    {
+        const auto pc = m_h.native_handle();
+        if (!pc) return;
+        const auto t = pc->associated_torrent().lock();
+        if (t && m_w->has(t->info_hash()))
+            pc->fast_reconnect(true);   // before libtorrent notes the end of the connection
+    }
+
+private:
+    lt::peer_connection_handle m_h;
+    std::shared_ptr<NamesWait> m_w;
+};
+
+class NamesWaitTorrent final : public lt::torrent_plugin {
+public:
+    explicit NamesWaitTorrent(std::shared_ptr<NamesWait> w) : m_w(std::move(w)) {}
+    std::shared_ptr<lt::peer_plugin> new_connection(lt::peer_connection_handle const &h) override
+    {
+        if (h.type() != lt::connection_type::bittorrent) return {};
+        return std::make_shared<NamesWaitPeer>(h, m_w);
+    }
+
+private:
+    std::shared_ptr<NamesWait> m_w;
+};
+
+class NamesWaitPlugin final : public lt::plugin {
+public:
+    explicit NamesWaitPlugin(std::shared_ptr<NamesWait> w) : m_w(std::move(w)) {}
+    std::shared_ptr<lt::torrent_plugin> new_torrent(lt::torrent_handle const &, lt::client_data_t) override
+    {
+        return std::make_shared<NamesWaitTorrent>(m_w);
+    }
+
+private:
+    std::shared_ptr<NamesWait> m_w;
+};
+
+lt::sha1_hash truncatedV2(const lt::sha256_hash &h) { return lt::sha1_hash(h.data()); }
+
 } // namespace
 
 std::shared_ptr<lt::plugin> makePacingPlugin(std::shared_ptr<PacingState> state)
 {
     return std::make_shared<PacingPlugin>(std::move(state));
+}
+
+void NamesWait::add(const lt::info_hash_t &ih)
+{
+    std::lock_guard<std::mutex> lock(m_mutex);
+    if (ih.has_v1()) m_ids.insert(ih.v1);
+    if (ih.has_v2()) m_ids.insert(truncatedV2(ih.v2));
+}
+
+void NamesWait::remove(const lt::info_hash_t &ih)
+{
+    std::lock_guard<std::mutex> lock(m_mutex);
+    if (ih.has_v1()) m_ids.erase(ih.v1);
+    if (ih.has_v2()) m_ids.erase(truncatedV2(ih.v2));
+}
+
+bool NamesWait::has(const lt::info_hash_t &ih) const
+{
+    std::lock_guard<std::mutex> lock(m_mutex);
+    return (ih.has_v1() && m_ids.count(ih.v1)) || (ih.has_v2() && m_ids.count(truncatedV2(ih.v2)));
+}
+
+std::shared_ptr<lt::plugin> makeNamesWaitPlugin(std::shared_ptr<NamesWait> wait)
+{
+    return std::make_shared<NamesWaitPlugin>(std::move(wait));
 }
 
 } // namespace bt

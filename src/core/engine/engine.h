@@ -118,6 +118,8 @@ public:
     void setSourcePriority(const QString &id, const QString &sourceId, int priority) override;
     QString resumeDownload(const DownloadRequest &req, const QString &existingFile) override;
     bool setDownloadTarget(const QString &id, const QString &dir, const QString &name = QString()) override;
+    bool canRenameDownload(const QString &id, QString *why = nullptr) const override;   // [iss-12]
+    bool renameDownload(const QString &id, const QString &newName, const QString &inner = QString(), QString *error = nullptr) override;
     QList<PartialFile> partialFiles() const override;
     // [ui-j] removing a download, keeping or deleting its file
     DownloadDiskInfo diskInfo(const QString &id) const override;

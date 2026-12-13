@@ -48,8 +48,13 @@ public:
     virtual ~WorkerSink() = default;
     virtual void wTorrentAdded(const TorrentSnapshot &snap, const QString &seededPath) = 0;
     // [iss-9] a library seed comes with libtorrent's torrent_info instead of a copy of its piece hashes
+    // [iss-12] decide: the names of its files are not decided yet; it downloads nothing until Worker::decideNames()
     virtual void wTorrentMetadata(const QString &id, const QByteArray &pieceHashes, const TorrentSnapshot &snap,
-                                  const std::shared_ptr<const lt::torrent_info> &ti) = 0;
+                                  const std::shared_ptr<const lt::torrent_info> &ti, bool decide = false) = 0;
+    // [iss-12] the names decideNames() gave are in effect and it downloads; text: the files that got free names
+    // (empty: none)
+    virtual void wNamesDecided(const QString &id, const TorrentSnapshot &snap, const QString &text)
+    { Q_UNUSED(id) Q_UNUSED(snap) Q_UNUSED(text) }
     // [iss-9] The library seeds of the last session come with init() as snapshots of their records only
     // (wTorrentAdded: torrents() and their uploads are right at once); libtorrent gets them afterwards, a
     // batch at a time, and each batch ends with this: the full snapshots, and (seeded path, id) of those
@@ -69,6 +74,9 @@ public:
     virtual void wStorageMoved(const QString &id, const QString &path, bool ok, const QString &error)
     { Q_UNUSED(id) Q_UNUSED(path) Q_UNUSED(ok) Q_UNUSED(error) }
     virtual void wTrackers(const QString &id, const TorrentTrackers &trackers) { Q_UNUSED(id) Q_UNUSED(trackers) }   // [trk-1]
+    // [iss-12] renameFiles() ended: ok, or why the old names were kept; snap = the torrent as it is now
+    virtual void wRenamed(const QString &id, bool ok, const QString &error, const TorrentSnapshot &snap)
+    { Q_UNUSED(id) Q_UNUSED(ok) Q_UNUSED(error) Q_UNUSED(snap) }
     virtual void wStatus(const NetworkStatus &st, int dhtNodes) = 0;
     virtual void wUploads(const QList<TransferInfo> &changed, const QStringList &finished) = 0;
     virtual void wLog(const QString &text) = 0;
@@ -92,6 +100,7 @@ struct AddRequest {
     QByteArray torrentFile;                         // raw .torrent to persist (may be empty)
     QList<int> wantedFiles;
     bool held = false;                              // [i2p-1] added when releaseTorrent() says so
+    QString namesText;                              // [iss-12] the files that got free names (the engine is told after the add)
 };
 
 class Worker : public QObject {
@@ -140,6 +149,14 @@ public:
     void setPriority(const QString &id, int priority);
     void recheck(const QString &id);
     void moveStorage(const QString &id, const QString &dir);   // [engine-3]
+    // [iss-12] bt_rename.cpp: rename files on the disk (index -> path relative to the save folder), one after the
+    // other, all or nothing (-> wRenamed; quiet: a rename a stop cut, finished at the next start, without an answer);
+    // a library seed whose shared file was renamed to `to` (the same folder) seeds it under that name
+    void renameFiles(const QString &id, const QMap<int, QString> &paths, bool quiet);
+    void followSeed(const QString &id, const QString &to);
+    // [iss-12] the names the facade decided for a torrent held at its metadata (index -> path relative to the save
+    // folder, only the files that get a free name; text: what the engine is told, empty when nothing changed)
+    void decideNames(const QString &id, const QMap<int, QString> &freeNames, const QString &text);
     void reannounce(const QString &id);
     void reserve(const QString &id, const QList<int> &pieces, bool reserve);
     // [dl-1] sequential_download flag + top priority for the head / tail band pieces of each wanted file
@@ -149,7 +166,9 @@ public:
     void setStream(const QString &id, const QList<QPair<int, int>> &pieces, bool restrict, int mode);
     void setStreamCacheDir(const QString &dir) { m_streamDir = dir; }
     bool inStreamCache(const QString &savePath) const;
-    void applyStreamPeers();   // keep idle connections to seeds while a stream fetches only what is read
+    // keep idle connections to seeds while a stream fetches only what is read, or a torrent is held with its
+    // metadata until its names are decided
+    void applyStreamPeers();
     // [str-1] libtorrent verifies a piece from its memory and writes it to the file afterwards: a
     // piece is read back (read_piece) and compared with the files until they hold it
     void confirmOnDisk(const QString &id, const QList<int> &pieces);
@@ -254,6 +273,43 @@ private:
         // [ui-i] pieces in libtorrent's download queue with a block requested / being written
         // (TorrentSnapshot::downloading), refreshed with every status update
         QBitArray downloading;
+        // [iss-12] a rename that runs (bt_rename.cpp): one file after the other
+        struct Renaming {
+            std::vector<std::pair<int, QString>> todo;   // index, new path ('/' separators)
+            std::vector<std::pair<int, QString>> done;   // index, the path it had (an undo goes back to it)
+            QMap<int, QString> before;                    // Record::names when it began
+            QStringList oldPaths;                          // folders of these may be left empty
+            QStringList newPaths;                          // ... and of these (made for the rename, a failure left them empty)
+            QStringList stuck;                             // an undo that failed for these files
+            QString error;
+            int inFlight = -1;
+            int crashAfter = -1;                           // test seam (MX_TEST_RENAME_CRASH_AFTER)
+            bool undoing = false, quiet = false;
+            // the torrent is paused while its files move (no peer reads or writes a file between our rename
+            // on the disk and libtorrent taking the new name); it runs again afterwards as before
+            bool heldPause = false, wasAuto = false, waitingPause = false;
+            bool cut = false;                              // stopped in the middle: the next start finishes it
+            std::vector<std::function<void()>> after;      // asked for while it ran (remove, move, check, pause, ...)
+            QStringList logValues;                         // the names of the files and folders (marked in the log)
+        };
+        std::shared_ptr<Renaming> renaming;
+        bool renamePending = false;   // [iss-12] the rest of a rename a stop cut runs once it is in the session
+        // [iss-12] its metadata is here and the names of its files are not decided (Record::namesDecided): every
+        // file has priority 0 in libtorrent, what would raise one waits (deferNames); `naming`: decideNames() moves
+        // libtorrent's mapping of the files (the save path to an empty folder `stage` and back, so that no file on
+        // the disk is touched), 1 and 2 = the move that libtorrent confirms next
+        bool namesHeld = false;
+        bool prioGiven = false;   // [iss-12] got its priorities at the end of decideNames(): the resume data takes filePrio
+        // -1: a step failed: it stays held, the steps run again (retryNames(): a few timed tries, Resume, the next start)
+        int naming = 0;
+        int namingTries = 0;      // timed tries after a failure
+        int namingSeam = 0;       // the test seam of namingStep()
+        QString stage, namingText;
+        QString namingError;      // why it waits (the row's error text until the steps succeed)
+        QMap<int, QString> namingChanges;
+        lt::info_hash_t waitIh;   // [iss-12] in m_namesWait (see NamesWait) from its add until its names are in effect
+        bool inNamesWait = false;
+        bool recountAfterNames = false;   // see recountPeers
     };
 
     void post(std::function<void()> fn);
@@ -314,7 +370,34 @@ private:
     void findPeersNow(Torrent &t, qint64 nowMs);   // [lt-1] a download without peers asks the DHT itself
     void checkListening(qint64 nowMs);             // [lt-1] nothing listens: another port
     void writeResume(const lt::add_torrent_params &p);
+    // [iss-12] bt_rename.cpp
+    void applyNamesAt(Torrent &t, lt::add_torrent_params &atp);   // at every add: each file under the name it is found under
+    QString torrentName(const Torrent &t) const;                  // the name shown (renamed: the one on the disk)
+    void noteNames(const Torrent &t, TorrentSnapshot &s) const;   // renamed files and name in a snapshot
+    void renameNext(Torrent &t);
+    void renameFailed(Torrent &t, const QString &why);
+    bool afterRename(Torrent *t, std::function<void()> op);   // true: op runs once the rename ended
+    void onFileRenamed(const lt::torrent_handle &h, int index, const QString &newName, const lt::error_code *ec);
+    void finishRename(Torrent &t);
+    // [iss-12] the paths the other torrents of this session use (a user rename is refused onto them)
+    QSet<QString> otherTorrentFiles(const Torrent *self, bool caseSensitive, QSet<QString> *folders = nullptr) const;
+    QHash<QString, QString> m_namesText;                          // the files that got free names before the add (told after it)
+    void holdForNames(Torrent &t, lt::add_torrent_params &atp);   // a torrent whose names are not decided: nothing downloads
+    void restoreNamesState(Torrent &t, lt::add_torrent_params &atp);   // at the start: held again, or the files it wanted
+    std::vector<lt::download_priority_t> wantedPriorities(const Torrent &t) const;   // Record::wantFiles as priorities
+    bool deferNames(Torrent *t, std::function<void()> op);       // true: op runs once its names are decided
+    void namingStep(Torrent &t, bool ok, const QString &why);    // a move of decideNames() ended (storage_moved...)
+    void startNaming(Torrent &t);                                 // the first move of the steps (also a try again)
+    void retryNames(const QString &id, bool now);                 // a failed step: again now (Resume) or after a pause
+    void namesApplied(Torrent &t);                                // decideNames() is in effect: it downloads
+    void leaveNamesWait(Torrent &t);                              // see NamesWait
+    void removeStage(Torrent &t);                                 // the folder of the steps, only if it is empty
+    void recountPeers();                                          // every torrent's list of peers counts its candidates again
+    void writeTorrentFileNow(Torrent &t);                         // the .torrent of a held torrent at its metadata
     void onMetadata(Torrent &t);
+    // the priorities its metadata brings in (wanted files, stream, ...); given: the file priorities just given (libtorrent
+    // reports them only after a disk job)
+    void metadataPriorities(Torrent &t, const std::vector<lt::download_priority_t> *given = nullptr);
     // [iss-4] bt/autoTrackers: what the torrent lacks of the list, in a tier after its own trackers (never a private torrent,
     // never one only over I2P, never one the user removed); for all torrents when the list changed against `old`
     void applyAutoTrackers(Torrent &t);
@@ -389,6 +472,7 @@ private:
     int m_idxLimDownBytes = -1, m_idxLimUpBytes = -1;   // [bw-2] bytes waiting for the rate limit
     int m_idxDownPeers = -1, m_idxUpPeers = -1;         // [bw-2] peers with requests outstanding
     std::shared_ptr<PacingState> m_pacing = std::make_shared<PacingState>();
+    std::shared_ptr<NamesWait> m_namesWait = std::make_shared<NamesWait>();   // [iss-12]
     int m_upPeers = 1;
     qint64 m_lastOtherRecv = 0, m_lastOtherSent = 0;   // [bw-2] DHT + tracker counters
     int m_appliedSendBuf = -1;

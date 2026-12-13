@@ -35,6 +35,7 @@
 #include "ui/dialogs/file_download_dialog.h"
 #include "ui/dialogs/preview_dialog.h"
 #include "ui/dialogs/remove_dialogs.h"
+#include "ui/dialogs/rename_dialog.h"   // [iss-12]
 #include "ui/dialogs/save_folder.h"
 #include "ui/dialogs/simple_dialogs.h"
 #include "ui/dialogs/trackers_dialog.h"
@@ -562,6 +563,11 @@ bool TransfersPage::eventFilter(QObject *o, QEvent *e)
             clearSelected();
             return true;
         }
+        if (k->key() == Qt::Key_F2 && k->modifiers() == Qt::NoModifier) {   // [iss-12] Rename... of the one selected download
+            if (const QList<TransferInfo> sel = selectedDownloads(); sel.size() == 1)
+                rename::renameDownload(this, core(), sel.first());
+            return true;
+        }
     }
     if ((o == m_downHalf || o == m_upHalf) && e->type() == QEvent::Resize) {
         if (o == m_downHalf)
@@ -984,6 +990,7 @@ void TransfersPage::searchAlternates(const TransferInfo &t)
 void TransfersPage::selectBundleFiles(const TransferInfo &t)
 {
     BundleFilesDialog dlg(t.name, t.files, {}, this);
+    rename::addToFilesDialog(&dlg, core(), t.id);   // [iss-12] its files and folders can be renamed there
     if (dlg.exec() == QDialog::Accepted)
         core()->transfers()->setWantedFiles(t.id, dlg.selectedIndexes());
 }
@@ -1449,11 +1456,12 @@ void TransfersPage::showDownloadMenu(const QModelIndex &viewIndex, const QPoint 
                                     [this, unfinished, byIds] { changeDestination(byIds(unfinished)); });
     dest->setEnabled(!unfinished.isEmpty());
     selmenu::targets(dest, unfinished);
+    rename::addMenuEntry(menu, this, core(), sel, t);   // [iss-12] Rename... (F2)
     // [ui-e] Copy Magnet Link / Copy ed2k Link / Copy Name; [iss-3] of all, one per line
     QStringList magnets, ed2ks, names, magnetIds, ed2kIds;
     for (const TransferInfo &x : sel) {
         names << x.name;
-        if (const QString m = magnetLink(x.name, x.size, x.hashes); !m.isEmpty()) {
+        if (const QString m = magnetLink(rename::linkName(x), x.size, x.hashes); !m.isEmpty()) {   // [iss-12] the torrent's own name
             magnets << m;
             magnetIds << x.id;
         }

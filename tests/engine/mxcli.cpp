@@ -783,6 +783,36 @@ int Cli::run(QStringList a)
         say(QStringLiteral("verify-all: %1 of %2 answered after %3 ms").arg(answered.size()).arg(asked.size()).arg(t.elapsed()));
         return answered.size() >= asked.size() ? 0 : 1;
     }
+    if (cmd == QLatin1String("rename")) {
+        // [iss-12] rename <id|last> <new name> [--file <path inside a torrent>] [--timeout s]: Rename..., prints the answer
+        QString id = a.value(0);
+        if (id == QLatin1String("last") && !core->transfers()->downloads().isEmpty()) id = core->transfers()->downloads().last().id;
+        QStringList rest = a.mid(1);
+        QString inner;
+        qint64 timeout = 120000;
+        if (const int fi = int(rest.indexOf(QStringLiteral("--file"))); fi >= 0) { inner = rest.value(fi + 1); rest.remove(fi, qMin(2, int(rest.size()) - fi)); }
+        if (const int ti = int(rest.indexOf(QStringLiteral("--timeout"))); ti >= 0) { timeout = qint64(rest.value(ti + 1).toDouble() * 1000); rest.remove(ti, qMin(2, int(rest.size()) - ti)); }
+        const QString name = rest.join(QLatin1Char(' '));
+        bool done = false, ok = false;
+        QString answer;
+        QMetaObject::Connection c = QObject::connect(core->transfers(), &TransferService::downloadRenamed, core,
+                                                     [&](const QString &rid, bool good, const QString &text) {
+                                                         if (rid != id) return;
+                                                         done = true;
+                                                         ok = good;
+                                                         answer = text;
+                                                     });
+        QString err;
+        if (!core->transfers()->renameDownload(id, name, inner, &err)) {
+            QObject::disconnect(c);
+            say(QStringLiteral("rename: refused: %1").arg(err));
+            return 1;
+        }
+        waitFor([&] { return done; }, timeout);
+        QObject::disconnect(c);
+        say(QStringLiteral("rename: %1").arg(done ? answer : QStringLiteral("no answer yet")));
+        return done && ok ? 0 : 1;
+    }
     if (cmd == QLatin1String("echo")) { say(a.join(QLatin1Char(' '))); return 0; }
     if (cmd == QLatin1String("stats")) {   // [up-1] stats <id|last>: one JSON line of the engine's counters
         QString id = a.value(0);
@@ -935,7 +965,7 @@ int main(int argc, char **argv)
         else ++i;
     }
     if (profile.isEmpty()) {
-        std::fprintf(stderr, "usage: mxcli --profile DIR <status|search|get|list|info|pause|resume|cancel|watch|wait> ... | --script FILE\n");
+        std::fprintf(stderr, "usage: mxcli --profile DIR <status|search|get|list|info|pause|resume|cancel|rename|watch|wait> ... | --script FILE\n");
         return 2;
     }
     profile = QDir(profile).absolutePath();

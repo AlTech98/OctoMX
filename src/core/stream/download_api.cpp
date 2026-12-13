@@ -20,6 +20,7 @@
 #include "core/engine/engine.h"
 #include "core/log.h"
 #include "mx/log_text.h"
+#include "mx/file_names.h"
 #include "mx/settings_keys.h"
 #include "mx/trash.h"
 #include "mxhash/encoding.h"
@@ -380,6 +381,7 @@ QJsonObject StreamService::downloadJson(const TransferInfo &t, bool full, bool w
     o.insert(QStringLiteral("id"), t.id);
     o.insert(QStringLiteral("url"), QStringLiteral("/api/v1/downloads/%1").arg(t.id));
     o.insert(QStringLiteral("name"), t.name);
+    if (!t.originalName.isEmpty()) o.insert(QStringLiteral("originalName"), t.originalName);   // [iss-12] renamed: the name the networks know
     o.insert(QStringLiteral("state"), stateWord(t.state));
     o.insert(QStringLiteral("statusText"), t.statusText);
     o.insert(QStringLiteral("error"), t.errorText.isEmpty() ? QJsonValue(QJsonValue::Null) : QJsonValue(t.errorText));
@@ -414,6 +416,7 @@ QJsonObject StreamService::downloadJson(const TransferInfo &t, bool full, bool w
     o.insert(QStringLiteral("networks"), nets);
     o.insert(QStringLiteral("priority"), t.priority);
     o.insert(QStringLiteral("paused"), d ? d->isPausedByUser() : t.state == TransferState::Paused);
+    o.insert(QStringLiteral("renaming"), d && d->isRenaming());   // [iss-12]
     o.insert(QStringLiteral("bundle"), t.isBundle);
     if (t.isBundle) {
         if (t.files.isEmpty()) {
@@ -683,6 +686,45 @@ void StreamService::downloadsCall(const HttpRequest &req, HttpResponse &resp, co
         QJsonObject o = downloadJson(m_engine->transfer(id), true, false);
         if (!note.isEmpty()) o.insert(QStringLiteral("message"), note);
         json(resp, 200, o);
+        return;
+    }
+    // ---- [iss-12] /downloads/<id>/rename {"name": "...", "file": "<path inside a torrent>"}: the name shown and on
+    // the disk; one name, never a folder (the only call that names a file: it renames what is there, see API.md)
+    if (n == 3 && seg.at(2) == "rename") {
+        if (m != "POST") return wrongMethod("POST");
+        if (!body.value(QStringLiteral("name")).isString()) {
+            error(resp, 400, QStringLiteral("name"), QStringLiteral("\"name\" is the new name (a string)."));
+            return;
+        }
+        if (body.contains(QStringLiteral("file")) && !body.value(QStringLiteral("file")).isString()) {
+            error(resp, 400, QStringLiteral("file"), QStringLiteral("\"file\" is the path of a file or folder inside the torrent, as in \"files\"."));
+            return;
+        }
+        for (const QString &k : body.keys())
+            if (k != QLatin1String("name") && k != QLatin1String("file")) {
+                error(resp, 400, QStringLiteral("not_allowed"), QStringLiteral("\"%1\": a rename takes only \"name\" and \"file\".").arg(k));
+                return;
+            }
+        const QString name = body.value(QStringLiteral("name")).toString();
+        const Download *own = m_engine->downloadObject(id);
+        if (const names::Problem p = names::problem(name);
+            p != names::Problem::None && !(p == names::Problem::Ours && own && own->isOwnName(name, body.value(QStringLiteral("file")).toString()))) {
+            QJsonObject extra;
+            if (p == names::Problem::Repaired) extra.insert(QStringLiteral("repaired"), names::repaired(name));
+            error(resp, 400, QStringLiteral("name"), names::problemText(p, name), extra);
+            return;
+        }
+        QString err;
+        if (!m_engine->renameDownload(id, name, body.value(QStringLiteral("file")).toString(), &err)) {
+            error(resp, 409, QStringLiteral("not_renamed"), err);
+            return;
+        }
+        const Download *d = m_engine->downloadObject(id);
+        QJsonObject o = downloadJson(m_engine->transfer(id), true, false);
+        const bool running = d && d->isRenaming();
+        o.insert(QStringLiteral("renaming"), running);
+        if (running) o.insert(QStringLiteral("message"), QStringLiteral("BitTorrent renames its files now; GET the download to see when \"renaming\" is false."));
+        json(resp, running ? 202 : 200, o);
         return;
     }
     error(resp, 404, QStringLiteral("not_found"), QStringLiteral("Not found."));

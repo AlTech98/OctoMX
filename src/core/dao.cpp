@@ -780,4 +780,22 @@ void StatsDao::add(const QString &key, qint64 delta)
     });
 }
 
+// [iss-12] a file renamed by the download engine: its cached hashes and its statistics follow it
+void LibraryDao::renameFiles(const QList<QPair<QString, QString>> &moves)
+{
+    if (moves.isEmpty()) return;
+    m_db->deferWrite([moves](QSqlDatabase &db) {
+        QSqlQuery del(db), up(db);
+        del.prepare(QStringLiteral("DELETE FROM library_files WHERE path=?"));
+        up.prepare(QStringLiteral("UPDATE library_files SET path=? WHERE path=?"));
+        for (const auto &m : moves) {
+            del.addBindValue(m.second);   // a stale row of the new name (a file that was there once) gives way
+            del.exec();
+            up.addBindValue(m.second);
+            up.addBindValue(m.first);
+            up.exec();
+        }
+    });
+}
+
 } // namespace mx

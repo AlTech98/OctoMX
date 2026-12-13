@@ -125,6 +125,7 @@ private slots:
     void windowDownloadsAndChanges();
     void streamsAndDownloads();
     void searchTypesAndNetworks();
+    void renameOwnName();
 };
 
 // ---------------------------------------------------------------- every call, every error
@@ -1167,6 +1168,36 @@ void TstApiDownloads::searchTypesAndNetworks()
         if (t.value(QStringLiteral("code")).toString() == QLatin1String("discimages"))
             QVERIFY(t.value(QStringLiteral("extensions")).toArray().contains(QStringLiteral("iso")));
     }
+}
+
+// ---------------------------------------------------------------- [iss-12] rename: the item's own name is allowed
+// (review 2, point 8: a file whose own name has the form of our working files can get it back)
+void TstApiDownloads::renameOwnName()
+{
+    StreamEnv env(QStringLiteral("dl-own-name"));
+    TestPlugin *g = env.addPlugin(Net::Gnutella, NetworkPlugin::CanFetchRanges);
+    const QByteArray data = randomBytes(300 * 1024 + 5, 640);
+    const QString name = QStringLiteral("Field take.part");
+    SourceConfig c;
+    c.data = data;
+    g->cannedHits << hitOf(name, data, hashesOf(data, 1), {g->addSource(QStringLiteral("test-gnut://own"), c, QStringLiteral("198.51.100.64:6346"))});
+    env.up();
+    QHash<QString, QString> keys;
+    const int sid = searchFor(env, QJsonObject{{QStringLiteral("text"), QStringLiteral("take")}}, {name}, &keys);
+    const Reply r = env.api("POST", "/api/v1/downloads", QJsonObject{{QStringLiteral("search"), sid}, {QStringLiteral("result"), keys.value(name)}});
+    QCOMPARE(r.status, 201);
+    const QString id = r.json().value(QStringLiteral("id")).toString();
+    QVERIFY(QTest::qWaitFor([&] { return getDl(env, id).value(QStringLiteral("state")).toString() == QLatin1String("completed"); }, 60000));
+    const QByteArray p = "/api/v1/downloads/" + id.toLatin1() + "/rename";
+    const Reply a = env.api("POST", p, QJsonObject{{QStringLiteral("name"), QStringLiteral("Field take.wav")}});
+    QCOMPARE(a.status, 200);
+    const Reply b = env.api("POST", p, QJsonObject{{QStringLiteral("name"), QStringLiteral("Other take.part")}});
+    QCOMPARE(b.status, 400);
+    QCOMPARE(err(b), QStringLiteral("name"));
+    const Reply back = env.api("POST", p, QJsonObject{{QStringLiteral("name"), name}});
+    QCOMPARE(back.status, 200);
+    QCOMPARE(back.json().value(QStringLiteral("name")).toString(), name);
+    QCOMPARE(readFile(env.root + QStringLiteral("/incoming/") + name), data);
 }
 
 QTEST_MAIN(TstApiDownloads)
