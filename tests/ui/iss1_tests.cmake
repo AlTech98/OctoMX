@@ -7,7 +7,7 @@ if(TARGET mxnet_bt AND TARGET mxcore)
     mx_ui_test(tst_iss1_uploads)
     target_link_libraries(tst_iss1_uploads PRIVATE mxcore mxnet_bt Qt6::Network LibtorrentRasterbar::torrent-rasterbar)
     target_include_directories(tst_iss1_uploads PRIVATE ${CMAKE_SOURCE_DIR}/tests/bt ${CMAKE_SOURCE_DIR}/src/net/bt)
-    set_tests_properties(ui_tst_iss1_uploads PROPERTIES TIMEOUT 300)
+    set_tests_properties(ui_tst_iss1_uploads PROPERTIES TIMEOUT 900)   # [i2p-2] at least 3 times what it needs on a slow machine (measured here under a full ctest: 59 s)
 endif()
 
 # [iss-1] the bounded memory of the BitTorrent upload rows (header only, no session)

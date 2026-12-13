@@ -6,6 +6,8 @@
 #include <QtCore/QDirIterator>
 #include <QtCore/QElapsedTimer>
 #include <QtCore/QProcess>
+#include <QtCore/QSemaphore>
+#include <QtNetwork/QTcpServer>
 
 #include "engine_env.h"
 #include "fake_sam.h"
@@ -347,6 +349,74 @@ struct HiddenCore {
     }
     ~HiddenCore() { core->shutdown(); core.reset(); ovl::RatsNode::waitAllStopped(5000); }
 };
+
+// [i2p-2] the worker of a session held up (as synced writes hold it on a busy machine): what is sent to it waits
+// until release(); a report it made before stays the newest one the plugin has
+struct HeldWorker {
+    QSemaphore held, go;
+    QObject *ctx = nullptr;
+    explicit HeldWorker(bt::BtPlugin *p)
+    {
+        ctx = new QObject;
+        ctx->moveToThread(p->sessionThread());
+        QMetaObject::invokeMethod(ctx, [this] { held.release(); go.acquire(); }, Qt::QueuedConnection);
+    }
+    bool wait() { return held.tryAcquire(1, 60000); }   // until the worker sits in it (what was queued before is done)
+    void release()
+    {
+        if (!ctx) return;
+        go.release();
+        ctx->deleteLater();
+        ctx = nullptr;
+    }
+    ~HeldWorker() { release(); }
+};
+
+// an open tracker that answers with one peer: a torrent that runs asks it, and then connects to the peer
+struct OpenSide {
+    Web tracker;
+    QTcpServer peer;
+    int connections = 0;
+    OpenSide()
+    {
+        peer.listen(QHostAddress::LocalHost);
+        QObject::connect(&peer, &QTcpServer::newConnection, &peer, [this] {
+            while (QTcpSocket *s = peer.nextPendingConnection()) {
+                ++connections;
+                s->deleteLater();
+            }
+        });
+        QByteArray compact = QByteArray::fromHex("7f000001");
+        compact.append(char(peer.serverPort() >> 8)).append(char(peer.serverPort() & 0xff));
+        tracker.pages.insert(QStringLiteral("/announce"), "d8:intervali60e5:peers6:" + compact + "e");
+    }
+    QString url() const { return tracker.url(QStringLiteral("/announce")); }
+    // nothing for that long (or anything at all, at once)
+    QString nothingFor(int ms)
+    {
+        (void)QTest::qWaitFor([&] { return !tracker.asked.isEmpty() || connections > 0; }, ms);
+        if (tracker.asked.isEmpty() && connections == 0) return QString();
+        return QStringLiteral("open tracker asked %1 times, %2 connections to the open peer").arg(tracker.asked.size()).arg(connections);
+    }
+};
+
+QByteArray torrentOfFolder(const QString &dir, const QString &tracker, QString *id)
+{
+    lt::create_torrent ct(lt::list_files(QDir::toNativeSeparators(dir).toStdString()), 32768, lt::create_torrent::v1_only);
+    lt::set_piece_hashes(ct, QDir::toNativeSeparators(QFileInfo(dir).absolutePath()).toStdString());
+    if (!tracker.isEmpty()) ct.add_tracker(tracker.toStdString());
+    std::vector<char> out;
+    lt::bencode(std::back_inserter(out), ct.generate());
+    lt::error_code ec;
+    const auto atp = lt::load_torrent_buffer(out, ec, lt::load_torrent_limits{});
+    *id = QString::fromLatin1(QByteArray(atp.ti->info_hashes().v1.data(), 20).toHex());
+    return QByteArray(out.data(), int(out.size()));
+}
+
+QJsonObject recordOf(const QString &dataDir, const QString &id)
+{
+    return QJsonDocument::fromJson(readFile(dataDir + QStringLiteral("/torrents/") + id + QStringLiteral(".json"))).object();
+}
 } // namespace
 
 #ifdef Q_OS_LINUX
@@ -992,6 +1062,164 @@ private slots:
             why = check(id, "after a restart");
             QVERIFY2(why.isEmpty(), qPrintable(why));
         }
+    }
+
+    // [i2p-2] the user's pause holds through a move between the sessions, whatever races: a report of the worker taken
+    // before it got to the pause arrives after it (the worker held up by synced writes), and the move started the
+    // torrent in the other session from it. Nothing of it may go out there until the user resumes it: no announce, no
+    // connection. "a magnet": its record kept the run state from before the pause (Record::namesRun, its names wait for
+    // its metadata), and it ran at the next start
+    void pausedStaysPausedThroughTheMove_data()
+    {
+        QTest::addColumn<bool>("justBefore");
+        QTest::addColumn<bool>("magnet");
+        QTest::newRow("to normal, paused just before") << true << false;
+        QTest::newRow("to normal, paused long before") << false << false;
+        QTest::newRow("to normal, a magnet paused just before, then a restart") << true << true;
+    }
+    void pausedStaysPausedThroughTheMove()
+    {
+        QFETCH(bool, justBefore);
+        QFETCH(bool, magnet);
+        FakeSam sam;
+        OpenSide open;
+        World w(QStringLiteral("p8h") + QString::number(int(justBefore) + 2 * int(magnet)), sam.address());
+        w.env.settings.setValue(QString(keys::i2p::Trackers), QStringList{sam.tracker()});
+        const QString file = w.env.root + QStringLiteral("/seed/p.bin");
+        writeFile(file, randomBytes(200000, 31));
+        QString id, err;
+        const QByteArray t = torrentOf(file, open.url(), &id);
+        w.up(false);
+        if (magnet) {
+            id = QString(40, QLatin1Char('e'));
+            const QString uri = QStringLiteral("magnet:?xt=urn:btih:%1&tr=%2").arg(id, QString::fromLatin1(QUrl::toPercentEncoding(open.url())));
+            QCOMPARE(w.be->addTorrentI2p(uri, {}, w.env.root + QStringLiteral("/seed"), true, {}, I2pMode::Only, &err), id);
+        } else {
+            QCOMPARE(w.be->addTorrentI2p(QString(), t, w.env.root + QStringLiteral("/seed"), false, {}, I2pMode::Only, &err), id);
+        }
+        auto *hidden = static_cast<bt::BtPlugin *>(w.bt.get())->hiddenPlugin();
+        QVERIFY(hidden);
+        const QString hiddenDir = w.env.root + QStringLiteral("/bt/i2p");
+        if (magnet) {   // paused, then resumed: its record says "runs" (its names wait for its metadata, none comes)
+            QTRY_VERIFY_WITH_TIMEOUT(w.be->torrents().contains(id), 60000);
+            w.be->resumeTorrent(id);
+            QTRY_VERIFY_WITH_TIMEOUT(recordOf(hiddenDir, id).value(QStringLiteral("namesRun")).toInt() == 2, 60000);
+        } else {
+            QTRY_VERIFY_WITH_TIMEOUT(!sam.announces().isEmpty(), 60000);   // it runs over I2P
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(!hidden->snapshot(id).paused, 60000);
+        const TorrentSnapshot running = hidden->snapshot(id);   // the worker's last report: it runs
+        if (!justBefore) {
+            w.be->pauseTorrent(id);
+            QTRY_VERIFY_WITH_TIMEOUT([&] { for (const QUrl &u : sam.announces()) if (u.query().contains(QStringLiteral("event=stopped"))) return true; return false; }(), 60000);
+        }
+        HeldWorker held(hidden);
+        QVERIFY(held.wait());
+        if (justBefore) w.be->pauseTorrent(id);
+        QVERIFY(w.be->snapshot(id).paused);
+        hidden->wSnapshots({running});   // the report it made before it got to the pause, late
+        const bool shown = w.be->snapshot(id).paused;   // what the move starts it from (compared at the end)
+        QVERIFY(w.be->setTorrentI2pMode(id, I2pMode::Off));
+        held.release();
+        // the open session has it in libtorrent (the start delay is over, Worker::releaseTorrent)
+        const QString openDir = w.env.root + QStringLiteral("/bt");
+        QTRY_VERIFY_WITH_TIMEOUT(w.be->torrentI2pMode(id) == I2pMode::Off && QFileInfo::exists(openDir + QStringLiteral("/torrents/") + id + QStringLiteral(".json"))
+                                     && recordOf(openDir, id).value(QStringLiteral("startAfter")).toDouble() == 0, 60000);
+        QString why = open.nothingFor(5000);
+        QVERIFY2(why.isEmpty(), qPrintable(why));
+        QVERIFY2(shown, "an older report of the worker set the pause back");
+        QVERIFY(w.be->snapshot(id).paused);
+        if (magnet) {   // the next start takes the run state from the record
+            w.down();
+            w.up(false);
+            QTRY_VERIFY_WITH_TIMEOUT(w.be->torrents().contains(id), 60000);
+            why = open.nothingFor(5000);
+            QVERIFY2(why.isEmpty(), qPrintable(why));
+            QVERIFY(w.be->snapshot(id).paused);
+        }
+    }
+
+    // [i2p-2] back to I2P while the open session has not started it yet ("Starts at"), paused just before: the I2P session
+    // keeps it paused (no announce there either)
+    void pausedStaysPausedBackToI2p()
+    {
+        FakeSam sam;
+        OpenSide open;
+        World w(QStringLiteral("p8i"), sam.address());
+        w.env.settings.setValue(QString(keys::i2p::Trackers), QStringList{sam.tracker()});
+        const QString file = w.env.root + QStringLiteral("/seed/q.bin");
+        writeFile(file, randomBytes(200000, 32));
+        QString id, err;
+        const QByteArray t = torrentOf(file, open.url(), &id);
+        w.switchMinMs = 600000;
+        w.switchMaxMs = 600001;
+        w.up(false);
+        QCOMPARE(w.be->addTorrentI2p(QString(), t, w.env.root + QStringLiteral("/seed"), false, {}, I2pMode::Only, &err), id);
+        QTRY_VERIFY_WITH_TIMEOUT(!sam.announces().isEmpty(), 60000);
+        auto *bt = static_cast<bt::BtPlugin *>(w.bt.get());
+        QVERIFY(w.be->setTorrentI2pMode(id, I2pMode::Off));   // starts there 10 minutes later
+        QTRY_VERIFY_WITH_TIMEOUT(w.be->snapshot(id).statusText.startsWith(QStringLiteral("Starts at")), 60000);
+        const TorrentSnapshot waiting = w.be->snapshot(id);
+        QVERIFY(!waiting.paused);
+        bt->setI2pSwitchDelay(0, 0);
+        sam.clearAnnounces();
+        HeldWorker held(bt);
+        QVERIFY(held.wait());
+        w.be->pauseTorrent(id);
+        bt->wSnapshots({waiting});   // an older report, late
+        const bool shown = w.be->snapshot(id).paused;
+        QVERIFY(w.be->setTorrentI2pMode(id, I2pMode::Only));
+        held.release();
+        QTRY_VERIFY_WITH_TIMEOUT(w.be->torrentI2pMode(id) == I2pMode::Only
+                                     && recordOf(w.env.root + QStringLiteral("/bt/i2p"), id).value(QStringLiteral("startAfter")).toDouble() == 0, 60000);
+        (void)QTest::qWaitFor([&] { return !sam.announces().isEmpty(); }, 5000);   // anything at all, or 5 s of nothing
+        QStringList told;
+        for (const QUrl &u : sam.announces()) told << u.query();
+        QVERIFY2(told.isEmpty(), qPrintable(told.join(QLatin1Char(' '))));
+        QVERIFY2(shown, "an older report of the worker set the pause back");
+        QVERIFY(w.be->snapshot(id).paused);
+        QCOMPARE(open.nothingFor(0), QString());
+    }
+
+    // [i2p-2] what the user set just before a move goes along although the worker has not got to it: the priority (the
+    // record has it only then), the wanted files (the snapshot has them only then), a rename (the move waits for it:
+    // refused while it runs, then the names go along)
+    void moveTakesWhatWasJustSet()
+    {
+        FakeSam sam;
+        World w(QStringLiteral("p8j"), sam.address());
+        const QString dir = w.env.root + QStringLiteral("/seed/Big Buck Bunny pack");
+        writeFile(dir + QStringLiteral("/a-trailer.mkv"), randomBytes(100000, 33));
+        writeFile(dir + QStringLiteral("/b-feature.mkv"), randomBytes(100000, 34));
+        QString id, err;
+        const QByteArray t = torrentOfFolder(dir, QString(), &id);
+        w.up(false);
+        QCOMPARE(w.be->addTorrent(QString(), t, w.env.root + QStringLiteral("/seed"), true, {}, &err), id);   // never ran: may become "only"
+        QTRY_VERIFY_WITH_TIMEOUT(w.be->snapshot(id).hasMetadata && w.be->snapshot(id).files.size() == 2, 60000);
+        auto *bt = static_cast<bt::BtPlugin *>(w.bt.get());
+        const int feature = w.be->snapshot(id).files.at(1).path.endsWith(QLatin1String("b-feature.mkv")) ? 1 : 0;
+        {
+            HeldWorker held(bt);
+            QVERIFY(held.wait());
+            QVERIFY(w.be->renameTorrentFiles(id, {{feature, QStringLiteral("Big Buck Bunny pack/Big Buck Bunny.mkv")}}, &err));
+            QVERIFY2(!w.be->setTorrentI2pMode(id, I2pMode::Only), "moved while a rename of its files ran");
+            QCOMPARE(w.be->torrentI2pMode(id), I2pMode::Off);
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(!w.be->snapshot(id).renaming && w.be->snapshot(id).files.at(feature).path.endsWith(QLatin1String("Big Buck Bunny.mkv")), 60000);
+        HeldWorker held(bt);
+        QVERIFY(held.wait());
+        w.be->setTorrentPriority(id, 1);
+        w.be->setWantedFiles(id, {feature});
+        QVERIFY(w.be->setTorrentI2pMode(id, I2pMode::Only));
+        held.release();
+        const QString hiddenDir = w.env.root + QStringLiteral("/bt/i2p");
+        QTRY_VERIFY_WITH_TIMEOUT(w.be->torrentI2pMode(id) == I2pMode::Only && recordOf(hiddenDir, id).value(QStringLiteral("startAfter")).toDouble() == 0, 60000);
+        QCOMPARE(recordOf(hiddenDir, id).value(QStringLiteral("priority")).toInt(), 1);
+        // the hidden worker's own report: the other file is not wanted, the renamed one is under its new name
+        QTRY_VERIFY_WITH_TIMEOUT(w.be->snapshot(id).files.size() == 2 && w.be->snapshot(id).files.at(1 - feature).priority == 0
+                                     && w.be->snapshot(id).files.at(feature).priority > 0, 30000);
+        QVERIFY2(w.be->snapshot(id).files.at(feature).path.endsWith(QLatin1String("Big Buck Bunny.mkv")), qPrintable(w.be->snapshot(id).files.at(feature).path));
+        QVERIFY(QFileInfo::exists(dir + QStringLiteral("/Big Buck Bunny.mkv")));
     }
 
     // round 2, R6: no tracker name of a torrent that is only over I2P is asked of the system's DNS, and the hidden session

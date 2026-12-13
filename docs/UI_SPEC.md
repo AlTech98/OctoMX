@@ -2187,7 +2187,11 @@ Fidelity checks must treat these as intentional (the classic forms stay reachabl
   * Transfers, download menu of a torrent: `I2P >` with the same three; a change to or from "only" is quiet (no tracker
     is told that it stopped), the torrent shows `Starts at HH:mm...` and runs 10 to 30 minutes later. `Only Over I2P` is
     disabled, with a tip that says why (start it again as I2P only), for a torrent that ran on the normal network or found
-    its files on the disk. Leaving
+    its files on the disk. [i2p-2] What goes along to the other session: a pause (a paused torrent stays paused there
+    until the user resumes it, also when the change comes right after the pause), `Seeding Paused`, the priority, the
+    files it fetches, the names of its files (a change is refused while a rename of its files runs: once it has ended)
+    and the download order (in order, first and last pieces first); there are no limits per torrent (the limits are
+    the program's). Leaving
     "only" asks first (`Leave I2P`): its users then see the internet address and can tie it to the other "only" torrents,
     which share one I2P address. A mark after the name: `[I2P]` (only), `[+I2P]`
     (also). A torrent that is only there over I2P says `Waiting for I2P` while there is none. A new "only" torrent whose

@@ -95,6 +95,7 @@ private:
     QString m_profile;
     diag::PortMapper *m_mapper = nullptr;
     QNetworkAccessManager *m_nam = nullptr;
+    QTimer m_bindSoon;   // [i2p-2] a plugin's state changed: its ports are looked at soon, not up to 2 s later
     QTimer m_bindTimer, m_verdictTimer, m_reportTimer, m_envTimer, m_summaryTimer;
     diag::NetEnv m_env;
     QDateTime m_started;

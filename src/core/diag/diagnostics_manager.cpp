@@ -118,6 +118,9 @@ DiagnosticsManager::DiagnosticsManager(Settings *settings, NetworkManager *netwo
     diag::setPolicySettings(m_settings);
     m_bindTimer.setInterval(2000);
     connect(&m_bindTimer, &QTimer::timeout, this, &DiagnosticsManager::syncBindings);
+    m_bindSoon.setSingleShot(true);
+    m_bindSoon.setInterval(100);
+    connect(&m_bindSoon, &QTimer::timeout, this, &DiagnosticsManager::syncBindings);
     m_verdictTimer.setInterval(5000);
     connect(&m_verdictTimer, &QTimer::timeout, this, &DiagnosticsManager::updateVerdicts);
     m_reportTimer.setSingleShot(true);
@@ -187,8 +190,14 @@ void DiagnosticsManager::onProbeResult(quint32 token, const QList<PortProbe> &re
 void DiagnosticsManager::start()
 {
     m_started = QDateTime::currentDateTime();
-    for (NetworkPlugin *p : m_network->plugins())
+    for (NetworkPlugin *p : m_network->plugins()) {
         connect(p, &NetworkPlugin::portProbeResult, this, &DiagnosticsManager::onProbeResult);
+        // [i2p-2] switched to "only over I2P": the port of the normal network is let go at once (else the router could
+        // be asked for it until the next look, 2 s later and more on a busy computer)
+        connect(p, &NetworkPlugin::statusChanged, this, [this] {
+            if (m_bindTimer.isActive() && !m_bindSoon.isActive()) m_bindSoon.start();   // not after shutdown()
+        });
+    }
     m_env = diag::probeNetEnv();
     applyMapperConfig();
     syncBindings();
@@ -208,6 +217,7 @@ void DiagnosticsManager::start()
 void DiagnosticsManager::shutdown(int timeoutMs)
 {
     m_bindTimer.stop();
+    m_bindSoon.stop();
     m_verdictTimer.stop();
     m_summaryTimer.stop();
     m_stepTimer.stop();

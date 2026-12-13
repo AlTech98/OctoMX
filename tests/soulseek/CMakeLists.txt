@@ -20,7 +20,7 @@ if(TARGET gnutella_test_support)
     add_executable(tst_soulseek_review tst_soulseek_review.cpp fake_server.h soulseek_node.h)
     target_link_libraries(tst_soulseek_review PRIVATE mxnet_soulseek gnutella_test_support Qt6::Test Qt6::Network)
     add_test(NAME soulseek_review COMMAND tst_soulseek_review)
-    set_tests_properties(soulseek_review PROPERTIES TIMEOUT 600)
+    set_tests_properties(soulseek_review PROPERTIES TIMEOUT 2100)   # [i2p-2] at least 3 times what it needs on a slow machine (measured here under a full ctest: 138 s)
 
     if(TARGET mxcore)
         # the download engine with this network: one user's copy only, files with hashes, queues
@@ -31,7 +31,8 @@ if(TARGET gnutella_test_support)
         set(MX_SLSK_HOME ${CMAKE_BINARY_DIR}/test-home)
         file(MAKE_DIRECTORY ${MX_SLSK_HOME} ${CMAKE_BINARY_DIR}/tmp)
         add_test(NAME soulseek_engine COMMAND tst_soulseek_engine)
-        set_tests_properties(soulseek_engine PROPERTIES TIMEOUT 600
+        # [i2p-2] at least 3 times what it needs on a slow machine (measured here under a full ctest: 206 s)
+        set_tests_properties(soulseek_engine PROPERTIES TIMEOUT 3300
             ENVIRONMENT "MX_PORT_MAPPING=0;TMPDIR=${CMAKE_BINARY_DIR}/tmp;QT_QPA_PLATFORM=offscreen;HOME=${MX_SLSK_HOME};XDG_DOWNLOAD_DIR=${MX_SLSK_HOME}/Downloads;XDG_CONFIG_HOME=${MX_SLSK_HOME}/.config;XDG_DATA_HOME=${MX_SLSK_HOME}/.local/share;MX_OS_ROOT=${CMAKE_BINARY_DIR}/os-root")
     endif()
 endif()

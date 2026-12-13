@@ -85,6 +85,7 @@ public:
     I2pMode torrentI2pMode(const QString &id) const override;
     bool setTorrentI2pMode(const QString &id, I2pMode mode) override;
     BtPlugin *hiddenPlugin() const { return m_hidden; }   // tests
+    QThread *sessionThread() const { return m_thread; }   // tests ([i2p-2] a test holds the worker up there)
     QByteArray pieceHash(const QString &id, int piece) const override;
     void reservePieces(const QString &id, const QList<int> &pieces, bool reserve) override;
     bool setDownloadOrder(const QString &id, bool sequential, bool firstLast) override;   // [dl-1]
@@ -207,6 +208,15 @@ private:
     QHash<QString, TrackerEdit> m_editsSent;
     QSet<QString> m_resumedHere;   // [flaky-1] resumed in the normal session, the worker has not said "ran openly" yet
     void keepRanOpenly(TorrentSnapshot &s);
+    // [i2p-2] paused by the user here (pauseTorrent, setSeedingPaused): paused, whatever a report of the worker taken
+    // before it got to the pause says, until the user resumes it. A move to the other session ([i2p-1]) starts it as the
+    // snapshot says: an older report set "paused" back, and the torrent ran and announced there
+    QSet<QString> m_pausedHere;
+    void keepPaused(TorrentSnapshot &s) const;
+    // [i2p-2] the last priority and the last wanted files sent to the worker: a move takes them along (the record holds
+    // the priority only once the worker got to it, the snapshot the wanted files only once the worker reported them)
+    QHash<QString, int> m_prioritySent;
+    QHash<QString, QList<int>> m_wantedSent;
     QHash<QString, QMap<int, QString>> m_nameEdits;   // [iss-12] file names for torrents that are not added yet
     // [iss-12] bt_rename.cpp: the names of a torrent's files, decided before it can write (TorrentBackend::setKnownFiles).
     // files: index -> (path relative to the save folder, '/'; size), pads left out. Returns index -> free name for

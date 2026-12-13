@@ -1124,6 +1124,8 @@ void BtPlugin::wNamesDecided(const QString &id, const TorrentSnapshot &snap, con
     if (it == m_snap.end() || snap.id != id)
         return;
     *it = snap;
+    keepRanOpenly(*it);   // [i2p-2] as every report of the worker
+    keepPaused(*it);
     showI2pWait(*it);
     noteChanged(id);
 }
@@ -1207,6 +1209,8 @@ void BtPlugin::wRenamed(const QString &id, bool ok, const QString &error, const 
         }
         TorrentSnapshot &s = m_snap[id];
         s = snap;
+        keepRanOpenly(s);   // [i2p-2] as every report of the worker
+        keepPaused(s);
         overlayNames(s);
         s.renaming = false;
         showI2pWait(s);

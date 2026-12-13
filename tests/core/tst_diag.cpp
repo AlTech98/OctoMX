@@ -192,6 +192,7 @@ private slots:
     void unicastFromTheGatewaysAdapterOnly_data();   // [iss-11] U-1
     void unicastFromTheGatewaysAdapterOnly();
     void quietWhenNoPortIsWanted();
+    void quietAtOnceWhenNothingIsWanted();
     void cacheShortcut();
     void nothingAnsweredText();
     void summaryReasons();
@@ -952,6 +953,44 @@ void TstDiag::quietWhenNoPortIsWanted()
     QTest::qWait(1500);
     QVERIFY(!m.router().searching);
     QVERIFY(m.router().foundBy != QLatin1String("announcement"));
+}
+
+// [i2p-2] the last port let go (switched to "only over I2P") while the search for the router runs and nobody answers:
+// from that moment on not one more packet goes to the router (the NAT-PMP repeats went on for 3.75 s, the UPnP ones
+// for 1 s, and a test of the switch saw one NAT-PMP packet afterwards)
+void TstDiag::quietAtOnceWhenNothingIsWanted()
+{
+    QUdpSocket gw, ssdp;   // a router that hears everything and answers nothing
+    QVERIFY(gw.bind(QHostAddress::LocalHost, 0));
+    QVERIFY(ssdp.bind(QHostAddress::LocalHost, 0));
+    int pmp = 0, searches = 0;
+    // loopback datagrams are in the socket when writeDatagram() returns: read at once, the count is exact
+    const auto drain = [&] {
+        for (auto [sock, n] : {std::pair<QUdpSocket *, int *>{&gw, &pmp}, std::pair<QUdpSocket *, int *>{&ssdp, &searches}})
+            while (sock->hasPendingDatagrams()) {
+                QByteArray d(int(sock->pendingDatagramSize()), 0);
+                sock->readDatagram(d.data(), d.size());
+                ++*n;
+            }
+    };
+    PortMapper m;
+    m.setTestSsdp({{QStringLiteral("WiFi"), QHostAddress::LocalHost}}, QHostAddress::LocalHost, ssdp.localPort());
+    m.setTestNotifyPort(deadUdpPort());
+    m.setTestNatPmp(QHostAddress::LocalHost, gw.localPort());
+    m.setTestInternalClient(QStringLiteral("192.168.1.20"));
+    m.setEnabled(true, true);   // the real repeat times
+    m.setWanted({want(QStringLiteral("UDP"), 6346)});
+    QVERIFY(QTest::qWaitFor([&] { drain(); return pmp >= 1 && searches >= 1; }, 5000));
+    QVERIFY(m.router().searching);
+    m.setWanted({});
+    drain();
+    const int pmpAt = pmp, searchesAt = searches;
+    QTest::qWait(5000);   // longer than every repeat (NAT-PMP: 0.25 + 0.5 + 1 + 2 s)
+    drain();
+    QVERIFY2(pmp == pmpAt && searches == searchesAt, qPrintable(QStringLiteral("after nothing was wanted: %1 NAT-PMP, %2 UPnP searches")
+                                                                   .arg(pmp - pmpAt).arg(searches - searchesAt)));
+    QVERIFY(!m.router().searching);
+    QVERIFY(m.mappings().isEmpty());
 }
 
 // the description remembered from the last start is tried first and ends the search early

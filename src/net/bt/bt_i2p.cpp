@@ -208,7 +208,8 @@ bool BtPlugin::setTorrentI2pMode(const QString &id, I2pMode mode)
     rec.uri = old.uri;
     rec.name = sn.origName.isEmpty() ? sn.name : sn.origName;   // [iss-12] the torrent's own name
     rec.savePath = sn.savePath;
-    rec.priority = old.priority;
+    rec.seedPaused = sn.seedPaused;   // [i2p-2] the user paused its seeding: also there (the facade has it at once)
+    rec.priority = from->m_prioritySent.contains(id) ? from->m_prioritySent.value(id) : old.priority;   // [i2p-2] see m_prioritySent
     // [trk-1] what the user changed goes along (the hidden session keeps only trackers inside I2P). [flaky-1] The last edit
     // sent to the worker first: the record holds it only once the worker got to it
     rec.trackers = from->m_editsSent.contains(id) ? from->m_editsSent.take(id) : old.trackers;
@@ -216,6 +217,8 @@ bool BtPlugin::setTorrentI2pMode(const QString &id, I2pMode mode)
     rec.namesTo = old.namesTo;
     rec.namesDecided = old.namesDecided;   // decided once (a magnet link that waits for it: in the other session)
     rec.namesRun = old.namesRun;
+    if (sn.paused && rec.namesRun)   // [i2p-2] paused just now: the record has the run state from before it (it runs at the next start)
+        rec.namesRun = 3;
     rec.wantFiles = old.wantFiles;
     rec.startAfter = QDateTime::currentMSecsSinceEpoch() + m_switchMinMs
                      + QRandomGenerator::system()->bounded(qMax(1, m_switchMaxMs - m_switchMinMs));
@@ -224,6 +227,13 @@ bool BtPlugin::setTorrentI2pMode(const QString &id, I2pMode mode)
     for (int i = 0; i < sn.files.size(); ++i) {
         if (sn.files.at(i).priority > 0) wanted << i;
         else all = false;
+    }
+    if (from->m_wantedSent.contains(id)) {   // [i2p-2] see m_wantedSent
+        wanted = from->m_wantedSent.value(id);
+        all = true;
+        for (int i = 0; i < sn.files.size(); ++i)
+            all = all && wanted.contains(i);
+        rec.wantFiles = all ? QList<int>() : wanted;   // a magnet link held for its names: given when they are decided
     }
     if (all) wanted.clear();
     atp.flags = sn.paused ? (lt::torrent_flags::default_flags | lt::torrent_flags::paused) & ~lt::torrent_flags::auto_managed
@@ -242,12 +252,15 @@ bool BtPlugin::setTorrentI2pMode(const QString &id, I2pMode mode)
     qCInfo(lcBt) << "torrent" << id.left(8) << (hidden ? "leaves" : "is now only used over") << "I2P";
     noteAlso(id, false);
     from->m_moving.insert(id);
+    const bool userPaused = from->m_pausedHere.contains(id);   // [i2p-2]
     from->removeTorrent(id, false);
     to->m_addAlso = mode == I2pMode::Also;
     to->m_addHeld = true;   // until the other session has closed the files
     QString err;
     const QString got = to->addParams(std::make_shared<lt::add_torrent_params>(std::move(atp)), rec, torrent, wanted, &err);
     to->m_addHeld = to->m_addAlso = false;
+    if (!got.isEmpty() && userPaused)   // [i2p-2] the user's pause goes along
+        to->m_pausedHere.insert(id);
     return !got.isEmpty();
 }
 

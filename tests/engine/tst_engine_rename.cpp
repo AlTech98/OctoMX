@@ -202,7 +202,16 @@ void TstEngineRename::partFileDownload()
     SourceConfig c;
     c.data = data;
     c.bytesPerSec = 768 * 1024;
+    // [i2p-2] it stops sending at 2 MiB: the download still runs when the rename below is asked for. The test waited for
+    // done >= 512 KiB, but done counts verified data, and the file is one eD2k part: done came only with the whole file,
+    // at its end, and on a busy machine "being finished" refused the rename. The rest comes from a second source, given
+    // once the rename while it runs is done
+    c.stallAfterBytes = true;
+    c.stallAt = 2 * 1024 * 1024;
     const SearchSource s = ed->addSource(QStringLiteral("ed2k://part"), c, QStringLiteral("30.0.0.1:4662"));
+    SourceConfig rest;
+    rest.data = data;
+    const SearchSource s2 = ed->addSource(QStringLiteral("ed2k://part-rest"), rest, QStringLiteral("30.0.0.2:4662"));
     env.engineUp();
     DownloadRequest r;
     r.name = QStringLiteral("Field Recording.mkv");
@@ -210,12 +219,12 @@ void TstEngineRename::partFileDownload()
     r.hashes = hashesOf(data, 2);
     r.sources = {s};
     const QString id = env.engine->download(r);
-    QVERIFY(QTest::qWaitFor([&] { return env.info(id).done >= 512 * 1024; }, 30000));
+    QVERIFY(QTest::qWaitFor([&] { return ed->served(QStringLiteral("ed2k://part")) >= 512 * 1024; }, 30000));   // received, not verified yet
     QVERIFY(env.info(id).state != TransferState::Completed);
 
     // while it runs: only the name it gets changes
-    QVERIFY(env.engine->canRenameDownload(id));
     QString err;
+    QVERIFY2(env.engine->canRenameDownload(id, &err), qPrintable(err));
     QVERIFY2(env.engine->renameDownload(id, QStringLiteral("Garden Birds.mkv"), QString(), &err), qPrintable(err));
     QCOMPARE(env.info(id).name, QStringLiteral("Garden Birds.mkv"));
     QCOMPARE(env.info(id).originalName, QStringLiteral("Field Recording.mkv"));
@@ -226,10 +235,16 @@ void TstEngineRename::partFileDownload()
     QCOMPARE(env.info(id).name, QStringLiteral("Garden Birds.mkv"));
     // the networks are asked under the name they know
     ed->findNames.clear();
-    env.engine->findMoreSources(id);
-    QVERIFY(QTest::qWaitFor([&] { return !ed->findNames.isEmpty(); }, 5000));
+    // [i2p-2] asked again until it goes out: a second ask within 2 s of the last one is not sent (the download is only
+    // a moment old now)
+    QVERIFY(QTest::qWaitFor([&] {
+        if (ed->findNames.isEmpty()) env.engine->findMoreSources(id);
+        return !ed->findNames.isEmpty();
+    }, 30000));
     QCOMPARE(ed->findNames.last(), QStringLiteral("Field Recording.mkv"));
 
+    QVERIFY(env.info(id).state != TransferState::Completed);
+    ed->emitSources(id, {s2});
     QVERIFY2(env.waitDone(id, 60000), qPrintable(env.info(id).statusText));
     const QString done1 = incoming + QStringLiteral("/Garden Birds.mkv");
     QCOMPARE(QDir::cleanPath(env.info(id).savePath), done1);

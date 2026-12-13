@@ -579,6 +579,9 @@ QString BtPlugin::addParams(std::shared_ptr<lt::add_torrent_params> atp, Record 
         return id;
     }
     rec.id = id;
+    m_pausedHere.remove(id);   // [i2p-2] a new add starts from what it is given (a move gives the pause after this)
+    m_prioritySent.remove(id);
+    m_wantedSent.remove(id);
     auto *open = m_isHidden ? qobject_cast<BtPlugin *>(parent()) : nullptr;
     if (m_trackerEdits.contains(id))   // [trk-1] ([i2p-1] a torrent moved here brings its own in rec)
         rec.trackers = m_trackerEdits.take(id);
@@ -731,6 +734,9 @@ void BtPlugin::removeTorrent(const QString &id, bool deleteFiles)
     m_seeds.forgetId(id);
     m_editsSent.remove(id);   // [flaky-1]
     m_resumedHere.remove(id);   // [flaky-1]
+    m_pausedHere.remove(id);   // [i2p-2]
+    m_prioritySent.remove(id);
+    m_wantedSent.remove(id);
     Worker *w = m_worker;
     const bool quiet = m_moving.contains(id);   // [i2p-1] to the other session: nobody is told that it stopped
     toWorker([w, id, deleteFiles, quiet] { w->removeTorrent(id, deleteFiles, quiet); });
@@ -744,6 +750,7 @@ void BtPlugin::pauseTorrent(const QString &id)
     if (it == m_snap.end())
         return;
     it->paused = true;
+    m_pausedHere.insert(id);   // [i2p-2] keepPaused()
     if (!it->finished) {
         it->state = TransferState::Paused;
         it->statusText = QStringLiteral("Paused");
@@ -762,6 +769,7 @@ void BtPlugin::resumeTorrent(const QString &id)
     if (it == m_snap.end())
         return;
     it->paused = false;
+    m_pausedHere.remove(id);   // [i2p-2]
     if (!m_isHidden) {   // [i2p-1] it announces as soon as it runs: from now on it cannot become "only"
         it->ranOpenly = true;
         m_resumedHere.insert(id);   // [flaky-1] keepRanOpenly()
@@ -784,6 +792,10 @@ bool BtPlugin::setSeedingPaused(const QString &id, bool paused)
     if (it == m_snap.end())
         return false;
     it->seedPaused = paused;
+    if (paused)   // [i2p-2] keepPaused()
+        m_pausedHere.insert(id);
+    else
+        m_pausedHere.remove(id);
     if (paused) {
         it->paused = true;
         it->rateDownBps = it->rateUpBps = 0;
@@ -802,6 +814,7 @@ void BtPlugin::setWantedFiles(const QString &id, const QList<int> &indexes)
         return h->setWantedFiles(id, indexes);
     if (!m_snap.contains(id))
         return;
+    m_wantedSent.insert(id, indexes);   // [i2p-2]
     Worker *w = m_worker;
     toWorker([w, id, indexes] { w->setWantedFiles(id, indexes); });
 }
@@ -812,6 +825,7 @@ void BtPlugin::setTorrentPriority(const QString &id, int priority)
         return h->setTorrentPriority(id, priority);
     if (!m_snap.contains(id))
         return;
+    m_prioritySent.insert(id, priority);   // [i2p-2]
     Worker *w = m_worker;
     toWorker([w, id, priority] { w->setPriority(id, priority); });
 }
@@ -1228,6 +1242,7 @@ void BtPlugin::wTorrentAdded(const TorrentSnapshot &snap, const QString &seededP
     TorrentSnapshot &s = m_snap[snap.id];
     s = snap;
     keepRanOpenly(s);   // [flaky-1]
+    keepPaused(s);   // [i2p-2]
     showI2pWait(s);
     if (!seededPath.isEmpty())
         m_seeds.note(seededPath, snap.id);
@@ -1277,6 +1292,9 @@ void BtPlugin::forgetQuietly(const QString &id)
     m_dirty.remove(id);
     m_seeds.forgetId(id);
     m_resumedHere.remove(id);   // [flaky-1]
+    m_pausedHere.remove(id);   // [i2p-2]
+    m_prioritySent.remove(id);
+    m_wantedSent.remove(id);
 }
 
 void BtPlugin::wTorrentMetadata(const QString &id, const QByteArray &pieceHashes, const TorrentSnapshot &snapIn,
@@ -1309,6 +1327,7 @@ void BtPlugin::wTorrentMetadata(const QString &id, const QByteArray &pieceHashes
     }
     const auto it = m_snap.insert(id, snap);
     keepRanOpenly(*it);   // [flaky-1]
+    keepPaused(*it);   // [i2p-2]
     showI2pWait(*it);
     if (!m_metaEmitted.contains(id)) {
         m_metaEmitted.insert(id);
@@ -1327,6 +1346,15 @@ void BtPlugin::keepRanOpenly(TorrentSnapshot &s)
     else s.ranOpenly = true;
 }
 
+// [i2p-2] the user's pause holds until the user resumes: a report of the worker taken before it got to the pause (or
+// one libtorrent made before it paused the torrent) does not set it back. Only the flag: what the worker reports of
+// its state (a check that runs, say) is shown as it is
+void BtPlugin::keepPaused(TorrentSnapshot &s) const
+{
+    if (m_pausedHere.contains(s.id))
+        s.paused = true;
+}
+
 void BtPlugin::wSnapshots(const QList<TorrentSnapshot> &snaps)
 {
     for (const TorrentSnapshot &s : snaps) {
@@ -1335,6 +1363,7 @@ void BtPlugin::wSnapshots(const QList<TorrentSnapshot> &snaps)
             continue;
         *it = s;
         keepRanOpenly(*it);   // [flaky-1]
+        keepPaused(*it);   // [i2p-2]
         overlayNames(*it);   // [iss-12]
         showI2pWait(*it);
         noteChanged(s.id);
@@ -1372,6 +1401,7 @@ void BtPlugin::wTorrentFinished(const TorrentSnapshot &snap)
         return;
     *it = snap;
     keepRanOpenly(*it);   // [flaky-1]
+    keepPaused(*it);   // [i2p-2]
     overlayNames(*it);   // [iss-12]
     showI2pWait(*it);
     it->finished = true;
@@ -1390,6 +1420,9 @@ void BtPlugin::wTorrentRemoved(const QString &id)
     }
     noteAlso(id, false);
     m_seeds.forgetId(id);   // [lt-1] removed by the worker
+    m_pausedHere.remove(id);   // [i2p-2]
+    m_prioritySent.remove(id);
+    m_wantedSent.remove(id);
     m_snap.remove(id);
     m_order.removeAll(id);
     m_pieceHashes.remove(id);

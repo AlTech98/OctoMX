@@ -182,6 +182,21 @@ void PortMapper::setWanted(const QList<Want> &wants)
     }
     for (const QString &k : m_order)
         if (!keep.contains(k)) m_entries[k].remove = true;
+    // [i2p-2] nothing wanted any more (switched to "only over I2P", say) and nothing of ours on the router, no request on
+    // its way: quiet at once. A search still running sent its repeats for seconds more (NAT-PMP up to 3.75 s), and
+    // with entries left it could even start a new one
+    bool wanted = false, onRouter = false;
+    for (const QString &k : std::as_const(m_order)) {
+        const Entry &e = m_entries[k];
+        wanted = wanted || !e.remove;
+        onRouter = onRouter || (e.remove && e.m.result == PortMapping::Mapped);
+    }
+    if (!wanted && !onRouter && !m_requestBusy && !m_order.isEmpty()) {
+        m_entries.clear();
+        m_order.clear();
+        goQuiet();
+        return;
+    }
     if ((m_upnp || m_natpmp) && !m_order.isEmpty()) {
         if (!m_netTimer.isActive()) m_netTimer.start();
         if (!m_pump.isActive()) m_pump.start();

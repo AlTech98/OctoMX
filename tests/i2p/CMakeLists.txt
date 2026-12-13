@@ -14,7 +14,8 @@ if(TARGET mxnet_bt)
     target_include_directories(tst_i2p_bt PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_SOURCE_DIR}/tests/bt)
     target_link_libraries(tst_i2p_bt PRIVATE mxnet_bt mxapi Qt6::Core Qt6::Network Qt6::Test LibtorrentRasterbar::torrent-rasterbar ${CMAKE_DL_LIBS})
     add_test(NAME i2p_bt COMMAND tst_i2p_bt)
-    set_tests_properties(i2p_bt PROPERTIES TIMEOUT 400 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    # [i2p-2] at least 3 times what it needs on a slow machine (measured here under a full ctest: 97 s)
+    set_tests_properties(i2p_bt PROPERTIES TIMEOUT 1500 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 endif()
 if(TARGET mxnet_overlay)
     set(MX_I2P_TEST_TMP ${CMAKE_BINARY_DIR}/i2p-test-tmp)
@@ -37,6 +38,7 @@ if(TARGET mxcore AND TARGET mxnet_bt AND TARGET mxnet_http AND TARGET mxnet_over
     target_link_libraries(tst_i2p_privacy PRIVATE mxcore mxnet_bt mxnet_http mxnet_overlay mxapi Qt6::Core Qt6::Network Qt6::Test
                           LibtorrentRasterbar::torrent-rasterbar ${CMAKE_DL_LIBS})
     add_test(NAME i2p_privacy COMMAND tst_i2p_privacy)
-    set_tests_properties(i2p_privacy PROPERTIES TIMEOUT 500
+    # [i2p-2] TIMEOUT was 500: the program took 180 s alone, the moves of i2p-2 add about 90 s, and a busy machine doubles it
+    set_tests_properties(i2p_privacy PROPERTIES TIMEOUT 1200
         ENVIRONMENT "MX_PORT_MAPPING=0;QT_QPA_PLATFORM=offscreen;HOME=${CMAKE_BINARY_DIR}/test-home;XDG_CONFIG_HOME=${CMAKE_BINARY_DIR}/test-home/.config;XDG_DATA_HOME=${CMAKE_BINARY_DIR}/test-home/.local/share;MX_OS_ROOT=${CMAKE_BINARY_DIR}/os-root")
 endif()

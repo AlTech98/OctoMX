@@ -9,7 +9,7 @@ function(mx_ui_test name)
     add_test(NAME ui_${name} COMMAND ${name})
     set_tests_properties(ui_${name} PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen;LC_ALL=C.UTF-8;MX_DEMO_FROZEN=1;MX_PORT_MAPPING=0;MX_OS_ROOT=${CMAKE_BINARY_DIR}/os-root"
-        TIMEOUT 120)
+        TIMEOUT 300)   # [i2p-2] 120 s was reached on a slow Mac Intel runner by tests that need 55 s on a normal one
 endfunction()
 
 mx_ui_test(tst_format)

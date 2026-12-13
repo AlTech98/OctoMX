@@ -39,6 +39,7 @@ set_tests_properties(engine_engine_remove_finishing_copy PROPERTIES
 mx_engine_test(tst_engine_netcol)    # [iss-10] issue #41: the Network column of every kind of download row
 mx_engine_test(tst_engine_serve)     # [up-1] serving files still downloading, hash-set rules, close reasons
 mx_engine_test(tst_set1_engine)      # [set-1] the File Transfers settings, each with its effect
+set_tests_properties(engine_set1_engine PROPERTIES TIMEOUT 1800)   # [i2p-2] at least 3 times what it needs on a slow machine (measured here under a full ctest: 106 s)
 mx_engine_test(tst_engine_seedlinks)  # [iss-9] a library seeded as torrents is linked with one lookup per file
 mx_engine_test(tst_engine_verify)    # [ver-1] Verify File (damaged blocks only) and Restart Download
 mx_engine_test(tst_engine_i2p)       # [i2p-1] a torrent "only over I2P": no other network hears of it
@@ -60,11 +61,16 @@ mx_engine_test(tst_engine_safe)      # [safe-1] synced records, interrupted move
 if(TARGET mxnet_bt)
     mx_engine_test(tst_engine_bt)
     target_link_libraries(tst_engine_bt PRIVATE mxnet_bt)
+    set_tests_properties(engine_engine_bt PROPERTIES TIMEOUT 1800)   # [i2p-2] at least 3 times what it needs on a slow machine (measured here under a full ctest: 102 s)
     mx_engine_test(tst_engine_hashonce bt_node.h)   # [hash-1] a hashed file gets a torrent: not hashed again
     target_link_libraries(tst_engine_hashonce PRIVATE mxnet_bt)
     mx_engine_test(tst_engine_seedpause bt_node.h)   # [iss-5] Pause of a finished torrent (#31), Verify File of finished torrents (#29)
     find_package(LibtorrentRasterbar 2.1 CONFIG REQUIRED)   # the test makes its .torrent files (with a tracker)
     target_link_libraries(tst_engine_seedpause PRIVATE mxnet_bt Qt6::Network LibtorrentRasterbar::torrent-rasterbar)
+    # [i2p-2] one run takes 600 to 700 s with 3 copies on 4 busy cores ([flaky-1]): its own limits, added to the
+    # environment the root CMakeLists sets for every test (MX_LOOPBACK_ONLY)
+    set_tests_properties(engine_engine_seedpause PROPERTIES TIMEOUT 1200)
+    set_property(TEST engine_engine_seedpause APPEND PROPERTY ENVIRONMENT "QTEST_FUNCTION_TIMEOUT=900000")
     mx_engine_test(tst_engine_rename bt_node.h)   # [iss-12] Rename... of downloads (#43), with the real BitTorrent plugin
     target_link_libraries(tst_engine_rename PRIVATE mxnet_bt LibtorrentRasterbar::torrent-rasterbar)
     mx_engine_test(tst_engine_rename_review bt_node.h)   # [iss-12] the scenarios of the review of Rename...

@@ -29,6 +29,9 @@ mx_core_test(tst_hashing)          # [hash-1] background hashing: pause, limit, 
 mx_core_test(tst_search)
 mx_core_test(tst_network)
 mx_core_test(tst_ratelimiter)
+if(TEST core_ratelimiter)
+    set_tests_properties(core_ratelimiter PROPERTIES TIMEOUT 1200)   # [i2p-2] at least 3 times what it needs on a slow machine (measured here under a full ctest: 79 s)
+endif()
 mx_core_test(tst_chat)
 mx_core_test(tst_realcore)
 mx_core_test(tst_memory_watch)  # [iss-11] the memory line, the state file, "Last stop" in the problem report
@@ -37,6 +40,7 @@ mx_core_test(tst_upload_rows)    # [up-1] how an upload row ends: Complete only 
 mx_core_test(tst_set1_core)     # [set-1] the settings the core reads, each with its effect
 if(TARGET tst_set1_core)
     target_link_libraries(tst_set1_core PRIVATE Qt6::Network)
+    set_tests_properties(core_set1_core PROPERTIES TIMEOUT 900)   # [i2p-2] at least 3 times what it needs on a slow machine (measured here under a full ctest: 44 s)
 endif()
 # glue-2: schema batch + added service API + search hygiene
 mx_core_test(tst_glue2)

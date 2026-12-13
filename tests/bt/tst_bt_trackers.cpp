@@ -61,7 +61,13 @@ int toldFor(const QSignalSpy &spy, const QString &id)
 TorrentTrackers ask(Node &n, const QString &id)
 {
     QSignalSpy spy(n.ev, &TorrentEvents::torrentTrackers);
-    if (!n.be->requestTrackers(id) || !QTest::qWaitFor([&] { return toldFor(spy, id) >= 0; }, 10000)) return {};
+    // [i2p-2] a wait for the answer, not a bound: on a busy machine the worker answered after more than 10 s (behind
+    // synced writes), and an empty list came back for the one just edited (a full run under load)
+    if (!n.be->requestTrackers(id)) return {};
+    if (!QTest::qWaitFor([&] { return toldFor(spy, id) >= 0; }, 60000)) {
+        qWarning("no answer with the trackers of %s in 60 s", qPrintable(id));
+        return {};
+    }
     return spy.at(toldFor(spy, id)).at(1).value<TorrentTrackers>();
 }
 
@@ -73,7 +79,7 @@ void edit(Node &n, const QString &id, const QList<Tracker> &list, bool exactly =
     // before that ask's change, or of another torrent: "1 tracker instead of 2", tst_bt_trackers.cpp:175 on macOS)
     QSignalSpy spy(n.ev, &TorrentEvents::torrentTrackers);
     QVERIFY(n.be->editTrackers(id, trackerEdit(now, list, exactly)));
-    QVERIFY(QTest::qWaitFor([&] { return toldFor(spy, id) >= 0; }, 10000));
+    QVERIFY(QTest::qWaitFor([&] { return toldFor(spy, id) >= 0; }, 60000));   // [i2p-2] was 10 s, see ask()
 }
 
 QString magnet(const QString &id, const QStringList &trackers)
@@ -178,16 +184,17 @@ void TstBtTrackers::editedListIsKept()
         QCOMPARE(urls(t.list), sorted({http.url("a"), http.url("b")}));
         QCOMPARE(urls(t.original), urls(t.list));
         QVERIFY(!t.isPrivate);
-        QTRY_VERIFY_WITH_TIMEOUT(http.asked.contains(QStringLiteral("a")) && http.asked.contains(QStringLiteral("b")), 10000);
-        QTRY_COMPARE_WITH_TIMEOUT(int(ask(n, id).list.first().state), int(Tracker::Working), 10000);
+        // [i2p-2] waits for the announce (it comes after synced writes) were 10 s; value(0): no answer is a failure, not a crash
+        QTRY_VERIFY_WITH_TIMEOUT(http.asked.contains(QStringLiteral("a")) && http.asked.contains(QStringLiteral("b")), 60000);
+        QTRY_COMPARE_WITH_TIMEOUT(int(ask(n, id).list.value(0).state), int(Tracker::Working), 60000);
         t = ask(n, id);
-        QCOMPARE(t.list.first().seeds, 3);
-        QCOMPARE(t.list.first().peers, 2);
+        QCOMPARE(t.list.value(0).seeds, 3);
+        QCOMPARE(t.list.value(0).peers, 2);
 
         // only added: the others are not asked again
         http.asked.clear();
         edit(n, id, trackersAdded(t.list, {Tracker(http.url("c"))}));
-        QTRY_VERIFY_WITH_TIMEOUT(http.asked.contains(QStringLiteral("c")), 10000);
+        QTRY_VERIFY_WITH_TIMEOUT(http.asked.contains(QStringLiteral("c")), 60000);
         QCOMPARE(http.asked, QStringList{QStringLiteral("c")});
         // the added one first, "a" gone
         edit(n, id, {Tracker(http.url("c"), 0), Tracker(http.url("b"), 1)});
@@ -203,7 +210,7 @@ void TstBtTrackers::editedListIsKept()
         TorrentTrackers t = ask(n, id);
         QCOMPARE(trackersToText(t.list), http.url("c") + QStringLiteral("\n\n") + http.url("b"));
         QCOMPARE(urls(t.original), sorted({http.url("a"), http.url("b")}));   // for Reset
-        QTRY_VERIFY_WITH_TIMEOUT(http.asked.contains(QStringLiteral("c")) && http.asked.contains(QStringLiteral("b")), 10000);
+        QTRY_VERIFY_WITH_TIMEOUT(http.asked.contains(QStringLiteral("c")) && http.asked.contains(QStringLiteral("b")), 60000);
         QVERIFY(!http.asked.contains(QStringLiteral("a")));
         edit(n, id, {});
         QVERIFY(ask(n, id).list.isEmpty());

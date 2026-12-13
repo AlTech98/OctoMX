@@ -70,11 +70,11 @@ class TstVer1 : public QObject {
         emit l->contextMenuAt(first, l->viewport()->mapToGlobal(QPoint(30, 30)));
         return uib::openMenu();
     }
-    void closeMenus()
+    void closeMenus(bool wait = true)
     {
         for (QWidget *w : QApplication::topLevelWidgets())
             if (auto *m = qobject_cast<QMenu *>(w); m && m->isVisible()) m->close();
-        QTest::qWait(10);
+        if (wait) QTest::qWait(10);
     }
     QString notice() const { return page()->statusFields().join(QLatin1Char('|')); }
 
@@ -132,8 +132,11 @@ private slots:
     {
         QMenu *m = menuFor({QStringLiteral("Big Buck Bunny")});
         action(m, QStringLiteral("actVerifyFile"))->trigger();
-        closeMenus();
+        // [i2p-2] looked at before any event is handled: the demo's check lasts 300 ms (its timer), and the 10 ms wait of
+        // closeMenus() took longer than that on a slow Mac (Intel, cocoa: "Verifying" was over when it was compared).
+        // Opening the menu handles no event either
         QCOMPARE(info(QStringLiteral("Big Buck Bunny")).state, TransferState::Verifying);
+        closeMenus(false);
         m = menuFor({QStringLiteral("Big Buck Bunny")});
         QVERIFY(!action(m, QStringLiteral("actVerifyFile"))->isEnabled());   // one check at a time
         QVERIFY(action(m, QStringLiteral("actVerifyFile"))->toolTip().contains(QStringLiteral("being verified now")));
@@ -151,10 +154,11 @@ private slots:
         QAction *v = action(m, QStringLiteral("actVerifyFile"));
         QVERIFY(v && v->isEnabled());
         v->trigger();
-        closeMenus();
+        // [i2p-2] before any event is handled: see verifyNotice()
         QCOMPARE(info(QStringLiteral("Marigold")).state, TransferState::Verifying);
         QCOMPARE(info(QStringLiteral("Best Of Velorine")).state, TransferState::Verifying);
         QCOMPARE(info(QStringLiteral("Sintel")).state, TransferState::Queued);
+        closeMenus();
         QTRY_VERIFY_WITH_TIMEOUT(notice().contains(QStringLiteral("'Velorine - Marigold.mp3'")) &&
                                      notice().contains(QStringLiteral("'Velorine - The Best Of Velorine")), 5000);
         QCOMPARE(info(QStringLiteral("Marigold")).state, TransferState::Error);

@@ -3454,6 +3454,7 @@ bool Download::setI2pMode(I2pMode mode)
         persist(true);
         return false;
     }
+    applyTorrentOrder();   // [i2p-2] the order (first and last pieces first, a stream's pieces): the backend keeps none, the other session has it now
     if (mode != I2pMode::Only) {
         initI2pMode(mode, true);
         if (m_active) {
