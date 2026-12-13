@@ -51,6 +51,7 @@ private slots:
     void index();
     void fuzzParsers();
     void simulatedNetwork();
+    void udpTestTimesOutWithoutTester();   // [iss-17]
     void loopbackPlugins_data();
     void loopbackPlugins();
     void firewalledWithoutBuddyPublishesNothing();   // [iss-11]
@@ -635,6 +636,16 @@ struct SimNode : KadHost {
     quint16 kadTcpPort() const override { return 4662; }
     quint16 kadUdpPort() const override { return port; }
     quint8 kadCryptOptions() const override { return 3; }
+    // [iss-17] buddies: a helper that offers itself (eD2k side accepts at once), a node that records the offers it took
+    bool offerBuddy = false, takeBuddy = false;
+    QList<QPair<quint32, quint16>> buddyRequests;   // eD2k IP, UDP port
+    bool kadIncomingBuddy(quint32, quint16, const QByteArray &) override { return offerBuddy; }
+    bool kadRequestBuddy(quint32 ed2kIp, quint16, quint16 udpPort, const QByteArray &, quint8) override
+    {
+        if (!takeBuddy) return false;
+        buddyRequests.append({ed2kIp, udpPort});
+        return true;
+    }
 };
 struct SimNet {
     qint64 nowMs = 0;
@@ -864,6 +875,94 @@ QString makeRandomFile(const QString &path, qint64 size)
     return path;
 }
 } // namespace
+
+// [iss-17] a node firewalled for TCP whose UDP firewall test finds no usable tester: every lookup of the test runs out of
+// candidates with no check running, and the next one starts at once. The test's clock is set once (aMule:
+// UDPFirewallTester.cpp ReCheckFirewallUDP / Connected), so 6 minutes after the first lookup the node gives up ("timed
+// out, assuming UDP firewalled"), searches a buddy and, with one, publishes its sources. Before, every new lookup set
+// the clock again and the node waited for ever (interop-1, a real aMule with two contacts: more than 12 minutes)
+void TstKad::udpTestTimesOutWithoutTester()
+{
+    SimNet net;
+    std::vector<std::unique_ptr<SimNode>> nodes;
+    const int N = 13, FW = N - 1;
+    KadConfig fwCfg;
+    for (int i = 0; i < N; ++i) {
+        auto n = std::make_unique<SimNode>();
+        n->net = &net;
+        n->ip = ipFromString(QStringLiteral("20.17.%1.1").arg(i));
+        n->uh = md4(QByteArray("iss17 user") + QByteArray::number(i));
+        KadConfig cfg;
+        cfg.dataDir = n->dir.path();
+        cfg.maxPacketsPerSec = 200;
+        cfg.searchTolerance = 0xFFFFFFFFu;
+        if (i == FW) {
+            cfg.firewallChecks = true;     // TCP: nobody connects back (the host makes no connection); UDP: no tester
+            cfg.findBuddyDelaySecs = 30;
+            n->takeBuddy = true;
+            fwCfg = cfg;
+        } else {
+            cfg.firewallChecks = false;    // open helpers: they offer themselves as buddies
+            n->offerBuddy = true;
+        }
+        n->node = std::make_unique<KadNode>(n.get(), cfg);
+        net.byAddr.insert((quint64(n->ip) << 16) | n->port, n.get());
+        nodes.push_back(std::move(n));
+    }
+    for (auto &n : nodes) n->node->start();
+    const quint32 seed = kadIpFromEd2k(nodes[0]->ip);
+    for (int i = 1; i < N; ++i) nodes[size_t(i)]->node->addBootstrapNode(seed, 4672, true);
+    net.run(120);
+    // the firewalled node starts again from its nodes.dat (as in interop-1: "2 contacts from nodes.dat"): the first
+    // lookup of its UDP test has every helper to ask, so it ends after the external port is known (two PONGs, about
+    // 15 s) and with no candidate left: the case where the next lookup started the clock again
+    SimNode *fwHost = nodes[size_t(FW)].get();
+    fwHost->node->stop();
+    fwHost->node = std::make_unique<KadNode>(fwHost, fwCfg);
+    KadNode *fw = fwHost->node.get();
+    QStringList log;
+    qint64 timedOutAt = 0, buddySearchAt = 0;
+    connect(fw, &KadNode::logMessage, this, [&](const QString &line) {
+        log << line;
+        if (line.contains(QLatin1String("UDP firewall test timed out")) && !timedOutAt) timedOutAt = net.nowMs / 1000;
+        if (line.contains(QLatin1String("firewalled, looking for a buddy")) && !buddySearchAt) buddySearchAt = net.nowMs / 1000;
+    });
+    fw->start();
+    QVERIFY2(fw->contacts() >= N - 2, qPrintable(QString::number(fw->contacts())));
+    mx::SharedFile f;
+    f.name = QStringLiteral("OctoMX Kad Firewalled Sample.bin");
+    f.size = 4567890;
+    f.hashes.ed2k = md4("the iss-17 file");
+    fw->setSharedFiles({f});
+    net.run(60, [&] { return fw->connected(); });
+    QVERIFY(fw->connected());
+    const qint64 connectedAt = net.nowMs / 1000;   // the UDP test's first lookup starts in this tick
+    QVERIFY(fw->firewalled());
+    // the first five minutes: the test is still running (no tester, no answer), nothing waits for its verdict yet
+    net.run(300);
+    QVERIFY2(!timedOutAt, qPrintable(log.join(QLatin1Char('\n'))));
+    QVERIFY(!fw->udpFirewalled() && !fw->firewallInfo().udpTimedOut && fw->firewallInfo().udpFinished == 0);
+    QVERIFY(!buddySearchAt && !fw->hasBuddy() && fw->publishWaitsForBuddy());
+    QCOMPARE(fw->counters().filesPublished, quint64(0));
+    // after 6 minutes: the timeout, then the buddy search
+    net.run(120, [&] { return timedOutAt && buddySearchAt; });
+    qInfo("connected at %lld s, UDP test timed out at %lld s, buddy search at %lld s (virtual)", connectedAt, timedOutAt, buddySearchAt);
+    QVERIFY2(timedOutAt, "the UDP firewall test never timed out: its clock was set again by every lookup");
+    QVERIFY2(timedOutAt - connectedAt > 6 * 60 && timedOutAt - connectedAt <= 6 * 60 + 5, qPrintable(QString::number(timedOutAt - connectedAt)));
+    QVERIFY(fw->udpFirewalled() && fw->firewallInfo().udpTimedOut);
+    QVERIFY(buddySearchAt >= timedOutAt);
+    // a helper offers itself: taken, and the sources go out with it
+    net.run(100, [&] { return !fwHost->buddyRequests.isEmpty(); });
+    QVERIFY2(!fwHost->buddyRequests.isEmpty(), qPrintable(log.join(QLatin1Char('\n'))));
+    fw->buddyConnected(fwHost->buddyRequests.first().first, fwHost->buddyRequests.first().second);
+    QVERIFY(fw->hasBuddy() && !fw->publishWaitsForBuddy());
+    net.run(300, [&] { return fw->counters().filesPublished >= 1 && fw->publishedFileCount() == 1; });
+    QVERIFY2(fw->counters().filesPublished >= 1, qPrintable(log.join(QLatin1Char('\n'))));
+    QCOMPARE(fw->publishedFileCount(), 1);
+    int stored = 0;
+    for (int i = 0; i < FW; ++i) stored += nodes[size_t(i)]->node->index().sourceEntries();
+    QVERIFY(stored > 0);
+}
 
 void TstKad::loopbackPlugins_data()
 {

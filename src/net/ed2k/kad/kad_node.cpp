@@ -82,6 +82,7 @@ void KadNode::start()
     m_udpVerified = !m_cfg.firewallChecks || m_cfg.forceUdpFirewalled;
     m_udpChecksRunning = m_udpChecksFinished = 0;
     m_udpTestNeedsLookup = m_cfg.firewallChecks;
+    m_udpTestStart = 0;   // [iss-17] the clock of the UDP test starts with its first lookup (as aMule: Connected())
     m_tokens = m_cfg.maxPacketsPerSec;
     m_tokenMs = m_host->kadNowMs();
     emit logMessage(QStringLiteral("started: KadID %1, %2 contacts from nodes.dat").arg(m_id.toHex()).arg(contacts()));
@@ -1627,6 +1628,7 @@ void KadNode::firewallTick(qint64 now)
         m_udpChecksRunning = m_udpChecksFinished = 0;
         m_udpTimedOut = false;
         m_udpTestNeedsLookup = true;
+        m_udpTestStart = 0;   // [iss-17] a new test: its clock starts with its first lookup
         m_externAskIps.clear();
         m_externPorts.clear();
         m_nextFindBuddy = qMax(m_nextFindBuddy, now + 5 * 60);
@@ -1638,7 +1640,10 @@ void KadNode::firewallTick(qint64 now)
     if (udpRunning && connected()) {
         if (m_udpTestNeedsLookup) {
             m_udpTestNeedsLookup = false;
-            if (!m_udpTestStart || m_udpChecksFinished == 0) m_udpTestStart = now;
+            // [iss-17] once per test (start, recheck): a later lookup of the same test, after one whose candidates ran
+            // out with no check answered, must not move it, or the 6 minute timeout below never comes (aMule sets it
+            // in ReCheckFirewallUDP / Connected only, UDPFirewallTester.cpp)
+            if (!m_udpTestStart) m_udpTestStart = now;
             startLookup(LookupType::NodeFwCheckUdp, KadId::random());
         }
         if (!m_udpTimedOut && !m_udpFirewalled && firewalled() && m_udpTestStart && now - m_udpTestStart > 6 * 60 && !m_udpVerified) {
