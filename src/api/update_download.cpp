@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // OctoMX [upd-1]: the update download (see mx/update_download.h).
+#include "mx/ui_text.h"
 #include "mx/update_download.h"
 
 #include <QtCore/QDir>
@@ -73,8 +74,8 @@ bool UpdateDownloader::urlAllowed(const QUrl &u, const QUrl &checkUrl, QString *
             return true;
     }
     if (why)
-        *why = QStringLiteral("OctoMX only downloads updates over https from GitHub (%1 was refused).")
-                   .arg(u.toDisplayString(QUrl::RemoveUserInfo | QUrl::RemoveQuery).left(120));
+        *why = MX_TR("OctoMX only downloads updates over https from GitHub (%1 was refused).")
+                   .arg(outsideText(u.toDisplayString(QUrl::RemoveUserInfo | QUrl::RemoveQuery).left(120)));
     return false;
 }
 
@@ -94,7 +95,7 @@ void UpdateDownloader::cancel()
         return;
     Result r;
     r.cancelled = true;
-    r.error = tr("The download was cancelled.");
+    r.error = MX_TR("The download was cancelled.");
     finish(r);
 }
 
@@ -144,13 +145,13 @@ void UpdateDownloader::start(const ReleaseInfo &release, const QString &platform
             return;
         Result r;
         if (!m_asset) {
-            r.error = tr("The release has no package for this system (%1).").arg(m_platform);
+            r.error = MX_TR("The release has no package for this system (%1).").arg(outsideText(m_platform));
             finish(r);
             return;
         }
         if (!sums || !sig) {
             r.unsignedRelease = true;
-            r.error = tr("This release is not signed, so OctoMX does not install it by itself.");
+            r.error = MX_TR("This release is not signed, so OctoMX does not install it by itself.");
             finish(r);
             return;
         }
@@ -158,7 +159,7 @@ void UpdateDownloader::start(const ReleaseInfo &release, const QString &platform
         fetch(QUrl(sums->url), kMaxSums, nullptr, 0, [this, sig](bool ok, const QByteArray &body, const QString &err) {
             if (!ok) {
                 Result r;
-                r.error = tr("The checksum list could not be downloaded: %1").arg(err);
+                r.error = MX_TR("The checksum list could not be downloaded: %1").arg(maybeProgramText(err));
                 finish(r);
                 return;
             }
@@ -166,7 +167,7 @@ void UpdateDownloader::start(const ReleaseInfo &release, const QString &platform
             fetch(QUrl(sig->url), kMaxSig, nullptr, 0, [this](bool ok2, const QByteArray &sigBody, const QString &err2) {
                 Result r;
                 if (!ok2) {
-                    r.error = tr("The release signature could not be downloaded: %1").arg(err2);
+                    r.error = MX_TR("The release signature could not be downloaded: %1").arg(maybeProgramText(err2));
                     finish(r);
                     return;
                 }
@@ -181,7 +182,7 @@ void UpdateDownloader::start(const ReleaseInfo &release, const QString &platform
                 m_expected = parseSums(m_sums).value(m_asset->name);
                 if (m_expected.isEmpty()) {
                     r.badSignature = true;
-                    r.error = tr("The signed checksum list does not list %1.").arg(m_asset->name);
+                    r.error = MX_TR("The signed checksum list does not list %1.").arg(outsideText(m_asset->name));
                     finish(r);
                     return;
                 }
@@ -213,7 +214,7 @@ void UpdateDownloader::downloadArchive()
     qint64 limit = m_maxArchive;
     if (m_asset->size > 0) {
         if (m_asset->size > m_maxArchive) {
-            r.error = tr("The package is larger than OctoMX accepts (%1 MB).").arg(m_asset->size / (1024 * 1024));
+            r.error = MX_TR("The package is larger than OctoMX accepts (%1 MB).").arg(QString::number(m_asset->size / (1024 * 1024)));
             finish(r);
             return;
         }
@@ -223,7 +224,7 @@ void UpdateDownloader::downloadArchive()
     if (m_part->exists() && m_part->size() > limit)
         m_part->remove();
     if (!m_part->open(QIODevice::ReadWrite)) {
-        r.error = tr("Cannot write %1 (%2).").arg(QDir::toNativeSeparators(part), m_part->errorString());
+        r.error = MX_TR("Cannot write %1 (%2).").arg(QDir::toNativeSeparators(part), outsideText(m_part->errorString()));
         finish(r);
         return;
     }
@@ -236,7 +237,7 @@ void UpdateDownloader::downloadArchive()
         r.archiveName = m_asset->name;
         r.keyId = m_keyId;
         if (!ok) {
-            r.error = tr("The package could not be downloaded: %1").arg(err);
+            r.error = MX_TR("The package could not be downloaded: %1").arg(maybeProgramText(err));
             finish(r);
             return;
         }
@@ -248,13 +249,13 @@ void UpdateDownloader::downloadArchive()
         if (got != m_expected) {
             QFile::remove(part);
             r.badSignature = true;
-            r.error = tr("The downloaded package does not match the signed checksum list: it was changed or damaged.");
+            r.error = MX_TR("The downloaded package does not match the signed checksum list: it was changed or damaged.");
             finish(r);
             return;
         }
         QFile::remove(final);
         if (!QFile::rename(part, final)) {
-            r.error = tr("Cannot write %1.").arg(QDir::toNativeSeparators(final));
+            r.error = MX_TR("Cannot write \"%1\".").arg(QDir::toNativeSeparators(final));   // [lang-1] quoted: "Cannot write %1." read every "Cannot write in ..." of ours
             finish(r);
             return;
         }
@@ -312,13 +313,13 @@ void UpdateDownloader::fetch(const QUrl &url, qint64 maxBytes, QFile *sink, qint
             return;
         *received += chunk.size();
         if (*received > maxBytes) {
-            *failed = tr("the file is larger than expected");
+            *failed = MX_TR("the file is larger than expected");
             rep->abort();
             return;
         }
         if (sink) {
             if (sink->write(chunk) != chunk.size()) {
-                *failed = tr("cannot write the file (%1)").arg(sink->errorString());
+                *failed = MX_TR("cannot write the file (%1)").arg(outsideText(sink->errorString()));
                 rep->abort();
                 return;
             }
@@ -340,13 +341,13 @@ void UpdateDownloader::fetch(const QUrl &url, qint64 maxBytes, QFile *sink, qint
             return;
         }
         if (rep->property("mxTimedOut").toBool()) {
-            done(false, {}, tr("the server stopped sending"));
+            done(false, {}, MX_TR("the server stopped sending"));
             return;
         }
         if (status == 301 || status == 302 || status == 303 || status == 307 || status == 308) {
             const QUrl next = url.resolved(QUrl(QString::fromUtf8(rep->rawHeader("Location"))));
             if (hops >= 5) {
-                done(false, {}, tr("too many redirects"));
+                done(false, {}, MX_TR("too many redirects"));
                 return;
             }
             fetch(next, maxBytes, sink, resumeFrom, done, hops + 1);
@@ -363,7 +364,7 @@ void UpdateDownloader::fetch(const QUrl &url, qint64 maxBytes, QFile *sink, qint
             return;
         }
         if (status != 200 && status != 206) {
-            done(false, {}, tr("HTTP %1").arg(status));
+            done(false, {}, MX_TR("HTTP %1").arg(QString::number(status)));
             return;
         }
         if (rep->error() != QNetworkReply::NoError) {

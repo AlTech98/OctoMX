@@ -80,6 +80,20 @@ AboutDialog::AboutDialog(mx::Core *core, QWidget *parent) : QDialog(parent)
     upd->setToolTip(tr("Ask the project page whether a newer OctoMX is out. Update Now in the answer downloads, checks and installs it."));
     upd->setGeometry(SR(12, 314, 120, 23));
     connect(upd, &QPushButton::clicked, this, &AboutDialog::checkForUpdatesRequested);
+    // [lang-1] round 5: the text takes the height it needs (a translation, the Mac's fonts): what is below it moves
+    // down and the dialog grows by as much; the English on Windows and Linux fits the 106 it had
+    // [iss-13] measured as plain text (a QLabel measured before it is polished would parse its text: no
+    // heightForWidth here); the label is plain from the start, as the program's rule makes it at polish
+    info->setTextFormat(Qt::PlainText);
+    const int need = info->fontMetrics().boundingRect(QRect(0, 0, info->width(), 100000), Qt::TextWordWrap | Qt::AlignLeft | Qt::AlignTop,
+                                                      info->text()).height();
+    if (need > info->height()) {
+        const int extra = need - info->height();
+        info->resize(info->width(), need);
+        for (QWidget *w : {static_cast<QWidget *>(lic), static_cast<QWidget *>(text), static_cast<QWidget *>(ok), static_cast<QWidget *>(upd)})
+            w->move(w->x(), w->y() + extra);
+        setFixedSize(width(), height() + extra);
+    }
 }
 
 } // namespace mx::ui

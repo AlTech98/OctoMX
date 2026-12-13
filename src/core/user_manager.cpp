@@ -2,6 +2,7 @@
 #include "core/user_manager.h"
 #include "core/dao.h"
 #include "core/network_manager.h"
+#include "mx/ui_text.h"
 
 #include <QtCore/QDateTime>
 #include <QtCore/QTimer>
@@ -242,7 +243,7 @@ quint32 UserManager::browse(const UserRef &u)
     NetworkPlugin *p = pluginFor(u, NetworkPlugin::CanBrowse);
     if (!p) {
         QTimer::singleShot(0, this, [this, id, u] {
-            emit browseFailed(id, u, QStringLiteral("Browsing is not available for %1 users right now.").arg(netName(u.net)));
+            emit browseFailed(id, u, MX_TR("Browsing is not available for %1 users right now.").arg(netName(u.net)));
         });
         return id;
     }
@@ -265,7 +266,7 @@ void UserManager::whois(const UserRef &u)
             QVariantMap info;
             info.insert(QStringLiteral("name"), u.name.isEmpty() ? u.id : u.name);
             info.insert(QStringLiteral("network"), netName(u.net));
-            info.insert(QStringLiteral("error"), QStringLiteral("No whois service is available for this user."));
+            info.insert(QStringLiteral("error"), MX_TR("No whois service is available for this user."));
             emit whoisResult(u, info);
             answerWhois(u, info);
         });
@@ -318,7 +319,7 @@ void UserManager::expireWhois()
         QVariantMap info;
         info.insert(QStringLiteral("name"), u.name.isEmpty() ? u.id : u.name);
         info.insert(QStringLiteral("network"), netName(u.net));
-        info.insert(QStringLiteral("error"), QStringLiteral("The user did not answer."));
+        info.insert(QStringLiteral("error"), MX_TR("The user did not answer."));
         info.insert(QStringLiteral("requestId"), id);
         emit whoisReply(id, u, info);
     }

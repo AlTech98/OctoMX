@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "core/chat_commands.h"
+#include "mx/ui_text.h"
 
 namespace mx {
 
@@ -73,19 +74,19 @@ ChatCommand parseChatCommand(const QString &input)
 QStringList chatHelpLines()
 {
     return {
-        QStringLiteral("Available commands:"),
-        QStringLiteral("  /me <action>          - describe what you are doing"),
-        QStringLiteral("  /topic [new topic]    - show or change the room topic"),
-        QStringLiteral("  /motd                 - show the room's message of the day"),
-        QStringLiteral("  /setmotd <text>       - change it (\\n or \" | \" starts a new line)"),
-        QStringLiteral("  /join <room>          - join (or create) a room"),
-        QStringLiteral("  /part [room]          - leave the current (or named) room"),
-        QStringLiteral("  /msg <user> <text>    - send a private message"),
-        QStringLiteral("  /ignore <user>        - ignore a user (/unignore to undo)"),
-        QStringLiteral("  /whois <user>         - show information about a user"),
-        QStringLiteral("  /clear                - clear this window"),
-        QStringLiteral("  /help                 - this list"),
-        QStringLiteral("  //text                - send text starting with a slash"),
+        MX_TR("Available commands:"),
+        MX_TR("  /me <action>          - describe what you are doing"),
+        MX_TR("  /topic [new topic]    - show or change the room topic"),
+        MX_TR("  /motd                 - show the room's message of the day"),
+        MX_TR("  /setmotd <text>       - change it (\\n or \" | \" starts a new line)"),
+        MX_TR("  /join <room>          - join (or create) a room"),
+        MX_TR("  /part [room]          - leave the current (or named) room"),
+        MX_TR("  /msg <user> <text>    - send a private message"),
+        MX_TR("  /ignore <user>        - ignore a user (/unignore to undo)"),
+        MX_TR("  /whois <user>         - show information about a user"),
+        MX_TR("  /clear                - clear this window"),
+        MX_TR("  /help                 - this list"),
+        MX_TR("  //text                - send text starting with a slash"),
     };
 }
 

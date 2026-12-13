@@ -121,7 +121,7 @@ private:
     // [net-2]
     netpolicy::Monitor *m_policy = nullptr;
     I2p *m_i2p = nullptr;                // [i2p-1]
-    QHash<NetworkPlugin *, QString> m_blocked;   // not running because of the policy: why
+    QHash<NetworkPlugin *, ShownText> m_blocked;   // not running because of the policy: why
     QString m_policyPrint;
     QTimer m_policyTimer;
 };

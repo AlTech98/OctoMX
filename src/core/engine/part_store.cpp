@@ -7,6 +7,7 @@
 #include "mx/durable_file.h"
 #include "mx/file_names.h"
 #include "mx/log_text.h"
+#include "mx/ui_text.h"
 
 #include <QtCore/QCoreApplication>
 #include <QtCore/QCryptographicHash>
@@ -68,7 +69,7 @@ bool moveFile(const QString &from, const QString &to, QString *err, bool allowCo
         return false;
     }
     if (!allowCopy) {   // [dl-1] a preview player still holds the file (Windows): wait instead of copying it
-        *err = QStringLiteral("the file is open in another program");
+        *err = MX_TR("the file is open in another program");
         return false;
     }
     // [safe-1] different file system: a synced copy under a temporary name beside the target, renamed
@@ -161,7 +162,7 @@ void PartStore::open()
                     if (prealloc && size > 0 && f->size() < size && !f->resize(size)) {
                         ok = false;
                         full = looksLikeDiskFull(sh->path, size - f->size());
-                        err = full ? QStringLiteral("Disk full") : f->errorString();
+                        err = full ? MX_TR("Disk full") : f->errorString();
                     }
                     sh->file = std::move(f);
                 }
@@ -271,7 +272,7 @@ void PartStore::onSynced(const RangeSet &covered, bool ok)
     m_durable.remove(covered);
     if (!m_error) {
         m_error = true;
-        emit storeError(QStringLiteral("cannot write the part file to the disk"), looksLikeDiskFull(m_path, 1));
+        emit storeError(MX_TR("cannot write the part file to the disk"), looksLikeDiskFull(m_path, 1));
     }
 }
 
@@ -402,12 +403,12 @@ RangeSet PartStore::deliver(qint64 off, const QByteArray &bytes)
                     ok = durable::journalWrite(*sh->file, sh->path, o, slice) == slice.size();
                     if (!ok) err = sh->file->errorString();
                 } else {
-                    err = sh->file ? sh->file->errorString() : QStringLiteral("part file not open");
+                    err = sh->file ? sh->file->errorString() : MX_TR("part file not open");
                 }
             }
             if (!ok) {
                 full = looksLikeDiskFull(sh->path, slice.size());
-                if (full) err = QStringLiteral("Disk full");
+                if (full) err = MX_TR("Disk full");
             }
             const qint64 n = slice.size();
             IoQueue::post(this, [this, o, n, ok, err, full] { onWritten(o, n, ok, err, full); });
@@ -556,7 +557,7 @@ void PartStore::moveTo(const QString &dir, const QString &name, std::function<vo
             for (int tries = 0; tries < 50; ++tries) {   // [iss-12] a name taken meanwhile: the next free one
                 target = uniqueTarget(dir, name, avoid);
                 if (!writeMoveMarker(part, target)) {   // [safe-1]
-                    err = QStringLiteral("cannot write to the incomplete folder");
+                    err = MX_TR("cannot write to the incomplete folder");
                     break;
                 }
                 bool taken = false;
@@ -583,7 +584,7 @@ void PartStore::moveExact(const QString &target, std::function<void(bool, const 
             sh->verified.clear();
             QDir().mkpath(QFileInfo(target).absolutePath());
             if (QFileInfo::exists(target)) {
-                err = QStringLiteral("target exists: %1").arg(target);
+                err = MX_TR("target exists: %1").arg(outsideText(target));
             } else {
                 ok = moveFile(sh->path, target, &err);   // [iss-12] no replace, also when it appears now
                 if (ok) sh->path = target;
@@ -639,7 +640,7 @@ void PartStore::finishInPlace(std::function<void(bool, const QString &, const QS
             path = sh->path;
         }
         const bool ok = QFileInfo::exists(path);
-        IoQueue::post(this, [ok, path, done] { done(ok, path, ok ? QString() : QStringLiteral("the file is gone")); });
+        IoQueue::post(this, [ok, path, done] { done(ok, path, ok ? QString() : MX_TR("the file is gone")); });
     });
 }
 

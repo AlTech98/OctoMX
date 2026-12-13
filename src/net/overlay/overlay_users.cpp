@@ -8,6 +8,7 @@
 
 #include "mx/log_text.h"
 #include "mx/settings_keys.h"
+#include "mx/ui_text.h"
 
 namespace mx::ovl {
 
@@ -46,10 +47,10 @@ QString OverlayPlugin::pmRefusal(const QString &userId) const
 QString OverlayPlugin::refusalText(const QString &name, const QString &reason) const
 {
     if (reason == QLatin1String("hotlist"))
-        return tr("%1 accepts private messages only from users on their Hotlist.").arg(name);
+        return MX_TR("%1 accepts private messages only from users on their Hotlist.").arg(outsideText(name));
     if (reason == QLatin1String("restricted"))
-        return tr("%1 accepts private messages only from some users (their message settings).").arg(name);
-    return tr("%1 is not accepting private messages.").arg(name);
+        return MX_TR("%1 accepts private messages only from some users (their message settings).").arg(outsideText(name));
+    return MX_TR("%1 is not accepting private messages.").arg(outsideText(name));
 }
 
 void OverlayPlugin::sendPrivateMessage(const UserRef &to, const QString &text)
@@ -70,12 +71,12 @@ bool OverlayPlugin::sendPrivateMessageWithId(const UserRef &to, const QString &t
         Q_EMIT ev(m_events)->messageReceived(m);
     };
     if (!isHex(uid, 64) || to.net != Net::Overlay) {
-        error(tr("Not a OctoMX user."));
+        error(MX_TR("Not a OctoMX user."));
         return false;
     }
     if (uid == m_userId) {   // [ovl-2] our own row (room list, Hotlist, search result)
-        if (tracked) Q_EMIT ev(m_events)->privateMessageStatus(to, msgIdIn, int(PmDelivery::Refused), tr("this is you"));
-        else error(tr("This is you: you cannot send yourself a private message."));
+        if (tracked) Q_EMIT ev(m_events)->privateMessageStatus(to, msgIdIn, int(PmDelivery::Refused), MX_TR("this is you"));
+        else error(MX_TR("This is you: you cannot send yourself a private message."));
         return false;
     }
     const QString t = cleanText(text, kMaxPmText);
@@ -99,8 +100,8 @@ bool OverlayPlugin::sendPrivateMessageWithId(const UserRef &to, const QString &t
     if (!tracked) {
         // untracked callers (scripts, auto replies of other cores) get the old behaviour: errors as lines
         const UserInfo *u = user(uid);
-        if (!m_running) { error(tr("You are not connected to the OctoMX network.")); return false; }
-        if (!u || u->nodeId.isEmpty()) { error(tr("%1 is not online.").arg(to.name.isEmpty() ? uid.left(8) : to.name)); return false; }
+        if (!m_running) { error(MX_TR("You are not connected to the OctoMX network.")); return false; }
+        if (!u || u->nodeId.isEmpty()) { error(MX_TR("%1 is not online.").arg(outsideText(to.name.isEmpty() ? uid.left(8) : to.name))); return false; }
     }
     auto it = m_outPms.insert(id, p);
     pmStatus(*it, PmDelivery::Sending);
@@ -117,7 +118,7 @@ void OverlayPlugin::pmStatus(const OutPm &p, PmDelivery st, const QString &detai
         m.from = p.to;
         m.kind = ChatKind::Error;
         m.time = QDateTime::currentDateTime();
-        m.text = st == PmDelivery::Refused ? detail : tr("Not delivered: %1").arg(detail);
+        m.text = st == PmDelivery::Refused ? detail : MX_TR("Not delivered: %1").arg(programText(detail));
         Q_EMIT ev(m_events)->messageReceived(m);
         return;
     }
@@ -154,9 +155,9 @@ void OverlayPlugin::pmTry(OutPm &p)
         p.reported = true;
         pmStatus(p, PmDelivery::NotDelivered, why);
     };
-    if (!m_running) return notDelivered(tr("you are not connected to the OctoMX network"));
+    if (!m_running) return notDelivered(MX_TR("you are not connected to the OctoMX network"));
     if (!u || u->nodeId.isEmpty() || !u->online)
-        return notDelivered(tr("%1 is offline; it is sent when %1 comes back online").arg(name));
+        return notDelivered(MX_TR("%1 is offline; it is sent when %1 comes back online").arg(outsideText(name)));
     const bool acks = u->has("pm_ack");
     if (m_peers.contains(u->nodeId) && m_peers.value(u->nodeId).hello) {
         sendRaw(u->nodeId, p.msg);
@@ -175,8 +176,10 @@ void OverlayPlugin::pmTry(OutPm &p)
     if (!u->addrs.isEmpty() && m_node && now - m_reachAskedMs.value(u->nodeId, 0) > 30000)
         for (const QString &a : u->addrs) m_node->connectTo(a);
     if (!pmRelay(p)) {
-        if (m_peers.isEmpty()) return notDelivered(tr("you are not connected to any other OctoMX user"));
-        return notDelivered(tr("%1 cannot be reached").arg(name));
+        if (m_peers.isEmpty()) return notDelivered(MX_TR("you are not connected to any other OctoMX user"));
+        // [lang-1] review 3: "now" stays: a string here, and "%1 cannot be reached" would read "the user" of
+        // "the user cannot be reached" as a name
+        return notDelivered(MX_TR("%1 cannot be reached now").arg(outsideText(name)));
     }
     if (!acks) {
         pmStatus(p, PmDelivery::Sent);
@@ -194,7 +197,7 @@ void OverlayPlugin::pmTick()
     for (auto it = m_outPms.begin(); it != m_outPms.end(); ++it) {
         OutPm &p = it.value();
         if (now - p.createdMs > m_t.pmGiveUpMs) {
-            pmStatus(p, PmDelivery::NotDelivered, tr("gave up after %n minute(s)", nullptr, int(m_t.pmGiveUpMs / 60000)));
+            pmStatus(p, PmDelivery::NotDelivered, MX_TR("gave up after %1").arg(countNoun(qint64(m_t.pmGiveUpMs / 60000), MX_TR("minute"))));
             drop << it.key();
             continue;
         }
@@ -214,7 +217,7 @@ void OverlayPlugin::pmTick()
             p.stage = OutPm::WaitUser;
             if (!p.reported) {
                 p.reported = true;
-                pmStatus(p, PmDelivery::NotDelivered, tr("no answer from %1; it is sent again when %1 is back").arg(name));
+                pmStatus(p, PmDelivery::NotDelivered, MX_TR("no answer from %1; it is sent again when %1 is back").arg(outsideText(name)));
             }
             continue;
         }
@@ -250,7 +253,7 @@ void OverlayPlugin::onPmAck(const QString &fromUser, const QString &id)
     if (it == m_outPms.end() || it->uid != fromUser) return;
     const bool wasReported = it->reported;
     qCDebug(lcOverlay) << "pm" << id.left(8) << "delivered" << (wasReported ? "(after a retry)" : "");
-    pmStatus(*it, PmDelivery::Delivered, wasReported ? tr("delivered now") : QString());
+    pmStatus(*it, PmDelivery::Delivered, wasReported ? MX_TR("delivered now") : QString());
     m_outPms.erase(it);
 }
 
@@ -396,16 +399,21 @@ void OverlayPlugin::onPm(const QString &fromUser, const QJsonObject &o, bool rel
 
 QString OverlayPlugin::unreachableText(const QString &userId) const
 {
+    return unreachableTyped(userId).english();
+}
+
+TypedText OverlayPlugin::unreachableTyped(const QString &userId) const
+{
     const UserInfo *u = user(userId);
     const QString name = u && !u->name.isEmpty() ? u->name : userRefFor(userId).name;
-    if (!m_running) return tr("You are not connected to the OctoMX network");
-    if (!u || !u->online) return tr("%1 is offline").arg(name);
-    if (m_peers.isEmpty()) return tr("Cannot reach %1: you are not connected to any OctoMX user").arg(name);
+    if (!m_running) return MX_TT("You are not connected to the OctoMX network");
+    if (!u || !u->online) return MX_TT("%1 is offline").user(name);
+    if (m_peers.isEmpty()) return MX_TT("Cannot reach %1: you are not connected to any OctoMX user").user(name);
     if (u->nodeId.isEmpty())
-        return tr("Cannot reach %1 yet: their program has not announced its network address (an older version "
-                  "does so every 2 minutes); try again in a moment").arg(name);
-    return tr("Cannot reach %1: no direct connection, no connect-back and no relay worked "
-              "(when both sides are firewalled, a OctoMX user connected to both who relays is needed)").arg(name);
+        return MX_TT("Cannot reach %1 yet: their program has not announced its network address (an older version "
+                  "does so every 2 minutes); try again in a moment").user(name);
+    return MX_TT("Cannot reach %1: no direct connection, no connect-back and no relay worked "
+              "(when both sides are firewalled, a OctoMX user connected to both who relays is needed)").user(name);
 }
 
 // ------------------------------------------------------------------------------------ browse
@@ -440,7 +448,7 @@ void OverlayPlugin::browse(quint32 requestId, const UserRef &u)
         return;
     }
     if (hiddenMode()) {   // [i2p-1]
-        QTimer::singleShot(0, this, [this, requestId, u] { Q_EMIT browseFailed(requestId, u, tr("Only chat works while you are only there over I2P")); });
+        QTimer::singleShot(0, this, [this, requestId, u] { Q_EMIT browseFailed(requestId, u, MX_TR("Only chat works while you are only there over I2P")); });
         return;
     }
     const UserInfo *info = user(uid);
@@ -528,8 +536,8 @@ void OverlayPlugin::onBrowse(const QString &nodeId, const QJsonObject &o)
         m_browse.remove(reqId);
         const QString why = jStr(o, "reason", 16);
         Q_EMIT browseFailed(reqId, u, why == QLatin1String("hotlist")
-                                          ? tr("%1 does not allow browsing: only users on their Hotlist may browse").arg(u.name)
-                                          : tr("%1 does not allow browsing").arg(u.name));
+                                          ? MX_TR("%1 does not allow browsing: only users on their Hotlist may browse").arg(outsideText(u.name))
+                                          : MX_TR("%1 does not allow browsing").arg(outsideText(u.name)));
         return;
     }
     QList<BrowseEntry> entries;
@@ -657,7 +665,7 @@ void OverlayPlugin::onWhois(const QString &nodeId, const QJsonObject &o, bool er
     m.insert(QStringLiteral("reachable"), true);
     if (error) {
         m.insert(QStringLiteral("name"), userRefFor(uid).name);
-        m.insert(QStringLiteral("error"), tr("User does not answer whois requests"));
+        m.insert(QStringLiteral("error"), MX_TR("User does not answer whois requests"));
         Q_EMIT whoisResult(u, m);
         return;
     }
@@ -684,8 +692,8 @@ void OverlayPlugin::expireRequests()
         if (now - it->lastMs > 30000) dead << it.key();
     for (quint32 id : dead) {
         const BrowseReq r = m_browse.take(id);
-        Q_EMIT browseFailed(id, r.user, r.got > 0 ? tr("Browse interrupted: %1 stopped sending the list").arg(r.user.name)
-                                                  : tr("Timed out: %1 did not answer the browse request").arg(r.user.name));
+        Q_EMIT browseFailed(id, r.user, r.got > 0 ? MX_TR("Browse interrupted: %1 stopped sending the list").arg(outsideText(r.user.name))
+                                                  : MX_TR("Timed out: %1 did not answer the browse request").arg(outsideText(r.user.name)));
     }
     QStringList deadW;
     for (auto it = m_whois.cbegin(); it != m_whois.cend(); ++it)

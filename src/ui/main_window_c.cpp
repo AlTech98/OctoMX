@@ -41,6 +41,9 @@
 #include "ui/kit/theme_manager.h"
 #include "ui/kit/scale.h"
 #include "ui/main_window.h"
+#include "ui/kit/core_text.h"
+#include "ui/restart.h"
+#include "ui/kit/translation.h"
 #include "ui/os_integration.h"
 #include "ui/script_driver.h"
 #include "ui/speed_limits.h"
@@ -108,8 +111,17 @@ void runWizardFromSettings(MainWindow *mw, QWidget *parent)
         for (auto it = before.constBegin(); it != before.constEnd(); ++it)
             if (st->value(it.key()) != it.value()) {
                 const SettingDef *d = findSetting(it.key());
-                names << QStringLiteral("    ") + (d ? d->label : it.key());
+                names << QStringLiteral("    ") + (d ? settingText(d->label) : it.key());
             }
+        // [lang-1] a new language: offer the restart at once (it shows only after one)
+        if (translation::nextStartLanguage(st) != wiz->languageAtStart()) {
+            if (askRestart(parent, QObject::tr("OctoMX shows its texts in %1 after a restart. Restart now?\n\n"
+                                               "Your transfers continue after the restart.")
+                                       .arg(translation::languageName(translation::nextStartLanguage(st))))) {
+                requestRestart(mw);
+                return;
+            }
+        }
         if (!names.isEmpty())
             SettingsBinder::message(parent, QObject::tr("OctoMX"),
                                     QObject::tr("THESE SETTINGS TAKE EFFECT WHEN OCTOMX STARTS AGAIN:\n\n%1").arg(names.join(QLatin1Char('\n'))));
@@ -583,7 +595,7 @@ bool TrayController::confirmExit()
     if (n == 0 || !m_mw->core()->settings()->b(misc::ConfirmExit))
         return true;
     // [qa-2] "%n ... download(s)" printed "(s)" literally (no translator is loaded)
-    const QString text = (n == 1 ? tr("There is 1 active download.") : tr("There are %1 active downloads.").arg(n)) +
+    const QString text = (tr("There are %n active downloads.", nullptr, n)) +
                          tr("\n\nAre you sure you want to exit OctoMX?");
     if (g_confirmHook)
         return g_confirmHook(text);

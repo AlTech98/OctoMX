@@ -81,11 +81,11 @@ private:
     void onData(const UpPtr &u);
     void pump(const UpPtr &u);
     void socketEnded(const UpPtr &u);
-    void putBack(const UpPtr &u, const QString &why);
-    void end(const UpPtr &u, mx::TransferState st, const QString &text);
+    void putBack(const UpPtr &u, const mx::TypedText &why);
+    void end(const UpPtr &u, mx::TransferState st, const mx::TypedText &text);
     void tellDenied(const UpPtr &u, const QString &why);
     void release(const UpPtr &u);
-    void report(const UpPtr &u, mx::TransferState st, const QString &text);
+    void report(const UpPtr &u, mx::TransferState st, const mx::TypedText &text);
     void reportQueue();
     void sortQueue();
 

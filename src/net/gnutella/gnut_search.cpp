@@ -2,6 +2,7 @@
 // Gnutella plugin: keyword searches, query hits, source finding, downloads, browse host.
 #include "gnut_plugin_impl.h"
 #include "gnut_huge.h"
+#include "mx/ui_text.h"
 
 #include "mx/log_text.h"
 #include "mxhash/encoding.h"
@@ -118,7 +119,7 @@ mx::SearchSource GnutellaPlugin::makeSource(const SourceDesc &d, quint32 speed, 
     src.user.net = mx::Net::Gnutella;
     src.user.id = d.userId();
     src.user.address = d.addr.isValid() ? d.addr.toString() : QString();
-    src.user.name = d.addr.isValid() ? d.addr.toString() : (d.vendor.isEmpty() ? QStringLiteral("Gnutella user") : d.vendor);
+    src.user.name = d.addr.isValid() ? d.addr.toString() : (d.vendor.isEmpty() ? MX_TR("Gnutella user") : d.vendor);
     src.uri = d.toUri();
     src.connection = speedLabel(speed);
     if (qh.busyKnown) src.freeSlots = qh.busy ? 0 : 1;
@@ -488,7 +489,7 @@ void GnutellaPlugin::browse(quint32 requestId, const mx::UserRef &u)
     if (g.size() == 16 && m_servents.contains(guidHex(g))) d = m_servents.value(guidHex(g));
     if (!d.addr.isValid()) d.addr = HostPort::parse(u.address.isEmpty() ? u.id : u.address, 6346);
     if (d.guid.isEmpty()) d.guid = g;
-    if (!d.addr.isValid() && d.guid.size() != 16) { emit browseFailed(requestId, u, QStringLiteral("unknown user")); return; }
+    if (!d.addr.isValid() && d.guid.size() != 16) { emit browseFailed(requestId, u, MX_TR("unknown user")); return; }
     auto *b = new BrowseClient(d.addr, m_userAgent, this);
     const bool peerTls = d.tls;
     b->setSocketFactory([this, peerTls](QObject *parent) { return newSocket(peerTls, parent); });   // [enc-1]

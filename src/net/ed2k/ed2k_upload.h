@@ -95,7 +95,7 @@ private:
         int priority = 0;             // [glue-3] queue priority (-1, 0, 1)
         bool forced = false;          // [glue-3] "Start Transfer": slot regardless of the slot count
         int reportedRank = -1;        // [glue-3] last rank reported to the core
-        QString endText;              // [net-3] why the session ended (the row's last word), empty = finished
+        mx::TypedText endText;              // [net-3] why the session ended (the row's last word), empty = finished
     };
     struct ReadJob { QString key; int counter = 0; Block block; };
     void startRead(Client &c, const Block &b);

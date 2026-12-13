@@ -5,6 +5,7 @@
 
 #include "mx/net_policy.h"
 #include "mx/plugin.h"
+#include "mx/ui_text.h"
 
 #include <QtNetwork/QHostAddress>
 
@@ -46,7 +47,7 @@ void Ed2kConnection::init()
     connect(m_sock, &QTcpSocket::readyRead, this, &Ed2kConnection::onReadyRead);
     connect(m_sock, &QTcpSocket::bytesWritten, this, &Ed2kConnection::onBytesWritten);
     connect(m_sock, &QTcpSocket::errorOccurred, this, &Ed2kConnection::onSocketError);
-    connect(m_sock, &QTcpSocket::disconnected, this, [this] { finish(QStringLiteral("connection closed by peer")); });
+    connect(m_sock, &QTcpSocket::disconnected, this, [this] { finish(MX_TR("connection closed by peer")); });
     connect(m_sock, &QTcpSocket::connected, this, [this] {
         m_state = Open;
         m_activity.start();
@@ -88,9 +89,9 @@ void Ed2kConnection::connectTo(quint32 ip, quint16 port)
     m_peerPort = port;
     m_connectClock.start();
     QString why;   // [net-2] through the proxy or bound to the chosen adapter, else not at all
-    if (!mx::netpolicy::prepareTcp(m_sock, m_policy, &why)) { finish(QStringLiteral("not connected: %1").arg(why)); return; }
+    if (!mx::netpolicy::prepareTcp(m_sock, m_policy, &why)) { finish(MX_TR("not connected: %1").arg(programText(why))); return; }
     if (!mx::netpolicy::allowedTcp(m_policy, QHostAddress(ipToHostOrder(ip)).toString())) {   // [iss-11] tests: this computer only
-        finish(QStringLiteral("not connected: not this computer (MX_LOOPBACK_ONLY)"));
+        finish(MX_TR("not connected: not this computer (MX_LOOPBACK_ONLY)"));
         return;
     }
     const QHostAddress to(ipToHostOrder(ip));
@@ -103,9 +104,9 @@ void Ed2kConnection::connectToHost(const QString &host, quint16 port)
     m_peerPort = port;
     m_connectClock.start();
     QString why;
-    if (!mx::netpolicy::prepareTcp(m_sock, m_policy, &why)) { finish(QStringLiteral("not connected: %1").arg(why)); return; }
+    if (!mx::netpolicy::prepareTcp(m_sock, m_policy, &why)) { finish(MX_TR("not connected: %1").arg(programText(why))); return; }
     if (!mx::netpolicy::allowedTcp(m_policy, host)) {   // [iss-11] tests: this computer only, no name looked up
-        finish(QStringLiteral("not connected: not this computer (MX_LOOPBACK_ONLY)"));
+        finish(MX_TR("not connected: not this computer (MX_LOOPBACK_ONLY)"));
         return;
     }
     // a SOCKS5 proxy that resolves names gets the name (no lookup here)
@@ -170,14 +171,14 @@ void Ed2kConnection::sendPacket(quint8 proto, quint8 opcode, const QByteArray &p
 void Ed2kConnection::sendRaw(const QByteArray &framed)
 {
     if (m_state == Closed) return;
-    if (m_sock->bytesToWrite() > 4 * 1024 * 1024) { close(QStringLiteral("send buffer overflow")); return; }
+    if (m_sock->bytesToWrite() > 4 * 1024 * 1024) { close(MX_TR("send buffer overflow")); return; }
     writeWire(framed);
 }
 
 void Ed2kConnection::queueData(const QByteArray &framed, qint64 payloadBytes)
 {
     if (m_state == Closed) return;
-    if (m_dataQueued + framed.size() > kMaxDataQueue) { close(QStringLiteral("data queue overflow")); return; }
+    if (m_dataQueued + framed.size() > kMaxDataQueue) { close(MX_TR("data queue overflow")); return; }
     m_dataQ.enqueue({framed, payloadBytes});
     m_dataQueued += framed.size();
     pump();
@@ -235,7 +236,7 @@ void Ed2kConnection::onReadyRead()
     m_bytesIn += raw.size();
     m_activity.restart();
     const QByteArray plain = m_crypt.receive(raw);
-    if (m_crypt.failed()) { close(QStringLiteral("obfuscation: ") + m_crypt.error()); return; }
+    if (m_crypt.failed()) { close(MX_TR("obfuscation: %1").arg(programText(m_crypt.error()))); return; }
     flushCryptOutput();
     if (!m_dataQ.isEmpty()) pump();
     if (!plain.isEmpty()) m_parser.feed(plain);
@@ -253,7 +254,7 @@ void Ed2kConnection::onReadyRead()
         emit packetReceived(p);
     }
     if (!self || m_state == Closed) return;
-    if (m_parser.error()) { close(QStringLiteral("protocol error: ") + m_parser.errorString()); return; }
+    if (m_parser.error()) { close(MX_TR("protocol error: %1").arg(programText(m_parser.errorString()))); return; }
     if (m_sock->bytesAvailable() > 0) m_readRetry.start();
 }
 
@@ -266,11 +267,11 @@ void Ed2kConnection::onSocketError()
 void Ed2kConnection::onTick()
 {
     if (m_state == Connecting && m_connectClock.isValid() && m_connectClock.elapsed() > m_connectTimeoutMs) {
-        close(QStringLiteral("connect timeout"));
+        close(MX_TR("connect timeout"));
         return;
     }
     if (m_state == Open && m_idleTimeoutMs > 0 && m_activity.isValid() && m_activity.elapsed() > m_idleTimeoutMs) {
-        close(QStringLiteral("idle timeout"));
+        close(MX_TR("idle timeout"));
         return;
     }
     if (m_state == Open && !m_dataQ.isEmpty()) pump();

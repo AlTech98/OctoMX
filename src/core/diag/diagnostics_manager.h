@@ -74,7 +74,7 @@ private:
     QList<DiagGroup> downloadGroups() const;
     QStringList hostsFor(const NetFacts &n) const;
     DiagItem mappingItem(const PortBinding &b, Net net) const;
-    QString forwardAdvice(const QList<PortBinding> &bindings) const;
+    TypedText forwardAdvice(const QList<PortBinding> &bindings) const;
     QStringList recentProblems(int max) const;
     diag::DownloadContext downloadContext() const;
     void scheduleReportChanged();

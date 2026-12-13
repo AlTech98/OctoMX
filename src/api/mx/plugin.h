@@ -16,6 +16,7 @@
 #include "mx/diagnostics.h"
 #include "mx/services.h"
 #include "mx/types.h"
+#include "mx/ui_text.h"
 
 class QIODevice;
 class QHostAddress;
@@ -81,7 +82,7 @@ struct PortBinding {
     QString proto;                 // "TCP" or "UDP"
     int     port = 0;              // the port in use (or the one wanted, when binding failed)
     bool    ok = false;
-    QString error;                 // the OS error text when binding failed
+    ShownText error;               // the OS error text when binding failed ([lang-1] review 3: typed, ShownText below too)
     QString purpose;               // "peers", "DHT and uTP", "Kad and client UDP", ...
     bool    mapByCore = true;      // forward it with the core's port mapper (connection/upnp, natpmp)
 };
@@ -94,7 +95,7 @@ struct PortMapping {
     int     externalPort = 0;      // when Mapped (may differ from internalPort)
     QString method;                // "UPnP", "NAT-PMP", "" (none)
     Result  result = Pending;
-    QString error;                 // router's answer ("500 Internal Server Error", "no answer", ...)
+    ShownText error;               // router's answer ("500 Internal Server Error", "no answer", ...); [lang-1] review 3: typed
     QDateTime when;                // last attempt / success
     QDateTime expires;             // lease end (invalid = permanent / unknown)
 };
@@ -105,11 +106,11 @@ struct PluginDiagnostics {
     QList<PortBinding> bindings;
     QList<PortMapping> ownMappings;   // mappings the plugin made itself (when !coreMapsPorts)
     Reach   tcpIn = Reach::Unknown;   // reachable from the internet over TCP / UDP
-    QString tcpEvidence;              // "eD2k server assigned a HighID", "12 incoming peer connections"
+    ShownText tcpEvidence;            // "eD2k server assigned a HighID", "12 incoming peer connections"
     Reach   udpIn = Reach::Unknown;
-    QString udpEvidence;
+    ShownText udpEvidence;
     QString externalAddress;          // our public address as this network sees it
-    QString externalSeenBy;           // "eD2k server eMule Sunrise", "DHT", "tracker"
+    ShownText externalSeenBy;         // "eD2k server eMule Sunrise", "DHT", "tracker"
     int     externalUdpPort = 0;      // the UDP port others see (Kad), 0 = unknown
     QStringList hosts;                // host names this network depends on (DNS check)
     int     dhtNodes = -1;            // DHT / Kad routing table size (-1 = not a DHT network)
@@ -191,12 +192,15 @@ public:
     virtual SearchSource descriptor() const = 0;
     virtual State state() const = 0;
     virtual QString stateText() const = 0;          // "Remotely Queued (17)", "Connecting..."
+    // [lang-1] review 3: the same with its values typed (mx/typed_text.h); a source that builds its text as a
+    // TypedText gives it here, else the text is one of ours read as a whole
+    virtual TypedText stateTyped() const { return TypedText::untyped(stateText()); }
     virtual QString clientName() const { return QString(); }
     // Ranges [first, second) the remote has. Empty list while unknown; a single {0,size} = complete.
     virtual QList<QPair<qint64, qint64>> available() const = 0;
     // [up-1] A request that fails with this error asked for a range the remote does not hold (any
     // more): not a fault of the source; the engine asks again where available() says it can.
-    static QString rangeNotAvailableError() { return QStringLiteral("Range not available"); }
+    static QString rangeNotAvailableError() { return MX_TR("Range not available"); }
     virtual qint64 preferredRequestSize() const { return 256 * 1024; }   // eD2k: multiples of 180 kB
     virtual int maxPendingRequests() const { return 1; }
     // [slsk-1] A remote that sends the file from one offset to its end, in one go, and knows no ranges
@@ -492,7 +496,7 @@ public:
                                   const QList<int> &wantedFiles, I2pMode mode, QString *error)
     {
         if (int(mode) == 2) {
-            if (error) *error = QStringLiteral("I2P is not supported");
+            if (error) *error = MX_TR("I2P is not supported");
             return QString();
         }
         return addTorrent(uri, torrentFile, saveDir, paused, wantedFiles, error);

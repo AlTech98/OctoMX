@@ -1,0 +1,6 @@
+coreText	it	Remote busy, retry in 45 s	\1Remote busy\2, nuovo tentativo tra \145\2 s
+coreText	it	3 of 5 connected (60 %)	3 di \15 connected\2 (\160 %\2)
+coreText	it	too small (12.3 MiB) for a 1080p video	too small (12.3 MiB) for a 1080p video
+coreText	it	Sharing 1 file (512 bytes)	Condivisione di 1 file (\1512 bytes\2)
+coreText	it	cannot remove the old files of an earlier update (28)	cannot remove the old files di \1an earlier update\2 (\128\2)
+coreText	it	Server busy, retry in 30 s	\1Server busy\2, nuovo tentativo tra \130\2 s

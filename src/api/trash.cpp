@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // OctoMX: the trash / Recycle Bin and its test seam [ui-j] (see mx/trash.h).
 #include "mx/trash.h"
+#include "mx/ui_text.h"
 
 #include <QtCore/QDateTime>
 #include <QtCore/QDir>
@@ -77,13 +78,13 @@ bool seamMove(const QString &path, QString *where, QString *error)
     const QDir files(root.filePath(QStringLiteral("files")));
     const QDir info(root.filePath(QStringLiteral("info")));
     if (!QDir().mkpath(files.path()) || !QDir().mkpath(info.path())) {
-        if (error) *error = QStringLiteral("cannot create the trash folder %1").arg(QDir::toNativeSeparators(root.path()));
+        if (error) *error = MX_TR("cannot create the trash folder %1").arg(QDir::toNativeSeparators(root.path()));
         return false;
     }
     const QFileInfo fi(path);
     const QString name = freeName(files, fi.fileName().isEmpty() ? QStringLiteral("unnamed") : fi.fileName());
     if (name.isEmpty()) {
-        if (error) *error = QStringLiteral("no free name in the trash");
+        if (error) *error = MX_TR("no free name in the trash");
         return false;
     }
     const QString dest = files.filePath(name);
@@ -92,14 +93,14 @@ bool seamMove(const QString &path, QString *where, QString *error)
     {
         QSaveFile f(infoPath);
         if (!f.open(QIODevice::WriteOnly)) {
-            if (error) *error = QStringLiteral("cannot write %1").arg(QDir::toNativeSeparators(infoPath));
+            if (error) *error = MX_TR("cannot write \"%1\"").arg(QDir::toNativeSeparators(infoPath));
             return false;
         }
         const QByteArray body = "[Trash Info]\nPath=" + QUrl::toPercentEncoding(fi.absoluteFilePath(), "/") +
                                 "\nDeletionDate=" + QDateTime::currentDateTime().toString(Qt::ISODate).toUtf8() + "\n";
         f.write(body);
         if (!f.commit()) {
-            if (error) *error = QStringLiteral("cannot write %1").arg(QDir::toNativeSeparators(infoPath));
+            if (error) *error = MX_TR("cannot write \"%1\"").arg(QDir::toNativeSeparators(infoPath));
             return false;
         }
     }
@@ -113,7 +114,7 @@ bool seamMove(const QString &path, QString *where, QString *error)
     }
     if (!ok) {
         QFile::remove(infoPath);
-        if (error) *error = QStringLiteral("cannot move %1 to the trash").arg(QDir::toNativeSeparators(fi.absoluteFilePath()));
+        if (error) *error = MX_TR("cannot move %1 to the trash").arg(QDir::toNativeSeparators(fi.absoluteFilePath()));
         return false;
     }
     if (where) *where = dest;
@@ -160,11 +161,11 @@ QString seamDir()
 QString placeName()
 {
 #ifdef Q_OS_WIN
-    return QStringLiteral("Recycle Bin");
+    return MX_TR("Recycle Bin");
 #elif defined(Q_OS_MACOS)
-    return QStringLiteral("Trash");   // [mac-1] the Finder's name
+    return MX_TR("Trash");   // [mac-1] the Finder's name
 #else
-    return QStringLiteral("trash");
+    return MX_TR("trash");
 #endif
 }
 
@@ -229,11 +230,11 @@ bool moveToTrash(const QString &path, QString *where, QString *error)
 {
     const QFileInfo fi(path);
     if (path.isEmpty() || fi.isRelative() || isRootLike(fi.absoluteFilePath())) {
-        if (error) *error = QStringLiteral("refused: %1").arg(path);
+        if (error) *error = MX_TR("refused: %1").arg(outsideText(path));
         return false;
     }
     if (!exists(fi)) {
-        if (error) *error = QStringLiteral("%1 does not exist").arg(QDir::toNativeSeparators(path));
+        if (error) *error = MX_TR("%1 does not exist").arg(QDir::toNativeSeparators(path));
         return false;
     }
     if (redirected())
@@ -241,7 +242,7 @@ bool moveToTrash(const QString &path, QString *where, QString *error)
     QString at;
     QFile f(fi.absoluteFilePath());
     if (!f.moveToTrash()) {
-        if (error) *error = f.errorString().isEmpty() ? QStringLiteral("cannot move %1 to the %2").arg(QDir::toNativeSeparators(path), placeName())
+        if (error) *error = f.errorString().isEmpty() ? MX_TR("cannot move %1 to the %2").arg(QDir::toNativeSeparators(path), placeName())
                                                       : f.errorString();
         return false;
     }
@@ -253,7 +254,7 @@ bool removeForGood(const QString &path, QString *error)
 {
     const QFileInfo fi(path);
     if (path.isEmpty() || fi.isRelative() || isRootLike(fi.absoluteFilePath())) {
-        if (error) *error = QStringLiteral("refused: %1").arg(path);
+        if (error) *error = MX_TR("refused: %1").arg(outsideText(path));
         return false;
     }
     if (!exists(fi))
@@ -264,7 +265,7 @@ bool removeForGood(const QString &path, QString *error)
     else
         ok = QFile::remove(fi.absoluteFilePath());
     if (!ok && error)
-        *error = QStringLiteral("cannot delete %1").arg(QDir::toNativeSeparators(path));
+        *error = MX_TR("cannot delete %1").arg(QDir::toNativeSeparators(path));
     return ok;
 }
 
@@ -275,7 +276,7 @@ Result dispose(const QStringList &paths, bool allowForGood)
         const QFileInfo fi(p);
         if (p.isEmpty() || fi.isRelative() || isRootLike(fi.absoluteFilePath())) {
             r.failed << p;
-            r.errors << QStringLiteral("refused: %1").arg(p);
+            r.errors << MX_TR("refused: %1").arg(outsideText(p));
             continue;
         }
         if (!exists(fi))
@@ -297,7 +298,7 @@ Result dispose(const QStringList &paths, bool allowForGood)
             }
         } else {
             r.failed << p;
-            r.errors << QStringLiteral("%1 cannot go to the %2 and was not deleted").arg(QDir::toNativeSeparators(p), placeName());
+            r.errors << MX_TR("%1 cannot go to the %2 and was not deleted").arg(QDir::toNativeSeparators(p), placeName());
         }
     }
     return r;
@@ -311,7 +312,7 @@ Result removeAllForGood(const QStringList &paths)
         const QFileInfo fi(p);
         if (p.isEmpty() || fi.isRelative() || isRootLike(fi.absoluteFilePath())) {
             r.failed << p;
-            r.errors << QStringLiteral("refused: %1").arg(p);
+            r.errors << MX_TR("refused: %1").arg(outsideText(p));
             continue;
         }
         if (!exists(fi))

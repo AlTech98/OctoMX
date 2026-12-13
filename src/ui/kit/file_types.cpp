@@ -15,9 +15,9 @@ namespace mx::ui::filetypes {
 namespace {
 const int kBitrates[] = {320, 256, 224, 192, 160, 128, 112, 96, 80, 64, 56, 48, 40, 32};
 const struct { const char *code; const char *menu; const char *button; } kOps[] = {
-    {"min", QT_TR_NOOP("Bitrate at least"), QT_TR_NOOP("At least")},
-    {"eq", QT_TR_NOOP("Bitrate equal to"), QT_TR_NOOP("Equal to")},
-    {"max", QT_TR_NOOP("Bitrate at best"), QT_TR_NOOP("At best")},
+    {"min", QT_TRANSLATE_NOOP("QObject", "Bitrate at least"), QT_TRANSLATE_NOOP("QObject", "At least")},
+    {"eq", QT_TRANSLATE_NOOP("QObject", "Bitrate equal to"), QT_TRANSLATE_NOOP("QObject", "Equal to")},
+    {"max", QT_TRANSLATE_NOOP("QObject", "Bitrate at best"), QT_TRANSLATE_NOOP("QObject", "At best")},
 };
 const int kShown = 4;   // extensions in a label before "..."
 
@@ -48,14 +48,14 @@ QString opButton(const QString &op)
 QString kindName(const QString &kind)
 {
     static const struct { const char *kind; const char *name; } names[] = {
-        {"any", QT_TR_NOOP("All Files")},          {"audio", QT_TR_NOOP("Audio")},
-        {"video", QT_TR_NOOP("Video")},            {"pictures", QT_TR_NOOP("Pictures")},
-        {"documents", QT_TR_NOOP("Documents")},    {"software", QT_TR_NOOP("Software")},
-        {"archives", QT_TR_NOOP("Archives")},      {"discimages", QT_TR_NOOP("Disc Images")},
-        {"torrents", QT_TR_NOOP("Torrents")},
-        {"mp3", QT_TR_NOOP("MP3 only")},           {"lossless", QT_TR_NOOP("Lossless audio")},
-        {"servers", QT_TR_NOOP("Server Lists")},   {"clr", QT_TR_NOOP("Colour Schemes")},
-        {"custom", QT_TR_NOOP("Custom")},
+        {"any", QT_TRANSLATE_NOOP("QObject", "All Files")},          {"audio", QT_TRANSLATE_NOOP("QObject", "Audio")},
+        {"video", QT_TRANSLATE_NOOP("QObject", "Video")},            {"pictures", QT_TRANSLATE_NOOP("QObject", "Pictures")},
+        {"documents", QT_TRANSLATE_NOOP("QObject", "Documents")},    {"software", QT_TRANSLATE_NOOP("QObject", "Software")},
+        {"archives", QT_TRANSLATE_NOOP("QObject", "Archives")},      {"discimages", QT_TRANSLATE_NOOP("QObject", "Disc Images")},
+        {"torrents", QT_TRANSLATE_NOOP("QObject", "Torrents")},
+        {"mp3", QT_TRANSLATE_NOOP("QObject", "MP3 only")},           {"lossless", QT_TRANSLATE_NOOP("QObject", "Lossless audio")},
+        {"servers", QT_TRANSLATE_NOOP("QObject", "Server Lists")},   {"clr", QT_TRANSLATE_NOOP("QObject", "Colour Schemes")},
+        {"custom", QT_TRANSLATE_NOOP("QObject", "Custom")},
     };
     for (const auto &n : names)
         if (kind == QLatin1String(n.kind))

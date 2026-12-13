@@ -18,6 +18,7 @@
 #include <QtWidgets/QVBoxLayout>
 
 #include "ui/kit/colors.h"
+#include "ui/kit/core_text.h"
 #include "ui/kit/icons.h"
 #include "ui/kit/list_view.h"
 #include "ui/kit/scale.h"
@@ -163,7 +164,7 @@ int askPrivateTrackers(QWidget *parent, const QStringList &names, const QStringL
 {
     QStringList shown = names.mid(0, 5);
     for (QString &n : shown) n = QLatin1Char('"') + n + QLatin1Char('"');
-    if (names.size() > 5) shown << QObject::tr("and %1 more").arg(names.size() - 5);
+    if (names.size() > 5) shown << QObject::tr("and %n more", nullptr, int(names.size() - 5));
     const QString text = (names.size() == 1 ? QObject::tr("This torrent is private:") : QObject::tr("These torrents are private:"))
                          + QStringLiteral("\n\n%1\n\n").arg(shown.join(QLatin1Char('\n')))
                          + QObject::tr("New trackers: %1\n\nThe tracker of a private torrent allows only its own members and may ban "
@@ -230,10 +231,10 @@ void TrackerInput::check()
     m_read = trackersFromText(m_line ? m_line->text() : m_text->toPlainText());
     QString note;
     if (m_line) {
-        if (!m_read.errors.isEmpty()) note = trackerError(m_line->text());
+        if (!m_read.errors.isEmpty()) note = coreText(trackerError(m_line->text()));   // [lang-1] review 2: the core's texts
     } else if (!m_read.errors.isEmpty()) {
-        note = m_read.errors.first();
-        if (m_read.errors.size() > 1) note += QLatin1Char('\n') + tr("and %1 more").arg(m_read.errors.size() - 1);
+        note = coreText(m_read.errors.first());
+        if (m_read.errors.size() > 1) note += QLatin1Char('\n') + tr("and %n more", nullptr, int(m_read.errors.size() - 1));
     } else if (m_read.list.isEmpty()) {
         note = tr("One address per line, a blank line starts the next tier.");
     } else {

@@ -32,6 +32,7 @@
 #include "mx/update_check.h"
 #include "ui/dialogs/about_dialog.h"
 #include "ui/update_ui.h"
+#include "ui/restart.h"
 
 Q_DECLARE_METATYPE(mx::UpdateChecker::Result)
 
@@ -533,7 +534,8 @@ private slots:
         Inst in = install(QStringLiteral("auto"));
         QVERIFY2(in.layout.ok, qPrintable(in.layout.why));
         UpdateController::setLayoutForTests(in.layout);
-        UpdateController::setRestartArguments({QStringLiteral("--profile"), QStringLiteral("/p"), QStringLiteral("--minimized")});
+        UpdateController::setRestartArguments({QStringLiteral("--profile"), QStringLiteral("/p"), QStringLiteral("--minimized"),
+                                               QStringLiteral("--language"), QStringLiteral("en")});
         serve(QStringLiteral("/auto"), in);
         uib::App app;
         app.start(m_dir.filePath(QStringLiteral("p-auto")));
@@ -571,10 +573,14 @@ private slots:
         QVERIFY(QFileInfo::exists(mx::upd::stageDirFor(in.prog, in.newVersion)));
         QVERIFY(mx::upd::verifyTree(in.prog, in.layout.manifest));   // the old version is still in place
         app.stop();
+        // [lang-1] review 2: a new interface language was chosen in this run too (Restart Now in Settings, the
+        // start left to the update): the language forced for this run is not handed on
+        setRestartStartedForTest(0);
         // what main.cpp does after the core has shut down
         QVERIFY(UpdateController::finishOnExit());
         QCOMPARE(startedExe, in.layout.exe);
         QCOMPARE(startedArgs, QStringList({QStringLiteral("--profile"), QStringLiteral("/p"), QStringLiteral("--minimized")}));
+        setRestartStartedForTest(-1);
         QString why;
         QVERIFY2(mx::upd::verifyTree(in.prog, in.newM, &why), qPrintable(why));
         QCOMPARE(upd1::readFile(QDir(in.prog).filePath(QStringLiteral("portable.txt"))), QByteArray("portable\n"));

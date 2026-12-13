@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ui/dialogs/settings_dialog.h"
 
+#include "ui/kit/core_text.h"
+
 #include <QtGui/QCloseEvent>
 #include <QtGui/QKeyEvent>
 #include <QtGui/QPainter>
@@ -317,7 +319,7 @@ QString SettingsDialog::restartMessage() const
     QStringList names;
     for (const QString &k : keys) {
         const SettingDef *d = findSetting(k);
-        names << QStringLiteral("    ") + (d && !d->label.isEmpty() ? d->label : k);
+        names << QStringLiteral("    ") + (d && !d->label.isEmpty() ? settingText(d->label) : k);
     }
     return tr("THESE SETTINGS TAKE EFFECT WHEN OCTOMX STARTS AGAIN:\n\n%1").arg(names.join(QLatin1Char('\n')));
 }

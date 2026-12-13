@@ -408,9 +408,9 @@ private slots:
         flagged << d.add(QStringLiteral("k7"), QByteArray(16, 'h'), 99);     // 8th file with 99
         QCOMPARE(flagged.size(), 8);
         QVERIFY(!flagged.contains(QStringLiteral("real")));
-        QVERIFY(d.reasonFor(99).contains(QStringLiteral("(99)")));
+        QVERIFY(d.reasonFor(99).english().contains(QStringLiteral("(99)")));
         QCOMPARE(d.add(QStringLiteral("k8"), QByteArray(16, 'i'), 99).size(), 9);   // count grew: all again
-        QVERIFY(d.reasonFor(99).contains(QStringLiteral("on 9 ")));
+        QVERIFY(d.reasonFor(99).english().contains(QStringLiteral("on 9 ")));
         QCOMPARE(d.add(QStringLiteral("k8b"), QByteArray(16, 'i'), 99), QStringList{QStringLiteral("k8b")});   // same file, new row
     }
 

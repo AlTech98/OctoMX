@@ -1141,6 +1141,12 @@ text). Pages: (1) Welcome; (2) Screen name; (3) Connection type (same radio list
 Internet Connection); (4) Incoming TCP port test (`Testing TCP port 6699...` → success/failure,
 fallback "Unable to accept incoming TCP connections"); (5) UDP port test (6257) likewise;
 (6) Incoming files folder + shared folders; (7) Finish (`Connect to the network now`).
+[lang-1] The Welcome page has `Language:` with the same list as Settings ▸ Appearance above `Interface
+size:`, preselected from misc/language (default: the system's language). On the first start a new choice
+shows the wizard again at once in that language, with everything entered so far kept; from Settings the
+restart question follows Finish. While a language file is in force the wizard is not rebuilt and a note
+under the list says `The language file <name> is in use: its texts show instead. Settings, Appearance can
+remove it.` (tool tip: the file's path).
 
 ---------------------------------------------------------------------------------------------------
 
@@ -1218,6 +1224,9 @@ Defaults`, `Load Color Scheme From File...`, `Save Current Color Scheme To File.
 `Search For Color Scheme Files` (double height), `Change Normal Font...`, `Change Dynamic Font...`,
 `Change Large Font...`, `Load Language From File...`, `Reset Language To English`; text
 `For more information about language files,visit:` and link `http://www.winmx.com/lng/`.
+[lang-1] Deviation: the row of `Reset Language To English` holds `Language:` and a drop-down list
+(misc/language): `System language (<name>)`, `English`, then each shipped language under its own name
+(`Italiano`), and `From file: <name>.qm` while a file is loaded (§ Language file below).
 
 Sub-pages = a grid of **colour buttons**: each is a push button with the element name at the left
 and a 30×9 colour swatch (1-px black border) at the right; click → standard Windows colour picker.
@@ -1732,11 +1741,27 @@ Fidelity checks must treat these as intentional (the classic forms stay reachabl
   added already).
 * **Language file** [ui-g] (owner: "Load Language From File..." did nothing): Settings ▸ Appearance
   `Load Language From File...` takes a Qt translation (`.qm`, filter `Qt Translation Files (*.qm)`), stored in
-  misc/languageFile and installed with QTranslator at start (before any window) and at once when it changes;
-  windows built afterwards use it, a restart shows every text (the tool tips say so). A file that is no
-  translation is refused with a message and the setting keeps its value. `Reset Language To English` removes
-  it. The original WinMX 3.x `.lng` format is not read (dropped from the filter). A translator makes the file with
-  `lupdate src -ts octomx_xx.ts`, translates it in Qt Linguist and runs `lrelease octomx_xx.ts` (README).
+  misc/languageFile and installed with QTranslator at start (before any window). A file that is no
+  translation is refused with a message and the setting keeps its value. The original WinMX 3.x `.lng`
+  format is not read (dropped from the filter). docs/TRANSLATING.md explains how a translation is made.
+* **Languages** [lang-1]: OctoMX ships translations (translations/octomx_<lang>.ts, embedded with Qt's own
+  qtbase translations). misc/language = `system` (default for new and existing profiles: the system's
+  language when shipped, else English), `en` or a shipped code. Chosen in Settings ▸ Appearance (`Language:`
+  list, which replaces `Reset Language To English`) and on the first page of the Setup Wizard (preselected
+  from the setting). A loaded file wins while it is set; choosing an entry of the list clears it. A new
+  language takes effect at the next start (about 2,400 texts are set when the windows are built, and a
+  rebuilt window would lose searches and chats): the change is stored, and a question
+  `OctoMX shows its texts in <language> after a restart. Restart now?` offers `Restart Now` (the same program is
+  started first with the same options, without `--language` / MX_LANGUAGE, and waits; then the normal safe
+  exit. When it cannot be started, a message `OctoMX could not start itself again, so it keeps running.`
+  says so and OctoMX keeps running) and `Later` (the restart notice of
+  Settings lists it). On the first start the wizard shows itself again at once in the chosen language (no
+  other window exists yet); from Settings ▸ `Setup Wizard...` the same question follows Finish. Numbers,
+  dates and times follow the system's regional format in every language; words and units follow the
+  language. `--language <code>` (also `system`, `pseudo`), the environment variable MX_LANGUAGE, and a
+  script whose first command is `language <code>` choose the language of one run without storing it;
+  the script verb `language <code>` checks it. When a translation is longer than the English text, the
+  window makes room by itself (src/ui/kit/fit_layout.h); the English layout never changes.
 * **No third-party sites as ours** [ui-g] (owner: "We should not have any link pointing to winmx.com
   that is not our"): every link the program shows for help or news points to the project page
   https://github.com/robtacconelli/OctoMX (Appearance: "For more information about language files,

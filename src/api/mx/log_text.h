@@ -32,6 +32,8 @@
 #include <QtCore/QString>
 #include <QtCore/QStringList>
 
+#include "mx/typed_text.h"
+
 class QUrl;
 
 namespace mx {
@@ -58,14 +60,16 @@ QString userPathsIn(const QString &text);
 // %n of the program's own text only: a "%1" inside a value put in before (a server name, an adapter name, a path) is
 // never filled by a later call, unlike a chain of QString::arg.
 //
-//     const Sentence s = Sentence(QStringLiteral("Waiting for the network adapter \"%1\"")).user(bind);
+//     const Sentence s = Sentence(MX_TR("Waiting for the network adapter \"%1\"")).user(bind);   // [lang-1] MX_TR: shown texts are translated
 //     status.text = s.shown();  qCInfo(lcNet).noquote() << s.logged();
 class Sentence
 {
 public:
     Sentence() = default;
-    explicit Sentence(const QString &format) : m_shown{format, {}}, m_logged{format, {}} {}
+    explicit Sentence(const QString &format) : m_shown{format, {}}, m_logged{format, {}}, m_typed(format) {}
     Sentence &arg(const QString &programText);   // the lowest %n, the same in both
+    Sentence &arg(const Sentence &inner);        // [lang-1] review 3: a sentence of ours in it (typed)
+    Sentence &arg(const TypedText &inner);
     Sentence &arg(qint64 n);
     Sentence &user(const QString &value);        // the lowest %n: as it is in shown(), marked in logged()
     Sentence &both(const QString &shown, const QString &logged);   // the lowest %n: a text and its form for the log
@@ -73,6 +77,9 @@ public:
     Sentence &operator+=(const QString &programText);
     const QString &shown() const { return m_shown.text; }
     const QString &logged() const { return m_logged.text; }
+    // [lang-1] review 3: shown() with its values typed (mx/typed_text.h): arg(text) is a text of ours, arg(n) a
+    // number, user() a value of someone else. The typed form is filled in one pass too (typed_text.cpp fill())
+    const TypedText &typed() const { return m_typed; }
     bool isEmpty() const { return m_shown.text.isEmpty(); }
 
 private:
@@ -84,6 +91,7 @@ private:
         void append(const Filled &other);
     };
     Filled m_shown, m_logged;
+    TypedText m_typed;
 };
 
 // [iss-10] The places where text leaves the program (the API's answers, the settings file, the chat sent, the
@@ -93,9 +101,24 @@ private:
 using ShownTextCheck = void (*)(const QString &text, const char *sink);
 void setShownTextCheck(ShownTextCheck check);
 extern ShownTextCheck g_shownTextCheck;
+// [lang-1] MX_SHOWN_TEXT_CAPTURE=<folder>: every text a sink shows is written once to <folder>/<pid>.txt
+// ("sink<TAB>text", \\ \\n \\t escaped) for the test of the translated screen (tests/ui/lang_shown.cpp)
+extern bool g_captureShown;
+void captureShownText(const QString &text, const char *sink);
+// [lang-1] review 3: what the interface SHOWED next to its English source: "sink<TAB>lang<TAB>english<TAB>shown",
+// the values shown as they are between \x01 and \x02, written \1 and \2 (ui/kit/core_text.h keptMarked())
+void captureShownPair(const QString &english, const QString &shownMarked, const QString &lang, const char *sink);
 inline void shownText(const QString &text, const char *sink)
 {
     if (g_shownTextCheck && (text.contains(QChar(kUserTextOpen)) || text.contains(QChar(kUserTextClose)))) g_shownTextCheck(text, sink);
+    if (g_captureShown) captureShownText(text, sink);
+}
+// [lang-1] round 5: a text with its pieces (typed) is recorded where the interface shows it (coreText records the
+// screen); here only its log marks are checked. Read as a string it would not be what the screen shows
+inline void shownText(const ShownText &text, const char *sink)
+{
+    if (g_shownTextCheck && (text.contains(QChar(kUserTextOpen)) || text.contains(QChar(kUserTextClose)))) g_shownTextCheck(text, sink);
+    if (g_captureShown && text.typed().isNull()) captureShownText(text, sink);
 }
 
 } // namespace mx

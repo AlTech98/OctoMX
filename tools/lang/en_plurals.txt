@@ -1,0 +1,15 @@
+# [lang-1] English plural forms that "(s)" cannot express: source, singular, plural (tab separated).
+# tools/lang/check_ts.py --fill-english writes them into translations/octomx_en.ts.
+There are %n active downloads.	There is %n active download.	There are %n active downloads.
+%n written twice	%n written twice	%n written twice
+Your %n running downloads continue after the restart.	Your %n running downloads continue after the restart.	Your %n running downloads continue after the restart.
+%n of them are shared folders: their shares are removed and their content deleted.	%n of them are shared folders: their shares are removed and their content deleted.	%n of them are shared folders: their shares are removed and their content deleted.
+Remove these %n servers?	Remove these %n servers?	Remove these %n servers?
+Removed %n downloads from the list; their files stay on the disk.	Removed %n downloads from the list; their files stay on the disk.	Removed %n downloads from the list; their files stay on the disk.
+Change Destination of %n Downloads	Change Destination of %n Downloads	Change Destination of %n Downloads
+Restart these %n downloads from the beginning?	Restart these %n downloads from the beginning?	Restart these %n downloads from the beginning?
+%n torrents keep how they used I2P: the change was refused.	%n torrents keep how they used I2P: the change was refused.	%n torrents keep how they used I2P: the change was refused.
+%n users	%n users	%n users
+%n items	%n items	%n items
+%n copy(s)	%n copy	%n copies
+%n index(s)	%n index	%n indexes

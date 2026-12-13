@@ -2,6 +2,7 @@
 #include "ui/kit/launcher.h"
 #include "mx/child_process.h"
 
+#include <QtCore/QCoreApplication>
 #include <QtCore/QDir>
 #include <QtCore/QFile>
 #include <QtCore/QRegularExpression>
@@ -129,6 +130,17 @@ QString fileManagerItems(const QString &path)
     QString uri = QString::fromUtf8(QUrl::fromLocalFile(path).toEncoded());
     uri.replace(QLatin1Char('\''), QStringLiteral("%27")).replace(QLatin1Char('\\'), QStringLiteral("%5C"));
     return QStringLiteral("['%1']").arg(uri);
+}
+
+QString entryTitle(const QVariantMap &entry)
+{
+    static const char *const builtIn[] = {QT_TRANSLATE_NOOP("Launcher", "Open"), QT_TRANSLATE_NOOP("Launcher", "Play"),
+                                          QT_TRANSLATE_NOOP("Launcher", "Enqueue"), QT_TRANSLATE_NOOP("Launcher", "View")};
+    const QString t = entry.value(QStringLiteral("title")).toString();
+    for (const char *b : builtIn)
+        if (t == QLatin1String(b))
+            return QCoreApplication::translate("Launcher", b);
+    return t;
 }
 
 bool isDangerousFile(const QString &name)

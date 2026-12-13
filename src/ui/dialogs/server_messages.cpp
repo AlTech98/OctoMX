@@ -79,7 +79,7 @@ void ServerMessagesWindow::append(const ServerMessage &m)
 
 void ServerMessagesWindow::updateStatus()
 {
-    m_status->setFields({m_count == 1 ? tr("1 message") : tr("%1 messages").arg(m_count)});   // [qa-1] no "(s)"
+    m_status->setFields({tr("%n message(s)", nullptr, m_count)});   // [qa-1] no "(s)"
 }
 
 int ServerMessagesWindow::lineCount() const

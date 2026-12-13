@@ -340,7 +340,7 @@ void BrowseWindow::download(const QList<int> &entries)
                                 "Download it all the same?\n\n(This warning can be switched off for the rest of the session in "
                                 "the program settings.)")
                                  .arg(risky.first(), risky.size() == 2 ? tr("\n    and 1 more of this kind")
-                                    : risky.size() > 2 ? tr("\n    and %1 more of this kind").arg(risky.size() - 1) : QString());
+                                    : risky.size() > 2 ? tr("\n    and %n more of this kind", nullptr, int(risky.size() - 1)) : QString());
         int answer;
         if (s_askHook) {
             answer = s_askHook(text);
@@ -365,7 +365,7 @@ void BrowseWindow::download(const QList<int> &entries)
         if (!id.isEmpty())
             ++n;
     }
-    m_status->setFields({n == 1 ? tr("Started 1 download") : tr("Started %1 downloads").arg(n)});
+    m_status->setFields({tr("Started %n download(s)", nullptr, n)});
     QTimer::singleShot(3000, this, &BrowseWindow::updateStatus);
     if (!m_localTimer->isActive())
         m_localTimer->start();

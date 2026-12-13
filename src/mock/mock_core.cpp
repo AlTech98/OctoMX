@@ -23,6 +23,7 @@
 #include "mx/settings_keys.h"
 #include "mx/simple_settings.h"
 #include "mx/trash.h"
+#include "mx/ui_text.h"
 
 namespace mx {
 
@@ -106,7 +107,7 @@ public:
                 for (const ServerEntry &e : std::as_const(m_servers))
                     if (e.net == Net::ED2K && e.state == ConnState::Connected) {
                         postMessage(ServerMessage{Net::ED2K, e.id, e.name,
-                                                  tr("Server load: %1 users online").arg(500000 + int(QDateTime::currentSecsSinceEpoch() % 30000)),
+                                                  MX_TR("Server load: %1 users online").arg(QString::number(500000 + int(QDateTime::currentSecsSinceEpoch() % 30000))),
                                                   QDateTime::currentDateTimeUtc()});
                         break;
                     }
@@ -282,17 +283,17 @@ public:
     QString overallHeadline() const override
     {
         switch (overallState()) {
-        case ConnState::Connected: return tr("Ready");
-        case ConnState::Connecting: return tr("Finding network connections");
-        default: return tr("Not connected");
+        case ConnState::Connected: return MX_TR("Ready");
+        case ConnState::Connecting: return MX_TR("Finding network connections");
+        default: return MX_TR("Not connected");
         }
     }
     QString overallDetail() const override
     {
         switch (overallState()) {
-        case ConnState::Connected: return tr("You can search and download now.");
-        case ConnState::Connecting: return tr("Connecting: searching and downloading work in a moment...");
-        default: return tr("Click Connect to join the network.");
+        case ConnState::Connected: return MX_TR("You can search and download now.");
+        case ConnState::Connecting: return MX_TR("Connecting: searching and downloading work in a moment...");
+        default: return MX_TR("Click Connect to join the network.");
         }
     }
     // per-network traffic (bandwidth model); no signal, the Bandwidth page reads it every second
@@ -309,7 +310,7 @@ public:
         for (NetworkStatus &s : m_nets)
             if (s.net == n) {
                 s.state = st;
-                s.statusText = text;
+                s.statusText = ShownText::untyped(text);   // [lang-1] demo texts: read by the interface
                 emit networkChanged(s);
             }
         emit overallChanged();
@@ -320,7 +321,7 @@ public:
         const QList<NetworkStatus> base = mock::networks();
         for (NetworkStatus &s : m_nets)
             if (isEnabled(s.net))
-                setState(s.net, ConnState::Connecting, tr("Connecting..."));
+                setState(s.net, ConnState::Connecting, MX_TR("Connecting..."));
         auto finish = [this, base] {
             for (const NetworkStatus &b : base)
                 if (isEnabled(b.net))
@@ -334,12 +335,12 @@ public:
     void disconnectAll() override
     {
         for (NetworkStatus &s : m_nets)
-            setState(s.net, isEnabled(s.net) ? ConnState::Disconnected : ConnState::Disabled, tr("Not connected"));
+            setState(s.net, isEnabled(s.net) ? ConnState::Disconnected : ConnState::Disabled, MX_TR("Not connected"));
     }
     void setEnabled(Net n, bool on) override
     {
         m_settings->setValue(keys::enabledKey(n), on);
-        setState(n, on ? ConnState::Disconnected : ConnState::Disabled, on ? tr("Not connected") : tr("Disabled"));
+        setState(n, on ? ConnState::Disconnected : ConnState::Disabled, on ? MX_TR("Not connected") : MX_TR("Disabled"));
     }
     bool isEnabled(Net n) const override
     {
@@ -348,7 +349,7 @@ public:
     }
     void connectNetwork(Net n) override
     {
-        setState(n, ConnState::Connecting, tr("Connecting..."));
+        setState(n, ConnState::Connecting, MX_TR("Connecting..."));
         const NetworkStatus b = [n] {
             for (const NetworkStatus &s : mock::networks())
                 if (s.net == n)
@@ -360,7 +361,7 @@ public:
         else
             QTimer::singleShot(1200, this, [this, n, b] { setState(n, b.state == ConnState::Connecting ? ConnState::Connected : b.state, b.statusText); });
     }
-    void disconnectNetwork(Net n) override { setState(n, ConnState::Disconnected, tr("Not connected")); }
+    void disconnectNetwork(Net n) override { setState(n, ConnState::Disconnected, MX_TR("Not connected")); }
     QList<ServerEntry> servers(Net n) const override
     {
         if (n == Net::Unknown)
@@ -427,8 +428,8 @@ public:
         case ConnState::Connected:
             return m_settings->b(keys::identity::PrimaryConnection) ? QStringLiteral("Online P=5 S=12 spm=4284")
                                                                      : QStringLiteral("Online 52:39");
-        case ConnState::Connecting: return QStringLiteral("Connecting");
-        default: return QStringLiteral("Offline");
+        case ConnState::Connecting: return MX_TR("Connecting");
+        default: return MX_TR("Offline");
         }
     }
 
@@ -552,7 +553,7 @@ public:
         }
         if (!part.isEmpty())
             emit hitsChanged(id, part);
-        emit searchProgress(id, Net::Overlay, tr("%1 results").arg(it->hits.size()));
+        emit searchProgress(id, Net::Overlay, MX_TR("%1 results").arg(it->hits.size()));
         if (last) {
             it->running = false;
             if (!it->cuts.isEmpty())
@@ -680,7 +681,7 @@ public:
             }
         } else {
             hash = linkOrHash.section(QLatin1Char(':'), -1);
-            h.fileName = tr("Hash %1").arg(hash.left(12));
+            h.fileName = MX_TR("Hash %1").arg(outsideText(hash.left(12)));
             if (hash.size() == 32)
                 h.hashes.ed2k = QByteArray::fromHex(hash.toLatin1());
             else
@@ -790,7 +791,7 @@ public:
     {
         t.id = QStringLiteral("n%1").arg(++m_next);
         t.state = TransferState::FindingSources;
-        t.statusText = QStringLiteral("Finding sources...");
+        t.statusText = MX_TT("Finding sources...");
         t.added = QDateTime::currentDateTimeUtc();
         t.savePath = QDir(t.savePath.isEmpty() ? incomingDir() : t.savePath).filePath(t.name);   // [ui-l] or its own folder
         m_downloads << t;
@@ -829,7 +830,7 @@ public:
             ts.net = s.net;
             ts.user = s.user.isValid() ? s.user : mock::user(s.net, s.connection.isEmpty() ? netName(s.net) : s.connection);
             ts.connection = s.connection;
-            ts.statusText = QStringLiteral("Waiting for Network Reply...");
+            ts.statusText = MX_TT("Waiting for Network Reply...");
             if (s.net != Net::BitTorrent)
                 ts.id = QStringLiteral("s%1").arg(++m_nextSource);
             t.sources << ts;
@@ -860,7 +861,7 @@ public:
                 if (kv.startsWith(QLatin1String("dn=")))
                     name = kv.mid(3);
             if (name == uri)
-                name = QStringLiteral("magnet link");
+                name = MX_TR("magnet link");
             t.isBundle = false;
         } else if (uri.startsWith(QLatin1String("ed2k://"))) {
             const QStringList parts = uri.split(QLatin1Char('|'));
@@ -910,7 +911,7 @@ public:
     {
         if (TransferInfo *t = find(id)) {
             t->state = st;
-            t->statusText = text;
+            t->statusText = ShownText::untyped(text);
             if (st != TransferState::Transferring)
                 t->rateDownBps = 0;
             emit transferChanged(*t);
@@ -921,19 +922,19 @@ public:
         if (TransferInfo *t = find(id); t && transfersFinished(*t)) {   // [iss-5] a finished torrent: its seeding
             if (t->sharing == 1) {
                 t->sharing = 0;
-                t->statusText = QStringLiteral("Complete, paused");
+                t->statusText = MX_TT("Complete, paused");
                 emit transferChanged(*t);
             }
             return;
         }
-        setState(id, TransferState::Paused, QStringLiteral("Paused"));
+        setState(id, TransferState::Paused, MX_TR("Paused"));
     }
     void resume(const QString &id) override
     {
         if (TransferInfo *t = find(id); t && transfersFinished(*t)) {   // [iss-5]
             if (t->sharing == 0) {
                 t->sharing = 1;
-                t->statusText = QStringLiteral("Complete");
+                t->statusText = MX_TT("Complete");
                 emit transferChanged(*t);
             }
             return;
@@ -1036,7 +1037,7 @@ public:
         for (const QString &p : std::as_const(outside))
             if (QFileInfo::exists(p)) {
                 r.failed << p;
-                r.errors << QStringLiteral("the demo core does not touch files outside its profile");
+                r.errors << MX_TR("the demo core does not touch files outside its profile");
             }
         QTimer::singleShot(0, this, [this, id, name, r] { emit downloadFilesDeleted(id, name, r.trashed, r.deleted, r.failed, r.errors); });
     }
@@ -1051,14 +1052,14 @@ public:
             return false;
         };
         if (t.id.isEmpty() || t.isUpload)
-            return no(QStringLiteral("The download is gone."));
+            return no(MX_TR("The download is gone."));
         if (t.state == TransferState::Verifying)
-            return no(QStringLiteral("It is being verified now."));
+            return no(MX_TR("It is being verified now."));
         if (t.state == TransferState::Cancelled)
-            return no(QStringLiteral("It was cancelled."));
+            return no(MX_TR("It was cancelled."));
         const bool finished = t.state == TransferState::Completed || t.state == TransferState::Seeding;
         if (!finished && t.done <= 0)
-            return no(QStringLiteral("Nothing of it has been received yet."));
+            return no(MX_TR("Nothing of it has been received yet."));
         return true;
     }
     bool verifyDownload(const QString &id) override
@@ -1075,7 +1076,7 @@ public:
             if (!x || x->state != TransferState::Verifying)
                 return;   // paused or removed meanwhile
             const QString name = x->name;
-            setState(id, was, finished ? QStringLiteral("Complete, verified intact") : wasText);
+            setState(id, was, finished ? MX_TR("Complete, verified intact") : wasText);
             emit downloadNotice(id, finished ? QStringLiteral("Verified: '%1' is intact.").arg(name)
                                              : QStringLiteral("Verified: the %1 of '%2' received so far are intact.")
                                                    .arg(QLocale::c().formattedDataSize(x->done), name));
@@ -1087,7 +1088,7 @@ public:
         const TransferInfo t = transfer(id);
         if (t.id.isEmpty() || t.isUpload || t.state == TransferState::Cancelled) {
             if (why)
-                *why = QStringLiteral("The download is gone.");
+                *why = MX_TR("The download is gone.");
             return false;
         }
         return true;
@@ -1123,7 +1124,7 @@ public:
     {
         const TransferInfo t = transfer(id);
         if (why && t.hashes.btih.isEmpty())
-            *why = QStringLiteral("It does not come from BitTorrent.");
+            *why = MX_TR("It does not come from BitTorrent.");
         return !t.hashes.btih.isEmpty();
     }
     void requestTrackers(const QString &id) override
@@ -1176,17 +1177,17 @@ public:
         for (const TransferInfo &t : m_downloads)
             if (t.id == id) {
                 if (t.state != TransferState::Cancelled) return true;
-                if (why) *why = QStringLiteral("It was cancelled.");
+                if (why) *why = MX_TR("It was cancelled.");
                 return false;
             }
-        if (why) *why = QStringLiteral("There is no such download.");
+        if (why) *why = MX_TR("There is no such download.");
         return false;
     }
     bool renameDownload(const QString &id, const QString &newName, const QString &inner, QString *error) override
     {
         TransferInfo *t = find(id);
         if (!t || names::problem(newName) != names::Problem::None || newName == t->name) {
-            if (error) *error = !t ? QStringLiteral("There is no such download.") : names::problemText(names::problem(newName), newName);
+            if (error) *error = !t ? MX_TR("There is no such download.") : names::problemText(names::problem(newName), newName);
             return false;
         }
         const QString old = t->name;
@@ -1202,7 +1203,8 @@ public:
                 if (f.path == inner || f.path.startsWith(inner + QLatin1Char('/'))) f.path = parent + newName + f.path.mid(inner.size());
         }
         const TransferInfo copy = *t;
-        const QString text = QStringLiteral("'%1' is now called '%2'.").arg(inner.isEmpty() ? old : inner.section(QLatin1Char('/'), -1), newName);
+        const QString text = MX_TR("%1 is now called %2.").arg(outsideText(QStringLiteral("'%1'").arg(inner.isEmpty() ? old : inner.section(QLatin1Char('/'), -1))),
+                                                                outsideText(QStringLiteral("'%1'").arg(newName)));
         QTimer::singleShot(t->hashes.btih.isEmpty() ? 0 : 50, this, [this, copy, text] {
             emit transferChanged(copy);
             emit downloadRenamed(copy.id, true, text);
@@ -1221,7 +1223,7 @@ public:
         s.net = Net::Kad;
         s.user = mock::user(Net::Kad, QStringLiteral("kadpeer_%1").arg(10000 + ++m_nextSource));
         s.connection = QStringLiteral("DSL");
-        s.statusText = QStringLiteral("Waiting for Network Reply...");
+        s.statusText = MX_TT("Waiting for Network Reply...");
         s.id = QStringLiteral("s%1").arg(m_nextSource);
         t->sources << s;
         t->sourcesTotal = qMax(t->sourcesTotal + 1, int(t->sources.size()));
@@ -1229,7 +1231,7 @@ public:
             t->networks << Net::Kad;
         if (t->state == TransferState::Error || t->state == TransferState::TimedOut || t->state == TransferState::FindingSources) {
             t->state = TransferState::Connecting;
-            t->statusText = QStringLiteral("Connecting to Remote User");
+            t->statusText = MX_TT("Connecting to Remote User");
         }
         emit transferChanged(*t);
     }
@@ -1243,11 +1245,11 @@ public:
         for (TransferSource &s : t->sources) {
             if (s.statusText.startsWith(QLatin1String("Busy")) || s.statusText.startsWith(QLatin1String("Timed")) ||
                 s.statusText.startsWith(QLatin1String("Remotely Queued")))
-                s.statusText = QStringLiteral("Remotely Queued %1").arg(rank++);
+                s.statusText = MX_TT("Remotely Queued %1").num(rank++);
         }
         if (t->state == TransferState::Error || t->state == TransferState::TimedOut) {
             t->state = TransferState::RemotelyQueued;
-            t->statusText = QStringLiteral("Remotely Queued 3");
+            t->statusText = MX_TT("Remotely Queued 3");
         }
         emit transferChanged(*t);
     }
@@ -1365,7 +1367,7 @@ public:
             ts.net = src.net;
             ts.user = src.user.isValid() ? src.user : mock::user(src.net, netName(src.net));
             ts.connection = src.connection;
-            ts.statusText = QStringLiteral("Waiting for Network Reply...");
+            ts.statusText = MX_TT("Waiting for Network Reply...");
             if (src.net != Net::BitTorrent)
                 ts.id = QStringLiteral("s%1").arg(++m_nextSource);
             t.sources << ts;
@@ -1392,7 +1394,7 @@ public:
     {
         if (TransferInfo *t = find(id)) {
             t->state = TransferState::FindingSources;
-            t->statusText = QStringLiteral("Finding sources...");
+            t->statusText = MX_TT("Finding sources...");
             emit transferChanged(*t);
             const QString tid = id;
             auto again = [this, tid] {
@@ -1549,14 +1551,14 @@ public:
             return path;
         }
         if (error)
-            *error = tr("Preview: not an audio or video file");
+            *error = MX_TR("Preview: not an audio or video file");
         return QString();
     }
     void cancelUpload(const QString &id) override
     {
         if (TransferInfo *t = find(id)) {
             t->state = TransferState::Cancelled;
-            t->statusText = QStringLiteral("Cancelled");
+            t->statusText = MX_TT("Cancelled");
             t->rateUpBps = 0;
             emit transferChanged(*t);
         }
@@ -1622,13 +1624,13 @@ private:
             if (t.done >= t.size) {
                 t.done = t.size;
                 t.state = TransferState::Completed;
-                t.statusText = QStringLiteral("Complete");
+                t.statusText = MX_TT("Complete");
                 t.rateDownBps = 0;
                 t.etaSec = -1;
                 t.completed = QDateTime::currentDateTimeUtc();
                 for (TransferSource &s : t.sources) {
                     s.rateBps = 0;
-                    s.statusText = QStringLiteral("Complete");
+                    s.statusText = MX_TT("Complete");
                 }
                 emit transferChanged(t);
                 emit downloadCompleted(t);
@@ -1642,7 +1644,7 @@ private:
             t.done = qMin(t.size, t.done + t.rateUpBps);
             if (t.done >= t.size) {
                 t.state = TransferState::Completed;
-                t.statusText = QStringLiteral("Complete");
+                t.statusText = MX_TT("Complete");
                 t.rateUpBps = 0;
             }
             t.etaSec = t.rateUpBps > 0 ? int((t.size - t.done) / t.rateUpBps) : -1;
@@ -1869,10 +1871,10 @@ public:
     QString scanStatus() const override
     {
         if (!m_pending.isEmpty())
-            return tr("Scanning %1").arg(QDir::toNativeSeparators(m_pending.first().root.path));
+            return MX_TR("Scanning \"%1\"").arg(QDir::toNativeSeparators(m_pending.first().root.path));
         const int u = unhashed();
         if (u > 0)
-            return tr("Hashing %1 of %2").arg(int(m_files.size()) - u + 1).arg(m_files.size());
+            return MX_TR("Hashing %1 of %2").arg(QString::number(int(m_files.size()) - u + 1), QString::number(m_files.size()));
         return QString();
     }
     void forgetPaths(const QStringList &paths) override   // [ui-j] deleted from the disk
@@ -2111,7 +2113,7 @@ public:
         if (!found) {
             r.name = roomIdOrName + QStringLiteral("_0A1B2C3D4E5F");
             r.id = r.name;
-            r.topic = tr("Welcome to your new room");
+            r.topic = MX_TR("Welcome to your new room");
             r.users = 1;
             r.limit = 40;
             m_rooms << r;
@@ -2172,7 +2174,7 @@ public:
             if (arg.isEmpty()) {
                 for (const ChatRoomInfo &r : std::as_const(m_joined))
                     if (r.id == roomId)
-                        sys(tr("Topic: %1").arg(r.topic), ChatKind::Topic);
+                        sys(MX_TR("Topic: %1").arg(outsideText(r.topic)), ChatKind::Topic);
             } else {
                 setTopic(roomId, arg);
             }
@@ -2196,20 +2198,20 @@ public:
             return;
         } else if (word == QLatin1String("/whois") || word == QLatin1String("/w")) {
             const QVariantMap info = mock::whois(mock::user(Net::Overlay, arg));
-            sys(tr("Whois %1:").arg(arg));
+            sys(MX_TR("Whois %1:").arg(outsideText(arg)));
             for (auto it = info.constBegin(); it != info.constEnd(); ++it)
                 sys(QStringLiteral("  %1: %2").arg(it.key(), it.value().toString()));
             return;
         } else if (word == QLatin1String("/ignore") || word == QLatin1String("/unignore")) {
             if (m_users && !arg.isEmpty())
                 m_users->ignore(mock::user(Net::Overlay, arg), word == QLatin1String("/ignore"));
-            sys(word == QLatin1String("/ignore") ? tr("%1 is now ignored").arg(arg) : tr("%1 is no longer ignored").arg(arg));
+            sys(word == QLatin1String("/ignore") ? MX_TR("%1 is now ignored").arg(outsideText(arg)) : MX_TR("%1 is no longer ignored").arg(outsideText(arg)));
             return;
         } else if (word == QLatin1String("/help") || word == QLatin1String("/?")) {
-            sys(tr("Commands: /me /topic /join /part /msg /whois /ignore /unignore /clear /help; other /commands go to the host"));
+            sys(MX_TR("Commands: /me /topic /join /part /msg /whois /ignore /unignore /clear /help; other /commands go to the host"));
             return;
         } else if (word.startsWith(QLatin1Char('/')) && !word.startsWith(QLatin1String("//"))) {
-            sys(tr("%1: you do not have access to this command in this channel").arg(word), ChatKind::Error);
+            sys(MX_TR("%1: you do not have access to this command in this channel").arg(outsideText(word)), ChatKind::Error);
             return;
         } else {
             m.text = text.startsWith(QLatin1String("//")) ? text.mid(1) : text;
@@ -2228,7 +2230,7 @@ public:
         ChatMessage r;
         r.kind = ChatKind::Private;
         r.from = to;
-        r.text = tr("hi! (auto reply from the demo)");
+        r.text = QStringLiteral("hi! (auto reply from the demo)");   // a message of another user: not translated
         r.time = m.time;
         if (m_frozen)
             emit messageReceived(r);
@@ -2243,7 +2245,7 @@ public:
                 ChatMessage m;
                 m.roomId = roomId;
                 m.kind = ChatKind::Topic;
-                m.text = tr("Topic changed to: %1").arg(topic);
+                m.text = MX_TR("Topic changed to: %1").arg(outsideText(topic));
                 m.time = QDateTime::currentDateTimeUtc();
                 post(m);
                 emit roomUpdated(r);
@@ -2268,7 +2270,7 @@ private:
             ChatMessage r;
             r.kind = ChatKind::Private;
             r.from = mock::user(Net::Overlay, QStringLiteral("helping_holly_88120"));
-            r.text = tr("hey! are you the one sharing the Gooseberry Big Band collection?");
+            r.text = QStringLiteral("hey! are you the one sharing the Gooseberry Big Band collection?");
             r.time = QDateTime::currentDateTimeUtc();
             emit messageReceived(r);
         }
@@ -2288,7 +2290,8 @@ private:
                 const ChatUser gone = users.takeAt(int(m_tick % (users.size() - 3)) + 3);
                 m.kind = ChatKind::Part;
                 m.from = gone.user;
-                m.text = tr("%1 has left").arg(gone.user.name);
+                m.line = MX_TT("%1 has left").user(gone.user.name);   // [lang-1] review 3: typed
+                m.text = m.line.english();
             } else {
                 ChatUser u;
                 u.user = mock::user(Net::Overlay, QStringLiteral("newbie%1_%2").arg(m_tick).arg(10000 + m_tick * 37));
@@ -2297,7 +2300,8 @@ private:
                 users << u;
                 m.kind = ChatKind::Join;
                 m.from = u.user;
-                m.text = tr("%1 (%2 %3 files) has entered").arg(u.user.name, u.connection).arg(u.files);
+                m.line = MX_TT("%1 (%2 %3 files) has entered").user(u.user.name).maybe(u.connection).num(u.files);
+                m.text = m.line.english();
             }
             r.users = int(users.size());
             post(m);
@@ -2597,36 +2601,46 @@ public:
                      const QString &explain = QString()) {
             DiagItem i;
             i.id = QLatin1String(id);
-            i.check = QLatin1String(check);
+            // [lang-1] demo texts: read by the interface
+            i.check = ShownText::untyped(QLatin1String(check));
             i.level = lv;
-            i.result = result;
-            i.details = details;
-            i.explain = explain;
+            i.result = ShownText::untyped(result);
+            i.details = ShownText::untyped(details);
+            i.explain = ShownText::untyped(explain);
             return i;
         };
-        const QString fwd = QStringLiteral("In your router, forward TCP port 4662 and UDP port 4672 to 192.168.1.23.");
+        // [lang-1] review 2: the demo's diagnosis texts from the real templates, so they show translated
+        const QString fwd = MX_TR("In your router, forward %1 to %2.")   // review 3: the classic wording
+                                .arg(MX_TR("TCP port %1 and UDP port %2").arg(QStringLiteral("4662"), QStringLiteral("4672")), QStringLiteral("192.168.1.23"));
         DiagGroup g;
         g.id = QStringLiteral("general");
         g.title = QStringLiteral("General");
         g.level = DiagLevel::Limited;
-        g.result = QStringLiteral("Windows Firewall: On, no rule for OctoMX");
+        g.result = ShownText::untyped(QStringLiteral("Windows Firewall: On, no rule for OctoMX"));
         g.items << it("general.adapter.eth", "Adapter Ethernet", DiagLevel::Ok, QStringLiteral("192.168.1.23"), QStringLiteral("default route"))
                 << it("general.adapter.wg", "Adapter WireGuard Tunnel", DiagLevel::Ok, QStringLiteral("10.8.0.2"), QStringLiteral("VPN"),
                       QStringLiteral("A VPN adapter (WireGuard Tunnel) is present but the internet route does not use it."))
-                << it("general.route", "Internet route", DiagLevel::Ok, QStringLiteral("Through Ethernet (192.168.1.23)"), QStringLiteral("gateway 192.168.1.1"))
+                << it("general.route", "Internet route", DiagLevel::Ok, MX_TR("Through %1 (%2)").arg(QStringLiteral("Ethernet"), QStringLiteral("192.168.1.23")), QStringLiteral("gateway 192.168.1.1"))
                 << it("general.proxy", "Proxy", DiagLevel::Ok, QStringLiteral("None"))
                 << it("general.bind", "Bind interface", DiagLevel::Ok, QStringLiteral("All adapters"))
-                << it("general.router", "Router (UPnP)", DiagLevel::Ok, QStringLiteral("Home Router (Example HR-1000)"), QStringLiteral("at 192.168.1.1"))
+                << it("general.router", "Router (UPnP)", DiagLevel::Ok, QStringLiteral("Home Router (Example HR-1000)"),
+                      MX_TR("at %1, the default gateway").arg(QStringLiteral("192.168.1.1")))
                 << it("general.wan", "Router internet address", DiagLevel::Ok, QStringLiteral("203.0.113.45"), QStringLiteral("UPnP"))
-                << it("general.seen", "Seen from the internet as", DiagLevel::Ok, QStringLiteral("203.0.113.45"),
-                      QStringLiteral("203.0.113.45 (BitTorrent peers and trackers), 203.0.113.45 (eD2k server eMule Security No1)"))
+                << [&it] {
+                       // [lang-1] review 3: typed as the real one is (diagnostics_manager.cpp)
+                       DiagItem i = it("general.seen", "Seen from the internet as", DiagLevel::Ok, QStringLiteral("203.0.113.45"));
+                       const TypedText ip = TypedText::outside(QStringLiteral("203.0.113.45"));
+                       i.details = typedList({MX_TT("%1 (%2)").arg(ip).arg(MX_TT("BitTorrent peers and trackers")),
+                                              MX_TT("%1 (%2)").arg(ip).arg(MX_TT("eD2k server %1").user(QStringLiteral("eMule Security No1")))});
+                       return i;
+                   }()
                 << it("general.nat", "NAT", DiagLevel::Ok, QStringLiteral("One router, public address"), QString(),
                       QStringLiteral("Your router has the public address 203.0.113.45, port forwarding can work."))
                 << it("general.limit.down", "Download limit", DiagLevel::Ok, QStringLiteral("Unlimited"))
                 << it("general.limit.up", "Upload limit", DiagLevel::Ok, QStringLiteral("64 KB/s"))
                 << it("general.slots", "Download slots", DiagLevel::Ok, QStringLiteral("5 active of 5, torrents 5 at once"), QStringLiteral("sources per download 400"),
                       QStringLiteral("More torrents than \"Active torrent downloads\" wait as \"Queued by BitTorrent\" until one finishes or is paused."))
-                << it("general.firewall", "Windows Firewall", DiagLevel::Limited, QStringLiteral("On, no rule for OctoMX"), QStringLiteral("Private"),
+                << it("general.firewall", "Windows Firewall", DiagLevel::Limited, QStringLiteral("On, no rule for OctoMX"), MX_TR("Private"),
                       QStringLiteral("Windows Firewall has no rule for OctoMX, so incoming connections are blocked: allow it in Windows Security ▸ Firewall & network protection ▸ Allow an app through firewall."));
         r.groups << g;
         auto net = [&](Net n, DiagLevel lv, const QString &result, const QList<DiagItem> &items, const QString &explain = QString()) {
@@ -2635,55 +2649,61 @@ public:
             x.title = netName(n);
             x.net = n;
             x.level = lv;
-            x.result = result;
+            x.result = ShownText::untyped(result);
             x.items = items;
-            x.explain = explain;
+            x.explain = ShownText::untyped(explain);
             r.groups << x;
         };
         const QString checked = m_lastTest.isValid() ? QStringLiteral("Answers (38 ms)") : QStringLiteral("Not tested");
         net(Net::BitTorrent, DiagLevel::Ok, QStringLiteral("Works, reachable from the internet"),
             {it("bittorrent.state", "State", DiagLevel::Ok, QStringLiteral("Connected"), QStringLiteral("DHT: 412 nodes, 3 torrents")),
-             it("bittorrent.port.tcp.6881", "Listen TCP 6881", DiagLevel::Ok, QStringLiteral("Listening"), QStringLiteral("peers")),
+             it("bittorrent.port.tcp.6881", "Listen TCP 6881", DiagLevel::Ok, QStringLiteral("Listening"), MX_TR("peers")),
              it("bittorrent.port.udp.6881", "Listen UDP 6881", DiagLevel::Ok, QStringLiteral("Listening"), QStringLiteral("DHT and uTP peers")),
-             it("bittorrent.map.tcp.6881", "Port mapping TCP 6881", DiagLevel::Ok, QStringLiteral("Mapped by UPnP"), QStringLiteral("2 min ago, lease until 19:58")),
-             it("bittorrent.map.udp.6881", "Port mapping UDP 6881", DiagLevel::Ok, QStringLiteral("Mapped by UPnP"), QStringLiteral("2 min ago, lease until 19:58")),
-             it("bittorrent.reach.tcp", "Reachable from the internet (TCP)", DiagLevel::Ok, QStringLiteral("Yes"), QStringLiteral("14 incoming peer connections in the last 15 min")),
-             it("bittorrent.reach.udp", "Reachable from the internet (UDP)", DiagLevel::Ok, QStringLiteral("Yes"), QStringLiteral("3 incoming uTP connections in the last 15 min")),
+             it("bittorrent.map.tcp.6881", "Port mapping TCP 6881", DiagLevel::Ok, QStringLiteral("Mapped by UPnP"), MX_TR("%1, lease until %2").arg(MX_TR("%1 min ago").arg(2), QStringLiteral("19:58"))),
+             it("bittorrent.map.udp.6881", "Port mapping UDP 6881", DiagLevel::Ok, QStringLiteral("Mapped by UPnP"), MX_TR("%1, lease until %2").arg(MX_TR("%1 min ago").arg(2), QStringLiteral("19:58"))),
+             it("bittorrent.reach.tcp", "Reachable from the internet (TCP)", DiagLevel::Ok, QStringLiteral("Yes"), MX_TR("%1 in the last 15 min").arg(countNoun(14, MX_TR("incoming peer connection")))),
+             it("bittorrent.reach.udp", "Reachable from the internet (UDP)", DiagLevel::Ok, QStringLiteral("Yes"), MX_TR("%1 in the last 15 min").arg(countNoun(3, MX_TR("incoming uTP connection")))),
              it("bittorrent.dns", "Name lookups (DNS)", m_lastTest.isValid() ? DiagLevel::Ok : DiagLevel::Unknown,
                 m_lastTest.isValid() ? QStringLiteral("8 of 8 resolve") : QStringLiteral("Not tested"), QStringLiteral("8 host names")),
              it("bittorrent.dht", "DHT", DiagLevel::Ok, QStringLiteral("412 nodes"), QStringLiteral("18 342 answers received")),
              it("bittorrent.udptracker.tracker.opentrackr.org:1337", "UDP tracker tracker.opentrackr.org:1337",
                 m_lastTest.isValid() ? DiagLevel::Ok : DiagLevel::Unknown, checked)});
         net(Net::ED2K, DiagLevel::Limited, QStringLiteral("Works, not reachable from the internet"),
-            {it("ed2k.state", "State", DiagLevel::Ok, QStringLiteral("Connected"), QStringLiteral("eMule Security No1, LowID")),
+            {it("ed2k.state", "State", DiagLevel::Ok, QStringLiteral("Connected"),
+                MX_TR("Connected to %1 (LowID)").arg(QStringLiteral("eMule Security No1"))),
              it("ed2k.port.tcp.4662", "Listen TCP 4662", DiagLevel::Ok, QStringLiteral("Listening"), QStringLiteral("eD2k peers")),
              it("ed2k.port.udp.4672", "Listen UDP 4672", DiagLevel::Ok, QStringLiteral("Listening"), QStringLiteral("eD2k client UDP and Kad")),
-             it("ed2k.map.tcp.4662", "Port mapping TCP 4662", DiagLevel::Limited, QStringLiteral("Failed"), QStringLiteral("UPnP: 500 Internal Server Error (UPnP error 718: ConflictInMappingEntry)"),
-                QStringLiteral("The router did not forward this port automatically (500 Internal Server Error). Enable UPnP in the router, or forward it by hand: In your router, forward TCP port 4662 to 192.168.1.23.")),
+             it("ed2k.map.tcp.4662", "Port mapping TCP 4662", DiagLevel::Limited, QStringLiteral("Failed"),
+                MX_TR("the router answered: %1").arg(QStringLiteral("500 Internal Server Error (UPnP error 718: ConflictInMappingEntry)")),
+                MX_TR("The router refused to forward this port. %1").arg(MX_TR("In your router, forward %1 port %2 to %3.").arg(QStringLiteral("TCP"), QStringLiteral("4662"), QStringLiteral("192.168.1.23")))),
              it("ed2k.map.udp.4672", "Port mapping UDP 4672", DiagLevel::Ok, QStringLiteral("Mapped by UPnP"), QStringLiteral("2 min ago")),
              it("ed2k.reach.tcp", "Reachable from the internet (TCP)", DiagLevel::Limited, QStringLiteral("No"),
-                QStringLiteral("server eMule Security No1 assigned a LowID (1234567): it could not connect back to TCP port 4662"),
-                QStringLiteral("Others cannot connect to you over TCP on eD2k: downloads work, but with fewer sources (two firewalled users cannot connect to each other). ") + fwd),
+                MX_TR("server %1 assigned a LowID (%2): it could not connect back to TCP port %3").arg(QStringLiteral("eMule Security No1"), QString::number(1234567), QString::number(4662)),
+                MX_TR("Others cannot connect to you over %1 on %2: downloads work, but with fewer sources (two firewalled users cannot connect to each other). %3")
+                    .arg(QStringLiteral("TCP"), netName(Net::ED2K), programText(fwd))),
              it("ed2k.reach.udp", "Reachable from the internet (UDP)", DiagLevel::Unknown, QStringLiteral("Unknown")),
-             it("ed2k.id", "Client ID", DiagLevel::Limited, QStringLiteral("LowID"), QStringLiteral("1234567 on eMule Security No1"),
+             it("ed2k.id", "Client ID", DiagLevel::Limited, QStringLiteral("LowID"), MX_TR("%1 on %2").arg(1234567).arg(QStringLiteral("eMule Security No1")),
                 QStringLiteral("A LowID means the server could not open a connection to your TCP port 4662. You can still download, but not from other LowID users, and you get fewer sources."))},
             fwd);
         net(Net::Kad, DiagLevel::Limited, QStringLiteral("Works, not reachable from the internet"),
-            {it("kad.state", "State", DiagLevel::Ok, QStringLiteral("Connected"), QStringLiteral("1203 contacts, firewalled")),
+            {it("kad.state", "State", DiagLevel::Ok, QStringLiteral("Connected"),
+                MX_TR("Connected: %1, %2").arg(countNoun(1203, MX_TR("contact")), MX_TR("firewalled"))),
              it("kad.reach.tcp", "Reachable from the internet (TCP)", DiagLevel::Limited, QStringLiteral("No"), QStringLiteral("Kad firewall check: 4 nodes answered, none could connect back"), fwd),
              it("kad.reach.udp", "Reachable from the internet (UDP)", DiagLevel::Ok, QStringLiteral("Yes"), QStringLiteral("Kad UDP firewall test packet arrived")),
              it("kad.dht", "Kad contacts", DiagLevel::Ok, QStringLiteral("1203 nodes"), QStringLiteral("5 120 answers received"))},
             fwd);
         net(Net::Gnutella, DiagLevel::Unknown, QStringLiteral("Connecting..."),
-            {it("gnutella.state", "State", DiagLevel::Unknown, QStringLiteral("Connecting..."), QStringLiteral("2 of 3 ultrapeers")),
+            {it("gnutella.state", "State", DiagLevel::Unknown, QStringLiteral("Connecting..."), MX_TR("Connecting... (%1 of %2 ultrapeers)").arg(2).arg(3)),
              it("gnutella.reach.tcp", "Reachable from the internet (TCP)", DiagLevel::Unknown, QStringLiteral("Unknown"), QStringLiteral("waiting for the connect-back"))});
         net(Net::Overlay, DiagLevel::Ok, QStringLiteral("Works, reachable from the internet"),
-            {it("octomx.state", "State", DiagLevel::Ok, QStringLiteral("Connected"), QStringLiteral("5 peers")),
+            {it("octomx.state", "State", DiagLevel::Ok, QStringLiteral("Connected"), countNoun(5, MX_TR("peer"))),
              it("octomx.reach.tcp", "Reachable from the internet (TCP)", DiagLevel::Ok, QStringLiteral("Yes"), QStringLiteral("other OctoMX users connected to us over TCP"))});
         // [set-1] one index that does not answer: the demo shows every level of the Connection Test colours
-        net(Net::Web, DiagLevel::Limited, QStringLiteral("Works, one index does not answer"),
-            {it("web.state", "State", DiagLevel::Ok, QStringLiteral("Connected"), QStringLiteral("3 index sources")),
-             it("web.index.3", "Index 3 (demo)", DiagLevel::Broken, QStringLiteral("Not answering"), QStringLiteral("timed out after 20 s"))});
+        net(Net::Web, DiagLevel::Limited, MX_TR("Works, one index does not answer"),
+            {it("web.state", "State", DiagLevel::Ok, QStringLiteral("Connected"), countNoun(3, MX_TR("index source"))),
+             it("web.index.3", "Index index3.example", DiagLevel::Broken, MX_TR("Fails"),   // red in the demo (Settings > Colors)
+                MX_TR("%1 in a row: %2").arg(countNoun(3, MX_TR("failure")), QStringLiteral("timed out after 20 s")),
+                MX_TR("This torrent index does not answer: it may be down or blocked by your provider. The other indexes still work."))});
         for (const TransferInfo &t : m_tr->downloads()) {
             if (t.diagnosis.isEmpty()) continue;
             DiagGroup d;
@@ -2691,10 +2711,14 @@ public:
             d.title = t.name;
             d.downloadId = t.id;
             d.level = DiagLevel(t.diagnosisLevel);
-            d.result = t.diagnosis;
+            d.result = ShownText::untyped(t.diagnosis);
             d.items << it("dl.diagnosis", "Diagnosis", d.level, t.diagnosis);
             if (t.id == QLatin1String("d8"))
-                d.items << it("dl.index", "Index numbers", DiagLevel::Unknown, QStringLiteral("192 seeds, 295 peers"), QStringLiteral("reported by BitSearch"))
+                d.items << [&] {   // [lang-1] review 3: typed, as the real one (diagnostics_manager.cpp)
+                    DiagItem x = it("dl.index", "Index numbers", DiagLevel::Unknown, MX_TR("%1, %2").arg(countNoun(192, MX_TR("seed")), countNoun(295, MX_TR("peer"))));
+                    x.details = MX_TT("reported by %1").user(QStringLiteral("BitSearch"));
+                    return x;
+                }()
                         << it("dl.known", "Peers known", DiagLevel::Unknown, QStringLiteral("0 peers (0 seeds)"))
                         << it("dl.dht", "DHT lookup", DiagLevel::Limited, QStringLiteral("3 lookups returned 0 peers"), QStringLiteral("412 nodes in the routing table"))
                         << it("dl.tracker", "Tracker tracker.opentrackr.org", DiagLevel::Ok, QStringLiteral("Works, 0 peers"));
@@ -2705,7 +2729,7 @@ public:
             r.groups << d;
         }
         r.level = DiagLevel::Limited;
-        r.summary = QStringLiteral("Works, but you cannot be reached from the internet on eD2k, Kad (slower, fewer sources).");
+        r.summary = MX_TT("Works, but you cannot be reached from the internet on %1 (slower, fewer sources)%2.").user(QStringLiteral("eD2k, Kad")).arg(TypedText());
         r.logLines << QStringLiteral("2026-11-20 18:00:03.512 W mx.diag: port mapping: UPnP TCP 4662 failed (eD2k): 500 Internal Server Error (UPnP error 718: ConflictInMappingEntry)")
                    << QStringLiteral("2026-11-20 18:00:07.120 W mx.ed2k: connected to eMule Security No1, LowID (ID 1234567)");
         if (!m_portCheck.isEmpty()) {
@@ -2797,7 +2821,7 @@ public:
     DiagnosticsService *diagnostics() override { return m_diag; }
     QString profileDir() const override { return m_profile; }
     QString versionString() const override { return QStringLiteral(MX_VERSION_STRING); }
-    void start() override { emit statusMessage(tr("Demo mode - no network access")); }
+    void start() override { emit statusMessage(MX_TR("Demo mode - no network access")); }
     void shutdown() override
     {
         m_settings->sync();

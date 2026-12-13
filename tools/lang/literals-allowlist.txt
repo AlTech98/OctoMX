@@ -1,0 +1,431 @@
+# [lang-1] Literals in src/ui and src/app that look like words but never show to a person as a text of
+# the interface (tools/lang/check_literals.py skips them). One per line: <file> TAB <literal>.
+# Reviewed when this list was made (6.00); they are, by file:
+#   main.cpp, main_window_[b-e].cpp, script_driver.cpp, update_ui.cpp, connection_test.cpp: script verbs,
+#     their error messages and the --verify-release report (test and release tools, English like the log),
+#     command line help (English like mxcli), log lines;
+#   os_integration*.cpp, launcher.cpp: desktop files, registry keys, plists, D-Bus names, program names;
+#   tips.cpp: the English keys menu entries are looked up by (translation::sourceOf() finds them);
+#   chat_page.cpp: the chat commands of the WinMX chat servers (typed as they are);
+#   session.cpp, speed_limits.cpp, transfer_model.cpp, settings_appearance.cpp: stored values, old defaults
+#     compared when settings are moved on, connection type keys (shown through settingText());
+#   settings_dialog.cpp, hotlist_pane.cpp, transfers_page.cpp: page keys of Settings (openSettings());
+#   theme.cpp, classic_style.cpp, icons.cpp, sound.cpp: font and style names, pixel maps, sample texts
+#     that measure the font;
+#   fit_check.cpp, core_text.cpp, translation.cpp: font families of the fallback list, words of the fit detector's report (a test tool), the
+#     names of translation contexts and comments, language names in their own language;
+#   chat_models.cpp, search_model.cpp, about_dialog.cpp, setup_wizard.cpp: names of networks and of the
+#     program, HTML templates;
+#   simple_dialogs.cpp, chat_page.cpp: "Guest" and "@Guest_0000", the name others see (protocol).
+src/ui/hotlist_pane.cpp	Incoming Msgs & Privacy
+src/ui/main_window_b.cpp	no message window for %1 shows '%2'
+src/ui/main_window_b.cpp	the message window for %1 never read '%2'
+src/ui/main_window_b.cpp	a message window for %1 shows '%2'
+src/ui/main_window_b.cpp	the browse of %1 did not fail with '%2'
+src/ui/main_window_b.cpp	the browse of %1 listed fewer than %2 files
+src/ui/main_window_b.cpp	no whois answer from %1 with '%2'
+src/ui/main_window_b.cpp	%1 is not %2 in the Hotlist
+src/ui/main_window_b.cpp	room %1 never showed '%2'
+src/ui/main_window_b.cpp	the own row in %1 does not read the screen name
+src/ui/main_window_b.cpp	no download source from %1 reads '%2'
+src/ui/main_window_b.cpp	CHECK FAIL %1: %2 after %3 s
+src/ui/main_window_c.cpp	mx::ui::StringListEditor
+src/ui/main_window_e.cpp	%1 %2/%3 at %4 %5 button %6
+src/ui/main_window_e.cpp	context %1 at %2 %3 row=%4 current=%5 selected=%6
+src/ui/main_window_e.cpp	watch done
+src/ui/main_window_e.cpp	%1 did not appear
+src/ui/main_window_e.cpp	no complete download matching '%1' after %2 s
+src/ui/main_window_e.cpp	wrapped text does not fit %1 px height (%2 lines at %3 px): last line '%4'
+src/ui/main_window_e.cpp	'%1' needs %2 px, has %3
+src/ui/main_window_e.cpp	outside its parent %1 (%2,%3 %4x%5 in %6x%7)
+src/ui/os_integration.cpp	OctoMX
+src/ui/os_integration.cpp	OctoMX.torrent
+src/ui/os_integration.cpp	xdg (redirected)
+src/ui/os_integration.cpp	[Default Applications]
+src/ui/os_integration.cpp	[MIME Cache]
+src/ui/os_integration.cpp	MimeType
+src/ui/os_integration.cpp	InitialPreference
+src/ui/os_integration.cpp	cannot write %1
+src/ui/os_integration.cpp	cannot write %1
+src/ui/os_integration.cpp	[Desktop Entry]\nType=Application\nName=%1\nComment=Start %1 hidden in the system tray\n
+src/ui/os_integration.cpp	Exec=%2\nTerminal=false\nX-GNOME-Autostart-enabled=true\n
+src/ui/os_integration.cpp	Icon
+src/ui/os_integration.cpp	Exec=
+src/ui/os_integration.cpp	TryExec=
+src/ui/os_integration.cpp	MimeType=
+src/ui/os_integration.cpp	[Desktop Entry]\nType=Application\nName=%1\nGenericName=File Sharing\n
+src/ui/os_integration.cpp	Comment=Download magnet:, ed2k:// links and .torrent files\nExec=%2\n
+src/ui/os_integration.cpp	Terminal=false\nCategories=Network;FileTransfer;P2P;\nMimeType=%3;\n
+src/ui/os_integration.cpp	Exec
+src/ui/os_integration.cpp	legacy autostart entry -> %1
+src/ui/os_integration.cpp	Exec
+src/ui/os_integration.cpp	MimeType
+src/ui/os_integration.cpp	Icon
+src/ui/os_integration.cpp	MimeType=
+src/ui/os_integration.cpp	legacy application entry -> %1%2
+src/ui/os_integration.cpp	 (menu entry)
+src/ui/os_integration.cpp	[Default Applications]
+src/ui/os_integration.cpp	[Removed Associations]
+src/ui/os_integration.cpp	[Added Associations]
+src/ui/os_integration.cpp	[Default Applications]
+src/ui/os_integration.cpp	[Added Associations]
+src/ui/os_integration.cpp	Exec
+src/ui/os_integration.cpp	Name
+src/ui/os_integration.cpp	registry (HKCU)
+src/ui/os_integration.cpp	HKEY_CURRENT_USER\\Software
+src/ui/os_integration.cpp	Microsoft/Windows/CurrentVersion/Run/
+src/ui/os_integration.cpp	registry write failed
+src/ui/os_integration.cpp	Classes/magnet
+src/ui/os_integration.cpp	Classes/ed2k
+src/ui/os_integration.cpp	Classes/
+src/ui/os_integration.cpp	/Capabilities
+src/ui/os_integration.cpp	/FileAssociations/.torrent
+src/ui/os_integration.cpp	RegisteredApplications/
+src/ui/os_integration.cpp	HKEY_LOCAL_MACHINE\\Software
+src/ui/os_integration.cpp	Classes/
+src/ui/os_integration.cpp	Microsoft/Windows/CurrentVersion/Explorer/FileExts/.torrent/
+src/ui/os_integration.cpp	Microsoft/Windows/Shell/Associations/UrlAssociations/
+src/ui/os_integration.cpp	UserChoiceLatest/ProgId/ProgId
+src/ui/os_integration.cpp	UserChoiceLatest/ProgId
+src/ui/os_integration.cpp	UserChoice/ProgId
+src/ui/os_integration.cpp	FileAssociations/.torrent
+src/ui/os_integration.cpp	UrlAssociations/
+src/ui/os_integration.cpp	RegisteredApplications
+src/ui/os_integration.cpp	/Application/ApplicationName
+src/ui/os_integration.cpp	Classes/
+src/ui/os_integration.cpp	Classes/.torrent/OpenWithProgids
+src/ui/os_integration.cpp	Classes/.torrent
+src/ui/os_integration.cpp	Microsoft/Windows/CurrentVersion/Run/
+src/ui/os_integration.cpp	legacy Run value -> "%1"
+src/ui/os_integration.cpp	%1: handler command -> %2
+src/ui/os_integration.cpp	Classes/
+src/ui/os_integration.cpp	.torrent: legacy class -> %1
+src/ui/os_integration.cpp	LaunchAgents
+src/ui/os_integration_mac.cpp	<?xml version="1.0" encoding="UTF-8"?>\n
+src/ui/os_integration_mac.cpp	<plist version="1.0">\n<dict>\n
+src/ui/os_integration_mac.cpp	\t<key>Label</key>\n\t<string>%1</string>\n
+src/ui/os_integration_mac.cpp	\t<key>ProgramArguments</key>\n\t<array>\n%2\t</array>\n
+src/ui/os_integration_mac.cpp	\t<key>RunAtLoad</key>\n\t<true/>\n
+src/ui/os_integration_mac.cpp	\t<key>ProcessType</key>\n\t<string>Interactive</string>\n
+src/ui/os_integration_mac.cpp	\t<key>LimitLoadToSessionType</key>\n\t<string>Aqua</string>\n
+src/ui/os_integration_mac.cpp	cannot remove %1
+src/ui/os_integration_mac.cpp	cannot write %1
+src/ui/os_integration_mac.cpp	only OctoMX.app can be the handler (this program is not inside an app bundle)
+src/ui/os_integration_mac.cpp	Launch Services refused (error %1)
+src/ui/os_integration_mac.cpp	Launch Services exist only on macOS
+src/ui/os_integration_mac.cpp	tell application "System Events" to shut down
+src/ui/os_integration_mac.cpp	/Library/LaunchAgents
+src/ui/script_driver.cpp	script line %1: %2: %3
+src/ui/script_driver.cpp	script line %1: %2: %3
+src/ui/speed_limits.cpp	Unknown
+src/ui/speed_limits.cpp	Satellite
+src/ui/speed_limits.cpp	Cable
+src/ui/speed_limits.cpp	2.5 Gbit
+src/ui/speed_limits.cpp	5 Gbit
+src/ui/speed_limits.cpp	10 Gbit+
+src/ui/speed_limits.cpp	^[0-9]*([.,][0-9]*)?\\s*[kKmMgGbBiIyYtTeEsS/pP ]*$
+src/ui/update_ui.cpp	%1 did not appear
+src/ui/update_ui.cpp	OctoMX/
+src/ui/update_ui.cpp	waited %1 ms for the previous OctoMX (pid %2) to end
+src/ui/update_ui.cpp	the previous OctoMX (pid %1) is still running after %2 s: not starting a second one
+src/ui/dialogs/about_dialog.cpp	OctoMX v%1
+src/ui/dialogs/settings_appearance.cpp	[OctoMX Color Scheme]\n
+src/ui/dialogs/settings_dialog.cpp	opennap networks
+src/ui/dialogs/settings_dialog.cpp	octomx network
+src/ui/dialogs/settings_dialog.cpp	incoming messages
+src/ui/dialogs/settings_dialog.cpp	shared files
+src/ui/dialogs/settings_pages2.cpp	ddd HH:mm
+src/ui/dialogs/setup_wizard.cpp	OctoMX
+src/ui/dialogs/simple_dialogs.cpp	Guest
+src/ui/pages/chat_page.cpp	@Guest_0000
+src/ui/pages/chat_page.cpp	/action <text>
+src/ui/pages/chat_page.cpp	/setchannelname <channel>
+src/ui/pages/chat_page.cpp	/topic <topic>
+src/ui/pages/chat_page.cpp	/setmotd <motd text>
+src/ui/pages/chat_page.cpp	/limit <maxusers>
+src/ui/pages/chat_page.cpp	/redirect <channel>
+src/ui/pages/chat_page.cpp	/watchcmds [<minlevel> <maxlevel>]
+src/ui/pages/chat_page.cpp	/level_disp_ops <level>
+src/ui/pages/chat_page.cpp	/level_disp_voice <level>
+src/ui/pages/chat_page.cpp	/level_kick <level>
+src/ui/pages/chat_page.cpp	/level_ban <level>
+src/ui/pages/chat_page.cpp	/level_topic <level>
+src/ui/pages/chat_page.cpp	/level_motd <level>
+src/ui/pages/chat_page.cpp	/setdefbanmin <minutes>
+src/ui/pages/chat_page.cpp	/setssbthreshsec <seconds>
+src/ui/pages/chat_page.cpp	/setssbmin <minutes>
+src/ui/pages/chat_page.cpp	/level [<user>]
+src/ui/pages/chat_page.cpp	/login <passphrase>
+src/ui/pages/chat_page.cpp	/setuserlevel <user> <level 5-230>
+src/ui/pages/chat_page.cpp	/setdeflevel <level 5-230>
+src/ui/pages/chat_page.cpp	/setvoicelevel <level 5-230>
+src/ui/pages/chat_page.cpp	/mklogin <access level 5-230> <passphrase>
+src/ui/pages/chat_page.cpp	/rmlogin <passphrase>
+src/ui/pages/chat_page.cpp	/kick <user>
+src/ui/pages/chat_page.cpp	/ban <user> [minutes]
+src/ui/pages/chat_page.cpp	/kickban <user> [minutes]
+src/ui/pages/chat_page.cpp	/banip <user> <ip>[/nm] [minutes]
+src/ui/pages/chat_page.cpp	/unban <user>
+src/ui/pages/chat_page.cpp	/opmsg <message>
+src/ui/pages/transfers_page.cpp	Normal
+src/ui/pages/transfers_page.cpp	Normal
+src/ui/pages/transfers_page.cpp	Queuing
+src/ui/pages/transfers_page.cpp	File Transfers
+src/ui/pages/transfers_page.cpp	Queuing
+src/ui/pages/transfers_page.cpp	File Transfers
+src/ui/kit/classic_style.cpp	Windows
+src/ui/kit/core_text.cpp	CoreText
+src/ui/kit/core_text.cpp	Settings
+src/ui/kit/core_text.cpp	^([-+]?\\d+)(?:\\.(\\d+))?(?:( ?)(B|KB|kB|MB|GB|TB|KiB|MiB|GiB|TiB|B/s|KB/s|kB/s|MB/s|GB/s|KiB/s|MiB/s|bytes|byte|%|s|ms|min|h|kbps|k|M))?$
+src/ui/kit/core_text.cpp	Format
+src/ui/kit/core_text.cpp	speed in megabytes per second
+src/ui/kit/core_text.cpp	speed in kilobytes per second
+src/ui/kit/core_text.cpp	coreText typed
+src/ui/kit/core_text.cpp	unit: bytes
+src/ui/kit/core_text.cpp	unit: kilobytes (1024 bytes)
+src/ui/kit/core_text.cpp	unit: megabytes
+src/ui/kit/core_text.cpp	unit: gigabytes
+src/ui/kit/core_text.cpp	unit: terabytes
+src/ui/kit/fit_check.cpp	column title
+src/ui/kit/fit_check.cpp	menu entry
+src/ui/kit/fit_check.cpp	menu tool tip
+src/ui/kit/fit_check.cpp	" runs into 
+src/ui/kit/fit_check.cpp	" needs %1 px, has %2
+src/ui/kit/fit_check.cpp	" has the same letter as 
+src/ui/kit/fit_check.cpp	\\b(OctoMX|WinMX|BitTorrent|eD2k|ED2K|Kad|Gnutella|Soulseek|I2P|UPnP|NAT-PMP|PCP|HTTPS?|DHT|TCP|UDP|IP|URL|API|
+src/ui/kit/fit_check.cpp	OpenNap|WPN|Tahoma|Qt|Linux|Windows|macOS|Ubuntu|Debian|Big|Buck|Bunny|Sintel|DemoUser|DemoFriend|OctoMX Lobby|
+src/ui/kit/fit_check.cpp	window title
+src/ui/kit/fit_check.cpp	tool tip
+src/ui/kit/fit_check.cpp	place holder
+src/ui/kit/icons.cpp	...ddP..dd.dd..Pdd..
+src/ui/kit/icons.cpp	........PhhPPPPPS.......
+src/ui/kit/icons.cpp	.......PwwwPPPwwwS......
+src/ui/kit/icons.cpp	..........PhhPPPPPPS........
+src/ui/kit/icons.cpp	.........PwkkwPPwkkwS.......
+src/ui/kit/icons.cpp	.........PwkkwPPwkkwS.......
+src/ui/kit/icons.cpp	.............PhhPPPPP...........
+src/ui/kit/icons.cpp	............PhhPPPPPSP..........
+src/ui/kit/icons.cpp	...........PhhPPPPPPPSP.........
+src/ui/kit/icons.cpp	...............PhhPPPPPPPPS.............
+src/ui/kit/icons.cpp	..............PhhPPPPPPPPPPS............
+src/ui/kit/icons.cpp	.............PhhPPPPPPPPPPPPS...........
+src/ui/kit/icons.cpp	.............PwwwwwwPPwwwwwwS...........
+src/ui/kit/icons.cpp	.............PwwkkwwPPwwkkwwS...........
+src/ui/kit/icons.cpp	.............PwwkkwwPPwwkkwwS...........
+src/ui/kit/launcher.cpp	org.freedesktop.FileManager1
+src/ui/kit/launcher.cpp	/org/freedesktop/FileManager1
+src/ui/kit/launcher.cpp	org.freedesktop.FileManager1.ShowItems
+src/ui/kit/launcher.cpp	ProgramFiles
+src/ui/kit/launcher.cpp	ProgramW6432
+src/ui/kit/launcher.cpp	ProgramFiles(x86)
+src/ui/kit/launcher.cpp	VLC media player
+src/ui/kit/launcher.cpp	Windows Media Player
+src/ui/kit/launcher.cpp	VLC media player
+src/ui/kit/launcher.cpp	/Applications
+src/ui/kit/launcher.cpp	/Applications
+src/ui/kit/launcher.cpp	/System/Applications
+src/ui/kit/launcher.cpp	VLC media player
+src/ui/kit/launcher.cpp	QuickTime Player
+src/ui/kit/launcher.cpp	QuickTime Player.app
+src/ui/kit/launcher.cpp	VLC media player
+src/ui/kit/launcher.cpp	Celluloid
+src/ui/kit/launcher.cpp	Videos (Totem)
+src/ui/kit/session.cpp	MP3 Audio - Any Bitrate
+src/ui/kit/session.cpp	Video (.avi .asf .mpg .mpeg)
+src/ui/kit/session.cpp	Pictures (.jpg .png .jpeg .gif)
+src/ui/kit/session.cpp	Audio (.mp3 .ogg)
+src/ui/kit/session.cpp	Video (.asf .avi .mpg .mpeg)
+src/ui/kit/session.cpp	Pictures (.png .jpg .jpeg .gif)
+src/ui/kit/session.cpp	Text (.txt .rtf .pdf)
+src/ui/kit/session.cpp	HTML (.htm .html)
+src/ui/kit/session.cpp	Archive (.zip .iso .rar .r##)
+src/ui/kit/session.cpp	Executable (.exe)
+src/ui/kit/session.cpp	Other Audio (.mpc .au .aif .wav .midi)
+src/ui/kit/session.cpp	Server Lists (.met .wsx)
+src/ui/kit/session.cpp	Torrents (.torrent)
+src/ui/kit/session.cpp	Colour Schemes (.clr)
+src/ui/kit/session.cpp	Unknown
+src/ui/kit/session.cpp	Satellite
+src/ui/kit/session.cpp	Cable
+src/ui/kit/session.cpp	2.5 Gbit
+src/ui/kit/session.cpp	5 Gbit
+src/ui/kit/session.cpp	10 Gbit+
+src/ui/kit/sound.cpp	PlaySound
+src/ui/kit/theme.cpp	Tahoma
+src/ui/kit/theme.cpp	Tahoma
+src/ui/kit/theme.cpp	Tahoma
+src/ui/kit/theme.cpp	Sans Serif
+src/ui/kit/theme.cpp	/../Resources/fonts
+src/ui/kit/theme.cpp	Search Transfers Networks Shared Files 0123456789 kbps MB/s 
+src/ui/kit/theme.cpp	The quick brown fox jumps over the lazy dog
+src/ui/kit/theme.cpp	Tahoma
+src/ui/kit/tips.cpp	MenuTips
+src/ui/kit/tips.cpp	Paste Link...
+src/ui/kit/tips.cpp	Open Torrent File...
+src/ui/kit/tips.cpp	Pause All
+src/ui/kit/tips.cpp	Resume All
+src/ui/kit/tips.cpp	Retry
+src/ui/kit/tips.cpp	Enter Remote Queue
+src/ui/kit/tips.cpp	Enter Queue
+src/ui/kit/tips.cpp	Bandwidth Priority
+src/ui/kit/tips.cpp	Priority
+src/ui/kit/tips.cpp	Delete File...
+src/ui/kit/tips.cpp	Trim 10K from end of file
+src/ui/kit/tips.cpp	Find Sources Now
+src/ui/kit/tips.cpp	Why Is This Slow?...
+src/ui/kit/tips.cpp	Search For Alternates...
+src/ui/kit/tips.cpp	Search For Similar...
+src/ui/kit/tips.cpp	Select Files...
+src/ui/kit/tips.cpp	Change Destination...
+src/ui/kit/tips.cpp	Start Transfer
+src/ui/kit/tips.cpp	Enqueue
+src/ui/kit/tips.cpp	Play
+src/ui/kit/tips.cpp	Open
+src/ui/kit/tips.cpp	Open File
+src/ui/kit/tips.cpp	Open Containing Folder
+src/ui/kit/tips.cpp	Open Folder
+src/ui/kit/tips.cpp	Copy Magnet Link
+src/ui/kit/tips.cpp	Copy ed2k Link
+src/ui/kit/tips.cpp	Copy Name
+src/ui/kit/tips.cpp	Browse
+src/ui/kit/tips.cpp	Send Message
+src/ui/kit/tips.cpp	Whois
+src/ui/kit/tips.cpp	Add To Hotlist
+src/ui/kit/tips.cpp	Ping
+src/ui/kit/tips.cpp	Ignore
+src/ui/kit/tips.cpp	Chat
+src/ui/kit/tips.cpp	Perm add to list
+src/ui/kit/tips.cpp	Rename on list
+src/ui/kit/tips.cpp	Download
+src/ui/kit/tips.cpp	Manually Download
+src/ui/kit/tips.cpp	Clear Search History
+src/ui/kit/tips.cpp	Share Folder...
+src/ui/kit/tips.cpp	Un-share Folder
+src/ui/kit/tips.cpp	Refresh
+src/ui/kit/tips.cpp	Join Channel
+src/ui/kit/tips.cpp	Part Channel
+src/ui/kit/tips.cpp	Add To Favorite Channels
+src/ui/kit/tips.cpp	Add To Favorites
+src/ui/kit/tips.cpp	Add Selected Channel
+src/ui/kit/tips.cpp	Copy Channel Name
+src/ui/kit/tips.cpp	Clear Window
+src/ui/kit/tips.cpp	Time Stamps
+src/ui/kit/tips.cpp	Backscroll Limit
+src/ui/kit/tips.cpp	Hold Window Open After Part
+src/ui/kit/tips.cpp	Kick
+src/ui/kit/tips.cpp	Kick/Ban
+src/ui/kit/tips.cpp	Set Level...
+src/ui/kit/tips.cpp	Connect
+src/ui/kit/tips.cpp	Disconnect
+src/ui/kit/tips.cpp	View Server Messages
+src/ui/kit/tips.cpp	Add User...
+src/ui/kit/tips.cpp	Auto Responder
+src/ui/kit/tips.cpp	Privacy Level...
+src/ui/kit/tips.cpp	Confirm Remove
+src/ui/kit/tips.cpp	Browse on Double-Click
+src/ui/kit/translation.cpp	English
+src/ui/kit/translation.cpp	English
+src/ui/kit/translation.cpp	[Pseudo]
+src/ui/models/chat_models.cpp	%1 OctoMX
+src/ui/models/chat_models.cpp	%1 OctoMX %2
+src/ui/models/search_model.cpp	Gnutella
+src/ui/models/search_model.cpp	OctoMX
+src/ui/models/search_model.cpp	Rats
+src/ui/models/search_model.cpp	Soulseek
+src/ui/models/transfer_model.cpp	Connecting
+src/ui/models/transfer_model.cpp	Handshake
+src/ui/models/transfer_model.cpp	Connected
+src/ui/models/transfer_model.cpp	Waiting
+src/ui/models/transfer_model.cpp	Seed
+src/ui/models/transfer_model.cpp	Seeding
+src/ui/models/transfer_model.cpp	Unknown
+src/ui/models/transfer_model.cpp	Transferring
+src/ui/models/transfer_model.cpp	Unknown
+src/app/app_log.cpp	yyyy-MM-dd HH:mm:ss.zzz
+src/app/main.cpp	GetThreadDpiAwarenessContext
+src/app/main.cpp	AreDpiAwarenessContextsEqual
+src/app/main.cpp	per-monitor v2
+src/app/main.cpp	n/a (not Windows)
+src/app/main.cpp	OctoMX transfers and shares files in the background
+src/app/main.cpp	Setup Wizard test
+src/app/main.cpp	no SHA256SUMS in %1
+src/app/main.cpp	no SHA256SUMS.sig in %1: the release is not signed
+src/app/main.cpp	SHA256SUMS signature: Ed25519, key %1 (built into this program)
+src/app/main.cpp	SHA256SUMS signature: %1
+src/app/main.cpp	INFO %1 is listed but not in %2
+src/app/main.cpp	%1: SHA-256 %2 the signed list
+src/app/main.cpp	does NOT match
+src/app/main.cpp	%1 of %2 listed archives checked
+src/app/main.cpp	MANIFEST.txt: %1
+src/app/main.cpp	MANIFEST.txt: version %1, platform %2, %3 files, every size and SHA-256 matches
+src/app/main.cpp	MANIFEST.txt: %1
+src/app/main.cpp	MANIFEST.txt lists every file of the package
+src/app/main.cpp	files not in MANIFEST.txt: %1
+src/app/main.cpp	RESULT: verified
+src/app/main.cpp	RESULT: FAILED
+src/app/main.cpp	Profile directory.
+src/app/main.cpp	Use the demo core (no network).
+src/app/main.cpp	Demo core without time-based changes.
+src/app/main.cpp	Start page.
+src/app/main.cpp	Window client size.
+src/app/main.cpp	Grab the window and exit.
+src/app/main.cpp	Delay before the grab.
+src/app/main.cpp	Run a UI script.
+src/app/main.cpp	Start minimized.
+src/app/main.cpp	Write the app icon files.
+src/app/main.cpp	Do not show the Setup Wizard on the first start.
+src/app/main.cpp	Interface language of this run: en, it, ..., system or pseudo (not stored).
+src/app/main.cpp	ShutdownBlockReasonCreate
+src/ui/kit/translation.cpp	Segoe UI
+src/ui/kit/translation.cpp	Microsoft YaHei
+src/ui/kit/translation.cpp	Yu Gothic
+src/ui/kit/translation.cpp	Malgun Gothic
+src/ui/kit/translation.cpp	Microsoft JhengHei
+src/ui/kit/translation.cpp	Arial
+src/ui/kit/translation.cpp	Arial Unicode MS
+src/ui/kit/translation.cpp	Lucida Grande
+src/ui/kit/translation.cpp	PingFang SC
+src/ui/kit/translation.cpp	Hiragino Sans
+src/ui/kit/translation.cpp	Apple SD Gothic Neo
+src/ui/kit/translation.cpp	Geeza Pro
+src/ui/kit/translation.cpp	Noto Sans
+src/ui/kit/translation.cpp	Noto Sans CJK SC
+src/ui/kit/translation.cpp	Noto Sans Arabic
+src/ui/kit/translation.cpp	Noto Sans Hebrew
+src/ui/kit/translation.cpp	Droid Sans Fallback
+src/ui/kit/translation.cpp	WenQuanYi Micro Hei
+src/ui/kit/translation.cpp	DejaVu Sans
+src/ui/kit/translation.cpp	OctoMX Tahoma
+src/ui/kit/translation.cpp	Tahoma
+# [lang-1] rebase onto main cb42515 (themes, rename, iss-13), reviewed: os_integration.cpp, the theme file type
+#   (shared-mime-info XML, the desktop file of the installer, the macOS document type); plain_text.cpp, iss-13's
+#   own rich text template and D-Bus names; theme.cpp, the sample that measures a theme's font; theme_file.cpp,
+#   file names and the [theme] section name in its messages; theme_manager.cpp, the built-in Classic theme's own
+#   name, author and description (a theme's texts, as those of every theme file: docs/THEMES.md names the built-in
+#   themes by these names) and font family names; main.cpp, command line help.
+src/ui/os_integration.cpp	<?xml version="1.0" encoding="UTF-8"?>\n
+src/ui/os_integration.cpp	  <mime-type type="application/x-octomx-theme">\n
+src/ui/os_integration.cpp	    <comment>OctoMX theme</comment>\n
+src/ui/os_integration.cpp	    <sub-class-of type="application/zip"/>\n
+src/ui/os_integration.cpp	    <glob pattern="*.octotheme"/>\n
+src/ui/os_integration.cpp	[Desktop Entry]\nType=Application\nName=%1\nComment=Install an OctoMX theme\nExec=%2\n
+src/ui/os_integration.cpp	Icon=octomx\nTerminal=false\nNoDisplay=true\nMimeType=application/x-octomx-theme;\n
+src/ui/os_integration.cpp	Classes/OctoMX.octotheme
+src/ui/os_integration.cpp	OctoMX.octotheme
+src/ui/kit/plain_text.cpp	<span style="font-size:%1px%2">%3</span>
+src/ui/kit/plain_text.cpp	; font-weight:bold
+src/ui/kit/plain_text.cpp	org.freedesktop.Notifications
+src/ui/kit/plain_text.cpp	/org/freedesktop/Notifications
+src/ui/kit/plain_text.cpp	GetCapabilities
+src/ui/kit/theme.cpp	Auto Find Sources Settings Ignored 0123456789
+src/ui/kit/theme_file.cpp	Thumbs.db
+src/ui/kit/theme_file.cpp	[theme] preview
+src/ui/kit/theme_file.cpp	; An OctoMX theme. The keys are explained in docs/THEMES.md of OctoMX.\n[theme]\n
+src/ui/kit/theme_manager.cpp	Classic
+src/ui/kit/theme_manager.cpp	OctoMX
+src/ui/kit/theme_manager.cpp	The classic look: gray Windows 2000 chrome and black lists with coloured text.
+src/ui/kit/theme_manager.cpp	Sans
+src/ui/kit/theme_manager.cpp	OctoMX
+src/ui/kit/theme_manager.cpp	Sans Serif
+src/ui/kit/theme_manager.cpp	Classic
+src/app/main.cpp	Use a theme: its id (classic = the classic look), or an .octotheme file or theme folder to try without installing it.

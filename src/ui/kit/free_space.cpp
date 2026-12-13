@@ -24,6 +24,10 @@ static qint64 freeBytes(std::filesystem::path p)
 
 qint64 freeBytesOf(const QString &folder)
 {
+    // [lang-1] pictures that can be compared from run to run (the fit detector): MX_FREE_SPACE_BYTES=<n>
+    static const qint64 fixed = qEnvironmentVariableIsSet("MX_FREE_SPACE_BYTES") ? qEnvironmentVariable("MX_FREE_SPACE_BYTES").toLongLong() : -2;
+    if (fixed >= -1)
+        return fixed;
     return folder.isEmpty() ? -1 : freeBytes(QFileInfo(folder).filesystemAbsoluteFilePath());
 }
 

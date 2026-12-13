@@ -2,6 +2,7 @@
 #include "gnut_util.h"
 
 #include "mx/settings_keys.h"
+#include "mx/ui_text.h"
 
 #include <QtCore/QRandomGenerator>
 #include <QtCore/QUrl>
@@ -193,10 +194,10 @@ const SpeedClass kSpeedClasses[] = {
 
 QString speedLabel(quint32 kbps)
 {
-    if (kbps == 0) return QStringLiteral("Unknown");
+    if (kbps == 0) return MX_TR("Unknown");
     for (const SpeedClass &c : kSpeedClasses)
         if (kbps <= c.upTo) return QString::fromLatin1(c.label);
-    return QStringLiteral("10 Gbit+");
+    return MX_TR("10 Gbit+");
 }
 
 quint32 speedForConnection(const QString &connectionType)

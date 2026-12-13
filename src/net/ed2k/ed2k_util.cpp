@@ -2,6 +2,7 @@
 #include "ed2k_util.h"
 #include "ed2k_io.h"
 #include "ed2k_opcodes.h"
+#include "mx/ui_text.h"
 
 #include <QtCore/QCryptographicHash>
 #include <QtCore/QRandomGenerator>
@@ -143,9 +144,9 @@ QList<Range> rangesFromParts(const QList<bool> &parts, qint64 size)
 QString formatBytes(qint64 b)
 {
     if (b < 1024) return QStringLiteral("%1 B").arg(b);
-    if (b < 1024 * 1024) return QStringLiteral("%1 KiB").arg(b / 1024.0, 0, 'f', 1);
-    if (b < 1024LL * 1024 * 1024) return QStringLiteral("%1 MiB").arg(b / 1048576.0, 0, 'f', 1);
-    return QStringLiteral("%1 GiB").arg(b / 1073741824.0, 0, 'f', 2);
+    if (b < 1024 * 1024) return MX_TR("%1 KiB").arg(b / 1024.0, 0, 'f', 1);
+    if (b < 1024LL * 1024 * 1024) return MX_TR("%1 MiB").arg(b / 1048576.0, 0, 'f', 1);
+    return MX_TR("%1 GiB").arg(b / 1073741824.0, 0, 'f', 2);
 }
 
 } // namespace mx::ed2k

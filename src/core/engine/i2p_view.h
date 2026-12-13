@@ -15,6 +15,7 @@
 #include "core/engine/download.h"
 #include "mx/i2p.h"
 #include "mx/settings_keys.h"
+#include "mx/ui_text.h"
 
 namespace mx::engine {
 
@@ -66,12 +67,12 @@ private:
     QString addTorrent(const QString &uri, const QByteArray &file, const QString &dir, bool paused, const QList<int> &wanted, QString *error) override
     {
         if (!hidden && mode == I2pMode::Only) {
-            if (error) *error = QStringLiteral("This is a torrent, and new torrents are only used over I2P: take its magnet link or its .torrent file");
+            if (error) *error = MX_TR("This is a torrent, and new torrents are only used over I2P: take its magnet link or its .torrent file");
             return QString();
         }
         const QString id = be()->addTorrentI2p(uri, file, dir, paused, wanted, hidden ? I2pMode::Only : mode, error);
         if (id.isEmpty() || sees(id)) return id;
-        if (error) *error = QStringLiteral("This torrent is in the list already, only over I2P");
+        if (error) *error = MX_TR("This torrent is in the list already, only over I2P");
         return QString();
     }
     QString addTorrentI2p(const QString &uri, const QByteArray &file, const QString &dir, bool paused, const QList<int> &wanted, I2pMode, QString *error) override
@@ -113,7 +114,7 @@ private:
     bool renameTorrentFiles(const QString &id, const QMap<int, QString> &paths, QString *error) override
     {
         if (sees(id) || !be()->torrents().contains(id)) return be()->renameTorrentFiles(id, paths, error);
-        if (error) *error = QStringLiteral("no such torrent");
+        if (error) *error = MX_TR("no such torrent");
         return false;
     }
     bool followRenamedFile(const QString &from, const QString &to) override { return !hidden && be()->followRenamedFile(from, to); }

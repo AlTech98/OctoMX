@@ -1,0 +1,33 @@
+# tests/ui/langfit-known.txt: findings of the fit detector (mx_langfit) that do not fail the strict runs
+# (ctest ui_langfit_it_*, ui_langfit_pseudo). One per line: window<TAB>KIND<TAB>part of the finding.
+# Keep it short: a new entry needs a reason in the comment above its group.
+
+# the same place is cut or overlaps in English too (the classic layout; not made worse by a translation)
+main-chat-room	CUT	chatTabs/chatTab0
+settings-connection-options	CUT	set_connection_firewalled
+settings-other	OVERLAP	settingsPage_other/mx::ui::StaticText
+settings-advanced	CUT	advancedList/mx::ui::StaticText
+dlg-about	OVERLAP	aboutUpdateStatus
+dlg-file-download	OVERLAP	QLabel QLabel
+# long temporary paths of the test profile (their length depends on the machine)
+wizard-wizFinishPage	CUT	wizFinishPage/wizSummary
+dlg-delete-files	CUT	deleteTarget
+
+# not texts to translate: file names and extension lists, settings keys and raw values in the Advanced list,
+# the names of the languages, the log levels, a search tab with the user's words, the titles of the
+# File Launching entries as stored (the menus show them translated), a connection type name
+dlg-remove-downloads	UNTRANSLATED	removeList
+dlg-shared-file-types	UNTRANSLATED	QCheckBox type_
+main-search	UNTRANSLATED	tool tip "[
+main-search-results	UNTRANSLATED	searchTabs/searchTab
+settings-advanced	UNTRANSLATED	advancedList/
+settings-appearance	UNTRANSLATED	set_misc_language item
+wizard-welcome	UNTRANSLATED	wizLanguage item
+settings-misc-interface	UNTRANSLATED	set_misc_logLevel item
+settings-launching	UNTRANSLATED	launchTitle item
+settings-library	UNTRANSLATED	libraryTypeTable
+settings-search	UNTRANSLATED	set_search_typeButton
+settings-appearance-channel	UNTRANSLATED	color_channel_21 text "DSL"
+# Qt's own wizard buttons: translated by Qt's qtbase_<lang>.qm, which the pseudo-language does not have
+wizard-welcome	UNTRANSLATED	QWidget/wiz
+wizard-wizScreenName	UNTRANSLATED	QWidget/wizBack

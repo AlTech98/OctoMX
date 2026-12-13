@@ -9,6 +9,7 @@
 #include <QtWidgets/QLineEdit>
 #include <QtWidgets/QSpinBox>
 
+#include "ui/kit/core_text.h"
 #include "mx/services.h"
 #include "ui/dialogs/settings_dialog.h"
 #include "ui/dialogs/settings_pages.h"
@@ -31,7 +32,7 @@ QString stateText(const StreamApiState &st)
 {
     if (!st.available) return QObject::tr("This core has no streaming API.");
     if (!st.enabled) return QObject::tr("Off: nothing listens.");
-    if (!st.error.isEmpty()) return st.error;
+    if (!st.error.isEmpty()) return coreText(st.error);   // [lang-1] review 3: the core's reason, translated
     if (!st.listening) return QObject::tr("Starting...");
     QString t = QObject::tr("Listening on %1, port %2.").arg(st.addresses.join(QStringLiteral(", "))).arg(st.port);
     if (st.streams > 0)

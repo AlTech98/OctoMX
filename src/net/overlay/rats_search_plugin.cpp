@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Net::Rats: see rats_search_plugin.h and docs/research-librats.md §2 for the wire format.
+#include "mx/value_formats.h"
 #include "rats_search_plugin.h"
 
 #include "ovl_util.h"
@@ -11,6 +12,7 @@
 #include "mx/log_text.h"
 #include "mx/net_policy.h"
 #include "mx/settings_keys.h"
+#include "mx/ui_text.h"
 
 namespace mx::ovl {
 
@@ -53,6 +55,7 @@ QString shortCount(qint64 n)
 }
 
 } // namespace
+QString valueFormatShortCount(qint64 n) { return shortCount(n); }   // mx/value_formats.h
 
 RatsSearchPlugin::RatsSearchPlugin(QObject *parent) : RatsSearchApi(parent)
 {
@@ -70,7 +73,7 @@ RatsSearchPlugin::RatsSearchPlugin(QObject *parent) : RatsSearchApi(parent)
                 h.btih = btih;
                 Q_EMIT bundleFiles(h, files);
             });
-    m_lastStatus.statusText = tr("Not connected");
+    m_lastStatus.statusText = MX_TT("Not connected");
 }
 
 RatsSearchPlugin::~RatsSearchPlugin()
@@ -115,7 +118,8 @@ void RatsSearchPlugin::start()
         QString why, logWhy;
         cfg.bindAddress = mx::netpolicy::bindAddressFor(m_ctx.settings, &ok, &why, &logWhy);
         if (!v.allowed || !ok) {
-            m_lastError = v.allowed ? why : v.reason;
+            // [lang-1] review 3: bindAddressFor() gives its reason as plain text (the adapter's name inside): read whole
+            m_lastError = v.allowed ? TypedText::untyped(why) : v.reason.toTyped();
             m_lastStatus.state = ConnState::Error;
             m_lastStatus.statusText = m_lastError;
             Q_EMIT statusChanged(m_lastStatus);
@@ -169,9 +173,9 @@ void RatsSearchPlugin::start()
     }
     QString err;
     if (!m_node->start(cfg, &err)) {
-        m_lastError = err;
+        m_lastError = TypedText::either(err);   // librats' words, or one of ours
         m_lastStatus.state = ConnState::Error;
-        m_lastStatus.statusText = tr("Cannot start: %1").arg(err);
+        m_lastStatus.statusText = MX_TT("Cannot start: %1").maybe(err);
         Q_EMIT statusChanged(m_lastStatus);
         Q_EMIT logMessage(QStringLiteral("Rats: cannot start: %1").arg(err));
         return;
@@ -228,10 +232,10 @@ PluginDiagnostics RatsSearchPlugin::diagnostics() const
         b.proto = QLatin1String(proto);
         b.port = port ? port : m_wantPort;
         b.ok = port != 0;
-        if (port && m_wantPort && port != m_wantPort) b.error = QStringLiteral("port %1 busy, using %2").arg(m_wantPort).arg(port);
+        if (port && m_wantPort && port != m_wantPort) b.error = MX_TT("port %1 busy, using %2").num(m_wantPort).num(port);
         // [iss-7] the DHT on the same UDP port: said there (it had no line of its own)
-        b.purpose = dht > 0 && dht == port && b.proto == QLatin1String("UDP") ? QStringLiteral("rats-search peers and rats DHT")
-                                                                             : QStringLiteral("rats-search peers");
+        b.purpose = dht > 0 && dht == port && b.proto == QLatin1String("UDP") ? MX_TR("rats-search peers and rats DHT")
+                                                                             : MX_TR("rats-search peers");
         d.bindings << b;
     }
     if (dht > 0 && dht != port) {
@@ -240,7 +244,7 @@ PluginDiagnostics RatsSearchPlugin::diagnostics() const
         b.port = dht;
         b.ok = true;
         const bool random = setting(ratskeys::DhtPort, 0).toInt() == 0;
-        b.purpose = random ? QStringLiteral("rats DHT, random port") : QStringLiteral("rats DHT");
+        b.purpose = random ? MX_TR("rats DHT, random port") : MX_TR("rats DHT");
         b.mapByCore = false;   // a new random port every start: nothing to forward
         d.bindings << b;
     }
@@ -252,19 +256,19 @@ PluginDiagnostics RatsSearchPlugin::diagnostics() const
     }
     if (inTcp) {
         d.tcpIn = Reach::Yes;
-        d.tcpEvidence = QStringLiteral("%1 connected to us over TCP").arg(countNoun(inTcp, QStringLiteral("rats-search peer")));
+        d.tcpEvidence = MX_TT("%1 connected to us over TCP").arg(typedNoun(inTcp, MX_TR("rats-search peer")));
     }
     if (inUdp) {
         d.udpIn = Reach::Yes;
-        d.udpEvidence = QStringLiteral("%1 connected to us over UDP (may be a hole punch)").arg(countNoun(inUdp, QStringLiteral("rats-search peer")));
+        d.udpEvidence = MX_TT("%1 connected to us over UDP (may be a hole punch)").arg(typedNoun(inUdp, MX_TR("rats-search peer")));
     }
     d.externalAddress = m_node->externalAddress();
-    if (!d.externalAddress.isEmpty()) d.externalSeenBy = QStringLiteral("rats DHT / STUN");
+    if (!d.externalAddress.isEmpty()) d.externalSeenBy = MX_TT("rats DHT / STUN");
     // [iss-7] no DHT (discovery off): no DHT item, not "0 nodes" that would blame UDP
     d.dhtNodes = m_dht && dht > 0 ? m_node->dhtNodes() : -1;
     // [enc-1]
-    d.items << DiagItem{QStringLiteral("rats.encryption"), QStringLiteral("Encryption"), DiagLevel::Ok, QStringLiteral("Always on"),
-                        QStringLiteral("peer links use the Noise protocol; the rats DHT is plain UDP"), QString()};
+    d.items << DiagItem{QStringLiteral("rats.encryption"), MX_TT("Encryption"), DiagLevel::Ok, MX_TT("Always on"),
+                        MX_TT("peer links use the Noise protocol; the rats DHT is plain UDP"), ShownText()};
     return d;
 }
 
@@ -275,19 +279,23 @@ NetworkStatus RatsSearchPlugin::status() const
 
 // [iss-7] "Connecting..." says what it waits for: the DHT (no node after a minute: UDP blocked?),
 // the rats-search peers the DHT has not given yet, or peers that close the link at once
-QString RatsSearchPlugin::stuckText() const
+TypedText RatsSearchPlugin::stuckText() const
 {
     const qint64 sec = m_startedAt.elapsed() / 1000;
     if (!m_dht || !m_node || m_node->dhtPort() == 0)
-        return tr("Connecting... (no DHT: only the bootstrap peers and the peers known from before)");
+        return MX_TT("Connecting... (no DHT: only the bootstrap peers and the peers known from before)");
     const int nodes = m_node->dhtNodes();
     if (nodes == 0)
-        return m_startedAt.elapsed() >= m_udpBlockedAfterMs ? tr("Connecting... (DHT: 0 nodes after %1 s: is UDP blocked?)").arg(sec)
-                                                             : tr("Connecting... (DHT: asking the routers)");
+        return m_startedAt.elapsed() >= m_udpBlockedAfterMs ? MX_TT("Connecting... (DHT: 0 nodes after %1 s: is UDP blocked?)").num(sec)
+                                                             : MX_TT("Connecting... (DHT: asking the routers)");
     if (m_shortLinks > 0)
-        return tr("Connecting... (DHT: %1 nodes; %2 rats-search link(s) closed at once: %3)")
-            .arg(nodes).arg(m_shortLinks).arg(m_lastDropReason.isEmpty() ? tr("no reason given") : m_lastDropReason);
-    return tr("Connecting... (DHT: %1 nodes, no rats-search peers found yet)").arg(nodes);
+        // [lang-1] review 2: counted nouns; the reason is the peer's own words
+        return m_lastDropReason.isEmpty()
+                   ? MX_TT("Connecting... (DHT: %1; %2 closed at once, no reason given)")
+                         .arg(mx::typedNoun(nodes, MX_TR("node"))).arg(mx::typedNoun(m_shortLinks, MX_TR("rats-search link")))
+                   : MX_TT("Connecting... (DHT: %1; %2 closed at once: %3)")
+                         .arg(mx::typedNoun(nodes, MX_TR("node"))).arg(mx::typedNoun(m_shortLinks, MX_TR("rats-search link"))).user(m_lastDropReason);
+    return MX_TT("Connecting... (DHT: %1, no rats-search peers found yet)").arg(mx::typedNoun(nodes, MX_TR("node")));
 }
 
 void RatsSearchPlugin::updateStatus(bool force)
@@ -296,7 +304,7 @@ void RatsSearchPlugin::updateStatus(bool force)
     st.net = Net::Rats;
     if (!m_running) {
         st.state = m_lastError.isEmpty() ? ConnState::Disconnected : ConnState::Error;
-        st.statusText = m_lastError.isEmpty() ? tr("Not connected") : m_lastError;
+        st.statusText = m_lastError.isEmpty() ? MX_TT("Not connected") : m_lastError;
     } else {
         const int n = m_node ? m_node->peerCount() : 0;
         st.peers = n;
@@ -319,8 +327,8 @@ void RatsSearchPlugin::updateStatus(bool force)
             m_shortLinks = 0;
             m_stuckLogged = 0;
             st.state = ConnState::Connected;
-            st.statusText = torrents > 0 ? tr("%n peer(s), ~%1 torrents indexed", nullptr, n).arg(shortCount(torrents))
-                                         : tr("%n peer(s)", nullptr, n);
+            st.statusText = torrents > 0 ? MX_TT("%1, ~%2 torrents indexed").arg(typedNoun(n, MX_TR("peer"))).num(shortCount(torrents))
+                                         : typedNoun(n, MX_TR("peer"));
         }
     }
     const bool changed = st.state != m_lastStatus.state || st.statusText != m_lastStatus.statusText ||
@@ -339,17 +347,20 @@ QList<ServerEntry> RatsSearchPlugin::servers() const
         e.id = p.id;
         const auto it = m_peers.constFind(p.id);
         const QString ver = it != m_peers.constEnd() ? it->version : QString();
-        e.name = ver.isEmpty() ? QStringLiteral("rats peer %1").arg(p.id.left(8))
+        e.name = ver.isEmpty() ? MX_TR("rats peer %1").arg(outsideText(p.id.left(8)))
                                : QStringLiteral("Rats Search %1").arg(ver);
+        e.ownName = ver.isEmpty();   // [lang-1]
         e.address = p.address;
         e.state = ConnState::Connected;
         if (it != m_peers.constEnd()) {
             if (it->files >= 0) e.files = it->files;   // [core-5] files, not torrents
-            e.description = QStringLiteral("%1 torrents, %2 files, %3%4")
-                                .arg(it->torrents >= 0 ? shortCount(it->torrents) : QStringLiteral("?"),
-                                     it->files >= 0 ? shortCount(it->files) : QStringLiteral("?"),
-                                     p.inbound ? QStringLiteral("in") : QStringLiteral("out"),
-                                     p.transport.isEmpty() ? QString() : QStringLiteral("/") + p.transport);
+            // [lang-1] review 2: one whole text per case (the transport is a protocol name)
+            const QString torrents = it->torrents >= 0 ? shortCount(it->torrents) : QStringLiteral("?");
+            const QString files = it->files >= 0 ? shortCount(it->files) : QStringLiteral("?");
+            const TypedText dir = p.inbound ? MX_TT("in") : MX_TT("out");   // review 3: the classic wording
+            e.description = p.transport.isEmpty() ? MX_TT("%1 torrents, %2 files, %3").num(torrents).num(files).arg(dir)
+                                                  : MX_TT("%1 torrents, %2 files, %3/%4").num(torrents).num(files).arg(dir).user(p.transport);
+            e.ownDescription = true;
         }
         out << e;
     }
@@ -732,7 +743,7 @@ void RatsSearchPlugin::renewIdentity()
     if (!m_node->start(m_cfg, &err)) {
         m_running = false;
         m_tickTimer.stop();
-        m_lastError = tr("Cannot start: %1").arg(err);
+        m_lastError = MX_TT("Cannot start: %1").maybe(err);
         updateStatus(true);
         return;
     }

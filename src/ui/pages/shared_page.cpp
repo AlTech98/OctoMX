@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "ui/kit/core_text.h"
 #include "ui/pages/shared_page.h"
 
 #include <QtCore/QCoreApplication>
@@ -125,7 +126,7 @@ SharedPage::SharedPage(mx::Core *core, MainWindow *mw, QWidget *parent)
                                     : tr("Hashing %1 of %2: %3").arg(done).arg(total).arg(QFileInfo(file).fileName());
             // [hash-1] "paused", "slower while downloads run"
             if (const QString note = this->core()->library()->hashingNote(); !note.isEmpty())
-                m_scan += QStringLiteral(" (%1)").arg(note);
+                m_scan += QStringLiteral(" (%1)").arg(coreText(note));
         }
         updatePause();
         emit statusChanged();
@@ -236,9 +237,9 @@ QStringList SharedPage::statusFields() const
     QStringList f;
     // [ui-e] "74 files shared (3.20 GB)"; classic with exact byte counts: "(3 277 megs)"
     const QString amount = fmt::exactSizes() ? tr("%1 megs").arg(fmt::number(megs)) : fmt::size(m_model->totalBytes());
-    f << (n == 1 ? tr("1 file shared (%1)").arg(amount) : tr("%1 files shared (%2)").arg(n).arg(amount));
+    f << tr("%n file(s) shared (%1)", nullptr, n).arg(amount);
     if (!m_scan.isEmpty())
-        f << m_scan;
+        f << coreText(m_scan);   // [lang-1] the library's English status (its own texts are tr() already)
     else if (n > 0 && m_model->hashedCount() < n)
         f << tr("%1 of %2 files hashed").arg(QString::number(m_model->hashedCount()), QString::number(n));
     return f;
@@ -524,11 +525,11 @@ void SharedPage::deleteSelected(const QStringList &only)
         QStringList shown;
         for (const QString &f : r.failed)
             shown << QDir::toNativeSeparators(f);
-        message(tr("Delete"), tr("These could not be deleted and are still on the disk:\n\n%1\n\n%2").arg(shown.join(QLatin1Char('\n')), r.errors.value(0)));
+        message(tr("Delete"), tr("These could not be deleted and are still on the disk:\n\n%1\n\n%2").arg(shown.join(QLatin1Char('\n')), coreText(r.errors.value(0))));   // [lang-1]
         return;
     }
-    const QString what = gone.size() == 1 ? QStringLiteral("\"%1\"").arg(QFileInfo(gone.first()).fileName()) : tr("%1 items").arg(gone.size());
-    mainWindow()->showNotice(r.deleted.isEmpty() ? tr("Moved %1 to the %2.").arg(what, trash::placeName()) : tr("Deleted %1 for good.").arg(what));
+    const QString what = gone.size() == 1 ? QStringLiteral("\"%1\"").arg(QFileInfo(gone.first()).fileName()) : tr("%n items", nullptr, int(gone.size()));
+    mainWindow()->showNotice(r.deleted.isEmpty() ? tr("Moved %1 to the %2.").arg(what, coreText(trash::placeName())) : tr("Deleted %1 for good.").arg(what));
 }
 
 bool SharedPage::scriptCommand(const QString &verb, const QStringList &args, QString *error)

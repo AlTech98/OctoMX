@@ -9,6 +9,7 @@
 // per second. That keeps the node testable with a simulated network and a virtual clock.
 #pragma once
 
+#include "mx/typed_text.h"
 #include "kad_index.h"
 #include "kad_routing.h"
 #include "kad_search.h"
@@ -127,6 +128,7 @@ public:
     KadIndex &index() { return m_index; }
     const KadConfig &config() const { return m_cfg; }
     QString statusText() const;
+    mx::TypedText statusTyped() const;   // [lang-1] review 3: the same, typed
     // [diag-1] Connection Test: the state of the TCP / UDP firewall checks
     struct FirewallInfo {
         int tcpAcks = 0;            // TCP connect-backs that arrived this round (2 = open)

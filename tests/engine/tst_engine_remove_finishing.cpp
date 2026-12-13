@@ -225,7 +225,7 @@ void TstEngineRemoveFinishing::inTheMove()
     env.engine->removeDownload(id, FileRemoval(mode));
     QVERIFY(t.elapsed() < 500);   // nothing waits for the move on this thread
     // the Transfers row says the removal was taken (the state stays Verifying)
-    QCOMPARE(env.info(id).statusText, engine::Download::removalStatusText());
+    QCOMPARE(QString(env.info(id).statusText), engine::Download::removalStatusText().english());
     QCOMPARE(env.info(id).state, TransferState::Verifying);
     // the row stays while the move runs; asking again changes nothing
     QCOMPARE(rows.count(), 0);
@@ -289,7 +289,7 @@ void TstEngineRemoveFinishing::moveFailsWhileRemoved()
     QSignalSpy deleted(env.engine.get(), &TransferService::downloadFilesDeleted);
     env.engine->removeDownload(id, FileRemoval(mode));
     QCOMPARE(removed.count(), 0);
-    QCOMPARE(env.info(id).statusText, engine::Download::removalStatusText());
+    QCOMPARE(QString(env.info(id).statusText), engine::Download::removalStatusText().english());
     hold.release = true;
     QVERIFY(QTest::qWaitFor([&] { return removed.count() == 1; }, 15000));
     QCOMPARE(removed.at(0).at(1).toBool(), false);   // removed as a partial download

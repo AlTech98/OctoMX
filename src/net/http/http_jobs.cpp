@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "http_jobs.h"
+#include "mx/ui_text.h"
 
 #include <QtNetwork/QNetworkAccessManager>
 #include <QtNetwork/QNetworkReply>
@@ -14,7 +15,7 @@ ProbeJob::ProbeJob(QNetworkAccessManager *nam, const HttpConfig &cfg, const Http
 {
     m_overall.setSingleShot(true);
     connect(&m_overall, &QTimer::timeout, this, [this] {
-        finish(false, QStringLiteral("Timed out after %1 s").arg(m_overall.interval() / 1000));
+        finish(false, MX_TT("Timed out after %1 s").num(m_overall.interval() / 1000));
     });
 }
 
@@ -108,12 +109,12 @@ bool ProbeJob::handleErrorStatus(int st, QNetworkReply *r)
     if (st == 429 || st == 503) {
         o.retryAfterSec = parseRetryAfter(r->rawHeader("Retry-After"));
         m_out.busy = true;
-        finish(false, st == 429 ? QStringLiteral("Server busy (HTTP 429 Too Many Requests)")
-                                : QStringLiteral("Server busy (HTTP 503 Service Unavailable)"));
+        finish(false, st == 429 ? MX_TT("Server busy (HTTP 429 Too Many Requests)")   // [lang-1] review 3: the wording of main again
+                                : MX_TT("Server busy (HTTP 503 Service Unavailable)"));
         return true;
     }
-    if (st == 404 || st == 410) { finish(false, st == 404 ? QStringLiteral("File not found (HTTP 404)") : QStringLiteral("File gone (HTTP 410)"), true); return true; }
-    if (st == 401 || st == 407) { finish(false, QStringLiteral("Authentication required (HTTP %1)").arg(st), true); return true; }
+    if (st == 404 || st == 410) { finish(false, st == 404 ? MX_TT("File not found (HTTP 404)") : MX_TT("File gone (HTTP 410)"), true); return true; }
+    if (st == 401 || st == 407) { finish(false, MX_TT("Authentication required (HTTP %1)").num(st), true); return true; }
     return false;
 }
 
@@ -124,7 +125,7 @@ void ProbeJob::onHeadFinished()
     const int st = statusOf(r);
     if (isRedirectStatus(st)) {
         absorb(r, false);
-        QString err;
+        TypedText err;
         const QUrl next = m_redir.next(m_url, r, m_cfg, &err);
         if (!next.isValid()) { finish(false, err, true); return; }
         sendHead(next);
@@ -147,7 +148,7 @@ void ProbeJob::onHeadFinished()
         return;
     }
     if (st > 0 && handleErrorStatus(st, r)) return;
-    if (r->error() == QNetworkReply::SslHandshakeFailedError) { finish(false, describeError(r), true); return; }
+    if (r->error() == QNetworkReply::SslHandshakeFailedError) { finish(false, describeErrorTyped(r), true); return; }
     // HEAD refused (405/501/403/400, connection closed ...) → try a tiny ranged GET instead.
     qCDebug(lcHttp) << "HEAD refused" << st << r->error() << "→ GET fallback" << userText(m_url);
 
@@ -179,7 +180,7 @@ void ProbeJob::onGetMeta()
             if (cl >= 0) o.size = cl;
             absorb(r, true);
             if (m_mode == Fetch && m_maxBytes > 0 && cl > m_maxBytes) {
-                finish(false, QStringLiteral("Resource too large (%1 bytes, limit %2)").arg(cl).arg(m_maxBytes), true);
+                finish(false, MX_TT("Resource too large (%1 bytes, limit %2)").num(cl).num(m_maxBytes), true);
                 return;
             }
         }
@@ -190,13 +191,13 @@ void ProbeJob::onGetMeta()
         o.httpStatus = st;
         o.finalUrl = m_url;
         if (cr.valid && cr.total == 0) { o.size = 0; o.supportsRanges = true; absorb(r, true); finish(true); return; }
-        finish(false, QStringLiteral("Server rejected the range request (HTTP 416)"), true);
+        finish(false, MX_TT("Server rejected the range request (HTTP 416)"), true);
         return;
     }
     if (handleErrorStatus(st, r)) return;
     if (st >= 400) {
         o.httpStatus = st;
-        finish(false, describeError(r), st < 500);
+        finish(false, describeErrorTyped(r), st < 500);
     }
 }
 
@@ -216,7 +217,7 @@ void ProbeJob::onGetData()
     m_out.body += r->readAll();
     if (m_maxBytes > 0 && m_out.body.size() > m_maxBytes) {
         m_out.body.clear();
-        finish(false, QStringLiteral("Resource too large (more than %1 bytes)").arg(m_maxBytes), true);
+        finish(false, MX_TT("Resource too large (more than %1 bytes)").num(m_maxBytes), true);
     }
 }
 
@@ -228,7 +229,7 @@ void ProbeJob::onGetFinished()
     if (m_finished) return;
     if (isRedirectStatus(m_getStatus)) {
         absorb(r, false);
-        QString err;
+        TypedText err;
         const QUrl next = m_redir.next(m_url, r, m_cfg, &err);
         if (!next.isValid()) { finish(false, err, true); return; }
         sendGet(next);
@@ -238,14 +239,14 @@ void ProbeJob::onGetFinished()
     if (m_finished) return;
     if (r->error() != QNetworkReply::NoError && r->error() != QNetworkReply::OperationCanceledError) {
         const bool perm = r->error() == QNetworkReply::SslHandshakeFailedError || !isTransientNetworkError(r->error());
-        finish(false, describeError(r), perm);
+        finish(false, describeErrorTyped(r), perm);
         return;
     }
     if (m_getStatus == 200 || m_getStatus == 206) { finish(true); return; }
-    finish(false, m_getStatus ? QStringLiteral("Unexpected HTTP %1").arg(m_getStatus) : describeError(r));
+    finish(false, m_getStatus ? MX_TT("Unexpected HTTP %1").num(m_getStatus) : describeErrorTyped(r));
 }
 
-void ProbeJob::finish(bool ok, const QString &error, bool permanent)
+void ProbeJob::finish(bool ok, const TypedText &error, bool permanent)
 {
     if (m_finished) return;
     m_finished = true;
@@ -257,7 +258,8 @@ void ProbeJob::finish(bool ok, const QString &error, bool permanent)
     }
     HttpProbeResult &o = m_out.r;
     o.ok = ok;
-    o.error = ok ? QString() : error;
+    o.why = ok ? TypedText() : error;
+    o.error = o.why.english();
     m_out.permanent = !ok && permanent;
     QString name = m_cdName;
     if (name.isEmpty()) name = fileNameFromUrl(o.finalUrl);
@@ -322,7 +324,8 @@ static void startJob(HttpProbe *self, QPointer<QObject> &jobSlot, QNetworkAccess
     if (!u.isValid()) {
         QMetaObject::invokeMethod(job, [job, url] {
             ProbeOutcome o;
-            o.r.error = QStringLiteral("Not an http(s) URL: %1").arg(url.left(200));
+            o.r.why = MX_TT("Not an http(s) URL: %1").user(url.left(200));
+            o.r.error = o.r.why.english();
             o.permanent = true;
             emit job->done(o);
         }, Qt::QueuedConnection);

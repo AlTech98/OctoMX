@@ -3,10 +3,15 @@
 #include "mx/log_text.h"
 
 #include <algorithm>
+#include <cstdio>
 
 #include <QtCore/QCoreApplication>
 #include <QtCore/QDir>
+#include <QtCore/QFile>
+#include <QtCore/QFileInfo>
 #include <QtCore/QLocale>
+#include <QtCore/QMutex>
+#include <QtCore/QSet>
 #include <QtCore/QUrl>
 
 namespace mx {
@@ -14,6 +19,73 @@ namespace mx {
 ShownTextCheck g_shownTextCheck = nullptr;
 
 void setShownTextCheck(ShownTextCheck check) { g_shownTextCheck = check; }
+
+// [lang-1] the capture of shown texts (mx/log_text.h)
+namespace {
+QString g_captureFile;
+QMutex g_captureMutex;
+QSet<QString> g_captured;
+std::FILE *g_captureOut = nullptr;
+struct CaptureFromEnvironment {
+    CaptureFromEnvironment()
+    {
+        const QByteArray dir = qgetenv("MX_SHOWN_TEXT_CAPTURE");
+        if (dir.isEmpty())
+            return;
+        QDir().mkpath(QString::fromLocal8Bit(dir));
+        g_captureFile = QDir(QString::fromLocal8Bit(dir)).filePath(QString::number(QCoreApplication::applicationPid()) + QStringLiteral(".txt"));
+        g_captureShown = true;
+    }
+};
+} // namespace
+
+bool g_captureShown = false;
+static const CaptureFromEnvironment s_captureFromEnvironment;
+
+namespace {
+QString captureEscaped(const QString &t)
+{
+    return QString(t).replace(QLatin1Char('\\'), QStringLiteral("\\\\")).replace(QLatin1Char('\n'), QStringLiteral("\\n"))
+        .replace(QLatin1Char('\t'), QStringLiteral("\\t")).replace(QChar(1), QStringLiteral("\\1")).replace(QChar(2), QStringLiteral("\\2"));
+}
+
+void writeCaptureLine(const QString &line)
+{
+    QMutexLocker lock(&g_captureMutex);
+    if (g_captured.contains(line) || g_captured.size() > 200000)
+        return;
+    g_captured.insert(line);
+    if (!g_captureOut) {
+        // [lang-1] review 3: <program>-<pid>.txt, so the test can say how many programs it read
+        const QString exe = QCoreApplication::instance() ? QFileInfo(QCoreApplication::applicationFilePath()).completeBaseName() : QString();
+        const QString file = exe.isEmpty() ? g_captureFile
+                                           : QFileInfo(g_captureFile).absolutePath() + QLatin1Char('/') + exe + QLatin1Char('-')
+                                                 + QFileInfo(g_captureFile).fileName();
+        g_captureOut = std::fopen(QFile::encodeName(file).constData(), "a");
+    }
+    if (!g_captureOut)
+        return;
+    const QByteArray utf8 = line.toUtf8();
+    std::fwrite(utf8.constData(), 1, size_t(utf8.size()), g_captureOut);
+    std::fputc('\n', g_captureOut);
+    std::fflush(g_captureOut);
+}
+} // namespace
+
+void captureShownText(const QString &text, const char *sink)
+{
+    if (text.trimmed().isEmpty())
+        return;
+    writeCaptureLine(QString::fromLatin1(sink) + QLatin1Char('\t') + captureEscaped(text));
+}
+
+void captureShownPair(const QString &english, const QString &shownMarked, const QString &lang, const char *sink)
+{
+    if (english.trimmed().isEmpty())
+        return;
+    writeCaptureLine(QString::fromLatin1(sink) + QLatin1Char('\t') + lang + QLatin1Char('\t') + captureEscaped(english) + QLatin1Char('\t')
+                     + captureEscaped(shownMarked));
+}
 
 QString userText(const QString &text)
 {
@@ -185,6 +257,26 @@ Sentence &Sentence::arg(const QString &programText)
 {
     m_shown.fill(programText);
     m_logged.fill(programText);
+    m_typed.ours(programText);
+    return *this;
+}
+
+// [lang-1] review 3: a sentence or a typed text of ours in it, filled in one pass like the rest (its own values are a
+// value here: never searched for a %n again)
+Sentence &Sentence::arg(const Sentence &inner)
+{
+    m_shown.fill(inner.m_shown.text);
+    m_logged.fill(inner.m_logged.text);
+    m_typed.arg(inner.m_typed);
+    return *this;
+}
+
+Sentence &Sentence::arg(const TypedText &inner)
+{
+    const QString english = inner.english(), logged = inner.logged();
+    m_shown.fill(english);
+    m_logged.fill(logged);
+    m_typed.arg(inner);
     return *this;
 }
 
@@ -193,6 +285,7 @@ Sentence &Sentence::arg(qint64 n)
     const QString plain = QString::number(n), localized = QLocale().toString(n);
     m_shown.fill(plain, &localized);
     m_logged.fill(plain, &localized);
+    m_typed.num(n);
     return *this;
 }
 
@@ -200,6 +293,7 @@ Sentence &Sentence::user(const QString &value)
 {
     m_shown.fill(value);
     m_logged.fill(userText(value));
+    m_typed.user(value);
     return *this;
 }
 
@@ -207,6 +301,7 @@ Sentence &Sentence::both(const QString &shown, const QString &logged)
 {
     m_shown.fill(shown);
     m_logged.fill(logged);
+    m_typed.ours(shown);
     return *this;
 }
 
@@ -214,6 +309,7 @@ Sentence &Sentence::operator+=(const Sentence &other)
 {
     m_shown.append(other.m_shown);
     m_logged.append(other.m_logged);
+    m_typed = TypedText::untyped(m_shown.text);   // pieced together: read as a whole
     return *this;
 }
 
@@ -221,6 +317,7 @@ Sentence &Sentence::operator+=(const QString &programText)
 {
     m_shown.text += programText;
     m_logged.text += programText;
+    m_typed = TypedText::untyped(m_shown.text);
     return *this;
 }
 

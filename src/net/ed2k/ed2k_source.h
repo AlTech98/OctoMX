@@ -38,6 +38,7 @@ public:
     mx::SearchSource descriptor() const override;
     State state() const override { return m_state; }
     QString stateText() const override;
+    mx::TypedText stateTyped() const override;   // [lang-1] review 3
     QString clientName() const override;
     QList<QPair<qint64, qint64>> available() const override { return m_available; }
     qint64 preferredRequestSize() const override { return PREFERRED_REQUEST; }
@@ -84,7 +85,7 @@ private:
         quint32 zTotal = 0, zGot = 0;
     };
 
-    void setPhase(Phase p, const QString &text = QString());
+    void setPhase(Phase p, const mx::TypedText &text = mx::TypedText());
     void updateState();
     void connectNow(bool allowObfuscation);
     void sendFileRequest();
@@ -97,7 +98,7 @@ private:
     void finishRequest(bool ok, const QString &error);
     void resetBlocks();
     void freeZ(Block &b);
-    void fail(const QString &why);
+    void fail(const mx::TypedText &why);
     void scheduleReask();
     void tick();
     void handleFileStatus(Reader &r);
@@ -115,7 +116,7 @@ private:
     QPointer<PeerConnection> m_pc;
     State m_state = Idle;
     Phase m_phase = PIdle;
-    QString m_text;
+    mx::TypedText m_text;
     QString m_remoteName;
     QString m_software;
     QList<QPair<qint64, qint64>> m_available;

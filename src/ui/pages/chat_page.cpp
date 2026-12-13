@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "ui/kit/core_text.h"
 #include "ui/pages/chat_page.h"
 
 #include <QtCore/QDir>
@@ -256,7 +257,7 @@ QString ChannelListView::selectedRoomName() const
 QStringList ChannelListView::statusFields() const
 {
     const int n = m_proxy->rowCount();
-    return {n == 1 ? tr("1 channel") : tr("%1 channels").arg(n)};
+    return {tr("%n channel(s)", nullptr, n)};
 }
 
 void ChannelListView::showFavoritesMenu()
@@ -1199,7 +1200,7 @@ void ChatPage::onMessage(const ChatMessage &m)
         for (int i = 0; i < m_pendingJoins.size(); ++i)
             if (m_pendingJoins.at(i) == m.roomId.toLower())
                 m_pendingJoins.removeAt(i--);
-        setTransientStatus(m.text);
+        setTransientStatus(coreText(m.text));
     }
 }
 

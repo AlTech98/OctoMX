@@ -34,7 +34,8 @@ public:
 
     SearchSource descriptor() const override { return m_src; }
     State state() const override { return m_state; }
-    QString stateText() const override;
+    QString stateText() const override { return stateTyped().english(); }
+    TypedText stateTyped() const override;   // [lang-1] review 3
     QString clientName() const override { return m_client; }
     QList<QPair<qint64, qint64>> available() const override;
     qint64 preferredRequestSize() const override;   // [bw-1] smaller while a download limit is on
@@ -56,7 +57,7 @@ public:
     void onGot(quint32 rq, bool ok, const QString &err);
     void peerGone();
     void linkMoved();   // [ovl-2] librats moved the peer to another link: what was in flight may be lost
-    void fail(const QString &why);
+    void fail(const TypedText &why);
 
 private:
     void setState(State s);
@@ -73,7 +74,7 @@ private:
     quint32 m_rqSeq = 0;
     State m_state = Idle;
     int m_queuePos = 0;
-    QString m_error;
+    TypedText m_error;
     std::deque<Req> m_reqs;
     QTimer m_timer;
     qint64 m_lastOpenMs = 0;

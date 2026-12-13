@@ -3,6 +3,7 @@
 #include "core/diag/active_checks.h"
 #include "mx/net_policy.h"
 #include "mx/types.h"
+#include "mx/ui_text.h"
 
 #include <QtCore/QElapsedTimer>
 #include <QtCore/QPointer>
@@ -82,7 +83,7 @@ void dnsLookup(QObject *ctx, const QString &host, int timeoutMs, CheckDone done)
     }
     if (netpolicy::proxyResolvesNames(g_policy)) {   // [net-2] the proxy looks names up, this computer does not
         CheckResult r;
-        r.error = QStringLiteral("not looked up here: the proxy resolves host names");
+        r.error = MX_TR("not looked up here: the proxy resolves host names");
         QTimer::singleShot(0, ctx, [once, r] { (*once)(r); });
         return;
     }
@@ -90,7 +91,7 @@ void dnsLookup(QObject *ctx, const QString &host, int timeoutMs, CheckDone done)
         CheckResult r;
         r.ms = t->elapsed();
         if (hi.error() != QHostInfo::NoError || hi.addresses().isEmpty()) {
-            r.error = hi.errorString().isEmpty() ? QStringLiteral("does not resolve") : hi.errorString();
+            r.error = hi.errorString().isEmpty() ? MX_TR("does not resolve") : hi.errorString();
         } else {
             r.ok = true;
             QStringList a;
@@ -102,7 +103,7 @@ void dnsLookup(QObject *ctx, const QString &host, int timeoutMs, CheckDone done)
     QTimer::singleShot(timeoutMs, ctx, [once, timeoutMs] {
         CheckResult r;
         r.ms = timeoutMs;
-        r.error = QStringLiteral("no answer from the DNS server within %1 s").arg(timeoutMs / 1000);
+        r.error = MX_TR("no answer from the DNS server within %1 s").arg(QString::number(timeoutMs / 1000));
         (*once)(r);
     });
 }
@@ -118,7 +119,7 @@ static void udpExchange(QObject *ctx, const QString &host, quint16 port, int tim
     QString noUdp;
     if (!netpolicy::udpAllowed(g_policy, &noUdp)) {   // [net-2] never direct UDP behind a proxy
         CheckResult r;
-        r.error = QStringLiteral("not tested: %1").arg(noUdp);
+        r.error = MX_TR("not tested: %1").arg(programText(noUdp));
         QTimer::singleShot(0, ctx, [once, r] { (*once)(r); });
         return;
     }
@@ -130,7 +131,7 @@ static void udpExchange(QObject *ctx, const QString &host, quint16 port, int tim
     QTimer::singleShot(timeoutMs, ctx, [finish, t, timeoutMs] {
         CheckResult r;
         r.ms = t->elapsed();
-        r.error = QStringLiteral("no answer within %1 s").arg(timeoutMs / 1000);
+        r.error = MX_TR("no answer within %1 s").arg(QString::number(timeoutMs / 1000));
         finish(r);
     });
     dnsLookup(ctx, host, qMin(timeoutMs, 5000), [ctx, sock, port, packet, accept, finish, t](const CheckResult &dr) {
@@ -138,7 +139,7 @@ static void udpExchange(QObject *ctx, const QString &host, quint16 port, int tim
         if (!dr.ok) {
             CheckResult r;
             r.ms = t->elapsed();
-            r.error = QStringLiteral("name does not resolve (%1)").arg(dr.error);
+            r.error = MX_TR("name does not resolve (%1)").arg(maybeProgramText(dr.error));
             finish(r);
             return;
         }
@@ -151,7 +152,7 @@ static void udpExchange(QObject *ctx, const QString &host, quint16 port, int tim
         }
         if (from.isNull() || !sock->bind(from, 0)) {
             CheckResult r;
-            r.error = QStringLiteral("cannot open a UDP socket: %1").arg(sock->errorString());
+            r.error = MX_TR("cannot open a UDP socket: %1").arg(outsideText(sock->errorString()));
             finish(r);
             return;
         }
@@ -167,7 +168,7 @@ static void udpExchange(QObject *ctx, const QString &host, quint16 port, int tim
                     r.ok = true;
                     r.answered = true;
                     r.ms = t->elapsed();
-                    r.detail = detail.isEmpty() ? QStringLiteral("answer from %1").arg(addr.toString()) : detail;
+                    r.detail = detail.isEmpty() ? MX_TR("answer from %1").arg(outsideText(addr.toString())) : detail;
                     finish(r);
                     return;
                 }
@@ -193,7 +194,7 @@ void udpTrackerHandshake(QObject *ctx, const QString &host, quint16 port, int ti
     udpExchange(ctx, host, port, timeoutMs, p, [tx](const QByteArray &d, QString *detail) {
         if (d.size() < 16) return false;
         if (qFromBigEndian<quint32>(d.constData()) != 0 || qFromBigEndian<quint32>(d.constData() + 4) != tx) return false;
-        *detail = QStringLiteral("connect handshake answered");
+        *detail = MX_TR("connect handshake answered");
         return true;
     }, std::move(done));
 }
@@ -205,7 +206,7 @@ void dhtPing(QObject *ctx, const QString &host, quint16 port, int timeoutMs, Che
     const QByteArray p = QByteArray("d1:ad2:id20:") + id + QByteArray("e1:q4:ping1:t2:mx1:y1:qe");
     udpExchange(ctx, host, port, timeoutMs, p, [](const QByteArray &d, QString *detail) {
         if (!d.startsWith('d') || !d.contains("1:t2:mx")) return false;
-        *detail = d.contains("1:y1:r") ? QStringLiteral("DHT ping answered") : QStringLiteral("DHT node answered");
+        *detail = d.contains("1:y1:r") ? MX_TR("DHT ping answered") : MX_TR("DHT node answered");
         return true;
     }, std::move(done));
 }
@@ -255,12 +256,12 @@ void publicPortCheck(QObject *ctx, QNetworkAccessManager *nam, const QString &ur
             res.error = r->errorString();
         } else if (body == "1") {
             res.ok = res.answered = true;
-            res.detail = QStringLiteral("open");
+            res.detail = MX_TR("open");
         } else if (body == "0") {
             res.answered = true;
-            res.detail = QStringLiteral("closed");
+            res.detail = MX_TR("closed");
         } else {
-            res.error = QStringLiteral("unexpected answer \"%1\"").arg(QString::fromUtf8(body.left(40)));
+            res.error = MX_TR("unexpected answer \"%1\"").arg(QString::fromUtf8(body.left(40)));
         }
         (*once)(res);
     });

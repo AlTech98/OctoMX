@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "core/download_request.h"
+#include "mx/ui_text.h"
 
 #include "mxhash/links.h"
 
@@ -23,7 +24,7 @@ bool resolveDownloadRequest(DownloadRequest &req, QString *error)
         if (lower.startsWith(QLatin1String("magnet:")) || lower.startsWith(QLatin1String("ed2k:"))) {
             const hash::ParsedLink l = hash::parseLink(uri);
             if (!l.isValid()) {
-                if (error) *error = l.error.isEmpty() ? QStringLiteral("Invalid link") : l.error;
+                if (error) *error = l.error.isEmpty() ? MX_TR("Invalid link") : l.error;
                 return false;
             }
             FileHashes h = req.hashes;
@@ -102,7 +103,7 @@ bool resolveDownloadRequest(DownloadRequest &req, QString *error)
             const QString path = lower.startsWith(QLatin1String("file:")) ? QUrl(uri).toLocalFile() : uri;
             const QFileInfo fi(path);
             if (!fi.isFile()) {
-                if (error) *error = QStringLiteral("Unsupported link or missing file: %1").arg(uri);
+                if (error) *error = MX_TR("Unsupported link or missing file: %1").arg(outsideText(uri));
                 return false;
             }
             req.uri = fi.absoluteFilePath();
@@ -125,7 +126,7 @@ bool resolveDownloadRequest(DownloadRequest &req, QString *error)
     }
     req.sources = unique;
     if (req.hashes.isEmpty() && req.uri.isEmpty() && req.sources.isEmpty()) {
-        if (error) *error = QStringLiteral("Nothing to download");
+        if (error) *error = MX_TR("Nothing to download");
         return false;
     }
     if (req.name.isEmpty()) {

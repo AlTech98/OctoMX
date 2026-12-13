@@ -68,7 +68,7 @@ void pictureRows(TransfersPage *page)
         t.name = name;
         t.size = 3654957056;
         t.done = st == TransferState::Completed || st == TransferState::Seeding ? t.size : t.size / 3;
-        t.statusText = status;
+        t.statusText = mx::ShownText::untyped(status);
         t.i2pMode = i2p;
         t.i2pNow = now;
         down->addTransfer(t);
@@ -83,7 +83,7 @@ void pictureRows(TransfersPage *page)
     add(QStringLiteral("ubuntu-22.04.5-desktop-amd64.iso"), TransferState::Seeding, QStringLiteral("Seeding"), {Net::BitTorrent}, 2, true);
     TransferInfo u = row(QStringLiteral("big_buck_bunny_480p.mkv"), TransferState::Transferring, {Net::BitTorrent});
     u.isUpload = true;
-    u.statusText = QStringLiteral("Uploading");
+    u.statusText = mx::ShownText::untyped(QStringLiteral("Uploading"));
     up->addTransfer(u);   // a seed of the library: its network is the upload's own
     TransferInfo u2 = row(QStringLiteral("debian-13.2.0-amd64-netinst.iso "), TransferState::Transferring, {});
     u2.isUpload = true;

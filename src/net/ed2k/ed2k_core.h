@@ -5,6 +5,7 @@
 // registry that keeps us from being banned.
 #pragma once
 
+#include "mx/typed_text.h"
 #include "ed2k_util.h"
 #include "kad/kad_wire.h"
 
@@ -97,8 +98,8 @@ public:
     quint16 tcpPort() const { return m_tcpPort; }
     qint64 peerConnectTimeoutMs() const;   // [net-2] connection/connectTimeoutSec
     bool listening() const { return m_listening; }
-    QString tcpBindError() const { return m_tcpError; }   // [diag-1]
-    QString udpBindError() const { return m_udpError; }
+    mx::TypedText tcpBindError() const { return m_tcpError; }   // [diag-1]; [lang-1] review 3: typed
+    mx::TypedText udpBindError() const { return m_udpError; }
     quint16 wantedUdpPort() const { return m_wantUdp; }
     LocalCaps &caps() { return m_caps; }
     bool cryptSupported() const { return m_cryptSupported; }
@@ -273,7 +274,7 @@ private:
     quint16 m_tcpPort = 4662;
     quint16 m_udpPort = 4672;
     bool m_listening = false;
-    QString m_tcpError, m_udpError;   // [diag-1]
+    mx::TypedText m_tcpError, m_udpError;   // [diag-1]
     quint16 m_wantUdp = 0;
     bool m_running = false;
     bool m_inited = false;

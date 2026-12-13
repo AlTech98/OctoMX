@@ -195,17 +195,16 @@ int activeRuns(const QByteArray &state)
 
 QString tipLine(qint64 done, qint64 size, const QByteArray &state)
 {
-    auto tr = [](const char *s) { return QCoreApplication::translate("PieceBar", s); };
     QString line;
     if (size > 0)
-        line = tr("%1 of %2 (%3 %)").arg(fmt::size(done), fmt::size(size)).arg(fmt::percentInt(done, size));
+        line = QCoreApplication::translate("PieceBar", "%1 of %2 (%3 %)").arg(fmt::size(done), fmt::size(size)).arg(fmt::percentInt(done, size));
     else
         line = fmt::size(done);
     const int runs = activeRuns(state);
     if (runs == 1)
-        line += tr(", 1 part downloading");
+        line += QCoreApplication::translate("PieceBar", ", 1 part downloading");
     else if (runs > 1)
-        line += tr(", %1 parts downloading").arg(runs);
+        line += QCoreApplication::translate("PieceBar", ", %1 parts downloading").arg(runs);
     return line;
 }
 

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "core/server_list.h"
+#include "mx/ui_text.h"
 
 #include <QtCore/QRegularExpression>
 #include <QtCore/QStringList>
@@ -130,7 +131,7 @@ QList<ServerListEntry> parseServerListFile(const QByteArray &data, QString *erro
     int ctrl = 0;
     for (char c : data.left(4096)) if (c == 0 || (quint8(c) < 0x09)) ++ctrl;
     if (ctrl > 0) {
-        if (error) *error = QStringLiteral("not a server list");
+        if (error) *error = MX_TR("not a server list");
         return {};
     }
     static const QRegularExpression link(QStringLiteral("ed2k://\\|server\\|([^|]+)\\|(\\d+)\\|"), QRegularExpression::CaseInsensitiveOption);
@@ -154,7 +155,7 @@ QList<ServerListEntry> parseServerListFile(const QByteArray &data, QString *erro
         if (port <= 0 || port > 65535) continue;
         out << ServerListEntry{m.captured(1) + QLatin1Char(':') + m.captured(2), m.captured(3).trimmed()};
     }
-    if (out.isEmpty() && error) *error = QStringLiteral("no servers found");
+    if (out.isEmpty() && error) *error = MX_TR("no servers found");
     return out;
 }
 

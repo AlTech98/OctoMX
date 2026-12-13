@@ -597,7 +597,7 @@ private slots:
         h.done = 1200;
         p.emitUpload(h);
         h.state = TransferState::Cancelled;
-        h.statusText = QStringLiteral("Disconnected");
+        h.statusText = mx::ShownText::untyped(QStringLiteral("Disconnected"));
         p.emitUpload(h);
         p.emitUploadFinished(h.id);
         TransferInfo got;

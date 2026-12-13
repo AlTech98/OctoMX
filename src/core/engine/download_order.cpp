@@ -13,6 +13,7 @@
 #include "mx/download_order.h"
 #include "mx/log_text.h"
 #include "mx/settings_keys.h"
+#include "mx/ui_text.h"
 
 #include <QtCore/QDir>
 #include <QtCore/QFile>
@@ -281,13 +282,13 @@ QString Download::preparePreview(int fileIndex, QString *error)
         return QString();
     };
     if (m_host->settings() && !m_host->settings()->b(keys::launch::PreviewIncomplete) && !isFinished())
-        return fail(QStringLiteral("Previewing incomplete files is switched off (Settings, File Launching, Launch Options)."));
+        return fail(MX_TR("Previewing incomplete files is switched off (Settings, File Launching, Launch Options)."));
     QString path;
     if (!m_torrent && fileIndex >= 0) fileIndex = -1;
     const PreviewFile pf = previewOf(fileIndex, &path);
-    if (!pf.media) return fail(pf.reason.isEmpty() ? QStringLiteral("Preview: not an audio or video file") : pf.reason);
+    if (!pf.media) return fail(pf.reason.isEmpty() ? MX_TR("Preview: not an audio or video file") : pf.reason);
     if (!pf.ready) return fail(pf.reason);
-    if (path.isEmpty() || !QFileInfo::exists(path)) return fail(QStringLiteral("The partial file is not on disk yet."));
+    if (path.isEmpty() || !QFileInfo::exists(path)) return fail(MX_TR("The partial file is not on disk yet."));
     // BitTorrent writes every file at its final place and offsets (sparse / preallocated), and a
     // complete file is complete: the player reads it in place
     if (m_torrent || isFinished()) return path;
@@ -309,7 +310,7 @@ QString Download::preparePreview(int fileIndex, QString *error)
     }
     QString err;
     if (!copyForPreview(path, target, pf.size, pf.headBytes, qMin<qint64>(pf.tailBytes, 256LL << 20), &err))
-        return fail(QStringLiteral("Cannot prepare the preview: %1").arg(err));
+        return fail(MX_TR("Cannot prepare the preview: %1").arg(maybeProgramText(err)));
     m_previewPath = target;
     qCInfo(lcEngine) << m_rec.id << "preview: temporary copy (no hard link possible)" << userText(target);
     return target;

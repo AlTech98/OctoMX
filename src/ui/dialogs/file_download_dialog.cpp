@@ -67,7 +67,7 @@ FileDownloadDialog::FileDownloadDialog(const SearchHit &hit, const QList<Partial
     text(this, hit.fileName, 26, 27)->setObjectName(QStringLiteral("fdFileName"));
     const SearchSource src = hit.sources.value(0);
     const QString who = hit.sources.size() == 1 ? (src.user.name.isEmpty() ? src.user.id : src.user.name)
-                                                : tr("%1 users").arg(hit.sources.size());
+                                                : tr("%n users", nullptr, int(hit.sources.size()));
     text(this, tr("from %1").arg(who), 28, 53, 180);
     text(this, tr("on %1").arg(hit.sources.size() == 1 ? netName(src.net) : tr("OctoMX")), 189, 53, 200);
     text(this, tr("may be resumed from partially downloaded file(s) on your computer."), 12, 74);

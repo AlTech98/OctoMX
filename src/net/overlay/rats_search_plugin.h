@@ -104,7 +104,7 @@ private:
     QList<QByteArray> m_hashOrder;
     QTimer m_flushTimer, m_tickTimer;
     NetworkStatus m_lastStatus;
-    QString m_lastError;
+    TypedText m_lastError;   // [lang-1] review 3: typed
     bool m_serversDirty = false;
     // [iss-7] while there is no peer: what the start is waiting for (status text, once-a-minute log)
     bool m_dht = false;              // the DHT runs (off with MX_OVERLAY_DISCOVERY=0 and no routers)
@@ -120,7 +120,7 @@ private:
     qint64 m_renewAfterMs = 90000;
     int m_renewMinNodes = 8;
     void renewIdentity();
-    QString stuckText() const;
+    TypedText stuckText() const;
 };
 
 } // namespace mx::ovl

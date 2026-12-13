@@ -1,13 +1,50 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ui/kit/format.h"
 
+#include <QtCore/QCoreApplication>
 #include <QtCore/QDateTime>
 #include <QtCore/QLocale>
 #include <QtGui/QFontMetrics>
 
+#include "ui/kit/translation.h"
+
 namespace mx::ui::fmt {
 
 namespace {
+// [lang-1] the words and units of this file in the language shown (looked up once per change of the
+// translators: the lists paint these thousands of times)
+struct Words {
+    int generation = -1;
+    QString units[5], kbs, mbs, of, ofUnknown, ofUnit, pctOf, sec, minSec, min, hMin, dH, byte, bytes;
+};
+const Words &words()
+{
+    static Words w;
+    const int g = translation::generation();
+    if (w.generation == g)
+        return w;
+    w.units[0] = QCoreApplication::translate("Format", "B", "unit: bytes");
+    w.units[1] = QCoreApplication::translate("Format", "KB", "unit: kilobytes (1024 bytes)");
+    w.units[2] = QCoreApplication::translate("Format", "MB", "unit: megabytes");
+    w.units[3] = QCoreApplication::translate("Format", "GB", "unit: gigabytes");
+    w.units[4] = QCoreApplication::translate("Format", "TB", "unit: terabytes");
+    w.kbs = QCoreApplication::translate("Format", "%1 KB/s", "speed in kilobytes per second");
+    w.mbs = QCoreApplication::translate("Format", "%1 MB/s", "speed in megabytes per second");
+    w.of = QCoreApplication::translate("Format", "%1 of %2", "a part of a whole: 12 of 40 (bytes)");
+    w.ofUnknown = QCoreApplication::translate("Format", "%1 of ?", "a part of an unknown whole");
+    w.ofUnit = QCoreApplication::translate("Format", "%1 of %2 %3", "12.4 of 45.7 MB: %3 is the unit");
+    w.pctOf = QCoreApplication::translate("Format", "%1% of %2", "50% of 45.7 MB");
+    w.sec = QCoreApplication::translate("Format", "%1 s", "time left: seconds");
+    w.minSec = QCoreApplication::translate("Format", "%1 min %2 s", "time left: minutes and seconds");
+    w.min = QCoreApplication::translate("Format", "%1 min", "time left: minutes");
+    w.hMin = QCoreApplication::translate("Format", "%1 h %2 min", "time left: hours and minutes");
+    w.dH = QCoreApplication::translate("Format", "%1 d %2 h", "time left: days and hours");
+    w.byte = QCoreApplication::translate("Format", "1 byte");
+    w.bytes = QCoreApplication::translate("Format", "%1 bytes", "more than one byte, the number has digit groups");
+    w.generation = g;
+    return w;
+}
+
 QChar g_sep;
 bool g_sepSet = false;
 
@@ -95,7 +132,7 @@ QString rateKBs(qint64 bps)
 
 QString bytesOf(qint64 done, qint64 total)
 {
-    return QStringLiteral("%1 of %2").arg(number(done), number(total));
+    return words().of.arg(number(done), number(total));
 }
 
 int percentInt(qint64 done, qint64 total)
@@ -113,7 +150,7 @@ QString percent(qint64 done, qint64 total)
 
 QString partialOf(int pct, qint64 total)
 {
-    return QStringLiteral("%1% of %2").arg(pct).arg(number(total));
+    return words().pctOf.arg(pct).arg(number(total));
 }
 
 QString bitrate(int kbps)
@@ -186,7 +223,6 @@ QString sizeUnit(qint64 bytes, int *unitIndex)
     return decimals(v, places);
 }
 
-static const char *const kUnits[] = {"B", "KB", "MB", "GB", "TB"};
 
 QString size(qint64 bytes)
 {
@@ -196,15 +232,15 @@ QString size(qint64 bytes)
         return number(bytes);
     int u = 0;
     const QString n = sizeUnit(bytes, &u);
-    return n + QLatin1Char(' ') + QLatin1String(kUnits[u]);
+    return n + QLatin1Char(' ') + words().units[u];
 }
 
 QString sizeOf(qint64 done, qint64 total)
 {
     if (g_exact)
-        return total > 0 ? bytesOf(done, total) : QStringLiteral("%1 of ?").arg(number(done));
+        return total > 0 ? bytesOf(done, total) : words().ofUnknown.arg(number(done));
     if (total <= 0)
-        return QStringLiteral("%1 of ?").arg(size(qMax<qint64>(0, done)));
+        return words().ofUnknown.arg(size(qMax<qint64>(0, done)));
     int u = 0;
     const QString t = sizeUnit(total, &u);
     // the done part in the unit of the total ("12.4 of 45.7 MB"); 0 stays "0"
@@ -220,21 +256,21 @@ QString sizeOf(qint64 done, qint64 total)
         const int places = v < 9.995 ? 2 : v < 99.95 ? 1 : 0;
         d = decimals(v, places);
     }
-    return QStringLiteral("%1 of %2 %3").arg(d, t, QLatin1String(kUnits[u]));
+    return words().ofUnit.arg(d, t, words().units[u]);
 }
 
 QString sizeOfPercent(int pct, qint64 total)
 {
     if (g_exact)
         return partialOf(pct, total);
-    return QStringLiteral("%1% of %2").arg(pct).arg(size(total));
+    return words().pctOf.arg(pct).arg(size(total));
 }
 
 QString exactBytes(qint64 bytes)
 {
     if (bytes < 0)
         return QString();
-    return bytes == 1 ? QStringLiteral("1 byte") : QStringLiteral("%1 bytes").arg(number(bytes));
+    return bytes == 1 ? words().byte : words().bytes.arg(number(bytes));
 }
 
 QString rate(qint64 bps)
@@ -242,15 +278,15 @@ QString rate(qint64 bps)
     if (g_exact)
         return rateKBs(bps);
     if (bps < 1024 * 1000)
-        return decimals(bps / 1024.0, bps < 10 * 1024 ? 2 : bps < 100 * 1024 ? 1 : 0) + QStringLiteral(" KB/s");
+        return words().kbs.arg(decimals(bps / 1024.0, bps < 10 * 1024 ? 2 : bps < 100 * 1024 ? 1 : 0));
     const double m = bps / (1024.0 * 1024.0);
-    return decimals(m, m < 9.995 ? 2 : m < 99.95 ? 1 : 0) + QStringLiteral(" MB/s");
+    return words().mbs.arg(decimals(m, m < 9.995 ? 2 : m < 99.95 ? 1 : 0));
 }
 
 QString rateLong(qint64 bps)
 {
     if (g_exact)
-        return QStringLiteral("%1 bytes per second").arg(number(bps));
+        return QCoreApplication::translate("Format", "%1 bytes per second").arg(number(bps));
     return rate(bps);
 }
 
@@ -261,16 +297,16 @@ QString etaText(int s)
     if (g_exact)
         return eta(s);
     if (s < 60)
-        return QStringLiteral("%1 s").arg(s);
+        return words().sec.arg(s);
     const int m = s / 60;
     if (m < 10)
-        return QStringLiteral("%1 min %2 s").arg(m).arg(s % 60);
+        return words().minSec.arg(m).arg(s % 60);
     if (m < 60)
-        return QStringLiteral("%1 min").arg(m);
+        return words().min.arg(m);
     const int h = m / 60;
     if (h < 24)
-        return QStringLiteral("%1 h %2 min").arg(h).arg(m % 60);
-    return QStringLiteral("%1 d %2 h").arg(h / 24).arg(h % 24);
+        return words().hMin.arg(h).arg(m % 60);
+    return words().dH.arg(h / 24).arg(h % 24);
 }
 
 QString dateTime(const QDateTime &t)

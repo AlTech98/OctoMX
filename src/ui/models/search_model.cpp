@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "ui/kit/core_text.h"
 #include "ui/models/search_model.h"
 
 #include <algorithm>
@@ -59,6 +60,7 @@ QString connectionText(const QString &c)
     out = out.simplified();
     if (out.isEmpty())
         return QObject::tr("Unknown");
+    out = settingText(out);   // [lang-1] a known connection type ("Cable", "Unknown") in the interface's language
     return out.size() > 16 ? out.left(15) + QStringLiteral("...") : out;
 }
 
@@ -460,7 +462,7 @@ QColor SearchModel::overrideColor(const SearchHit &h) const
 
 QString SearchModel::suspectReason(const SearchHit &h) const
 {
-    return m_flagSuspects ? h.suspect : QString();
+    return m_flagSuspects ? coreText(h.suspect) : QString();
 }
 
 void SearchModel::setFlagSuspects(bool on)
@@ -606,15 +608,15 @@ static QVariant peersData(int peers, int role)
     case SortRole: return peers;
     case Qt::TextAlignmentRole: return int(Qt::AlignRight | Qt::AlignVCenter);
     case Qt::ToolTipRole:
-        return peers >= 0 ? QObject::tr("%1 peers known on every network").arg(fmt::number(peers)) : QObject::tr("Number of peers not known");
+        return peers >= 0 ? QObject::tr("%1 peer(s) known on every network", nullptr, int(qMin<qint64>(peers, INT_MAX))).arg(fmt::number(peers)) : QObject::tr("Number of peers not known");
     default: return {};
     }
 }
 
 static QString seedsPeersText(int seeds, int leechers)
 {
-    const QString a = seeds == 1 ? QObject::tr("1 seed") : QObject::tr("%1 seeds").arg(qMax(0, seeds));
-    const QString b = leechers == 1 ? QObject::tr("1 peer") : QObject::tr("%1 peers").arg(qMax(0, leechers));
+    const QString a = QObject::tr("%n seed(s)", nullptr, qMax(0, seeds));
+    const QString b = QObject::tr("%n peer(s)", nullptr, qMax(0, leechers));
     return a + QStringLiteral(", ") + b;
 }
 
@@ -675,7 +677,7 @@ QVariant SearchModel::hitData(const SearchHit &h, int col, int role) const
         case User: {
             // [qa-1] "1 user", never "1 users" (a torrent group with one known peer)
             const int n = torrent && seeds + leechers > 0 ? seeds + leechers : int(h.sources.size());
-            return n == 1 ? tr("1 user") : tr("%1 users").arg(n);
+            return tr("%n user(s)", nullptr, n);
         }
         case Speed: return torrent ? QStringLiteral("%1 + %2").arg(seeds).arg(leechers) : QStringLiteral("%1 + %2").arg(fast).arg(slow);
         case Ping: return {};
@@ -740,7 +742,7 @@ QString sourceStatus(const SearchSource &s, bool torrentSrc)
         // their own words, never "seeds" and "peers"
         const int all = qMax(qMax(0, s.peers), qMax(0, s.seeds));
         const int complete = qMax(0, s.seeds);
-        QString t = all == 1 ? QObject::tr("1 source") : QObject::tr("%1 sources").arg(all);
+        QString t = QObject::tr("%n source(s)", nullptr, all);
         if (complete > 0 && complete < all)
             t += QObject::tr(" (%1 complete)").arg(complete);
         parts << t;

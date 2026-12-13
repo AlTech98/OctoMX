@@ -6,6 +6,8 @@
 #include <QtCore/QList>
 #include <QtCore/QString>
 
+#include "mx/typed_text.h"
+
 namespace mx::ed2k {
 
 struct ServerInfo {
@@ -33,7 +35,7 @@ struct ServerInfo {
     int     udpPingTries = 0;
     bool    obfFailed = false;
     quint32 fastDrops = 0;          // [iss-11] M1 logins in a row closed within 30 s; cleared only by a session over 30 s
-    QString lastError;              // [iss-11] the outcome of the last failed try (not saved): shown in the list row
+    mx::TypedText lastError;              // [iss-11] the outcome of the last failed try (not saved): shown in the list row
     bool    pingedThisSession = false;
 
     QString address() const;   // "ip:port" (or "host:port" for dynamic servers without IP yet)

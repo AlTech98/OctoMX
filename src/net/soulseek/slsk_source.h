@@ -29,6 +29,7 @@ public:
     mx::SearchSource descriptor() const override { return m_src; }
     State state() const override { return m_state; }
     QString stateText() const override;
+    mx::TypedText stateTyped() const override;   // [lang-1] review 3
     QString clientName() const override { return QStringLiteral("Soulseek"); }
     QList<QPair<qint64, qint64>> available() const override;
     qint64 preferredRequestSize() const override;
@@ -56,13 +57,13 @@ public:
 
 private:
     struct Req { qint64 off, len, got; };
-    void set(State st, const QString &text);
-    void fail(const QString &why);
+    void set(State st, const mx::TypedText &text);
+    void fail(const mx::TypedText &why);
     void enqueue();                  // ask for a place in the user's queue
     void ask(bool wantFile);
     void readFile();
     void sendOffset(qint64 off);
-    void dropFile(const QString &why, bool again);
+    void dropFile(const mx::TypedText &why, bool again);
 
     QPointer<SoulseekPlugin> m_plugin;
     mx::SearchSource m_src;
@@ -70,7 +71,7 @@ private:
     bool m_latin1 = false;
     qint64 m_size;
     State m_state = Idle;
-    QString m_text;
+    mx::TypedText m_text;
     QPointer<QTcpSocket> m_file;
     QByteArray m_early;              // bytes of the file connection read before the source had it
     bool m_offsetSent = false;

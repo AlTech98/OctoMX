@@ -1,0 +1,644 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// [lang-1] The fit detector: opens every window, dialog, settings page, wizard page and menu of OctoMX
+// (frozen demo data) in one language at one interface scale and reports every control whose text is
+// cut off, elided or drawn over a neighbour, and (pseudo-language) every text that was not translated.
+//
+//   mx_langfit --lang <code> [--scale <percent>] [--shots <dir>] [--report <file>] [--strict]
+//              [--only <regex>]
+//
+// --lang     en, it, pseudo ... (the same codes as --language of octomx)
+// --scale    100, 125, 150 (MX_UI_SCALE)
+// --shots    a picture of every window to <dir>/<lang>-<scale>/<name>.png
+// --report   the findings, one per line (default: stdout)
+// --strict   exit code 1 when anything is cut, overlaps or has an '&' letter twice in one window (the
+//            completeness check of a shipped language)
+// --strict-untranslated  exit code 1 when a text does not go through tr() (pseudo-language only)
+// --known <file>  findings that do not fail a strict run (tests/ui/langfit-known.txt: the places cut in English
+//            too, names, settings keys, Qt's own buttons)
+// --only     only the windows whose name matches
+// --markup   [lang-1, iss-13] every translation of the run is replaced by markup ("<img src=...>", "<a href=...>",
+//            a style sheet) before its text: a translation file is data too. Fails (exit code 1) when a label shows
+//            such a text as rich text, or when Qt touches a source named in it (counted at Qt's file engine)
+//
+// What counts (kit/fit_check.h has the rules): a control's text needs more room than the control
+// gives it (buttons, check boxes, radio buttons, labels, the classic StaticText / WrapLabel, group box
+// titles, tabs, the items of a drop-down list), or the text of a control is drawn into a neighbour's
+// rectangle. Not counted: the cells of lists (they elide on purpose, the tool tip shows the whole text)
+// and texts made to fit on purpose (MenuButton's fitter, property "mxFitted").
+#include <QtCore/QCommandLineParser>
+#include <QtCore/QDir>
+#include <QtCore/QFile>
+#include <QtCore/QPointer>
+#include <QtCore/QRegularExpression>
+#include <QtCore/QTemporaryDir>
+#include <QtCore/QTranslator>
+#include <atomic>
+#include <QtCore/private/qabstractfileengine_p.h>
+#include <QtCore/QTimer>
+#include <QtGui/QContextMenuEvent>
+#include <QtGui/QPainter>
+#include <QtGui/QScreen>
+#include <QtWidgets/QAbstractButton>
+#include <QtWidgets/QApplication>
+#include <QtWidgets/QDialog>
+#include <QtWidgets/QLabel>
+#include <QtWidgets/QLineEdit>
+#include <QtWidgets/QMenu>
+#include <QtWidgets/QWizard>
+
+#include "mock/mock_core.h"
+#include "mx/services.h"
+#include "mx/settings_keys.h"
+#include "ui/dialogs/about_dialog.h"
+#include "ui/dialogs/auto_responders.h"
+#include "ui/dialogs/browse_window.h"
+#include "ui/dialogs/chat_warning_dialog.h"
+#include "ui/dialogs/close_prompt.h"
+#include "ui/dialogs/closing_window.h"
+#include "ui/dialogs/connection_test.h"
+#include "ui/dialogs/file_download_dialog.h"
+#include "ui/dialogs/legal_notice.h"
+#include "ui/dialogs/preview_dialog.h"
+#include "ui/dialogs/problem_report_dialog.h"
+#include "ui/dialogs/remove_dialogs.h"
+#include "ui/dialogs/rename_dialog.h"
+#include "ui/dialogs/server_messages.h"
+#include "ui/dialogs/settings_binding.h"
+#include "ui/dialogs/settings_dialog.h"
+#include "ui/dialogs/setup_wizard.h"
+#include "ui/dialogs/share_dialogs.h"
+#include "ui/dialogs/simple_dialogs.h"
+#include "ui/dialogs/trackers_dialog.h"
+#include "ui/dialogs/user_windows.h"
+#include "ui/kit/colors.h"
+#include "ui/kit/fit_check.h"
+#include "ui/kit/list_view.h"
+#include "ui/kit/plain_text.h"
+#include "ui/kit/scale.h"
+#include "ui/kit/session.h"
+#include "ui/kit/theme.h"
+#include "ui/kit/translation.h"
+#include "ui/main_window.h"
+#include "ui/pages/page.h"
+#include "ui/hotlist_pane.h"
+#include "ui/os_integration.h"
+#include "ui/tray.h"
+
+using namespace mx;
+using namespace mx::ui;
+
+namespace {
+
+struct Run {
+    QString lang;
+    int scale = 100;
+    QString shotsDir;
+    QRegularExpression only;
+    QStringList lines;      // findings
+    QStringList windows;    // inspected
+    int cut = 0, overlap = 0, untranslated = 0, header = 0, accel = 0;
+    bool markup = false;
+    int interpreted = 0, markupLabels = 0;
+    QSet<QString> seen;     // one line per finding (a page is inspected several times)
+};
+Run g;
+
+// [lang-1] --markup: every translation is markup that names a source, then the text (a translation is data from
+// outside in one sense: it must never be interpreted)
+const char kMarkupMark[] = "zorblat-lang";
+QString markupOf(const QString &text)
+{
+    return QStringLiteral("<img src=\"/dev/zero/zorblat-lang.png\"><a href=\"https://192.0.2.7/zorblat-lang\">"
+                          "<link rel=\"stylesheet\" href=\"//192.0.2.7/share/zorblat-lang.css\">&amp;</a> ") + text;
+}
+class MarkupTranslator : public QTranslator {
+public:
+    QString translate(const char *context, const char *source, const char *disambiguation, int n) const override
+    {
+        Q_UNUSED(context) Q_UNUSED(disambiguation) Q_UNUSED(n)
+        return source && *source ? markupOf(QString::fromUtf8(source)) : QString();
+    }
+    bool isEmpty() const override { return false; }
+};
+// every access of the process to a source named in the markup (a look-up, an open, a size): an engine that fails
+std::atomic<int> g_markupAccesses{0};
+class MarkupWatch : public QAbstractFileEngineHandler {
+    class Failing : public QAbstractFileEngine {
+    public:
+        bool open(QIODevice::OpenMode, std::optional<QFile::Permissions>) override { ++g_markupAccesses; return false; }
+        FileFlags fileFlags(FileFlags) const override { ++g_markupAccesses; return {}; }
+        qint64 size() const override { ++g_markupAccesses; return 0; }
+    };
+public:
+    std::unique_ptr<QAbstractFileEngine> create(const QString &name) const override
+    {
+        return name.contains(QLatin1String(kMarkupMark)) ? std::make_unique<Failing>() : nullptr;
+    }
+};
+// a label that shows a text with the markup: it must show it as written (plain), or be OctoMX's own rich text made
+// of escaped pieces (RichLabel: no tag of the markup in it)
+void checkMarkup(QWidget *top, const QString &name)
+{
+    QList<QLabel *> labels = top->findChildren<QLabel *>();
+    if (auto *l = qobject_cast<QLabel *>(top))
+        labels << l;
+    for (QLabel *l : std::as_const(labels)) {
+        const QString t = l->text();
+        if (!t.contains(QLatin1String(kMarkupMark)))
+            continue;
+        ++g.markupLabels;
+        const bool plain = l->textFormat() == Qt::PlainText || (l->textFormat() == Qt::AutoText && !Qt::mightBeRichText(t));
+        const bool escaped = !t.contains(QLatin1String("<img")) && !t.contains(QLatin1String("<a href=\"https://192.0.2.7"));
+        if (plain || escaped)
+            continue;
+        ++g.interpreted;
+        const QString line = QStringLiteral("%1\tINTERPRETED\t%2 %3").arg(name, QString::fromLatin1(l->metaObject()->className()), l->objectName());
+        if (!g.seen.contains(line)) {
+            g.seen.insert(line);
+            g.lines << line;
+        }
+    }
+}
+
+void settle(int ms = 30)
+{
+    QElapsedTimer t;
+    t.start();
+    do {
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
+    } while (t.elapsed() < ms);
+}
+
+QString safeName(QString n)
+{
+    n.replace(QRegularExpression(QStringLiteral("[^A-Za-z0-9_.-]+")), QStringLiteral("_"));
+    return n;
+}
+
+void inspect(QWidget *top, const QString &name)
+{
+    if (!top)
+        return;
+    if (g.only.isValid() && !g.only.pattern().isEmpty() && !g.only.match(name).hasMatch())
+        return;
+    settle();
+    g.windows << name;
+    if (g.markup) {
+        checkMarkup(top, name);
+        // the window in which Qt touched a source named in a translation (since the window before)
+        static int before = 0;
+        if (g_markupAccesses.load() > before) {
+            g.lines << QStringLiteral("%1\tSOURCE\t%2 file accesses to the sources named in the markup").arg(name, QString::number(g_markupAccesses.load() - before));
+            before = g_markupAccesses.load();
+        }
+        return;
+    }
+    const QList<fit::Finding> fs = fit::check(top, g.lang == QLatin1String("pseudo"));
+    for (const fit::Finding &f : fs) {
+        const QString line = QStringLiteral("%1\t%2\t%3").arg(name, fit::kindName(f.kind), f.describe());
+        const QString key = QStringLiteral("%1\t%2\t%3").arg(fit::kindName(f.kind), f.path, f.text);
+        if (g.seen.contains(key))
+            continue;
+        g.seen.insert(key);
+        g.lines << line;
+        switch (f.kind) {
+        case fit::Kind::Cut: ++g.cut; break;
+        case fit::Kind::Overlap: ++g.overlap; break;
+        case fit::Kind::Untranslated: ++g.untranslated; break;
+        case fit::Kind::Header: ++g.header; break;
+        case fit::Kind::Accel: ++g.accel; break;
+        }
+    }
+    if (!g.shotsDir.isEmpty()) {
+        QPixmap pm = top->grab();
+        // open popup menus are separate windows: composite them like the script driver does
+        for (QWidget *w : QApplication::topLevelWidgets())
+            if (auto *m = qobject_cast<QMenu *>(w); m && m->isVisible()) {
+                if (top != m) {
+                    QPainter p(&pm);
+                    p.drawPixmap(m->mapToGlobal(QPoint(0, 0)) - top->mapToGlobal(QPoint(0, 0)), m->grab());
+                }
+            }
+        pm.save(QDir(g.shotsDir).filePath(safeName(name) + QStringLiteral(".png")));
+    }
+}
+
+// a menu: its entries (fit: wider than the screen; pseudo: untranslated) and its submenus
+void inspectMenu(QMenu *m, const QString &name)
+{
+    if (!m)
+        return;
+    QPointer<QMenu> pm(m);
+    if (!m->isVisible())
+        m->popup(QPoint(10, 10));
+    settle(60);
+    if (!pm)
+        return;
+    inspect(m, name);
+    for (QAction *a : m->actions())
+        if (a->menu() && !a->menu()->actions().isEmpty())
+            inspectMenu(a->menu(), name + QLatin1Char('>') + fit::plain(a->text()));
+    if (pm)
+        pm->hide();
+}
+
+// the menus a list opens: on its first row and on the empty area
+void inspectListMenus(QWidget *root, const QString &name)
+{
+    for (MxListView *l : root->findChildren<MxListView *>()) {
+        if (!l->isVisible())
+            continue;
+        for (int pass = 0; pass < 2; ++pass) {
+            const QModelIndex idx = pass == 0 && l->visibleRowCount() > 0 ? l->visibleRow(0) : QModelIndex();
+            if (pass == 1 && !idx.isValid() && l->visibleRowCount() == 0)
+                continue;
+            // a handler may exec() the menu: a timer inspects and closes it from inside that loop
+            bool done = false;
+            const QString mname = QStringLiteral("%1.menu-%2-%3").arg(name, l->objectName(), pass == 0 ? QStringLiteral("row") : QStringLiteral("empty"));
+            QTimer::singleShot(80, qApp, [&done, mname] {
+                if (auto *m = qobject_cast<QMenu *>(QApplication::activePopupWidget())) {
+                    inspectMenu(m, mname);
+                    m->close();
+                }
+                done = true;
+            });
+            if (idx.isValid())
+                l->selectRow(idx);
+            const QPoint at = idx.isValid() ? l->viewport()->mapToGlobal(l->visualRect(idx).center())
+                                            : l->viewport()->mapToGlobal(QPoint(10, l->viewport()->height() - 5));
+            emit l->contextMenuAt(idx, at);
+            QElapsedTimer t;
+            t.start();
+            while (!done && t.elapsed() < 2000)
+                QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
+            if (auto *m = qobject_cast<QMenu *>(QApplication::activePopupWidget()))
+                m->close();
+            settle(20);
+        }
+    }
+}
+
+// close every top-level that is not the main window (a dialog opened by an action)
+void closeOthers(QWidget *keep)
+{
+    for (QWidget *w : QApplication::topLevelWidgets())
+        if (w != keep && w->isVisible() && !qobject_cast<QMenu *>(w)) {
+            if (auto *d = qobject_cast<QDialog *>(w))
+                d->reject();
+            else
+                w->close();
+        }
+    settle(20);
+}
+
+template <class D> void dialog(D *d, const QString &name)
+{
+    d->setAttribute(Qt::WA_DeleteOnClose, false);
+    d->show();
+    settle(80);
+    inspect(d, name);
+    d->hide();
+    delete d;
+    settle(10);
+}
+
+TransferInfo firstDownload(Core *core)
+{
+    const QList<TransferInfo> l = core->transfers()->downloads();
+    return l.isEmpty() ? TransferInfo() : l.first();
+}
+
+void runAll(Core *core, MainWindow *mw)
+{
+    // ---- main window: every page and its sub-tabs, the Hotlist pane, the lists' menus
+    for (const QString &id : MainWindow::pageIds()) {
+        mw->showPage(id);
+        settle(100);
+        inspect(mw, QStringLiteral("main-") + id);
+        if (Page *p = mw->page(id)) {
+            if (id == QLatin1String("networks")) {
+                for (const char *t : {"wpn", "other"}) {
+                    p->selectSubTab(QString::fromLatin1(t));
+                    settle(60);
+                    inspect(mw, QStringLiteral("main-networks-%1").arg(QString::fromLatin1(t)));
+                    inspectListMenus(p, QStringLiteral("main-networks-%1").arg(QString::fromLatin1(t)));
+                }
+            } else {
+                inspectListMenus(p, QStringLiteral("main-") + id);
+            }
+        }
+    }
+    mw->startSearch(QStringLiteral("ubuntu"));
+    settle(600);
+    inspect(mw, QStringLiteral("main-search-results"));
+    if (Page *p = mw->page(QStringLiteral("search")))
+        inspectListMenus(p, QStringLiteral("main-search-results"));
+    if (Page *p = mw->page(QStringLiteral("chat"))) {
+        mw->showPage(QStringLiteral("chat"));
+        QString err;
+        p->scriptCommand(QStringLiteral("join"), {QStringLiteral("OctoMX Lobby")}, &err);
+        settle(300);
+        inspect(mw, QStringLiteral("main-chat-room"));
+        inspectListMenus(p, QStringLiteral("main-chat-room"));
+    }
+    mw->showPage(QStringLiteral("transfers"));
+    mw->setHotlistVisible(true);
+    settle(100);
+    inspect(mw, QStringLiteral("main-hotlist"));
+    if (mw->hotlistPane())
+        inspectListMenus(mw->hotlistPane(), QStringLiteral("main-hotlist"));
+    mw->setHotlistVisible(false);
+    closeOthers(mw);
+
+    // ---- the menus of the window
+    inspectMenu(mw->helpMenu(), QStringLiteral("menu-help"));
+    inspectMenu(mw->settingsButtonMenu(), QStringLiteral("menu-settings"));
+    if (TrayController *t = TrayController::of(mw))
+        inspectMenu(t->trayMenu(), QStringLiteral("menu-tray"));
+    closeOthers(mw);
+
+    // ---- Settings: every page
+    mw->openSettings();
+    settle(200);
+    if (auto *d = mw->findChild<SettingsDialog *>()) {
+        for (const QString &id : d->pageIds()) {
+            d->showPage(id);
+            settle(40);
+            inspect(d, QStringLiteral("settings-") + QString(id).replace(QLatin1Char('/'), QLatin1Char('-')));
+        }
+        d->close();
+        settle(100);
+    }
+    closeOthers(mw);
+
+    // ---- Setup Wizard: every page (the custom path)
+    {
+        auto *wz = new SetupWizard(core);
+        wz->show();
+        settle(150);
+        inspect(wz, QStringLiteral("wizard-welcome"));
+        if (auto *c = wz->findChild<QAbstractButton *>(QStringLiteral("wizCustom")))
+            c->click();
+        for (int i = 0; i < 10; ++i) {
+            const int before = wz->currentId();
+            wz->next();
+            settle(150);
+            if (wz->currentId() == before)
+                break;
+            inspect(wz, QStringLiteral("wizard-%1").arg(wz->currentPage() && !wz->currentPage()->objectName().isEmpty()
+                                                             ? wz->currentPage()->objectName()
+                                                             : QString::number(wz->currentId())));
+        }
+        wz->hide();
+        delete wz;
+    }
+
+    // ---- the dialogs and windows
+    const TransferInfo t = firstDownload(core);
+    dialog(new AboutDialog(core, mw), QStringLiteral("dlg-about"));
+    // [lang-1] rebase round: Rename (iss-12), with its hints: a file of the new name is there, a name repaired
+    {
+        static QTemporaryDir folder;
+        QFile taken1080(folder.filePath(QStringLiteral("Big Buck Bunny 1080p.mkv")));
+        if (!taken1080.open(QIODevice::WriteOnly)) qWarning("lang_fit: cannot make the file of a taken name");
+        taken1080.close();
+        const QList<RenameDialog::Choice> one = {RenameDialog::Choice{QStringLiteral("Big Buck Bunny.mkv"), QString(), QStringLiteral("Big Buck Bunny.mkv"), folder.path()}};
+        const QList<RenameDialog::Choice> inner = {
+            RenameDialog::Choice{RenameDialog::tr("The file \"%1\"").arg(QStringLiteral("Big Buck Bunny.mkv")), QStringLiteral("Big Buck Bunny/Big Buck Bunny.mkv"), QStringLiteral("Big Buck Bunny.mkv"), QString()},
+            RenameDialog::Choice{RenameDialog::tr("The folder \"%1\" (the whole download)").arg(QStringLiteral("Big Buck Bunny")), QString(), QStringLiteral("Big Buck Bunny"), QString()}};
+        dialog(new RenameDialog(one, QStringLiteral("Big Buck Bunny.mkv"), QString(), mw), QStringLiteral("dlg-rename"));
+        auto *taken = new RenameDialog(one, QStringLiteral("Big Buck Bunny.mkv"), QString(), mw);
+        taken->edit()->setText(QStringLiteral("Big Buck Bunny 1080p.mkv"));
+        dialog(taken, QStringLiteral("dlg-rename-taken"));
+        auto *repaired = new RenameDialog(inner, QStringLiteral("Big Buck Bunny"), QString(), mw);
+        repaired->edit()->setText(QStringLiteral("Big Buck Bunny: 1080p?.mkv"));
+        dialog(repaired, QStringLiteral("dlg-rename-repaired"));
+    }
+    dialog(new LegalNotice(true, mw), QStringLiteral("dlg-legal-readonly"));
+    dialog(new LegalNotice(false, mw), QStringLiteral("dlg-legal"));
+    dialog(new ClosePrompt(true, mw), QStringLiteral("dlg-close-prompt"));
+    dialog(new ClosingWindow(mw), QStringLiteral("dlg-closing"));
+    dialog(new ChangeNameDialog(QStringLiteral("DemoUser"), mw), QStringLiteral("dlg-change-name"));
+    dialog(new CustomExtensionsDialog(QStringLiteral("mkv,iso"), mw), QStringLiteral("dlg-custom-extensions"));
+    dialog(new ServerDialog(QCoreApplication::translate("mx::ui::NetworksPage", "Add Server"), mw), QStringLiteral("dlg-server"));
+    dialog(new AddLinkDialog(mw, core->settings()), QStringLiteral("dlg-add-link"));
+    dialog(new ChatWarningDialog(mw), QStringLiteral("dlg-chat-warning"));
+    dialog(new AddIgnoreDialog(mw), QStringLiteral("dlg-add-ignore"));
+    dialog(new NewAutoResponderDialog(mw), QStringLiteral("dlg-new-auto-responder"));
+    dialog(new AutoRespondersWindow(core->settings(), mw), QStringLiteral("dlg-auto-responders"));
+    dialog(new ShareFolderDialog(QDir::tempPath(), mw), QStringLiteral("dlg-share-folder"));
+    dialog(new SharedFileTypesDialog(core->library(), core->settings(), mw), QStringLiteral("dlg-shared-file-types"));
+    dialog(new PreviewWithDialog(QStringLiteral("big_buck_bunny_720p.mkv"), QStringLiteral("player"), QStringLiteral("vlc"), mw),
+           QStringLiteral("dlg-preview-with"));
+    {
+        QList<PreviewFile> pf;
+        PreviewFile a;
+        a.index = 0;
+        a.name = QStringLiteral("big_buck_bunny_720p.mkv");
+        a.size = 158008374;
+        a.done = 52000000;
+        a.media = true;
+        a.ready = true;
+        pf << a;
+        a.index = 1;
+        a.name = QStringLiteral("big_buck_bunny_1080p.mkv");
+        a.ready = false;
+        a.reason = QStringLiteral("Preview: needs the beginning of the file");
+        pf << a;
+        dialog(new PreviewFileDialog(QStringLiteral("Big Buck Bunny"), pf, mw), QStringLiteral("dlg-preview-file"));
+    }
+    {
+        QList<RemoveItem> items;
+        RemoveItem it;
+        it.t = t;
+        it.disk.known = true;
+        it.disk.bytes = 52000000;
+        it.disk.total = 158008374;
+        it.disk.paths << QDir::temp().filePath(QStringLiteral("big_buck_bunny_720p.mkv.part"));
+        it.disk.folder = QDir::tempPath();
+        items << it;
+        dialog(new RemoveDownloadDialog(items, mw), QStringLiteral("dlg-remove-download"));
+        items << it;
+        dialog(new RemoveDownloadDialog(items, mw), QStringLiteral("dlg-remove-downloads"));
+    }
+    {
+        DeleteTexts dt;
+        dt.title = QObject::tr("Delete File");
+        dt.question = QObject::tr("Delete the file \"%1\" from your disk?").arg(QStringLiteral("big_buck_bunny_720p.mkv"));
+        dt.target = QDir::temp().filePath(QStringLiteral("big_buck_bunny_720p.mkv"));
+        dt.button = QObject::tr("Delete File");
+        dialog(new DeleteFilesDialog(dt, mw), QStringLiteral("dlg-delete-files"));
+    }
+    if (!t.id.isEmpty()) {
+        dialog(new EditTrackersDialog(core->transfers(), t, mw), QStringLiteral("dlg-edit-trackers"));
+        dialog(new EditManyTrackersDialog(core->transfers(), {t, t}, mw), QStringLiteral("dlg-edit-many-trackers"));
+    }
+    {
+        SearchHit h;
+        h.fileName = QStringLiteral("ubuntu-24.04.3-desktop-amd64.iso");
+        h.size = 6110000000LL;
+        dialog(new FileDownloadDialog(h, core->transfers()->partialFiles(), QDir::tempPath(), mw, core->settings()),
+               QStringLiteral("dlg-file-download"));
+        dialog(new LoadIncompleteDialog(core->transfers()->partialFiles(), QDir::tempPath(), mw), QStringLiteral("dlg-load-incomplete"));
+    }
+    {
+        QList<BundleFile> files;
+        for (int i = 0; i < 3; ++i) {
+            BundleFile f;
+            f.path = QStringLiteral("Big Buck Bunny/part%1.mkv").arg(i + 1);
+            f.size = 50000000 + i;
+            f.index = i;
+            files << f;
+        }
+        dialog(new BundleFilesDialog(QStringLiteral("Big Buck Bunny"), files, {0, 1}, mw), QStringLiteral("dlg-bundle-files"));
+    }
+    {
+        UserRef u;
+        u.name = QStringLiteral("DemoFriend");
+        u.net = Net::Overlay;
+        dialog(new BrowseWindow(core, mw, u), QStringLiteral("win-browse"));
+        dialog(new WhoisWindow(core, mw, u), QStringLiteral("win-whois"));
+        dialog(new PrivateMessageWindow(core, mw, u), QStringLiteral("win-private-message"));
+        dialog(new IgnoredWindow(core, mw), QStringLiteral("win-ignored"));
+    }
+    dialog(new ServerMessagesWindow(core, Net::ED2K, QString(), mw), QStringLiteral("win-server-messages"));
+    dialog(new ConnectionTestDialog(core, mw), QStringLiteral("dlg-connection-test"));
+    dialog(new ProblemReportDialog(core, false, QDateTime::currentDateTime(), mw), QStringLiteral("dlg-problem-report"));
+    closeOthers(mw);
+}
+
+} // namespace
+
+int main(int argc, char **argv)
+{
+    QCommandLineParser cl;
+    QStringList rawArgs;
+    for (int i = 0; i < argc; ++i)
+        rawArgs << QString::fromLocal8Bit(argv[i]);
+    const QCommandLineOption oLang(QStringLiteral("lang"), QStringLiteral("language"), QStringLiteral("code"), QStringLiteral("en"));
+    const QCommandLineOption oScale(QStringLiteral("scale"), QStringLiteral("percent"), QStringLiteral("pct"), QStringLiteral("100"));
+    const QCommandLineOption oShots(QStringLiteral("shots"), QStringLiteral("pictures"), QStringLiteral("dir"));
+    const QCommandLineOption oReport(QStringLiteral("report"), QStringLiteral("report file"), QStringLiteral("file"));
+    const QCommandLineOption oStrict(QStringLiteral("strict"), QStringLiteral("fail on a cut text"));
+    const QCommandLineOption oOnly(QStringLiteral("only"), QStringLiteral("window name regex"), QStringLiteral("re"));
+    const QCommandLineOption oStrictU(QStringLiteral("strict-untranslated"), QStringLiteral("fail on an untranslated text"));
+    const QCommandLineOption oKnown(QStringLiteral("known"), QStringLiteral("accepted findings"), QStringLiteral("file"));
+    const QCommandLineOption oMarkup(QStringLiteral("markup"), QStringLiteral("every translation is markup before its text"));
+    cl.addOptions({oLang, oScale, oShots, oReport, oStrict, oOnly, oStrictU, oKnown, oMarkup});
+    cl.parse(rawArgs);
+    g.lang = cl.value(oLang);
+    g.scale = cl.value(oScale).toInt();
+    g.only = QRegularExpression(cl.value(oOnly));
+    g.markup = cl.isSet(oMarkup);
+    MarkupWatch watch;   // counts only in a --markup run (no other name holds its mark)
+    qputenv("MX_UI_SCALE", QByteArray::number(g.scale));
+    qputenv("MX_DEMO_FROZEN", "1");
+    qputenv("MX_PORT_MAPPING", "0");
+    // an offscreen screen large enough for 150 % (the default 800x600 one limits the scale to 100 %)
+    QTemporaryDir screenDir;
+    if (qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM") || qgetenv("QT_QPA_PLATFORM") == "offscreen") {
+        const QString cfg = screenDir.filePath(QStringLiteral("screen.json"));
+        QFile f(cfg);
+        if (f.open(QIODevice::WriteOnly))
+            f.write("{ \"synchronousWindowSystemEvents\": false, \"windowFrameMargins\": false, \"screens\": [ { \"name\": \"fit\", "
+                    "\"x\": 0, \"y\": 0, \"width\": 2560, \"height\": 1600, \"logicalDpi\": 96, \"logicalBaseDpi\": 96, \"dpr\": 1 } ] }");
+        f.close();
+        qputenv("QT_QPA_PLATFORM", QByteArray("offscreen:configfile=") + cfg.toUtf8());
+    }
+
+    preApplicationSetup();
+    QApplication app(argc, argv);
+    // the same profile folder and free space in every run: pictures of two runs can be compared pixel by pixel
+    qputenv("MX_FREE_SPACE_BYTES", "149250000000");
+    const QString profile = QDir(QDir::tempPath()).filePath(QStringLiteral("mx_langfit-%1-%2/profile").arg(g.lang).arg(g.scale));
+    QDir(profile).removeRecursively();
+    QDir().mkpath(profile);
+    MockOptions o;
+    o.frozen = true;
+    Core *core = createMockCoreWithOptions(profile, o);
+    Colors::instance()->attach(core->settings());
+    migrateLegacySettings(core->settings());
+    translation::setForcedLanguage(g.lang);
+    translation::follow(core->settings());
+    if (translation::currentLanguage() != g.lang) {
+        fprintf(stderr, "language %s is not available (now: %s)\n", qPrintable(g.lang), qPrintable(translation::currentLanguage()));
+        return 2;
+    }
+    MarkupTranslator markup;
+    if (g.markup)
+        QCoreApplication::installTranslator(&markup);   // the last one installed is asked first
+    applyUiScale(core->settings());
+    installClassicLook(&app);
+    core->start();
+    SettingsBinder::setMessageHook([](QWidget *, const QString &, const QString &) {});
+    SettingsBinder::setAskHook([](QWidget *, const QString &, const QString &, int, int def) { return def; });
+    if (cl.isSet(oShots)) {
+        g.shotsDir = QDir(cl.value(oShots)).filePath(QStringLiteral("%1-%2").arg(g.lang).arg(g.scale));
+        QDir().mkpath(g.shotsDir);
+    }
+    auto *mw = new MainWindow(core);
+    mw->resize(SS(1024, 689));
+    mw->move(0, 0);
+    mw->show();
+    settle(400);
+    runAll(core, mw);
+
+    QStringList out;
+    out << QStringLiteral("# lang %1 scale %2: %3 windows, %4 cut, %5 overlap, %6 untranslated, %7 list headers cut, %8 accelerators twice")
+               .arg(g.lang).arg(g.scale).arg(g.windows.size()).arg(g.cut).arg(g.overlap).arg(g.untranslated).arg(g.header).arg(g.accel);
+    if (g.markup)
+        out << QStringLiteral("# markup: %1 labels showed a translated text with markup, %2 interpreted it; %3 file accesses to its sources")
+                   .arg(QString::number(g.markupLabels), QString::number(g.interpreted), QString::number(g_markupAccesses.load()));
+    out << g.lines;
+    const QByteArray text = out.join(QLatin1Char('\n')).toUtf8() + '\n';
+    if (cl.isSet(oReport)) {
+        QFile f(cl.value(oReport));
+        if (f.open(QIODevice::WriteOnly | QIODevice::Truncate))
+            f.write(text);
+        fprintf(stdout, "%s\n", qPrintable(out.first()));
+    } else {
+        fwrite(text.constData(), 1, size_t(text.size()), stdout);
+    }
+    fflush(stdout);
+    // [lang-1] --known: findings that are accepted (the same place is cut in English too, a name, a key, Qt's own
+    // button): "window<TAB>KIND<TAB>part of the line" per line; only the others fail a strict run
+    QList<QStringList> known;
+    if (cl.isSet(oKnown)) {
+        QFile kf(cl.value(oKnown));
+        if (kf.open(QIODevice::ReadOnly | QIODevice::Text))
+            for (const QString &l : QString::fromUtf8(kf.readAll()).split(QLatin1Char('\n'))) {
+                const QStringList k = l.split(QLatin1Char('\t'));
+                if (!l.startsWith(QLatin1Char('#')) && k.size() >= 3)
+                    known << k;
+            }
+    }
+    int newCut = 0, newUntranslated = 0;
+    for (const QString &l : std::as_const(g.lines)) {
+        const QStringList f = l.split(QLatin1Char('\t'));
+        if (f.size() < 3)
+            continue;
+        bool isKnown = false;
+        for (const QStringList &k : std::as_const(known))
+            isKnown = isKnown || (f.at(0) == k.at(0) && f.at(1) == k.at(1) && f.at(2).contains(k.at(2)));
+        if (isKnown)
+            continue;
+        const bool cut = f.at(1) == QLatin1String("CUT") || f.at(1) == QLatin1String("OVERLAP") || f.at(1) == QLatin1String("ACCEL");
+        const bool untr = f.at(1) == QLatin1String("UNTRANSLATED");
+        newCut += cut ? 1 : 0;
+        newUntranslated += untr ? 1 : 0;
+        if ((cut && cl.isSet(oStrict)) || (untr && cl.isSet(oStrictU)))
+            fprintf(stdout, "NOT KNOWN: %s\n", qPrintable(l));
+    }
+    const bool fail = (cl.isSet(oStrict) && newCut > 0) || (cl.isSet(oStrictU) && newUntranslated > 0) ||
+                      (g.markup && (g.interpreted > 0 || g_markupAccesses.load() > 0 || g.markupLabels == 0));
+    if (g.markup)
+        fprintf(stdout, "%s\n", qPrintable(out.at(1)));
+    delete mw;
+    core->shutdown();
+    QTimer::singleShot(3000, &app, &QCoreApplication::quit);
+    QObject::connect(core, &Core::shutdownFinished, &app, &QCoreApplication::quit);
+    app.exec();
+    delete core;
+    QDir(profile).removeRecursively();
+    return fail ? 1 : 0;
+}

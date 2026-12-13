@@ -1,0 +1,2 @@
+# [lang-1] tests/ui/lang_shown.cpp: program texts that stay English in the translated screen, and why
+# <regex on the whole English text (one line)><TAB><reason>

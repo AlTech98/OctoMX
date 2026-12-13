@@ -59,7 +59,8 @@ struct BackendHealth {
     int          lastLatencyMs = -1;
     int          consecutiveFailures = 0;
     QDateTime    backoffUntil;      // do not query before this time
-    QString      lastError;
+    QString      lastError;         // English (lastWhy.english())
+    TypedText    lastWhy;           // [lang-1] review 3: the same, typed
     int          lastResultCount = -1;
 };
 
@@ -107,7 +108,7 @@ protected:
     // Book-keeping helpers for implementations.
     void markOk(int latencyMs, int results);
     // minBackoffSec: wait at least this long (HTTP 429 "slow down", Retry-After) [diag-1]
-    void markFailed(const QString &error, int latencyMs = -1, int minBackoffSec = 0);
+    void markFailed(const TypedText &error, int latencyMs = -1, int minBackoffSec = 0);
 
     BackendHealth m_health;
     bool m_enabled = true;

@@ -5,6 +5,7 @@
 #include "ed2k_crypto.h"
 #include "ed2k_io.h"
 #include "ed2k_opcodes.h"
+#include "mx/ui_text.h"
 
 #include <QtCore/QCryptographicHash>
 #include <QtCore/QRandomGenerator>
@@ -282,7 +283,7 @@ QByteArray StreamCrypt::receive(const QByteArray &raw)
         if (data.isEmpty()) return QByteArray();
         const quint8 first = quint8(data[0]);
         if (first == PROT_EDONKEY || first == PROT_EMULE || first == PROT_PACKED) {
-            if (m_requireObf) { fail(QStringLiteral("peer is not obfuscated but we require it")); return QByteArray(); }
+            if (m_requireObf) { fail(MX_TR("peer is not obfuscated but we require it")); return QByteArray(); }
             m_state = Off;
             m_detectedPlain = true;
             if (!m_pending.isEmpty()) { m_out.append(m_pending); m_pending.clear(); }
@@ -307,12 +308,12 @@ QByteArray StreamCrypt::receive(const QByteArray &raw)
         Reader r(m_in);
         switch (m_step) {
         case A_WaitMagic:
-            if (r.u32() != MAGICVALUE_SYNC) { fail(QStringLiteral("obfuscation: bad magic from peer")); break; }
+            if (r.u32() != MAGICVALUE_SYNC) { fail(MX_TR("obfuscation: bad magic from peer")); break; }
             m_step = A_WaitMethodPad; m_want = 2; break;
         case A_WaitMethodPad: {
             const quint8 method = r.u8();
             const quint8 padLen = r.u8();
-            if (method != ENM_OBFUSCATION) { fail(QStringLiteral("obfuscation: unsupported method")); break; }
+            if (method != ENM_OBFUSCATION) { fail(MX_TR("obfuscation: unsupported method")); break; }
             if (padLen == 0) { becomeReady(); break; }
             m_step = A_WaitPadding; m_want = padLen; break;
         }
@@ -323,7 +324,7 @@ QByteArray StreamCrypt::receive(const QByteArray &raw)
             m_step = B_WaitMagic; m_want = 4; break;
         }
         case B_WaitMagic:
-            if (r.u32() != MAGICVALUE_SYNC) { fail(QStringLiteral("obfuscation: bad magic (wrong user hash?)")); break; }
+            if (r.u32() != MAGICVALUE_SYNC) { fail(MX_TR("obfuscation: bad magic (wrong user hash?)")); break; }
             m_step = B_WaitMethods; m_want = 3; break;
         case B_WaitMethods: {
             r.u8(); r.u8();
@@ -354,7 +355,7 @@ QByteArray StreamCrypt::receive(const QByteArray &raw)
             m_step = S_WaitMagic; m_want = 4; break;
         }
         case S_WaitMagic:
-            if (r.u32() != MAGICVALUE_SYNC) { fail(QStringLiteral("server obfuscation: bad magic")); break; }
+            if (r.u32() != MAGICVALUE_SYNC) { fail(MX_TR("server obfuscation: bad magic")); break; }
             m_step = S_WaitMethods; m_want = 3; break;
         case S_WaitMethods: {
             r.u8(); r.u8();

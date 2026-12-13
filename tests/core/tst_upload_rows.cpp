@@ -25,7 +25,7 @@ class TstUploadRows : public QObject {
         t.size = size;
         t.done = done;
         t.state = TransferState::Transferring;
-        t.statusText = QStringLiteral("Uploading");
+        t.statusText = mx::ShownText::untyped(QStringLiteral("Uploading"));
         t.rateUpBps = 250 * 1024;
         return t;
     }
@@ -72,7 +72,7 @@ private slots:
         TransferInfo c = row(QStringLiteral("c"), 5000, 100);
         p.emitUpload(c);
         c.state = TransferState::Completed;
-        c.statusText = QStringLiteral("Complete");
+        c.statusText = mx::ShownText::untyped(QStringLiteral("Complete"));
         p.emitUpload(c);
         p.emitUploadFinished(QStringLiteral("c"));
         QCOMPARE(end(tr, QStringLiteral("c")).statusText, QStringLiteral("Finished"));
@@ -95,7 +95,7 @@ private slots:
             TransferInfo t = row(id, 2000000, 500000);
             p.emitUpload(t);
             t.state = w.first;
-            t.statusText = w.second;
+            t.statusText = mx::ShownText::untyped(w.second);
             t.rateUpBps = 0;
             p.emitUpload(t);
             p.emitUploadFinished(id);

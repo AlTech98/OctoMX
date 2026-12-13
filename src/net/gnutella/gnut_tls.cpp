@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "gnut_tls.h"
+#include "mx/ui_text.h"
 
 #include <QtCore/QDateTime>
 #include <QtCore/QDir>
@@ -30,9 +31,9 @@ TlsMode tlsModeFromSetting(const QString &v)
 QString tlsModeName(TlsMode m)
 {
     switch (m) {
-    case TlsMode::Require: return QStringLiteral("required");
-    case TlsMode::Off: return QStringLiteral("disabled");
-    default: return QStringLiteral("preferred");
+    case TlsMode::Require: return MX_TR("required");
+    case TlsMode::Off: return MX_TR("disabled");
+    default: return MX_TR("preferred");
     }
 }
 
@@ -54,8 +55,8 @@ static QString sslErrorText(int sslErr)
         ERR_error_string_n(e, buf, sizeof buf);
         return QString::fromLatin1(buf);
     }
-    if (sslErr == SSL_ERROR_SYSCALL) return QStringLiteral("connection error");
-    return QStringLiteral("TLS error %1").arg(sslErr);
+    if (sslErr == SSL_ERROR_SYSCALL) return MX_TR("connection error");
+    return MX_TR("TLS error %1").arg(sslErr);
 }
 
 // ---------------------------------------------------------------- engine
@@ -84,7 +85,7 @@ static QByteArray makeSelfSigned(QString *error)
         if (ok && len > 0) pem = QByteArray(p, int(len));
         BIO_free(b);
     }
-    if (!ok && error) *error = QStringLiteral("cannot create the TLS certificate: ") + sslErrorText(0);
+    if (!ok && error) *error = MX_TR("cannot create the TLS certificate: %1").arg(maybeProgramText(sslErrorText(0)));
     X509_free(x);
     EVP_PKEY_free(pkey);
     return pem;
@@ -104,7 +105,7 @@ static bool usePem(SSL_CTX *ctx, const QByteArray &pem, QString *info)
         ASN1_TIME_print(mb, X509_get0_notBefore(x));
         const int n = BIO_read(mb, buf, sizeof buf - 1);
         BIO_free(mb);
-        *info = QStringLiteral("self-signed, valid from %1").arg(QString::fromLatin1(buf, qMax(0, n)));
+        *info = MX_TR("self-signed, valid from %1").arg(outsideText(QString::fromLatin1(buf, qMax(0, n))));
     }
     X509_free(x);
     EVP_PKEY_free(k);
@@ -171,7 +172,7 @@ TlsSocket::TlsSocket(std::shared_ptr<TlsEngine> engine, Policy policy, QObject *
     : QTcpSocket(parent), m_engine(std::move(engine)), m_policy(m_engine ? policy : Plain)
 {
     m_hsTimer.setSingleShot(true);
-    connect(&m_hsTimer, &QTimer::timeout, this, [this] { handshakeFailed(QStringLiteral("TLS handshake timeout")); });
+    connect(&m_hsTimer, &QTimer::timeout, this, [this] { handshakeFailed(MX_TR("TLS handshake timeout")); });
 }
 
 TlsSocket::~TlsSocket()
@@ -240,7 +241,7 @@ void TlsSocket::startServer(QTcpSocket *plain, const QByteArray &alreadyRead)
     setLocalPort(plain->localPort());
     if (!isOpen()) QIODevice::open(ReadWrite);
     setSocketState(ConnectingState);
-    if (!m_engine) { handshakeFailed(QStringLiteral("TLS not available")); return; }
+    if (!m_engine) { handshakeFailed(MX_TR("TLS not available")); return; }
     startTls(true);
     QPointer<TlsSocket> self(this);
     pump(alreadyRead);
@@ -328,7 +329,7 @@ void TlsSocket::pump(const QByteArray &in)
         if (!self) return;
     }
     if (fatal && m_inner && !m_gone) {
-        setErrorString(QStringLiteral("TLS error: ") + m_tlsError);
+        setErrorString(MX_TR("TLS error: %1").arg(maybeProgramText(m_tlsError)));
         m_inner->disconnect(this);
         m_inner->abort();
         onInnerGone(QAbstractSocket::SslInternalError, true);
@@ -389,7 +390,7 @@ void TlsSocket::handshakeFailed(const QString &why)
     m_gone = true;
     if (m_inner) { m_inner->disconnect(this); m_inner->abort(); }
     setSocketError(SslHandshakeFailedError);
-    setErrorString(QStringLiteral("TLS handshake failed: ") + why);
+    setErrorString(MX_TR("TLS handshake failed: %1").arg(maybeProgramText(why)));
     setSocketState(UnconnectedState);
     emit stateChanged(UnconnectedState);
     if (!self) return;
@@ -405,7 +406,7 @@ void TlsSocket::onInnerGone(QAbstractSocket::SocketError e, bool isError)
         if (!self || m_gone) return;
     }
     if (m_tlsStarted && !m_tlsUp) {
-        if (m_tcpUp) { handshakeFailed(QStringLiteral("connection closed during the TLS handshake")); return; }
+        if (m_tcpUp) { handshakeFailed(MX_TR("connection closed during the TLS handshake")); return; }
     }
     m_gone = true;
     m_hsTimer.stop();

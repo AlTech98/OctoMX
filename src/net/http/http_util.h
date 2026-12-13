@@ -91,12 +91,16 @@ struct RedirectTracker {
     // Returns the next URL or an invalid URL with *error set.
     QUrl next(const QUrl &from, const QNetworkReply *reply, const HttpConfig &cfg, QString *error);
     QUrl next(const QUrl &from, const QByteArray &location, const HttpConfig &cfg, QString *error);
+    // [lang-1] review 3: the same with the reason typed (mx/typed_text.h)
+    QUrl next(const QUrl &from, const QNetworkReply *reply, const HttpConfig &cfg, TypedText *error);
+    QUrl next(const QUrl &from, const QByteArray &location, const HttpConfig &cfg, TypedText *error);
     void reset() { hops = 0; seen.clear(); }
 };
 bool isRedirectStatus(int status);
 
 // Human readable text for a network error.
 QString describeError(const QNetworkReply *reply);
+TypedText describeErrorTyped(const QNetworkReply *reply);   // [lang-1] review 3: the same, typed
 // True if the error class is worth retrying (timeouts, resets, DNS, 5xx ...).
 bool isTransientNetworkError(int qnetworkReplyError);
 

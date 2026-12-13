@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // OctoMX [post-1]: the update check (see mx/update_check.h).
+#include "mx/ui_text.h"
 #include "mx/update_check.h"
 
 #include <QtCore/QJsonArray>
@@ -284,21 +285,21 @@ void UpdateChecker::onFinished()
     const QByteArray body = m_timedOut ? QByteArray() : reply->readAll();
     if (m_timedOut) {
         res.timedOut = true;
-        res.error = tr("The update server did not answer in time.");
+        res.error = MX_TR("The update server did not answer in time.");
     } else if (res.httpStatus == 429 || (res.httpStatus == 403 && reply->rawHeader("X-RateLimit-Remaining") == "0")) {
         res.rateLimited = true;
-        res.error = tr("GitHub limits how often it can be asked. Please try again later.");
+        res.error = MX_TR("GitHub limits how often it can be asked. Please try again later.");
     } else if (res.httpStatus == 404) {
-        res.error = tr("No published release was found.");
+        res.error = MX_TR("No published release was found.");
     } else if (reply->error() != QNetworkReply::NoError && res.httpStatus == 0) {
-        res.error = tr("The update server could not be reached (%1).").arg(reply->errorString());
+        res.error = MX_TR("The update server could not be reached (%1).").arg(outsideText(reply->errorString()));
     } else if (res.httpStatus != 200) {
-        res.error = tr("The update server answered with an error (HTTP %1).").arg(res.httpStatus);
+        res.error = MX_TR("The update server answered with an error (HTTP %1).").arg(QString::number(res.httpStatus));
     } else {
         ReleaseInfo r;
         QString why;
         if (!parseLatestRelease(body, &r, &why)) {
-            res.error = tr("The update server sent an answer OctoMX does not understand.");
+            res.error = MX_TR("The update server sent an answer OctoMX does not understand.");
             qInfo("octomx: update check: malformed answer (%s)", qPrintable(why));
         } else {
             const int status = res.httpStatus;
@@ -307,7 +308,7 @@ void UpdateChecker::onFinished()
         }
     }
     if (res.outcome == Outcome::Failed && res.error.isEmpty())
-        res.error = tr("The update check failed.");
+        res.error = MX_TR("The update check failed.");
     emit finished(res);
 }
 

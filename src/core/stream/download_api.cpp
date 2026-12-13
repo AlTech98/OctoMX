@@ -457,7 +457,7 @@ QJsonObject StreamService::downloadJson(const TransferInfo &t, bool full, bool w
         QJsonArray a;
         for (const TransferSource &src : t.sources) {
             if (a.size() >= 500) break;
-            a << QJsonObject{{QStringLiteral("network"), netName(src.net)}, {QStringLiteral("status"), src.statusText},
+            a << QJsonObject{{QStringLiteral("network"), netName(src.net)}, {QStringLiteral("status"), QString(src.statusText).replace(QLatin1Char('\n'), QStringLiteral(", "))},
                              {QStringLiteral("bytes"), double(src.bytes)}, {QStringLiteral("speedBps"), src.rateBps},
                              {QStringLiteral("client"), src.client.isEmpty() ? QJsonValue(QJsonValue::Null) : QJsonValue(src.client)}};
         }

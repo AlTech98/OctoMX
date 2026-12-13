@@ -65,7 +65,7 @@ void UploadTracker::onChanged(NetworkPlugin *p, const TransferInfo &t)
     info.isUpload = true;
     if (info.networks.isEmpty()) info.networks << p->net();
     if (info.peer.net == Net::Unknown && !info.peer.id.isEmpty()) info.peer.net = p->net();
-    if (info.statusText.isEmpty()) info.statusText = transferStateText(info.state);
+    if (info.statusText.isEmpty()) info.statusText = transferStateTyped(info.state);
     if (!info.added.isValid()) info.added = QDateTime::currentDateTime();
     auto it = m_items.find(id);
     if (it == m_items.end()) {
@@ -115,7 +115,7 @@ void UploadTracker::onFinished(NetworkPlugin *p, const QString &pluginId)
         const bool pluginFinal = info.state == TransferState::Completed && !info.statusText.isEmpty()
                                  && info.statusText != transferStateText(TransferState::Completed);
         info.state = TransferState::Completed;
-        if (whole) info.statusText = transferStateText(TransferState::Completed);
+        if (whole) info.statusText = transferStateTyped(TransferState::Completed);
         else if (!pluginFinal) info.statusText = finishedUploadText();
     }
     info.completed = QDateTime::currentDateTime();

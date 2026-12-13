@@ -5,6 +5,7 @@
 #include "ed2k_opcodes.h"
 #include "ed2k_server.h"
 #include "mx/log_text.h"
+#include "mx/ui_text.h"
 
 #include <QtCore/QtEndian>
 #include <zlib.h>
@@ -58,25 +59,30 @@ QString Ed2kRangeSource::clientName() const { return m_software; }
 
 QString Ed2kRangeSource::stateText() const
 {
-    switch (m_phase) {
-    case PIdle: return QStringLiteral("Idle");
-    case PConnecting: return QStringLiteral("Connecting...");
-    case PWaitCallback: return QStringLiteral("Waiting for callback...");
-    case PFileRequest: return QStringLiteral("Requesting file...");
-    case PHashset: return QStringLiteral("Requesting hashset...");
-    case PUploadRequest: return QStringLiteral("Asking for upload...");
-    case PQueued:
-    case PQueuedOffline:
-        return m_rank ? QStringLiteral("Remotely Queued (%1)").arg(m_rank) : QStringLiteral("Remotely Queued");
-    case PNoParts: return QStringLiteral("No needed parts");
-    case PDownloading: return m_reqActive ? QStringLiteral("Transferring") : QStringLiteral("Ready");
-    case PFailed: return QStringLiteral("Failed: ") + m_text;
-    case PClosed: return QStringLiteral("Closed");
-    }
-    return QString();
+    return stateTyped().english();
 }
 
-void Ed2kRangeSource::setPhase(Phase p, const QString &text)
+mx::TypedText Ed2kRangeSource::stateTyped() const
+{
+    switch (m_phase) {
+    case PIdle: return MX_TT("Idle");
+    case PConnecting: return MX_TT("Connecting...");
+    case PWaitCallback: return MX_TT("Waiting for callback...");
+    case PFileRequest: return MX_TT("Requesting file...");
+    case PHashset: return MX_TT("Requesting hashset...");
+    case PUploadRequest: return MX_TT("Asking for upload...");
+    case PQueued:
+    case PQueuedOffline:
+        return m_rank ? MX_TT("Remotely Queued (%1)").num(m_rank) : MX_TT("Remotely Queued");
+    case PNoParts: return MX_TT("No needed parts");
+    case PDownloading: return m_reqActive ? MX_TT("Transferring") : MX_TT("Ready");
+    case PFailed: return MX_TT("Failed: %1").arg(m_text);
+    case PClosed: return MX_TT("Closed");
+    }
+    return mx::TypedText();
+}
+
+void Ed2kRangeSource::setPhase(Phase p, const mx::TypedText &text)
 {
     m_phase = p;
     m_phaseSinceMs = m_clock.elapsed();
@@ -103,7 +109,7 @@ void Ed2kRangeSource::open()
 {
     if (m_phase != PIdle && m_phase != PFailed) return;
     m_tick.start();
-    if (m_size <= 0 || m_hashes.ed2k.size() != 16) { fail(QStringLiteral("no eD2k hash")); return; }
+    if (m_size <= 0 || m_hashes.ed2k.size() != 16) { fail(MX_TT("no eD2k hash")); return; }
     m_core->ensureDownload(m_downloadId, m_hashes, m_size, QString());
     if (m_pc && m_pc->isOpen()) {
         if (m_pc->handshakeDone()) peerReady(m_pc);
@@ -126,25 +132,25 @@ void Ed2kRangeSource::connectNow(bool allowObf)
 {
     if (m_peer.needsKadCallback()) {
         // firewalled Kad source: ask it (directly over UDP, or through its buddy) to connect to us
-        if (!m_core->canAcceptIncoming()) { fail(QStringLiteral("firewalled Kad source and we are firewalled")); return; }
+        if (!m_core->canAcceptIncoming()) { fail(MX_TT("firewalled Kad source and we are firewalled")); return; }
         const bool ok = m_peer.directCallback ? m_core->sendDirectCallback(m_peer)
                                               : (m_core->kadBuddyCallback && m_core->kadBuddyCallback(m_peer, m_hashes.ed2k));
-        if (!ok) { fail(QStringLiteral("Kad callback not possible")); return; }
+        if (!ok) { fail(MX_TT("Kad callback not possible")); return; }
         setPhase(PWaitCallback);
         return;
     }
     if (m_peer.isLowId()) {
-        if (m_core->lowId() || !m_core->clientId()) { fail(QStringLiteral("LowID peer and we are LowID / offline")); return; }
+        if (m_core->lowId() || !m_core->clientId()) { fail(MX_TT("LowID peer and we are LowID / offline")); return; }
         if (!m_core->servers()->requestCallback(m_peer.lowId, m_peer.serverIp, m_peer.serverPort)) {
-            fail(QStringLiteral("LowID peer on another server"));
+            fail(MX_TT("LowID peer on another server"));
             return;
         }
         setPhase(PWaitCallback);
         return;
     }
-    if (!m_core->acceptableSourceIp(m_peer.ip)) { fail(QStringLiteral("address not allowed")); return; }
+    if (!m_core->acceptableSourceIp(m_peer.ip)) { fail(MX_TT("address not allowed")); return; }
     PeerConnection *pc = m_core->connectPeer(m_peer, allowObf);
-    if (!pc) { fail(QStringLiteral("connection limit")); return; }
+    if (!pc) { fail(MX_TT("connection limit")); return; }
     m_pc = pc;
     pc->setDownloadSink(this, this);
     setPhase(PConnecting);
@@ -189,7 +195,7 @@ void Ed2kRangeSource::peerReady(PeerConnection *pc)
     if (i.requestsCrypt) co |= 0x02;
     if (i.requiresCrypt) co |= 0x04;
     m_peer.cryptOptions = co;
-    if (m_size > OLD_MAX_FILE_SIZE && !i.largeFiles) { fail(QStringLiteral("peer does not support large files")); return; }
+    if (m_size > OLD_MAX_FILE_SIZE && !i.largeFiles) { fail(MX_TT("peer does not support large files")); return; }
     pc->setIdleTimeoutMs(45000);
     switch (m_phase) {
     case PQueued:
@@ -303,9 +309,9 @@ void Ed2kRangeSource::handleFileStatus(Reader &r)
         m_complete = true;
         for (int k = 0; k < parts; ++k) have.append(true);
     } else {
-        if (count != ed2kPartCount(m_size) && count != parts) { fail(QStringLiteral("part count mismatch")); return; }
+        if (count != ed2kPartCount(m_size) && count != parts) { fail(MX_TT("part count mismatch")); return; }
         const QByteArray bits = r.bytes((count + 7) / 8);
-        if (!r.ok()) { fail(QStringLiteral("truncated part status")); return; }
+        if (!r.ok()) { fail(MX_TT("truncated part status")); return; }
         for (int k = 0; k < parts; ++k) have.append((quint8(bits[k / 8]) >> (k % 8)) & 1);
         m_complete = !have.contains(false);
     }
@@ -381,7 +387,7 @@ void Ed2kRangeSource::peerPacket(PeerConnection *pc, const Packet &p)
         }
         case OP_FILEREQANSNOFIL: {
             const QByteArray h = r.hash16();
-            if (h == m_hashes.ed2k) fail(QStringLiteral("file not shared by peer"));
+            if (h == m_hashes.ed2k) fail(MX_TT("file not shared by peer"));
             return;
         }
         case OP_HASHSETANSWER: {
@@ -418,7 +424,7 @@ void Ed2kRangeSource::peerPacket(PeerConnection *pc, const Packet &p)
             return;
         }
         case OP_OUTOFPARTREQS: {
-            if (m_reqActive) finishRequest(false, QStringLiteral("peer ended the upload session"));
+            if (m_reqActive) finishRequest(false, MX_TR("peer ended the upload session"));
             m_everQueued = true;
             scheduleReask();
             setPhase(PQueued);
@@ -501,7 +507,7 @@ void Ed2kRangeSource::peerClosed(PeerConnection *pc, const QString &reason)
     if (pc != m_pc) return;
     m_pc = nullptr;
     const bool handshook = pc->handshakeDone();
-    if (m_reqActive) finishRequest(false, QStringLiteral("connection lost: ") + reason);
+    if (m_reqActive) finishRequest(false, MX_TR("connection lost: %1").arg(maybeProgramText(reason)));
     switch (m_phase) {
     case PConnecting:
         if (!handshook) {
@@ -513,7 +519,7 @@ void Ed2kRangeSource::peerClosed(PeerConnection *pc, const QString &reason)
                 if (np) { m_pc = np; np->setDownloadSink(this, this); setPhase(PConnecting); return; }
             }
             if (m_everQueued && m_failedConnects < 3) { scheduleReask(); setPhase(PQueuedOffline); return; }
-            fail(QStringLiteral("connect failed: ") + reason);
+            fail(MX_TT("connect failed: %1").maybe(reason));
             return;
         }
         Q_FALLTHROUGH();
@@ -521,7 +527,7 @@ void Ed2kRangeSource::peerClosed(PeerConnection *pc, const QString &reason)
     case PHashset:
     case PUploadRequest:
         if (m_everQueued) { scheduleReask(); setPhase(PQueuedOffline); }
-        else fail(QStringLiteral("disconnected during request: ") + reason);
+        else fail(MX_TT("disconnected during request: %1").maybe(reason));
         return;
     case PQueued:
     case PNoParts:
@@ -541,13 +547,13 @@ void Ed2kRangeSource::request(qint64 offset, qint64 length)
 {
     if (m_phase != PDownloading || !m_pc || m_reqActive) {
         QMetaObject::invokeMethod(this, [this, offset, length] {
-            emit requestFinished(offset, length, false, QStringLiteral("source not ready"));
+            emit requestFinished(offset, length, false, MX_TR("source not ready"));
         }, Qt::QueuedConnection);
         return;
     }
     if (offset < 0 || length <= 0 || offset + length > m_size) {
         QMetaObject::invokeMethod(this, [this, offset, length] {
-            emit requestFinished(offset, length, false, QStringLiteral("range outside file"));
+            emit requestFinished(offset, length, false, MX_TR("range outside file"));
         }, Qt::QueuedConnection);
         return;
     }
@@ -742,7 +748,7 @@ void Ed2kRangeSource::close()
     if (m_phase == PDownloading && m_userStop) m_core->noteUserStop(m_peer.key(), m_hashes.ed2k);
     m_reqActive = false;
     resetBlocks();
-    releaseConnection(QStringLiteral("source closed"));
+    releaseConnection(MX_TR("source closed"));
     setPhase(PClosed);
 }
 
@@ -776,13 +782,13 @@ void Ed2kRangeSource::sendUdpReask()
 void Ed2kRangeSource::udpAnswer(quint8 opcode, const QByteArray &payload)
 {
     m_udpPending = false;
-    if (opcode == OP_FILENOTFOUND) { fail(QStringLiteral("file not shared by peer (UDP)")); return; }
+    if (opcode == OP_FILENOTFOUND) { fail(MX_TT("file not shared by peer (UDP)")); return; }
     m_core->noteAsk(m_peer.key(), m_hashes.ed2k);
     m_everQueued = true;
     scheduleReask();
     if (opcode == OP_QUEUEFULL) {
         m_rank = 0;
-        setPhase(PQueuedOffline, QStringLiteral("Queue full"));
+        setPhase(PQueuedOffline, MX_TT("Queue full"));
         return;
     }
     Reader r(payload);
@@ -797,13 +803,14 @@ void Ed2kRangeSource::udpAnswer(quint8 opcode, const QByteArray &payload)
     setPhase(m_available.isEmpty() && m_gotStatus ? PNoParts : PQueuedOffline);
 }
 
-void Ed2kRangeSource::fail(const QString &why)
+void Ed2kRangeSource::fail(const mx::TypedText &whyTyped)
 {
+    const QString why = whyTyped.english();
     if (m_reqActive) finishRequest(false, why);
     m_core->log(QStringLiteral("source %1: %2").arg(userText(m_peer.key()), why)
 );
     releaseConnection(why);
-    setPhase(PFailed, why);
+    setPhase(PFailed, whyTyped);
 }
 
 void Ed2kRangeSource::tick()
@@ -811,14 +818,14 @@ void Ed2kRangeSource::tick()
     const qint64 now = m_clock.elapsed();
     switch (m_phase) {
     case PWaitCallback:
-        if (now - m_phaseSinceMs > kCallbackTimeoutMs) fail(QStringLiteral("no callback from LowID peer"));
+        if (now - m_phaseSinceMs > kCallbackTimeoutMs) fail(MX_TT("no callback from LowID peer"));
         break;
     case PFileRequest:
     case PHashset:
     case PUploadRequest:
         if (now - m_phaseSinceMs > kPhaseTimeoutMs) {
             if (m_phase == PHashset) { sendStartUpload(); break; }   // continue without hashset
-            fail(QStringLiteral("peer does not answer"));
+            fail(MX_TT("peer does not answer"));
         }
         break;
     case PQueued:
@@ -840,11 +847,11 @@ void Ed2kRangeSource::tick()
         break;
     case PDownloading:
         if (m_reqActive && now - m_lastDataMs > kDownloadTimeoutMs) {
-            finishRequest(false, QStringLiteral("download timeout"));
+            finishRequest(false, MX_TR("download timeout"));
             if (m_pc) m_pc->send(PROT_EDONKEY, OP_CANCELTRANSFER);
             m_everQueued = true;
             scheduleReask();
-            releaseConnection(QStringLiteral("download timeout"));
+            releaseConnection(MX_TR("download timeout"));
             setPhase(PQueuedOffline);
         } else if (!m_reqActive && now - m_idleSinceMs > kReadyIdleMs) {
             if (m_pc) m_pc->send(PROT_EDONKEY, OP_CANCELTRANSFER);

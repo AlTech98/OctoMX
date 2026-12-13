@@ -755,7 +755,7 @@ private slots:
             t.state = TransferState::Transferring;
             p->emitUpload(t);
             t.state = end;
-            t.statusText = text;
+            t.statusText = mx::ShownText::untyped(text);
             p->emitUpload(t);
             p->emitUploadFinished(id);
         };

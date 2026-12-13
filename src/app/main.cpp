@@ -36,6 +36,7 @@
 #include "mx/update_check.h"
 #include "single_instance.h"
 #include "ui/kit/colors.h"
+#include "ui/kit/core_text.h"
 #include "ui/kit/theme_manager.h"
 #include "ui/kit/icons.h"
 #include "ui/kit/plain_text.h"
@@ -53,6 +54,7 @@
 #include "ui/tray.h"
 #include "ui/update_ui.h"
 #include "ui/kit/translation.h"
+#include "ui/restart.h"
 #include "mx/update_install.h"
 #include "mx/quit_signals.h"
 #include <QtCore/QDirIterator>
@@ -308,7 +310,7 @@ void realPortTest(mx::Settings *s, int port, bool udp, bool mapPorts, QObject *c
         auto *nam = new QNetworkAccessManager(holder);
         mx::netpolicy::applyTo(nam, s);   // [net-2]
         mx::diag::publicPortCheck(holder, nam, tmpl, port, 15000, [finish, host](const mx::diag::CheckResult &r) {
-            if (!r.answered) finish(true, QObject::tr("%1 gave no answer (%2), so reachability is unknown.").arg(host, r.error));
+            if (!r.answered) finish(true, QObject::tr("%1 gave no answer (%2), so reachability is unknown.").arg(host, mx::ui::coreText(r.error)));   // [lang-1] review 3: the core's reason, translated
             else if (r.ok) finish(true, QObject::tr("%1 reached the port: incoming connections work.").arg(host));
             else finish(false, QObject::tr("%1 could not reach the port: forward it in your router (or choose \"Unable to accept incoming TCP connections\").").arg(host));
         });
@@ -327,7 +329,7 @@ void realPortTest(mx::Settings *s, int port, bool udp, bool mapPorts, QObject *c
             checkOnline(m.externalPort == m.internalPort ? QObject::tr("The router %1 forwards it.").arg(name)
                                                          : QObject::tr("The router %1 forwards it as external port %2.").arg(name, QString::number(m.externalPort)));
         else
-            checkOnline(QObject::tr("The router did not forward it (%1).").arg(m.error));
+            checkOnline(QObject::tr("The router did not forward it (%1).").arg(mx::ui::coreText(m.error)));   // [lang-1] review 3
     });
     mapper->setEnabled(s->b(mx::keys::connection::Upnp) || !s->b(mx::keys::connection::NatPmp), s->b(mx::keys::connection::NatPmp));
     mx::diag::PortMapper::Want w;
@@ -467,7 +469,11 @@ int main(int argc, char **argv)
     const QCommandLineOption oTheme(QStringLiteral("theme"),
                                     QStringLiteral("Use a theme: its id (classic = the classic look), or an .octotheme file or theme folder to try without installing it."),
                                     QStringLiteral("id|file"));
-    for (const auto *o : {&oProfile, &oDemo, &oFrozen, &oPage, &oSize, &oShot, &oDelay, &oScript, &oMin, &oIcons, &oNoWizard, &oTheme})
+    // [lang-1] tests and pictures: the language of this run, not stored (also MX_LANGUAGE, or a script's first line)
+    const QCommandLineOption oLanguage(QStringLiteral("language"),
+                                       QStringLiteral("Interface language of this run: en, it, ..., system or pseudo (not stored)."),
+                                       QStringLiteral("code"));
+    for (const auto *o : {&oProfile, &oDemo, &oFrozen, &oPage, &oSize, &oShot, &oDelay, &oScript, &oMin, &oIcons, &oNoWizard, &oTheme, &oLanguage})
         cl.addOption(*o);
     cl.addPositionalArgument(QStringLiteral("links"), QStringLiteral("magnet:, ed2k://, http(s):// links or .torrent files."));
     cl.process(app);
@@ -564,7 +570,17 @@ int main(int argc, char **argv)
         core->settings()->setValue(mx::keys::ui::Geometry, QByteArray());   // reproducible placement
     // [ui-d] retired private UI keys -> canonical keys (the session-only warning switch is in memory)
     mx::ui::migrateLegacySettings(core->settings());
-    // [ui-g] the user's translation (misc/languageFile, a Qt .qm) before any window builds its texts
+    // [ui-g] the user's translation (misc/languageFile, a Qt .qm) before any window builds its texts;
+    // [lang-1] the shipped languages (misc/language, default the system's), --language / MX_LANGUAGE /
+    // the script's "language" line first
+    {
+        QString forced = cl.value(oLanguage);
+        if (forced.isEmpty())
+            forced = qEnvironmentVariable("MX_LANGUAGE");
+        if (forced.isEmpty() && cl.isSet(oScript))
+            forced = mx::ui::ScriptDriver::languageOf(cl.value(oScript));
+        mx::ui::translation::setForcedLanguage(forced);
+    }
     mx::ui::translation::follow(core->settings());
     // [ui-e] interface size (ui/scale, Automatic = the screen's scale setting) before any window exists
     mx::ui::applyUiScale(core->settings());
@@ -616,17 +632,30 @@ int main(int argc, char **argv)
     const QString scriptWizard = qEnvironmentVariable("MX_SCRIPT_WIZARD");
     if (!demo && (!automation || !scriptWizard.isEmpty()) && !cl.isSet(oNoWizard) &&
         !core->settings()->b(mx::keys::internal::WizardDone)) {
-        wizard = std::make_unique<mx::ui::SetupWizard>(core);
-        if (!scriptWizard.isEmpty()) {
-            mx::ui::SetupWizard *wz = wizard.get();
-            QTimer::singleShot(800, wz, [wz, scriptWizard] {
-                wz->grab().save(scriptWizard);
-                if (QAbstractButton *fin = wz->button(QWizard::FinishButton))
-                    fin->click();
-            });
+        QVariantList answers;   // [lang-1] what the user entered before the language changed
+        for (;;) {
+            wizard = std::make_unique<mx::ui::SetupWizard>(core);
+            wizard->setFirstRun(true);   // [lang-1] a new language builds the wizard again in it
+            wizard->restoreInputState(answers);
+            if (!scriptWizard.isEmpty()) {
+                mx::ui::SetupWizard *wz = wizard.get();
+                QTimer::singleShot(800, wz, [wz, scriptWizard] {
+                    wz->grab().save(scriptWizard);
+                    if (QAbstractButton *fin = wz->button(QWizard::FinishButton))
+                        fin->click();
+                });
+            }
+            const int r = wizard->exec();
+            if (r == mx::ui::SetupWizard::LanguageChanged) {
+                answers = wizard->inputState();
+                wizard.reset();
+                mx::ui::translation::follow(core->settings());
+                continue;
+            }
+            if (r != QDialog::Accepted)
+                wizard.reset();
+            break;
         }
-        if (wizard->exec() != QDialog::Accepted)
-            wizard.reset();
     }
 
     // [ui-e] the wizard's first page offers the interface size: the main window is built after it, at
@@ -698,7 +727,8 @@ int main(int argc, char **argv)
 #ifdef Q_OS_WIN
         using Create = BOOL(WINAPI *)(HWND, LPCWSTR);
         if (auto create = reinterpret_cast<Create>(GetProcAddress(GetModuleHandleW(L"user32.dll"), "ShutdownBlockReasonCreate")))
-            create(reinterpret_cast<HWND>(mw->winId()), L"OctoMX is saving downloads...");
+            create(reinterpret_cast<HWND>(mw->winId()),
+                   reinterpret_cast<LPCWSTR>(QCoreApplication::translate("Main", "OctoMX is saving downloads...").utf16()));
 #endif
     });
     QObject::connect(&app, &QCoreApplication::aboutToQuit, &app, [&] {
@@ -807,6 +837,9 @@ int main(int argc, char **argv)
     delete core;
     // [upd-1] a ready update is installed now that the core has shut down (Restart Now: the new
     // version is started and waits for this process to end)
-    mx::ui::UpdateController::finishOnExit();
+    // [lang-1] a restart asked for in Settings (a new language): the same program again, unless an update
+    // restart above already started one
+    if (!mx::ui::UpdateController::finishOnExit())
+        mx::ui::startAgainIfRequested();
     return rc;
 }

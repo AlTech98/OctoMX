@@ -23,6 +23,7 @@
 #include "ui/kit/scale.h"
 #include "ui/kit/translation.h"
 #include "ui/main_window.h"
+#include "ui/restart.h"
 
 namespace mx::ui {
 
@@ -150,6 +151,25 @@ private:
     QString m_what;
 };
 
+// [lang-1] the language takes effect at the next start: when the choice changed what will show, offer the
+// restart at once (Later: the restart notice of Settings lists it when the dialog closes)
+void offerLanguageRestart(SettingsDialog *d, const QString &before)
+{
+    mx::Settings *s = d->core()->settings();
+    const QString file = s->s(misc::LanguageFile);
+    const QString after = translation::nextStartLanguage(s) + QLatin1Char('|') + file;
+    if (after == before)
+        return;
+    const QString name = !file.isEmpty() ? QFileInfo(file).fileName() : translation::languageName(translation::nextStartLanguage(s));
+    if (!askRestart(d, QObject::tr("OctoMX shows its texts in %1 after a restart. Restart now?\n\n"
+                                   "Your transfers continue after the restart.").arg(name)))
+        return;
+    d->binder()->clearRestartPending();
+    MainWindow *mw = d->mainWindow();
+    d->close();
+    requestRestart(mw);
+}
+
 // [ui-g] Load Language From File...: only a Qt translation (.qm) is taken; anything else is refused
 // with a message and the setting keeps its value (kit/translation.h loads the file when it changes)
 class LanguageField : public PathField {
@@ -165,7 +185,13 @@ public:
                                         .arg(QFileInfo(path).fileName()));
             return;
         }
+        auto *d = qobject_cast<SettingsDialog *>(window());
+        const QString before = d ? translation::nextStartLanguage(d->core()->settings()) + QLatin1Char('|') +
+                                       d->core()->settings()->s(misc::LanguageFile)
+                                 : QString();
         PathField::setValueByUser(v);
+        if (d)
+            offerLanguageRestart(d, before);
     }
 };
 
@@ -296,13 +322,13 @@ void buildAppearancePages(SettingsDialog *d)
                 d->mainWindow()->startSearch(QStringLiteral(".clr"));
         });
         const struct { const char *t; QLatin1StringView key; int y; const char *what; } fonts[] = {
-            {QT_TR_NOOP("Change Normal Font..."), keys::ui::FontNormal, 178,
-             QT_TR_NOOP("The font of buttons, labels, menus and list headers. The windows are made for Tahoma 8; to make "
+            {QT_TRANSLATE_NOOP("QObject", "Change Normal Font..."), keys::ui::FontNormal, 178,
+             QT_TRANSLATE_NOOP("QObject", "The font of buttons, labels, menus and list headers. The windows are made for Tahoma 8; to make "
                         "everything larger, texts and buttons, change \"Interface size\" on the Interface page instead.")},
-            {QT_TR_NOOP("Change Dynamic Font..."), keys::ui::FontDynamic, 205,
-             QT_TR_NOOP("The font of the rows in every list (search results, transfers, shared files, users).")},
-            {QT_TR_NOOP("Change Large Font..."), keys::ui::FontLarge, 233,
-             QT_TR_NOOP("The font of the news bar, the Networks headline and the chat room titles.")}};
+            {QT_TRANSLATE_NOOP("QObject", "Change Dynamic Font..."), keys::ui::FontDynamic, 205,
+             QT_TRANSLATE_NOOP("QObject", "The font of the rows in every list (search results, transfers, shared files, users).")},
+            {QT_TRANSLATE_NOOP("QObject", "Change Large Font..."), keys::ui::FontLarge, 233,
+             QT_TRANSLATE_NOOP("QObject", "The font of the news bar, the Networks headline and the chat room titles.")}};
         for (const auto &f : fonts) {
             auto *fb = k.place(new ExplainedFontButton(QObject::tr(f.t), QObject::tr(f.what)), x, f.y, w, 23);
             fb->setObjectName(PageKit::nameFor(QString(f.key)));
@@ -310,22 +336,55 @@ void buildAppearancePages(SettingsDialog *d)
         }
         // [ui-g] a Qt translation (.qm) loaded with QTranslator (kit/translation.h); the WinMX 3.x ".lng"
         // files cannot be read, so the filter offers .qm only. A file that is no translation is refused.
+        // [lang-1] the file wins over the language list while it is set; both take effect at the next start
         auto *lang = k.place(new LanguageField(QObject::tr("Load Language From File...")), x, 260, w, 23);
         lang->setButtonGeometry(QRect(0, 0, 0, 0), QRect(0, 0, w, 23));
         lang->setFilter(QObject::tr("Qt Translation Files (*.qm);;All Files (*)"));
         lang->setObjectName(PageKit::nameFor(misc::LanguageFile));
-        lang->setToolTip(QObject::tr("The translation file (.qm) OctoMX shows its texts in. Empty: English. Windows opened from now "
-                                     "on use it at once, every text after a restart."));
-        lang->button()->setToolTip(QObject::tr("Show the texts of OctoMX in another language: choose a Qt translation "
-                                               "file (.qm). Windows opened from now on use it; restart OctoMX to see every "
-                                               "text in the new language."));
+        lang->setToolTip(QObject::tr("The translation file (.qm) OctoMX shows its texts in. While a file is set it is used instead "
+                                     "of the language chosen below. Takes effect after a restart (OctoMX offers it)."));
+        lang->button()->setToolTip(QObject::tr("Show the texts of OctoMX in a language of your own: choose a Qt translation "
+                                               "file (.qm), for example one you are making. Takes effect after a restart "
+                                               "(OctoMX offers it)."));
         k.b->bind(lang, misc::LanguageFile);
-        PushButton *english = k.button(QObject::tr("Reset Language To English"), x, 288, w, 23);
-        english->setObjectName(QStringLiteral("appearanceEnglish"));
-        english->setToolTip(QObject::tr("Remove the language file and show the texts in English again. Windows opened "
-                                        "from now on are in English; restart OctoMX to see every text in English."));
-        QObject::connect(english, &QPushButton::clicked, d, [d] {
-            d->binder()->resetKeys({QString(misc::LanguageFile), QString(misc::Language)});
+        // [lang-1] the language list (the row of "Reset Language To English": English is in the list)
+        k.label(QObject::tr("Language:"), x, 292, 70);
+        auto *choice = k.place(new QComboBox, x + 72, 288, w - 72, 21);
+        choice->setObjectName(PageKit::nameFor(misc::Language));
+        choice->setToolTip(QObject::tr("The language of OctoMX's windows. System language: the language of your system when "
+                                       "OctoMX has it, else English. Takes effect after a restart (OctoMX offers it)."));
+        auto fill = [d, choice] {
+            const QSignalBlocker block(choice);
+            choice->clear();
+            choice->addItem(QObject::tr("System language (%1)").arg(translation::languageName(translation::systemLanguage())),
+                            QStringLiteral("system"));
+            for (const translation::Language &l : translation::shippedLanguages()) {
+                choice->addItem(l.name, l.code);
+                if (const QString st = translation::statusOf(l.code); !st.isEmpty())   // "machine translation, ..."
+                    choice->setItemData(choice->count() - 1, QStringLiteral("%1: %2").arg(l.name, st), Qt::ToolTipRole);
+            }
+            mx::Settings *s = d->core()->settings();
+            const QString file = s->s(misc::LanguageFile);
+            if (!file.isEmpty()) {
+                choice->addItem(QObject::tr("From file: %1").arg(QFileInfo(file).fileName()), QStringLiteral("file"));
+                choice->setCurrentIndex(choice->count() - 1);
+                return;
+            }
+            const QString v = s->s(misc::Language).trimmed();
+            const int i = choice->findData(v.isEmpty() ? QStringLiteral("system") : v);
+            choice->setCurrentIndex(i >= 0 ? i : 0);
+        };
+        fill();
+        k.b->bindCustom({choice}, {QString(misc::Language), QString(misc::LanguageFile)}, fill);
+        QObject::connect(choice, &QComboBox::activated, d, [d, choice](int i) {
+            const QString code = choice->itemData(i).toString();
+            if (code == QLatin1String("file"))
+                return;
+            mx::Settings *s = d->core()->settings();
+            const QString before = translation::nextStartLanguage(s) + QLatin1Char('|') + s->s(misc::LanguageFile);
+            d->binder()->commit(QString(misc::LanguageFile), QString());
+            d->binder()->commit(QString(misc::Language), code);
+            offerLanguageRestart(d, before);
         });
         // the project's own page: OctoMX has no tie to winmx.com (the 3.53 dialog linked there)
         k.label(QObject::tr("How to make or get a language file:"), 231, 316, 280);
@@ -338,35 +397,35 @@ void buildAppearancePages(SettingsDialog *d)
 
     // ---- colour sub-pages (tree order of settings_appearance_subtree.png)
     listPage(d, QStringLiteral("appearance/main"), QObject::tr("Main Window"),
-             {{QT_TR_NOOP("News Bar Background"), ckeys::NewsBackground}, {QT_TR_NOOP("News Bar Text"), ckeys::NewsText},
-              {QT_TR_NOOP("News Bar Link"), ckeys::NewsLink}, {QT_TR_NOOP("List Header Text"), colors::ListHeaderText},
-              {QT_TR_NOOP("List Grid Lines"), colors::ListGrid}, {QT_TR_NOOP("Inactive Text"), colors::InactiveText},
+             {{QT_TRANSLATE_NOOP("QObject", "News Bar Background"), ckeys::NewsBackground}, {QT_TRANSLATE_NOOP("QObject", "News Bar Text"), ckeys::NewsText},
+              {QT_TRANSLATE_NOOP("QObject", "News Bar Link"), ckeys::NewsLink}, {QT_TRANSLATE_NOOP("QObject", "List Header Text"), colors::ListHeaderText},
+              {QT_TRANSLATE_NOOP("QObject", "List Grid Lines"), colors::ListGrid}, {QT_TRANSLATE_NOOP("QObject", "Inactive Text"), colors::InactiveText},
               // [set-1] the three "Ping" colours of the Search Window page colour the Connection Test's results
               // (the search results never used them)
-              {QT_TR_NOOP("Connection Test: OK"), colors::PingGood}, {QT_TR_NOOP("Connection Test: Warning"), colors::PingMedium},
-              {QT_TR_NOOP("Connection Test: Problem"), colors::PingBad}});
+              {QT_TRANSLATE_NOOP("QObject", "Connection Test: OK"), colors::PingGood}, {QT_TRANSLATE_NOOP("QObject", "Connection Test: Warning"), colors::PingMedium},
+              {QT_TRANSLATE_NOOP("QObject", "Connection Test: Problem"), colors::PingBad}});
     listPage(d, QStringLiteral("appearance/wpn"), QObject::tr("OctoMX Network Window"),
-             {{QT_TR_NOOP("Status: Ready"), colors::StatusLedOn}, {QT_TR_NOOP("Status: Connecting"), colors::StatusLedConnecting},
-              {QT_TR_NOOP("Status: Failed"), colors::StatusLedError}, {QT_TR_NOOP("Status: Off"), colors::StatusLedOff}});
+             {{QT_TRANSLATE_NOOP("QObject", "Status: Ready"), colors::StatusLedOn}, {QT_TRANSLATE_NOOP("QObject", "Status: Connecting"), colors::StatusLedConnecting},
+              {QT_TRANSLATE_NOOP("QObject", "Status: Failed"), colors::StatusLedError}, {QT_TRANSLATE_NOOP("QObject", "Status: Off"), colors::StatusLedOff}});
     listPage(d, QStringLiteral("appearance/other"), QObject::tr("Other Networks Window"),
-             {{QT_TR_NOOP("Background"), colors::ListBackground}, {QT_TR_NOOP("Text"), colors::ListText},
-              {QT_TR_NOOP("Selection"), colors::ListSelectedBackground}, {QT_TR_NOOP("Connected"), colors::ServerConnected},
-              {QT_TR_NOOP("Connecting / Waiting"), colors::ServerConnecting}, {QT_TR_NOOP("Not Connected"), colors::ServerDisconnected}});
+             {{QT_TRANSLATE_NOOP("QObject", "Background"), colors::ListBackground}, {QT_TRANSLATE_NOOP("QObject", "Text"), colors::ListText},
+              {QT_TRANSLATE_NOOP("QObject", "Selection"), colors::ListSelectedBackground}, {QT_TRANSLATE_NOOP("QObject", "Connected"), colors::ServerConnected},
+              {QT_TRANSLATE_NOOP("QObject", "Connecting / Waiting"), colors::ServerConnecting}, {QT_TRANSLATE_NOOP("QObject", "Not Connected"), colors::ServerDisconnected}});
     listPage(d, QStringLiteral("appearance/servermsgs"), QObject::tr("Server Msgs"),
-             {{QT_TR_NOOP("Background"), colors::ChatBackground}, {QT_TR_NOOP("Text"), colors::ChatText},
-              {QT_TR_NOOP("Server Messages"), colors::ChatSystem}, {QT_TR_NOOP("Errors"), colors::ChatError},
-              {QT_TR_NOOP("Message Of The Day"), colors::ChatMotd}, {QT_TR_NOOP("Timestamps"), colors::ChatTimestamp}});
+             {{QT_TRANSLATE_NOOP("QObject", "Background"), colors::ChatBackground}, {QT_TRANSLATE_NOOP("QObject", "Text"), colors::ChatText},
+              {QT_TRANSLATE_NOOP("QObject", "Server Messages"), colors::ChatSystem}, {QT_TRANSLATE_NOOP("QObject", "Errors"), colors::ChatError},
+              {QT_TRANSLATE_NOOP("QObject", "Message Of The Day"), colors::ChatMotd}, {QT_TRANSLATE_NOOP("QObject", "Timestamps"), colors::ChatTimestamp}});
     listPage(d, QStringLiteral("appearance/library"), QObject::tr("Library Window"),
-             {{QT_TR_NOOP("Background"), colors::ListBackground}, {QT_TR_NOOP("Text"), colors::ListText},
-              {QT_TR_NOOP("Selection"), colors::ListSelectedBackground}, {QT_TR_NOOP("Selected Text"), colors::ListSelectedText},
-              {QT_TR_NOOP("Bitrate Below 112"), colors::BitrateLow}, {QT_TR_NOOP("Bitrate 112-159"), colors::BitrateMedium},
-              {QT_TR_NOOP("Bitrate 160 And Above"), colors::BitrateHigh}, {QT_TR_NOOP("Partial File"), colors::PartialText},
-              {QT_TR_NOOP("Inactive Text"), colors::InactiveText}});
+             {{QT_TRANSLATE_NOOP("QObject", "Background"), colors::ListBackground}, {QT_TRANSLATE_NOOP("QObject", "Text"), colors::ListText},
+              {QT_TRANSLATE_NOOP("QObject", "Selection"), colors::ListSelectedBackground}, {QT_TRANSLATE_NOOP("QObject", "Selected Text"), colors::ListSelectedText},
+              {QT_TRANSLATE_NOOP("QObject", "Bitrate Below 112"), colors::BitrateLow}, {QT_TRANSLATE_NOOP("QObject", "Bitrate 112-159"), colors::BitrateMedium},
+              {QT_TRANSLATE_NOOP("QObject", "Bitrate 160 And Above"), colors::BitrateHigh}, {QT_TRANSLATE_NOOP("QObject", "Partial File"), colors::PartialText},
+              {QT_TRANSLATE_NOOP("QObject", "Inactive Text"), colors::InactiveText}});
     listPage(d, QStringLiteral("appearance/channellist"), QObject::tr("Channel List Window"),
-             {{QT_TR_NOOP("Background"), colors::ListBackground}, {QT_TR_NOOP("Channel"), colors::ChannelName},
-              {QT_TR_NOOP("Users"), colors::ChannelUsers}, {QT_TR_NOOP("Topic"), colors::ChannelTopic},
-              {QT_TR_NOOP("Selection"), colors::ListSelectedBackground}, {QT_TR_NOOP("User List Text"), colors::ChatUserListText},
-              {QT_TR_NOOP("Room Administrators (@)"), colors::ChatUserAdmin}, {QT_TR_NOOP("Voiced Users (+)"), colors::ChatUserVoiced}});
+             {{QT_TRANSLATE_NOOP("QObject", "Background"), colors::ListBackground}, {QT_TRANSLATE_NOOP("QObject", "Channel"), colors::ChannelName},
+              {QT_TRANSLATE_NOOP("QObject", "Users"), colors::ChannelUsers}, {QT_TRANSLATE_NOOP("QObject", "Topic"), colors::ChannelTopic},
+              {QT_TRANSLATE_NOOP("QObject", "Selection"), colors::ListSelectedBackground}, {QT_TRANSLATE_NOOP("QObject", "User List Text"), colors::ChatUserListText},
+              {QT_TRANSLATE_NOOP("QObject", "Room Administrators (@)"), colors::ChatUserAdmin}, {QT_TRANSLATE_NOOP("QObject", "Voiced Users (+)"), colors::ChatUserVoiced}});
 
     // ---- Channel Window [obs: settings_appearance_channel_window_colors.png]
     {
@@ -389,13 +448,13 @@ void buildAppearancePages(SettingsDialog *d)
         colorAt(k, QObject::tr("Voiced (+)"), colors::ChatUserVoiced, kHalf[1], 10);
         colorAt(k, QObject::tr("Background"), colors::ChatUserListBackground, kFull, 11);
         const struct { const char *t; QLatin1StringView key; } speeds[] = {
-            {"Unk", colors::SpeedSlow}, {"14.4", colors::SpeedSlow}, {"28.8", colors::SpeedSlow}, {"33.6", colors::SpeedSlow},
-            {"56K", colors::SpeedSlow}, {"64K", colors::SpeedMedium}, {"128K", colors::SpeedMedium}, {"Cable", colors::SpeedFast},
+            {QT_TRANSLATE_NOOP("QObject", "Unk"), colors::SpeedSlow}, {"14.4", colors::SpeedSlow}, {"28.8", colors::SpeedSlow}, {"33.6", colors::SpeedSlow},
+            {"56K", colors::SpeedSlow}, {"64K", colors::SpeedMedium}, {"128K", colors::SpeedMedium}, {QT_TRANSLATE_NOOP("QObject", "Cable"), colors::SpeedFast},
             {"DSL", colors::SpeedFast}, {"T1", colors::SpeedFast}, {"T3+", colors::SpeedFast}};
         for (int i = 0; i < 8; ++i)
-            colorAt(k, QString::fromLatin1(speeds[i].t), speeds[i].key, kQuarter[i % 4], 12 + i / 4);
+            colorAt(k, QObject::tr(speeds[i].t), speeds[i].key, kQuarter[i % 4], 12 + i / 4);   // [lang-1] Unk, Cable
         for (int i = 8; i < 11; ++i)
-            colorAt(k, QString::fromLatin1(speeds[i].t), speeds[i].key, kThird[i - 8], 14);
+            colorAt(k, QObject::tr(speeds[i].t), speeds[i].key, kThird[i - 8], 14);
         caption(k, QObject::tr("INPUT BOX"), 15);
         // the last row sits 4 px higher than the 19.5-px grid (measured)
         colorAt(k, QObject::tr("Background"), colors::ChatInputBackground, kHalf[0], 16)->move(S(kHalf[0].x) - S(SettingsDialog::kPageX), S(317));
@@ -432,51 +491,51 @@ void buildAppearancePages(SettingsDialog *d)
     }
 
     listPage(d, QStringLiteral("appearance/search"), QObject::tr("Search Window"),
-             {{QT_TR_NOOP("Background"), colors::ListBackground}, {QT_TR_NOOP("Text"), colors::ListText},
-              {QT_TR_NOOP("Selection"), colors::ListSelectedBackground}, {QT_TR_NOOP("Selected Text"), colors::ListSelectedText},
-              {QT_TR_NOOP("Low Bitrate"), colors::BitrateLow}, {QT_TR_NOOP("128K Bitrate"), colors::BitrateMedium},
-              {QT_TR_NOOP("High Bitrate"), colors::BitrateHigh}, {QT_TR_NOOP("Slow Speed"), colors::SpeedSlow},
-              {QT_TR_NOOP("ISDN Speed"), colors::SpeedMedium}, {QT_TR_NOOP("Fast Speed"), colors::SpeedFast},
-              {QT_TR_NOOP("Partial File"), colors::PartialText}, {QT_TR_NOOP("Suspected Fake"), ckeys::SuspectText},
-              {QT_TR_NOOP("Slots Free"), colors::Available}, {QT_TR_NOOP("1 Slot Free"), colors::SlotOne},
-              {QT_TR_NOOP("No Slots Free"), colors::Unavailable},
-              {QT_TR_NOOP("Incomplete Match"), colors::MatchIncomplete}, {QT_TR_NOOP("Can Join DL"), colors::CanJoinDownload},
-              {QT_TR_NOOP("Downloading"), colors::CurrentlyDownloading}});
+             {{QT_TRANSLATE_NOOP("QObject", "Background"), colors::ListBackground}, {QT_TRANSLATE_NOOP("QObject", "Text"), colors::ListText},
+              {QT_TRANSLATE_NOOP("QObject", "Selection"), colors::ListSelectedBackground}, {QT_TRANSLATE_NOOP("QObject", "Selected Text"), colors::ListSelectedText},
+              {QT_TRANSLATE_NOOP("QObject", "Low Bitrate"), colors::BitrateLow}, {QT_TRANSLATE_NOOP("QObject", "128K Bitrate"), colors::BitrateMedium},
+              {QT_TRANSLATE_NOOP("QObject", "High Bitrate"), colors::BitrateHigh}, {QT_TRANSLATE_NOOP("QObject", "Slow Speed"), colors::SpeedSlow},
+              {QT_TRANSLATE_NOOP("QObject", "ISDN Speed"), colors::SpeedMedium}, {QT_TRANSLATE_NOOP("QObject", "Fast Speed"), colors::SpeedFast},
+              {QT_TRANSLATE_NOOP("QObject", "Partial File"), colors::PartialText}, {QT_TRANSLATE_NOOP("QObject", "Suspected Fake"), ckeys::SuspectText},
+              {QT_TRANSLATE_NOOP("QObject", "Slots Free"), colors::Available}, {QT_TRANSLATE_NOOP("QObject", "1 Slot Free"), colors::SlotOne},
+              {QT_TRANSLATE_NOOP("QObject", "No Slots Free"), colors::Unavailable},
+              {QT_TRANSLATE_NOOP("QObject", "Incomplete Match"), colors::MatchIncomplete}, {QT_TRANSLATE_NOOP("QObject", "Can Join DL"), colors::CanJoinDownload},
+              {QT_TRANSLATE_NOOP("QObject", "Downloading"), colors::CurrentlyDownloading}});
     listPage(d, QStringLiteral("appearance/hotlist"), QObject::tr("Hotlist"),
-             {{QT_TR_NOOP("Background"), colors::ListBackground}, {QT_TR_NOOP("Section Headers"), colors::HotlistHeader},
-              {QT_TR_NOOP("Temporary"), colors::HotlistTemporary}, {QT_TR_NOOP("Online"), colors::UserOnline},
-              {QT_TR_NOOP("Offline"), colors::UserOffline}, {QT_TR_NOOP("Selection"), colors::ListSelectedBackground}});
+             {{QT_TRANSLATE_NOOP("QObject", "Background"), colors::ListBackground}, {QT_TRANSLATE_NOOP("QObject", "Section Headers"), colors::HotlistHeader},
+              {QT_TRANSLATE_NOOP("QObject", "Temporary"), colors::HotlistTemporary}, {QT_TRANSLATE_NOOP("QObject", "Online"), colors::UserOnline},
+              {QT_TRANSLATE_NOOP("QObject", "Offline"), colors::UserOffline}, {QT_TRANSLATE_NOOP("QObject", "Selection"), colors::ListSelectedBackground}});
     listPage(d, QStringLiteral("appearance/browse"), QObject::tr("Browse Window"),
-             {{QT_TR_NOOP("Background"), colors::ListBackground}, {QT_TR_NOOP("Text"), colors::ListText},
-              {QT_TR_NOOP("Selection"), colors::ListSelectedBackground}, {QT_TR_NOOP("Bitrate Below 112"), colors::BitrateLow},
-              {QT_TR_NOOP("Bitrate 112-159"), colors::BitrateMedium}, {QT_TR_NOOP("Bitrate 160 And Above"), colors::BitrateHigh},
-              {QT_TR_NOOP("Matches Incomplete File"), colors::MatchIncomplete},
-              {QT_TR_NOOP("Can Join Multi-Point Download"), colors::CanJoinDownload},
-              {QT_TR_NOOP("Currently Downloading"), colors::CurrentlyDownloading},
-              {QT_TR_NOOP("Partial File"), colors::PartialText}});
+             {{QT_TRANSLATE_NOOP("QObject", "Background"), colors::ListBackground}, {QT_TRANSLATE_NOOP("QObject", "Text"), colors::ListText},
+              {QT_TRANSLATE_NOOP("QObject", "Selection"), colors::ListSelectedBackground}, {QT_TRANSLATE_NOOP("QObject", "Bitrate Below 112"), colors::BitrateLow},
+              {QT_TRANSLATE_NOOP("QObject", "Bitrate 112-159"), colors::BitrateMedium}, {QT_TRANSLATE_NOOP("QObject", "Bitrate 160 And Above"), colors::BitrateHigh},
+              {QT_TRANSLATE_NOOP("QObject", "Matches Incomplete File"), colors::MatchIncomplete},
+              {QT_TRANSLATE_NOOP("QObject", "Can Join Multi-Point Download"), colors::CanJoinDownload},
+              {QT_TRANSLATE_NOOP("QObject", "Currently Downloading"), colors::CurrentlyDownloading},
+              {QT_TRANSLATE_NOOP("QObject", "Partial File"), colors::PartialText}});
     listPage(d, QStringLiteral("appearance/private"), QObject::tr("Private Chat Window"),
-             {{QT_TR_NOOP("Background"), colors::ChatBackground}, {QT_TR_NOOP("Message Text"), colors::ChatText},
-              {QT_TR_NOOP("My Name"), colors::ChatOwnName}, {QT_TR_NOOP("User Name"), colors::ChatOtherName},
-              {QT_TR_NOOP("Action/Emote Text"), colors::ChatAction},
-              {QT_TR_NOOP("System Messages"), colors::ChatSystem}, {QT_TR_NOOP("Timestamps"), colors::ChatTimestamp},
-              {QT_TR_NOOP("Links"), colors::ChatLink}, {QT_TR_NOOP("Input Box Background"), colors::ChatInputBackground},
-              {QT_TR_NOOP("Input Box Text"), colors::ChatInputText}});
+             {{QT_TRANSLATE_NOOP("QObject", "Background"), colors::ChatBackground}, {QT_TRANSLATE_NOOP("QObject", "Message Text"), colors::ChatText},
+              {QT_TRANSLATE_NOOP("QObject", "My Name"), colors::ChatOwnName}, {QT_TRANSLATE_NOOP("QObject", "User Name"), colors::ChatOtherName},
+              {QT_TRANSLATE_NOOP("QObject", "Action/Emote Text"), colors::ChatAction},
+              {QT_TRANSLATE_NOOP("QObject", "System Messages"), colors::ChatSystem}, {QT_TRANSLATE_NOOP("QObject", "Timestamps"), colors::ChatTimestamp},
+              {QT_TRANSLATE_NOOP("QObject", "Links"), colors::ChatLink}, {QT_TRANSLATE_NOOP("QObject", "Input Box Background"), colors::ChatInputBackground},
+              {QT_TRANSLATE_NOOP("QObject", "Input Box Text"), colors::ChatInputText}});
     listPage(d, QStringLiteral("appearance/ignored"), QObject::tr("Ignored Users Window"),
-             {{QT_TR_NOOP("Background"), colors::ListBackground}, {QT_TR_NOOP("Ignored Users"), colors::IgnoredText},
-              {QT_TR_NOOP("Selection"), colors::ListSelectedBackground}});
+             {{QT_TRANSLATE_NOOP("QObject", "Background"), colors::ListBackground}, {QT_TRANSLATE_NOOP("QObject", "Ignored Users"), colors::IgnoredText},
+              {QT_TRANSLATE_NOOP("QObject", "Selection"), colors::ListSelectedBackground}});
     listPage(d, QStringLiteral("appearance/transfers"), QObject::tr("Transfers Window"),
-             {{QT_TR_NOOP("Background"), colors::ListBackground}, {QT_TR_NOOP("Text"), colors::ListText},
-              {QT_TR_NOOP("Transferring"), colors::TransferActive}, {QT_TR_NOOP("Locally Queued"), colors::TransferQueued},
-              {QT_TR_NOOP("Complete"), colors::TransferComplete}, {QT_TR_NOOP("Errors / Timed Out"), colors::TransferError},
-              {QT_TR_NOOP("Paused"), colors::TransferPaused}, {QT_TR_NOOP("Finding / Connecting"), colors::TransferConnecting},
-              {QT_TR_NOOP("Negotiating"), colors::TransferNegotiating}, {QT_TR_NOOP("Remotely Queued"), colors::TransferRemoteQueued},
-              {QT_TR_NOOP("Busy"), colors::TransferBusy}, {QT_TR_NOOP("Cancelled"), colors::TransferCancelled},
-              {QT_TR_NOOP("Progress Bar"), colors::ProgressBar}, {QT_TR_NOOP("Progress Background"), colors::ProgressBackground},
-              {QT_TR_NOOP("Parts Arriving Now"), colors::ProgressActive},
-              {QT_TR_NOOP("Partial File"), colors::PartialText}, {QT_TR_NOOP("Selection"), colors::ListSelectedBackground},
+             {{QT_TRANSLATE_NOOP("QObject", "Background"), colors::ListBackground}, {QT_TRANSLATE_NOOP("QObject", "Text"), colors::ListText},
+              {QT_TRANSLATE_NOOP("QObject", "Transferring"), colors::TransferActive}, {QT_TRANSLATE_NOOP("QObject", "Locally Queued"), colors::TransferQueued},
+              {QT_TRANSLATE_NOOP("QObject", "Complete"), colors::TransferComplete}, {QT_TRANSLATE_NOOP("QObject", "Errors / Timed Out"), colors::TransferError},
+              {QT_TRANSLATE_NOOP("QObject", "Paused"), colors::TransferPaused}, {QT_TRANSLATE_NOOP("QObject", "Finding / Connecting"), colors::TransferConnecting},
+              {QT_TRANSLATE_NOOP("QObject", "Negotiating"), colors::TransferNegotiating}, {QT_TRANSLATE_NOOP("QObject", "Remotely Queued"), colors::TransferRemoteQueued},
+              {QT_TRANSLATE_NOOP("QObject", "Busy"), colors::TransferBusy}, {QT_TRANSLATE_NOOP("QObject", "Cancelled"), colors::TransferCancelled},
+              {QT_TRANSLATE_NOOP("QObject", "Progress Bar"), colors::ProgressBar}, {QT_TRANSLATE_NOOP("QObject", "Progress Background"), colors::ProgressBackground},
+              {QT_TRANSLATE_NOOP("QObject", "Parts Arriving Now"), colors::ProgressActive},
+              {QT_TRANSLATE_NOOP("QObject", "Partial File"), colors::PartialText}, {QT_TRANSLATE_NOOP("QObject", "Selection"), colors::ListSelectedBackground},
               // [set-1] the network a source row names in its Speed column (listed on the Search Window page before,
               // where nothing used it)
-              {QT_TR_NOOP("Network Name"), colors::NetworkLabel}});
+              {QT_TRANSLATE_NOOP("QObject", "Network Name"), colors::NetworkLabel}});
 
     // ---- Bandwidth Window [obs: settings_appearance_bandwidth_window_colors.png]
     {
@@ -486,13 +545,13 @@ void buildAppearancePages(SettingsDialog *d)
         k.label(QObject::tr("Outgoing Graph"), kHalf[1].x, rowY(0) + 5, kHalf[1].w, Qt::AlignHCenter);
         for (int col = 0; col < 2; ++col) {
             const ColorItem items[] = {
-                {QT_TR_NOOP("Background"), colors::GraphBackground}, {QT_TR_NOOP("Labels"), colors::GraphText},
-                {QT_TR_NOOP("Lines"), colors::GraphGrid}, {QT_TR_NOOP("Uploads"), colors::GraphUp},
-                {QT_TR_NOOP("Downloads"), colors::GraphDown}, {QT_TR_NOOP("Overlay Routing"), colors::GraphOverlay},
-                {QT_TR_NOOP("DHT/UDP Packets"), colors::GraphPackets}, {QT_TR_NOOP("Incoming Peers"), colors::GraphIncomingPeers},
-                {QT_TR_NOOP("Outgoing Peers"), colors::GraphOutgoingPeers},
-                {QT_TR_NOOP("Server Traffic"), col == 0 ? colors::GraphServerIn : colors::GraphServerOut},
-                {QT_TR_NOOP("Other"), colors::GraphOther}};
+                {QT_TRANSLATE_NOOP("QObject", "Background"), colors::GraphBackground}, {QT_TRANSLATE_NOOP("QObject", "Labels"), colors::GraphText},
+                {QT_TRANSLATE_NOOP("QObject", "Lines"), colors::GraphGrid}, {QT_TRANSLATE_NOOP("QObject", "Uploads"), colors::GraphUp},
+                {QT_TRANSLATE_NOOP("QObject", "Downloads"), colors::GraphDown}, {QT_TRANSLATE_NOOP("QObject", "Overlay Routing"), colors::GraphOverlay},
+                {QT_TRANSLATE_NOOP("QObject", "DHT/UDP Packets"), colors::GraphPackets}, {QT_TRANSLATE_NOOP("QObject", "Incoming Peers"), colors::GraphIncomingPeers},
+                {QT_TRANSLATE_NOOP("QObject", "Outgoing Peers"), colors::GraphOutgoingPeers},
+                {QT_TRANSLATE_NOOP("QObject", "Server Traffic"), col == 0 ? colors::GraphServerIn : colors::GraphServerOut},
+                {QT_TRANSLATE_NOOP("QObject", "Other"), colors::GraphOther}};
             int n = 1;
             for (const ColorItem &it : items)
                 colorAt(k, QObject::tr(it.label), it.key, kHalf[col], n++);

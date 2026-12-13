@@ -11,6 +11,7 @@
 #include "mx/services.h"
 #include "mx/net_policy.h"
 #include "mx/settings_keys.h"
+#include "mx/ui_text.h"
 
 Q_LOGGING_CATEGORY(lcHttp, "mx.http")
 
@@ -404,27 +405,40 @@ QUrl RedirectTracker::next(const QUrl &from, const QNetworkReply *reply, const H
     return next(from, reply ? reply->rawHeader("Location") : QByteArray(), cfg, error);
 }
 
+QUrl RedirectTracker::next(const QUrl &from, const QNetworkReply *reply, const HttpConfig &cfg, TypedText *error)
+{
+    return next(from, reply ? reply->rawHeader("Location") : QByteArray(), cfg, error);
+}
+
 QUrl RedirectTracker::next(const QUrl &from, const QByteArray &loc, const HttpConfig &cfg, QString *error)
 {
+    TypedText why;
+    const QUrl to = next(from, loc, cfg, &why);
+    if (!to.isValid()) *error = why.english();
+    return to;
+}
+
+QUrl RedirectTracker::next(const QUrl &from, const QByteArray &loc, const HttpConfig &cfg, TypedText *error)
+{
     seen.insert(from.adjusted(QUrl::RemoveFragment).toString(QUrl::FullyEncoded));
-    if (loc.trimmed().isEmpty()) { *error = QStringLiteral("Redirect without a Location header"); return {}; }
+    if (loc.trimmed().isEmpty()) { *error = MX_TT("Redirect without a Location header"); return {}; }
     QStringDecoder dec(QStringDecoder::Utf8);
     QString locStr = dec(loc);
     if (dec.hasError()) locStr = QString::fromLatin1(loc);
     const QUrl to = from.resolved(parseUrl(locStr)).adjusted(QUrl::RemoveFragment);
     const QString sch = to.scheme().toLower();
     if (!to.isValid() || (sch != QLatin1String("http") && sch != QLatin1String("https"))) {
-        *error = QStringLiteral("Unsupported redirect target: %1").arg(QString::fromLatin1(loc.left(200)));
+        *error = MX_TT("Unsupported redirect target: %1").user(QString::fromLatin1(loc.left(200)));
         return {};
     }
     if (++hops > cfg.maxRedirects) {
-        *error = QStringLiteral("Too many redirects (more than %1)").arg(cfg.maxRedirects);
+        *error = MX_TT("Too many redirects (more than %1)").num(cfg.maxRedirects);
         return {};
     }
     const QString key = to.toString(QUrl::FullyEncoded);
-    if (seen.contains(key)) { *error = QStringLiteral("Redirect loop at %1").arg(key); return {}; }
+    if (seen.contains(key)) { *error = MX_TT("Redirect loop at %1").user(key); return {}; }
     if (from.scheme().toLower() == QLatin1String("https") && sch == QLatin1String("http") && !cfg.allowInsecureRedirect) {
-        *error = QStringLiteral("Refused insecure redirect from HTTPS to HTTP (%1)").arg(key);
+        *error = MX_TT("Refused insecure redirect from HTTPS to HTTP (%1)").user(key);
         return {};
     }
     seen.insert(key);
@@ -433,27 +447,32 @@ QUrl RedirectTracker::next(const QUrl &from, const QByteArray &loc, const HttpCo
 
 QString describeError(const QNetworkReply *reply)
 {
-    if (!reply) return QStringLiteral("No reply");
+    return describeErrorTyped(reply).english();
+}
+
+TypedText describeErrorTyped(const QNetworkReply *reply)
+{
+    if (!reply) return MX_TT("No reply");
     const int st = statusOf(reply);
     switch (reply->error()) {
-    case QNetworkReply::ConnectionRefusedError: return QStringLiteral("Connection refused");
-    case QNetworkReply::RemoteHostClosedError: return QStringLiteral("Connection closed by the server");
-    case QNetworkReply::HostNotFoundError: return QStringLiteral("Host not found: %1").arg(reply->url().host());
-    case QNetworkReply::TimeoutError: return QStringLiteral("Connection timed out");
-    case QNetworkReply::OperationCanceledError: return QStringLiteral("Cancelled");
-    case QNetworkReply::SslHandshakeFailedError: return QStringLiteral("TLS error: %1").arg(reply->errorString());
+    case QNetworkReply::ConnectionRefusedError: return MX_TT("Connection refused");
+    case QNetworkReply::RemoteHostClosedError: return MX_TT("Connection closed by the server");
+    case QNetworkReply::HostNotFoundError: return MX_TT("Host not found: %1").user(reply->url().host());
+    case QNetworkReply::TimeoutError: return MX_TT("Connection timed out");
+    case QNetworkReply::OperationCanceledError: return MX_TT("Cancelled");
+    case QNetworkReply::SslHandshakeFailedError: return MX_TT("TLS error: %1").user(reply->errorString());   // Qt's words
     case QNetworkReply::ProxyConnectionRefusedError:
     case QNetworkReply::ProxyConnectionClosedError:
     case QNetworkReply::ProxyNotFoundError:
     case QNetworkReply::ProxyTimeoutError:
-    case QNetworkReply::ProxyAuthenticationRequiredError: return QStringLiteral("Proxy error: %1").arg(reply->errorString());
+    case QNetworkReply::ProxyAuthenticationRequiredError: return MX_TT("Proxy error: %1").user(reply->errorString());
     default: break;
     }
-    if (st >= 400) {
-        const QString phrase = reply->attribute(QNetworkRequest::HttpReasonPhraseAttribute).toString();
-        return QStringLiteral("HTTP %1 %2").arg(st).arg(phrase).trimmed();
+    if (st >= 400) {   // the server's own reason phrase, as it sent it
+        const QString phrase = reply->attribute(QNetworkRequest::HttpReasonPhraseAttribute).toString().trimmed();
+        return phrase.isEmpty() ? MX_TT("HTTP %1").num(st) : MX_TT("HTTP %1 %2").num(st).user(phrase);
     }
-    return reply->errorString();
+    return TypedText::outside(reply->errorString());   // Qt's words
 }
 
 bool isTransientNetworkError(int e)

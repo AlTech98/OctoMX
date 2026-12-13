@@ -186,7 +186,7 @@ public:
         qint64 pingSentMs = 0;        // [ovl-2] liveness ping via the mesh after the direct link went
         QString pingId;
         qint64 offlineSinceMs = 0;    // [ovl-2] when they went offline (bye, lost link, timeout)
-        QString offlineWhy;
+        TypedText offlineWhy;   // [lang-1] review 3: typed
         qint64 presenceTs = 0, byeTs = 0;   // [i2p-3] the newest presence and bye this user signed (their own clock)
         bool has(const char *cap) const { return caps.contains(QLatin1String(cap)); }
     };
@@ -317,6 +317,9 @@ private:
     void expireMembers();
     void emitRoomMessage(const Room &r, const QString &userId, const QString &name, const QString &text,
                          ChatKind kind, qint64 ts = 0);
+    // [lang-1] review 3: a Join / Part / System line of ours, its pieces typed (ChatMessage::line)
+    void emitRoomLine(const Room &r, const QString &userId, const QString &name, const TypedText &line,
+                      ChatKind kind, qint64 ts = 0);
     static QString roomTopic(const QString &roomId);
     ChatRoomInfo roomInfo(const Room &r) const;
     bool floodOk(const QString &userId);
@@ -349,11 +352,12 @@ private:
     void requestReach(const QString &nodeId);
     void onReachRequest(const QString &fromUser, const QJsonObject &body);
     void startPing(const QString &userId);
-    void userWentOffline(const QString &userId, const QString &why);
+    void userWentOffline(const QString &userId, const TypedText &why);
     void reconcilePeers();
     qint64 presenceTimeoutFor(const UserInfo &u) const;
     QJsonArray ourCaps() const;
     QString unreachableText(const QString &userId) const;   // why a browse / transfer could not connect
+    TypedText unreachableTyped(const QString &userId) const;   // [lang-1] review 3: the same, typed
     QHash<QString, OutPm> m_outPms;           // msg id → message we wait to deliver
     QSet<QString> m_pmPartners;               // users we exchanged PMs with (online / offline lines)
     QHash<QString, QString> m_pmVerdicts;     // incoming msg id → "" (accepted) or refusal (re-answer copies)
@@ -411,13 +415,13 @@ private:
     // [up-1] endState / endText: what the upload row says at the end (the row is "Complete" only
     // when the whole file was sent; the core's upload tracker enforces that)
     void closeUpload(UploadSession *s, const QString &reason, bool notifyPeer,
-                     TransferState endState = TransferState::Completed, const QString &endText = QString());
+                     TransferState endState = TransferState::Completed, const TypedText &endText = TypedText());
     void refreshPartial(UploadSession *s, bool force);                // [up-1] tell the downloader what grew
     QList<QByteArray> servableEd2kSet(const FileHashes &h, qint64 size) const;   // [up-1] verified sets only
     void uploadsTick();
     void dropPeerUploads(const QString &nodeId);
     void reportUpload(UploadSession *s, bool force);
-    void reportFinal(UploadSession *s, TransferState endState, const QString &endText);   // [up-1]
+    void reportFinal(UploadSession *s, TransferState endState, const TypedText &endText);   // [up-1]; [lang-1] typed
 
     friend class OverlaySource;
 

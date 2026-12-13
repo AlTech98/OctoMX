@@ -470,7 +470,7 @@ void TstEd2kPublish::hostileRefusalStaysPlain()
     QVERIFY(waitFor([&] { return x.plugin->status().statusText.contains(QStringLiteral("could not connect")); }, 20000));
     const QString st = x.plugin->status().statusText;
     QVERIFY2(st.contains(QStringLiteral("could not connect to ") + name + QStringLiteral(": refused the login: \"") + oneLine + QLatin1Char('"')), qPrintable(st));
-    for (const QString &t : {row(name).description, st})
+    for (const QString &t : {QString(row(name).description), st})   // [lang-1] the description is a ShownText
         for (const QChar c : t)
             QVERIFY2(c.category() != QChar::Other_Control && c != QChar::LineSeparator && c != QChar::ParagraphSeparator, qPrintable(t));
 }

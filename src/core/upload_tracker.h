@@ -43,7 +43,7 @@ public:
     void clearFinished();
     int activeCount() const;
     // [up-1] the status of an upload that ended normally without sending the whole file
-    static QString finishedUploadText() { return QStringLiteral("Finished"); }
+    static TypedText finishedUploadText() { return MX_TT("Finished"); }
     // [ui-k] an upload that ended before the other side had what it wanted: the rows of "Clear Incomplete"
     static bool isIncompleteEnd(TransferState s)
     {

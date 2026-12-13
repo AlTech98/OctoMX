@@ -30,6 +30,7 @@
 //   macOS    LSCopyDefaultHandlerForURLScheme / LSCopyDefaultRoleHandlerForContentType
 #pragma once
 
+#include <QtCore/QCoreApplication>
 #include <QtCore/QObject>
 #include <QtCore/QStringList>
 
@@ -167,7 +168,7 @@ public:
             st.holder = holders[int(a)];
         st.userOnly = blocked[int(a)];
         if (st.userOnly)
-            st.note = QStringLiteral("Only you can change this in the system settings.");
+            st.note = QCoreApplication::translate("OsIntegration", "Only you can change this in the system settings.");
         return st;
     }
     bool hasSystemPage() const override { return systemPage; }

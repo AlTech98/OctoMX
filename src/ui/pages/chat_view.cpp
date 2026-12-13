@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "ui/kit/core_text.h"
 #include "ui/pages/chat_view.h"
 
 #include <QtCore/QRegularExpression>
@@ -36,6 +37,15 @@ QFont chatFont(mx::Settings *s)
     return f;
 }
 
+// [lang-1] review 3: a line of the program in the language shown: typed from the plugin (the name and the
+// connection as they are, whatever they hold), else read (coreText)
+static QString lineText(const ChatMessage &m)
+{
+    if (!m.line.isNull() && m.line.english() == m.text)
+        return coreText(m.line);
+    return coreText(m.text);
+}
+
 QList<Segment> chatSegments(const ChatMessage &m, const ChatFormat &f)
 {
     QList<Segment> segs;
@@ -57,10 +67,10 @@ QList<Segment> chatSegments(const ChatMessage &m, const ChatFormat &f)
         segs << Segment{QStringLiteral("* %1 %2").arg(nick, m.text), color(keys::colors::ChatAction), QString(keys::colors::ChatAction)};
         break;
     case ChatKind::Join:
-        segs << Segment{m.text.isEmpty() ? QObject::tr("%1 has entered").arg(nick) : m.text, color(keys::colors::ChatJoin), QString(keys::colors::ChatJoin)};
+        segs << Segment{m.text.isEmpty() ? QObject::tr("%1 has entered").arg(nick) : lineText(m), color(keys::colors::ChatJoin), QString(keys::colors::ChatJoin)};
         break;
     case ChatKind::Part:
-        segs << Segment{m.text.isEmpty() ? QObject::tr("%1 has left").arg(nick) : m.text, color(keys::colors::ChatPart), QString(keys::colors::ChatPart)};
+        segs << Segment{m.text.isEmpty() ? QObject::tr("%1 has left").arg(nick) : lineText(m), color(keys::colors::ChatPart), QString(keys::colors::ChatPart)};
         break;
     case ChatKind::Topic:
         segs << Segment{m.text, color(keys::colors::ChatTopic), QString(keys::colors::ChatTopic)};
@@ -69,11 +79,11 @@ QList<Segment> chatSegments(const ChatMessage &m, const ChatFormat &f)
         segs << Segment{m.text, color(keys::colors::ChatMotd), QString(keys::colors::ChatMotd)};
         break;
     case ChatKind::Error:
-        segs << Segment{m.text, color(keys::colors::ChatError), QString(keys::colors::ChatError)};
+        segs << Segment{lineText(m), color(keys::colors::ChatError), QString(keys::colors::ChatError)};
         break;
     case ChatKind::System:
     default:
-        segs << Segment{m.text, color(keys::colors::ChatSystem), QString(keys::colors::ChatSystem)};
+        segs << Segment{lineText(m), color(keys::colors::ChatSystem), QString(keys::colors::ChatSystem)};   // [lang-1] the core's texts; a server's stay as sent
         break;
     }
     return segs;

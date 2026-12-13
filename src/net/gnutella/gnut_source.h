@@ -74,6 +74,7 @@ public:
     mx::SearchSource descriptor() const override { return m_orig; }
     State state() const override { return m_state; }
     QString stateText() const override { return m_stateText; }
+    mx::TypedText stateTyped() const override { return m_stateTyped; }   // [lang-1] review 3
     QString clientName() const override;   // [enc-1] "+ [TLS]" on an encrypted connection
     QList<QPair<qint64, qint64>> available() const override { return m_avail; }
     qint64 preferredRequestSize() const override { return 256 * 1024; }
@@ -91,7 +92,7 @@ public:
 
 private:
     enum Phase { PNone, PConnecting, PWaitPush, PIdle, PHeaders, PBody, PThexHeaders, PThexBody };
-    void setState(State s, const QString &text);
+    void setState(State s, const mx::TypedText &text);
     void connectDirect();
     void attachSocket(QTcpSocket *s);
     void sendRequest();
@@ -103,7 +104,7 @@ private:
     void handleThexResponse(const HeaderBlock &h);
     void deliverBody();
     void finishCurrent(bool ok, const QString &err);
-    void fail(const QString &why);
+    void fail(const mx::TypedText &why);
     void pollQueue();
     void dropSocket();
     void harvestAltLocs(const HeaderBlock &h);
@@ -117,6 +118,7 @@ private:
     mx::SearchSource m_orig;
     State m_state = Idle;
     QString m_stateText = QStringLiteral("Idle");
+    mx::TypedText m_stateTyped = MX_TT("Idle");
     QString m_server;
     QList<QPair<qint64, qint64>> m_avail;
 

@@ -35,11 +35,11 @@ namespace {
 // [qa-1] owner request: "<type> or faster" for the modern connection types, fastest first; the value is
 // mx::connectionSpeedRank() (search connection filter, search/defaultConnection)
 const struct { const char *t; int r; } kConnections[] = {
-    {QT_TR_NOOP("Any Connection"), 0},
-    {QT_TR_NOOP("10 Gbit or faster"), 12}, {QT_TR_NOOP("5 Gbit or faster"), 11}, {QT_TR_NOOP("2.5 Gbit or faster"), 10},
-    {QT_TR_NOOP("FTTH or faster"), 9},     {QT_TR_NOOP("FTTB or faster"), 8},    {QT_TR_NOOP("5G or faster"), 7},
-    {QT_TR_NOOP("Cable or faster"), 6},    {QT_TR_NOOP("FTTC or faster"), 5},    {QT_TR_NOOP("Satellite or faster"), 4},
-    {QT_TR_NOOP("VDSL or faster"), 3},     {QT_TR_NOOP("4G or faster"), 2},      {QT_TR_NOOP("DSL or faster"), 1},
+    {QT_TRANSLATE_NOOP("QObject", "Any Connection"), 0},
+    {QT_TRANSLATE_NOOP("QObject", "10 Gbit or faster"), 12}, {QT_TRANSLATE_NOOP("QObject", "5 Gbit or faster"), 11}, {QT_TRANSLATE_NOOP("QObject", "2.5 Gbit or faster"), 10},
+    {QT_TRANSLATE_NOOP("QObject", "FTTH or faster"), 9},     {QT_TRANSLATE_NOOP("QObject", "FTTB or faster"), 8},    {QT_TRANSLATE_NOOP("QObject", "5G or faster"), 7},
+    {QT_TRANSLATE_NOOP("QObject", "Cable or faster"), 6},    {QT_TRANSLATE_NOOP("QObject", "FTTC or faster"), 5},    {QT_TRANSLATE_NOOP("QObject", "Satellite or faster"), 4},
+    {QT_TRANSLATE_NOOP("QObject", "VDSL or faster"), 3},     {QT_TRANSLATE_NOOP("QObject", "4G or faster"), 2},      {QT_TRANSLATE_NOOP("QObject", "DSL or faster"), 1},
 };
 } // namespace
 

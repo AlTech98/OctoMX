@@ -8,6 +8,7 @@
 #include "ed2k_opcodes.h"
 #include "ed2k_peer.h"
 #include "mx/log_text.h"
+#include "mx/ui_text.h"
 
 #include <QtCore/QFileInfo>
 
@@ -330,7 +331,7 @@ void UploadManager::onStartUpload(PeerConnection *pc, const QByteArray &hash)
             if (it == m_clients.end() || !it->uploading || !old || it->pc != old) return;
             if (!it->askedOn || !it->askedOn->isOpen() || it->sessionBytes != sent) return;
             m_core->log(QStringLiteral("upload to %1: nothing left on this connection since the client asked on a new one, closing it").arg(userText(old->describe())));
-            old->close(QStringLiteral("the client asked on a new connection"));
+            old->close(MX_TR("the client asked on a new connection"));
         });
         return;
     }
@@ -349,7 +350,7 @@ void UploadManager::onStartUpload(PeerConnection *pc, const QByteArray &hash)
     c->file = f;
     c->partial = m_core->isPartialFile(hash);
     if (!m_waiting.contains(c->key)) {
-        if (m_waiting.size() >= kMaxQueue) { m_clients.remove(c->key); pc->close(QStringLiteral("upload queue full")); return; }
+        if (m_waiting.size() >= kMaxQueue) { m_clients.remove(c->key); pc->close(MX_TR("upload queue full")); return; }
         c->waitingSinceMs = now;
         enqueue(*c);
     } else if (fileChanged) {
@@ -385,7 +386,7 @@ void UploadManager::sharedFilesChanged()
         if (c.pc && c.pc->isOpen() && c.pc->handshakeDone()) sendNoFile(c.pc, c.fileHash);
         if (c.uploading) {
             ++c.counter;   // a block read in flight is dropped
-            c.endText = QStringLiteral("Stopped: the file is no longer shared");
+            c.endText = MX_TT("Stopped: the file is no longer shared");
             endSession(c, QStringLiteral("file no longer shared"), false);
         } else {
             m_core->log(QStringLiteral("queued client %1 dropped: %2 is no longer shared").arg(userText(c.key), userText(c.file.name)));
@@ -723,9 +724,9 @@ mx::TransferInfo UploadManager::info(const Client &c) const
     t.state = c.uploading ? mx::TransferState::Transferring
                           : rank > 0 ? mx::TransferState::Queued
                           : !c.endText.isEmpty() ? mx::TransferState::Error : mx::TransferState::Completed;
-    t.statusText = c.uploading ? QStringLiteral("Uploading")
-                   : rank > 0  ? QStringLiteral("Queued (position %1 of %2)").arg(rank).arg(m_waiting.size())
-                   : !c.endText.isEmpty() ? c.endText : QStringLiteral("Finished");
+    t.statusText = c.uploading ? MX_TT("Uploading")
+                   : rank > 0  ? MX_TT("Queued (position %1 of %2)").num(rank).num(m_waiting.size())
+                   : !c.endText.isEmpty() ? c.endText : MX_TT("Finished");
     t.priority = c.priority;
     t.queuePosition = rank > 0 ? rank : 0;
     t.hashes = c.file.hashes;

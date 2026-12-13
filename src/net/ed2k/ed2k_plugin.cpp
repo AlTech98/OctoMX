@@ -2,6 +2,7 @@
 #include "ed2k_plugin.h"
 #include "mx/net_policy.h"
 #include "ed2k_plugin_impl.h"
+#include "mx/ui_text.h"
 
 #include <QtCore/QTimer>
 #include "ed2k_io.h"
@@ -85,13 +86,13 @@ mx::NetworkStatus Ed2kPlugin::status() const
     st.listenPort = m_core->tcpPort();
     if (!m_started) {
         st.state = mx::ConnState::Disconnected;
-        st.statusText = QStringLiteral("Offline");
-        if (mx::netpolicy::loopbackOnly()) st.statusText += QStringLiteral(", restricted to this computer (MX_LOOPBACK_ONLY)");
+        // [iss-11] loopback only; [lang-1] whole texts
+        st.statusText = mx::netpolicy::loopbackOnly() ? MX_TT("Offline, restricted to this computer (MX_LOOPBACK_ONLY)") : MX_TT("Offline");
         return st;
     }
     ServerManager *sm = m_core->servers();
     ServerConnection *c = sm ? sm->current() : nullptr;
-    st.statusText = sm ? sm->statusText() : QString();
+    mx::TypedText text = sm ? sm->statusText() : mx::TypedText();   // [lang-1] review 3: typed
     if (c) {
         st.state = mx::ConnState::Connected;
         st.peers = 1;
@@ -100,13 +101,14 @@ mx::NetworkStatus Ed2kPlugin::status() const
         st.firewalled = c->lowId() || !m_core->listening();
         if (c->reportedIp()) st.externalAddress = ipToString(c->reportedIp());
         const int up = m_core->uploads()->activeUploads();
-        if (up) st.statusText += QStringLiteral(", %1 upload(s)").arg(up);
+        if (up) text = MX_TT("%1, %2").arg(text).arg(mx::typedNoun(up, MX_TR("upload")));
     } else {
         st.state = mx::ConnState::Connecting;
         st.firewalled = !m_core->listening();
     }
     // [iss-11] G-2
-    if (mx::netpolicy::loopbackOnly()) st.statusText += QStringLiteral(", restricted to this computer (MX_LOOPBACK_ONLY)");
+    if (mx::netpolicy::loopbackOnly()) text = MX_TT("%1, restricted to this computer (MX_LOOPBACK_ONLY)").arg(text);
+    st.statusText = text;
     st.rateDownBps = m_core->rateDownBps();
     st.rateUpBps = m_core->rateUpBps();
     return st;
@@ -212,14 +214,14 @@ mx::PluginDiagnostics Ed2kPlugin::diagnostics() const
     tcp.port = m_core->tcpPort();
     tcp.ok = m_core->listening();
     tcp.error = m_core->tcpBindError();
-    tcp.purpose = QStringLiteral("eD2k peers");
+    tcp.purpose = MX_TR("eD2k peers");
     d.bindings << tcp;
     mx::PortBinding udp;
     udp.proto = QStringLiteral("UDP");
     udp.port = m_core->udpLocalPort() ? m_core->udpLocalPort() : m_core->wantedUdpPort();
     udp.ok = m_core->udpLocalPort() != 0;
     udp.error = m_core->udpBindError();
-    udp.purpose = QStringLiteral("eD2k client UDP and Kad");
+    udp.purpose = MX_TR("eD2k client UDP and Kad");
     d.bindings << udp;
     ServerManager *sm = m_core->servers();
     ServerConnection *c = sm ? sm->current() : nullptr;
@@ -227,47 +229,47 @@ mx::PluginDiagnostics Ed2kPlugin::diagnostics() const
         const QString name = c->info().name.isEmpty() ? c->id() : c->info().name;
         if (c->lowId()) {
             d.tcpIn = mx::Reach::No;
-            d.tcpEvidence = QStringLiteral("server %1 assigned a LowID (%2): it could not connect back to TCP port %3").arg(name, QString::number(c->clientId()), QString::number(tcp.port));
+            d.tcpEvidence = MX_TT("server %1 assigned a LowID (%2): it could not connect back to TCP port %3").user(name).num(c->clientId()).num(tcp.port);
         } else {
             d.tcpIn = mx::Reach::Yes;
-            d.tcpEvidence = QStringLiteral("server %1 assigned a HighID").arg(name);
+            d.tcpEvidence = MX_TT("server %1 assigned a HighID").user(name);
         }
         if (c->reportedIp()) {
             d.externalAddress = ipToString(c->reportedIp());
-            d.externalSeenBy = QStringLiteral("eD2k server %1").arg(name);
+            d.externalSeenBy = MX_TT("eD2k server %1").user(name);
         }
-        d.items << mx::DiagItem{QStringLiteral("ed2k.id"), QStringLiteral("Client ID"), c->lowId() ? mx::DiagLevel::Limited : mx::DiagLevel::Ok,
-                                c->lowId() ? QStringLiteral("LowID") : QStringLiteral("HighID"),
-                                QStringLiteral("%1 on %2").arg(QString::number(c->clientId()), name),
-                                c->lowId() ? QStringLiteral("A LowID means the server could not open a connection to your TCP port %1. You can still download, "
-                                                            "but not from other LowID users, and you get fewer sources.").arg(tcp.port)
-                                           : QString()};
+        d.items << mx::DiagItem{QStringLiteral("ed2k.id"), MX_TT("Client ID"), c->lowId() ? mx::DiagLevel::Limited : mx::DiagLevel::Ok,
+                                mx::TypedText::outside(c->lowId() ? QStringLiteral("LowID") : QStringLiteral("HighID")),   // the protocol's words
+                                MX_TT("%1 on %2").num(c->clientId()).user(name),
+                                c->lowId() ? MX_TT("A LowID means the server could not open a connection to your TCP port %1. You can still download, "
+                                                            "but not from other LowID users, and you get fewer sources.").num(tcp.port)
+                                           : mx::TypedText()};
     } else if (m_core->kadState().running && m_core->kadState().connected) {
         d.tcpIn = m_core->kadState().tcpFirewalled ? mx::Reach::No : mx::Reach::Yes;
-        d.tcpEvidence = QStringLiteral("Kad firewall check");
+        d.tcpEvidence = MX_TT("Kad firewall check");
     }
     if (m_core->kadState().running && m_core->kadState().udpChecked) {
         d.udpIn = m_core->kadState().udpOpen ? mx::Reach::Yes : mx::Reach::No;
-        d.udpEvidence = QStringLiteral("Kad UDP firewall test on the shared UDP port");
+        d.udpEvidence = MX_TT("Kad UDP firewall test on the shared UDP port");
     }
     {   // [enc-1] eMule protocol obfuscation
         int obf = 0, all = 0;
         m_core->obfuscationCounts(&obf, &all);
         mx::DiagItem e;
         e.id = QStringLiteral("ed2k.encryption");
-        e.check = QStringLiteral("Obfuscation");
-        const QString mode = !m_core->cryptSupported() ? QStringLiteral("off")
-                             : m_core->cryptRequired() ? QStringLiteral("required") : QStringLiteral("on");
+        e.check = MX_TT("Obfuscation");
+        const mx::TypedText mode = !m_core->cryptSupported() ? MX_TT("off")
+                                   : m_core->cryptRequired() ? MX_TT("required") : MX_TT("on");
         if (!m_core->cryptSupported()) {
             e.level = mx::DiagLevel::Off;
-            e.result = QStringLiteral("Off");
+            e.result = MX_TT("Off");
         } else {
             e.level = (c || all > 0) ? mx::DiagLevel::Ok : mx::DiagLevel::Unknown;
-            e.result = c ? (c->obfuscated() ? QStringLiteral("Server link obfuscated") : QStringLiteral("Server link plain"))
-                         : QStringLiteral("No server");
+            e.result = c ? (c->obfuscated() ? MX_TT("Server link obfuscated") : MX_TT("Server link plain"))
+                         : MX_TT("No server");
         }
-        e.details = QStringLiteral("obfuscation %1, %2 of %3 obfuscated").arg(mode).arg(obf).arg(countNoun(all, QStringLiteral("peer connection")));
-        e.explain = QStringLiteral("eMule protocol obfuscation hides the content of eD2k connections from simple filtering by a provider. "
+        e.details = MX_TT("obfuscation %1, %2 of %3 obfuscated").arg(mode).num(obf).arg(mx::typedNoun(all, MX_TR("peer connection")));
+        e.explain = MX_TT("eMule protocol obfuscation hides the content of eD2k connections from simple filtering by a provider. "
                                    "Servers without an obfuscation port and peers whose user hash is unknown are reached plain unless "
                                    "obfuscation is required. It does not hide your IP address and it is not anonymity.");
         d.items << e;

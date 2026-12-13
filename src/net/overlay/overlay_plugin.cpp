@@ -20,10 +20,20 @@
 #include "mx/log_text.h"
 #include "mx/net_policy.h"
 #include "mx/settings_keys.h"
+#include "mx/ui_text.h"
 
 namespace mx::ovl {
 
 namespace {
+
+// [lang-1] round 5: the connection types of Settings (src/ui/speed_limits.cpp, the schema's choices) are texts of
+// ours: a user row ("%1, %2, in") or a join line with one of them shows it in the user's language, since that
+// place takes a text of ours whole ("2.5 Gbit" -> "2,5 Gbit", "Cable" -> "Cavo"); any other line type stays as sent
+[[maybe_unused]] QStringList lineTypeTexts()
+{
+    return {MX_TR("Unknown"), MX_TR("DSL"),  MX_TR("4G"),   MX_TR("VDSL"),     MX_TR("Satellite"), MX_TR("FTTC"),    MX_TR("Cable"),
+            MX_TR("5G"),      MX_TR("FTTB"), MX_TR("FTTH"), MX_TR("2.5 Gbit"), MX_TR("5 Gbit"),    MX_TR("10 Gbit+")};
+}
 
 constexpr int kEnvelopeHeader = 2 + 32 + 64;
 constexpr qint64 kMaxClockSkewMs = 10 * 60 * 1000;
@@ -85,7 +95,7 @@ OverlayPlugin::OverlayPlugin(QObject *parent) : OverlayApi(parent)
     m_events = new ChatEvents(this);
     m_status.net = Net::Overlay;
     m_status.state = ConnState::Disconnected;
-    m_status.statusText = tr("Not connected");
+    m_status.statusText = MX_TT("Not connected");
     m_tick.setInterval(250);
     connect(&m_tick, &QTimer::timeout, this, &OverlayPlugin::tick);
     m_gapTimer.setSingleShot(true);   // [i2p-1]
@@ -271,7 +281,7 @@ void OverlayPlugin::changeMode()
         m_node->waitStopped(3000);
         delete m_node;
     }
-    for (auto it = m_outPms.begin(); it != m_outPms.end(); ++it) pmStatus(*it, PmDelivery::NotDelivered, tr("the connection mode changed"));
+    for (auto it = m_outPms.begin(); it != m_outPms.end(); ++it) pmStatus(*it, PmDelivery::NotDelivered, MX_TR("the connection mode changed"));
     m_outPms.clear();
     m_pmPartners.clear();
     m_pmVerdicts.clear();
@@ -377,15 +387,15 @@ void OverlayPlugin::start()
         // no data dir (tests without profile): ephemeral identity in a temp-like dir is not allowed
         // (tests must pass a profile): refuse to start.
         m_status.state = ConnState::Error;
-        m_status.statusText = tr("No identity (no profile directory)");
+        m_status.statusText = MX_TT("No identity (no profile directory)");
         Q_EMIT statusChanged(m_status);
         return;
     }
     if (const qint64 wait = m_notBeforeMs - nowMs(); wait > 0) {   // [i2p-1]
         m_gapTimer.start(int(wait));
         m_status.state = ConnState::Connecting;
-        m_status.statusText = tr("Waiting until %1, so that your two identities are not seen to follow each other")
-                                  .arg(QDateTime::fromMSecsSinceEpoch(m_notBeforeMs + 59999).toString(QStringLiteral("HH:mm")));
+        m_status.statusText = MX_TT("Waiting until %1, so that your two identities are not seen to follow each other")
+                                  .num(QDateTime::fromMSecsSinceEpoch(m_notBeforeMs + 59999).toString(QStringLiteral("HH:mm")));
         Q_EMIT statusChanged(m_status);
         return;
     }
@@ -403,7 +413,8 @@ void OverlayPlugin::start()
         cfg.bindAddress = mx::netpolicy::bindAddressFor(m_ctx.settings, &ok, &why, &logWhy);
         if (!v.allowed || !ok) {
             m_status.state = ConnState::Error;
-            m_status.statusText = v.allowed ? why : v.reason;
+            // [lang-1] review 3: bindAddressFor() gives its reason as plain text (the adapter's name inside): read whole
+            m_status.statusText = v.allowed ? TypedText::untyped(why) : v.reason.toTyped();
             Q_EMIT statusChanged(m_status);
             Q_EMIT logMessage(QStringLiteral("OctoMX overlay: %1").arg(v.allowed ? logWhy : v.logReason));   // [iss-10] the adapter marked
             return;
@@ -498,7 +509,7 @@ void OverlayPlugin::start()
     QString err;
     if (!m_node->start(cfg, &err)) {
         m_status.state = ConnState::Error;
-        m_status.statusText = tr("Cannot start: %1").arg(err);
+        m_status.statusText = MX_TT("Cannot start: %1").maybe(err);
         Q_EMIT statusChanged(m_status);
         return;
     }
@@ -551,7 +562,7 @@ void OverlayPlugin::stop()
     m_tick.stop();
     finishSearches(true);
     for (auto it = m_browse.begin(); it != m_browse.end(); ++it)
-        Q_EMIT browseFailed(it.key(), it->user, tr("Disconnected"));
+        Q_EMIT browseFailed(it.key(), it->user, MX_TR("Disconnected"));
     m_browse.clear();
     m_whois.clear();
     for (auto &list : m_pending)
@@ -561,7 +572,7 @@ void OverlayPlugin::stop()
     const QList<UploadSession *> ups = m_uploads.values();
     for (UploadSession *s : ups) closeUpload(s, QStringLiteral("stopped"), false);
     for (auto &src : m_sources)
-        if (src) src->fail(tr("Disconnected"));
+        if (src) src->fail(MX_TT("Disconnected"));
     if (m_node) m_node->stop();
     m_peers.clear();
     m_nodeUser.clear();
@@ -637,7 +648,7 @@ void OverlayPlugin::dropPeer(const QString &nodeId, const QString &)
             // other users); older nodes cannot answer, they come back with their next presence.
             if (it->online) {
                 if (it->has("ping") && !m_peers.isEmpty()) startPing(uid);
-                else userWentOffline(uid, QStringLiteral("connection lost"));
+                else userWentOffline(uid, MX_TT("connection lost"));
             }
         }
     }
@@ -1198,7 +1209,7 @@ bool OverlayPlugin::onPresence(const QString &userId, const QJsonObject &b, bool
             known->byeTs = qMax(known->byeTs, ts);
             known->lastSeenMs = 0;
             known->pingSentMs = 0;
-            userWentOffline(userId, QStringLiteral("quit"));
+            userWentOffline(userId, MX_TT("quit"));
         }
         return true;
     }
@@ -1268,16 +1279,17 @@ void OverlayPlugin::setUserOnline(const QString &userId, bool online)
         m.kind = ChatKind::System;
         m.time = QDateTime::currentDateTime();
         const auto u = m_users.constFind(userId);
-        const QString why = u == m_users.constEnd() ? QString() : u->offlineWhy;
-        m.text = online ? tr("%1 is online.").arg(m.from.name)
-                 : why.isEmpty() ? tr("%1 is offline.").arg(m.from.name)
-                                 : tr("%1 is offline (%2).").arg(m.from.name, why);
+        const TypedText why = u == m_users.constEnd() ? TypedText() : u->offlineWhy;
+        m.line = online ? MX_TT("%1 is online.").user(m.from.name)
+                 : why.isEmpty() ? MX_TT("%1 is offline.").user(m.from.name)
+                                 : MX_TT("%1 is offline (%2).").user(m.from.name).arg(why);   // [lang-1] review 3: typed
+        m.text = m.line.english();
         Q_EMIT events(m_events)->messageReceived(m);
     }
 }
 
 // [ovl-2] everything that shows a user as present agrees: presence, room user lists, PM windows
-void OverlayPlugin::userWentOffline(const QString &userId, const QString &why)
+void OverlayPlugin::userWentOffline(const QString &userId, const TypedText &why)
 {
     auto it = m_users.find(userId);
     if (it == m_users.end()) return;
@@ -1288,7 +1300,8 @@ void OverlayPlugin::userWentOffline(const QString &userId, const QString &why)
     for (Room &r : m_rooms) {
         if (!r.joined || !r.members.contains(userId)) continue;
         const Member mem = r.members.take(userId);
-        emitRoomMessage(r, userId, mem.name, tr("%1 has left the room (%2)").arg(mem.name, why), ChatKind::Part);
+        // [lang-1] review 2: every reason is ours (userWentOffline)
+        emitRoomLine(r, userId, mem.name, MX_TT("%1 has left the room (%2)").user(mem.name).arg(why), ChatKind::Part);
         Q_EMIT events(m_events)->roomUsersChanged(r.id);
     }
     setUserOnline(userId, false);
@@ -1344,7 +1357,7 @@ void OverlayPlugin::checkLinks()
     for (const QString &id : dead) {
         qCDebug(lcOverlay) << "peer" << id.left(8) << "silent for" << m_t.linkDeadMs / 1000 << "s: dropping the link";
         if (m_node) m_node->disconnectPeer(id);
-        dropPeer(id, QStringLiteral("no answer"));
+        dropPeer(id, MX_TR("no answer"));
     }
 }
 
@@ -1449,7 +1462,7 @@ void OverlayPlugin::setIgnored(const QList<UserRef> &users)
     for (UploadSession *s : std::as_const(m_uploads))
         if (isIgnoredUser(s->userId)) drop << s;
     for (UploadSession *s : std::as_const(drop))
-        closeUpload(s, QStringLiteral("unavailable"), true, TransferState::Cancelled, tr("Stopped: the user is on your ignore list"));
+        closeUpload(s, QStringLiteral("unavailable"), true, TransferState::Cancelled, MX_TT("Stopped: the user is on your ignore list"));
 }
 
 bool OverlayPlugin::isIgnoredUser(const QString &userId) const
@@ -1480,13 +1493,17 @@ QList<ServerEntry> OverlayPlugin::servers() const
             e.id = p.id;
             const QString uid = m_nodeUser.value(p.id);
             const UserInfo *u = uid.isEmpty() ? nullptr : user(uid);
-            e.name = u ? u->name : QStringLiteral("OctoMX peer %1").arg(p.id.left(8));
+            e.name = u ? u->name : MX_TR("OctoMX peer %1").arg(outsideText(p.id.left(8)));
+            e.ownName = !u;   // [lang-1]
             e.address = p.address;
             addrs.insert(p.address);
             e.state = u ? ConnState::Connected : ConnState::Connecting;
             if (u) {
                 e.files = u->files;
-                e.description = QStringLiteral("%1, %2, %3").arg(u->client, u->conn, p.inbound ? QStringLiteral("in") : QStringLiteral("out"));
+                // [lang-1] the other side's program and line, and the direction in words of ours
+                // [lang-1] review 3: the line type the peer sent is one of ours when it is a classic one ("T3 or Higher")
+                e.description = (p.inbound ? MX_TT("%1, %2, in") : MX_TT("%1, %2, out")).user(u->client).maybe(u->conn);   // review 3: classic
+                e.ownDescription = true;
             }
             out << e;
         }
@@ -1496,7 +1513,7 @@ QList<ServerEntry> OverlayPlugin::servers() const
         ServerEntry e;
         e.net = Net::Overlay;
         e.id = b;
-        e.name = tr("Bootstrap peer");
+        e.name = MX_TR("Bootstrap peer");
         e.address = b;
         e.state = ConnState::Disconnected;
         e.isStatic = true;
@@ -1588,8 +1605,8 @@ void OverlayPlugin::tick()
         if (it->pingSentMs > 0 && now - it->pingSentMs > m_t.pingWaitMs) pingLost << it.key();
         else if (it->pingSentMs == 0 && now - it->lastSeenMs > presenceTimeoutFor(*it)) gone << it.key();
     }
-    for (const QString &u : pingLost) userWentOffline(u, QStringLiteral("connection lost"));
-    for (const QString &u : gone) userWentOffline(u, QStringLiteral("timed out"));
+    for (const QString &u : pingLost) userWentOffline(u, MX_TT("connection lost"));
+    for (const QString &u : gone) userWentOffline(u, MX_TT("timed out"));
     if (now - m_lastReconcileMs > 5000) reconcilePeers();
     if (m_tickCount % 4 == 0) checkLinks();
     if (m_tickCount % 8 == 0) relayRoomTopics();
@@ -1626,7 +1643,7 @@ void OverlayPlugin::updateStatus(bool force)
     st.net = Net::Overlay;
     if (!m_running) {
         st.state = m_status.state == ConnState::Error ? ConnState::Error : ConnState::Disconnected;
-        st.statusText = st.state == ConnState::Error ? m_status.statusText : tr("Not connected");
+        st.statusText = st.state == ConnState::Error ? m_status.statusText.toTyped() : MX_TT("Not connected");
     } else {
         const int peers = m_node ? m_node->peerCount() : 0;
         int online = 0;
@@ -1656,27 +1673,27 @@ void OverlayPlugin::updateStatus(bool force)
                                                           : (!m_sawInbound && m_startedAt.elapsed() > 120000);
         if (peers == 0 && hiddenMode() && (!m_ctx.i2p || !m_ctx.i2p->ready())) {   // [i2p-1] no fallback
             st.state = ConnState::Connecting;
-            st.statusText = m_ctx.i2p ? m_ctx.i2p->waitingText() : tr("Waiting for I2P");
+            st.statusText = m_ctx.i2p ? TypedText::either(m_ctx.i2p->waitingText()) : MX_TT("Waiting for I2P");   // a whole text of ours
         } else if (peers == 0) {
             // [iss-7] with the DHT running: what the search for other users stands at
-            QString dht;
+            TypedText dht;
             if (m_node && m_node->dhtPort() > 0) {
                 const int nodes = m_node->dhtNodes();
                 const qint64 sec = m_startedAt.elapsed() / 1000;
-                dht = nodes == 0 && sec >= 60 ? tr("DHT: 0 nodes after %1 s: is UDP blocked?").arg(sec) : tr("DHT: %n node(s)", nullptr, nodes);
+                dht = nodes == 0 && sec >= 60 ? MX_TT("DHT: 0 nodes after %1 s: is UDP blocked?").num(sec) : MX_TT("DHT: %1").arg(typedNoun(nodes, MX_TR("node")));
             }
             if (m_startedAt.elapsed() < m_t.aloneAfterMs) {
                 st.state = ConnState::Connecting;
-                st.statusText = dht.isEmpty() ? tr("Connecting...") : tr("Connecting... (%1)").arg(dht);
+                st.statusText = dht.isNull() ? MX_TT("Connecting...") : MX_TT("Connecting... (%1)").arg(dht);
             } else {
                 st.state = ConnState::Connected;
-                st.statusText = dht.isEmpty() ? tr("Connected (no other OctoMX users found yet)")
-                                              : tr("Connected (no other OctoMX users found yet; %1)").arg(dht);
+                st.statusText = dht.isNull() ? MX_TT("Connected (no other OctoMX users found yet)")
+                                             : MX_TT("Connected (no other OctoMX users found yet; %1)").arg(dht);
             }
         } else {
             st.state = ConnState::Connected;
-            st.statusText = online > 0 ? tr("Connected: %n peer(s), %1 users online", nullptr, peers).arg(online + 1)
-                                       : tr("Connected: %n peer(s)", nullptr, peers);
+            st.statusText = online > 0 ? MX_TT("Connected: %1, %2 users online").arg(typedNoun(peers, MX_TR("peer"))).num(online + 1)
+                                       : MX_TT("Connected: %1").arg(typedNoun(peers, MX_TR("peer")));
         }
     }
     const bool changed = st.state != m_status.state || st.statusText != m_status.statusText ||

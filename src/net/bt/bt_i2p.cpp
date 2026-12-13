@@ -2,6 +2,7 @@
 // [i2p-1] see bt_i2p.h
 #include "bt_i2p.h"
 #include "bt_plugin_impl.h"
+#include "mx/ui_text.h"
 
 #include <QtCore/QDateTime>
 #include <QtCore/QDir>
@@ -138,18 +139,18 @@ QString BtPlugin::addTorrentI2p(const QString &uri, const QByteArray &torrentFil
 {
     if (mode == I2pMode::Only && !m_isHidden) {
         if (uri.trimmed().startsWith(QLatin1String("http"), Qt::CaseInsensitive)) {
-            if (error) *error = QStringLiteral("Only over I2P: a .torrent file is not fetched from the web");
+            if (error) *error = MX_TR("Only over I2P: a .torrent file is not fetched from the web");
             return QString();
         }
         makeHiddenSide();
         if (!m_hidden) {
-            if (error) *error = QStringLiteral("I2P is not supported");
+            if (error) *error = MX_TR("I2P is not supported");
             return QString();
         }
         const QString id = m_hidden->addTorrent(uri, torrentFile, saveDir, paused, wantedFiles, error);
         if (!id.isEmpty() && m_snap.contains(id)) {   // it is there openly: that one is not turned into a hidden one by adding it
             m_hidden->removeTorrent(id, false);
-            if (error) *error = QStringLiteral("This torrent is in the list already, not limited to I2P");
+            if (error) *error = MX_TR("This torrent is in the list already, not limited to I2P");
             return QString();
         }
         return id;
@@ -298,7 +299,7 @@ void BtPlugin::showI2pWait(TorrentSnapshot &s) const
     s.i2pMode = m_isHidden ? 2 : m_also.contains(s.id) ? 1 : 0;
     if (!m_isHidden || s.paused || s.finished || s.state == TransferState::Verifying || (m_ctx.i2p && m_ctx.i2p->ready())) return;
     s.state = TransferState::FindingSources;
-    s.statusText = m_ctx.i2p ? m_ctx.i2p->waitingText() : QStringLiteral("Waiting for I2P");
+    s.statusText = m_ctx.i2p ? m_ctx.i2p->waitingText() : MX_TR("Waiting for I2P");
 }
 
 } // namespace bt

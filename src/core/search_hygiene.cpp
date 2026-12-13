@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "mx/value_formats.h"
 #include "core/search_hygiene.h"
+#include "mx/ui_text.h"
 
 #include <QtCore/QFileInfo>
 #include <QtCore/QRegularExpression>
@@ -74,9 +76,38 @@ QString stemOf(const QString &name)
     return dot > 0 ? name.left(dot) : name;
 }
 
-QString mib(qint64 b) { return QString::number(double(b) / (1024.0 * 1024.0), 'f', b < 10 * 1024 * 1024 ? 1 : 0) + QStringLiteral(" MiB"); }
+// [lang-1] review 3: typed, the number the language's
+TypedText mib(qint64 b) { return MX_TT("%1 MiB").num(QString::number(double(b) / (1024.0 * 1024.0), 'f', b < 10 * 1024 * 1024 ? 1 : 0)); }
+
+TypedText typeWord(MediaType t)
+{
+    switch (t) {
+    case MediaType::Any: return MX_TT("any");
+    case MediaType::Audio: return MX_TT("audio");
+    case MediaType::Video: return MX_TT("video");
+    case MediaType::Image: return MX_TT("image");
+    case MediaType::Document: return MX_TT("document");
+    case MediaType::Software: return MX_TT("software");
+    case MediaType::Archive: return MX_TT("archive");
+    default: return MX_TT("other");
+    }
+}
+
+// the reasons of a suspect text, one by one ("a; b" made by addReason)
+void reasonParts(const TypedText &t, QList<TypedText> &out)
+{
+    const TypedNode *n = t.node();
+    if (n && n->type == TypedNode::Type::Template && n->text == QLatin1String("%1; %2") && n->values.size() == 2
+        && n->values.at(0).node && n->values.at(1).node) {
+        reasonParts(TypedText::fromShared(n->values.at(0).node), out);
+        reasonParts(TypedText::fromShared(n->values.at(1).node), out);
+        return;
+    }
+    if (!t.isEmpty()) out << t;
+}
 
 } // namespace
+QString valueFormatMib(qint64 bytes) { return mib(bytes).english(); }   // mx/value_formats.h
 
 bool isSyntheticEd2kHash(const QByteArray &ed2k)
 {
@@ -92,18 +123,28 @@ bool isTorrentBridge(const SearchHit &h)
     return isSyntheticEd2kHash(h.hashes.ed2k);
 }
 
-QString addReason(const QString &existing, const QString &reason)
+ShownText addReason(const ShownText &existing, const TypedText &reason)
 {
     if (reason.isEmpty()) return existing;
     if (existing.isEmpty()) return reason;
-    if (existing.split(QStringLiteral("; ")).contains(reason)) return existing;
-    return existing + QStringLiteral("; ") + reason;
+    if (existing.split(QStringLiteral("; ")).contains(reason.english())) return existing;
+    return MX_TT("%1; %2").arg(existing).arg(reason);
 }
 
-QString suspectReason(const SearchHit &h, MediaType reportedType)
+ShownText withoutReasons(const ShownText &existing, const QString &startingWith)
 {
-    if (h.isBundle || h.fileName.isEmpty()) return QString();
-    QString out;
+    QList<TypedText> parts;
+    reasonParts(existing.toTyped(), parts);
+    ShownText out;
+    for (const TypedText &t : parts)
+        if (!t.english().startsWith(startingWith)) out = addReason(out, t);
+    return out;
+}
+
+ShownText suspectReason(const SearchHit &h, MediaType reportedType)
+{
+    if (h.isBundle || h.fileName.isEmpty()) return ShownText();
+    ShownText out;
     const QString name = h.fileName;
     const QString ext = QFileInfo(name).suffix().toLower();
     const QString stem = stemOf(name);
@@ -112,22 +153,20 @@ QString suspectReason(const SearchHit &h, MediaType reportedType)
 
     // 1. executables / archives wrapped around a media name
     if (isExecutableExt(ext) && (isMediaExt(innerExt) || mediaWords().match(stem).hasMatch()))
-        out = addReason(out, QStringLiteral("executable named like a media file"));
+        out = addReason(out, MX_TT("executable named like a media file"));
     if (isArchiveExt(ext) && isMediaExt(innerExt))
-        out = addReason(out, QStringLiteral("archive wrapped around a media file (.%1.%2)").arg(innerExt, ext));
+        out = addReason(out, MX_TT("archive wrapped around a media file (.%1.%2)").user(innerExt).user(ext));
     if (isArchiveExt(ext) && h.size > 0 && h.size < 30LL * 1024 * 1024) {
         const QRegularExpressionMatch m = movieWords().match(stem);
         static const QRegularExpression clip(QStringLiteral("(?:^|[^a-z])(trailer|teaser|sample|preview)"), CI);
         if (m.hasMatch() && isHighDefWord(m.captured(1)) && !clip.match(stem).hasMatch())
-            out = addReason(out, QStringLiteral("archive too small (%1) for the %2 video it names").arg(mib(h.size), m.captured(1)));
+            out = addReason(out, MX_TT("archive too small (%1) for the %2 video it names").arg(mib(h.size)).user(m.captured(1)));
     }
 
     // 2. the network's type contradicts the extension
     if (reportedType != MediaType::Any && reportedType != MediaType::Other && byExt != MediaType::Other
         && reportedType != byExt && (isMediaType(reportedType) || isMediaType(byExt))) {
-        static const char *names[] = {"any", "audio", "video", "image", "document", "software", "archive", "other"};
-        out = addReason(out, QStringLiteral("listed as %1 but the extension says %2")
-                                 .arg(QLatin1String(names[int(reportedType)]), QLatin1String(names[int(byExt)])));
+        out = addReason(out, MX_TT("listed as %1 but the extension says %2").arg(typeWord(reportedType)).arg(typeWord(byExt)));
     }
 
     // 3. implausible size for the claimed media
@@ -136,35 +175,35 @@ QString suspectReason(const SearchHit &h, MediaType reportedType)
             const QRegularExpressionMatch m = movieWords().match(stem);
             static const QRegularExpression shortClip(QStringLiteral("(?:^|[^a-z])(trailer|teaser|sample|preview|clip|promo)"), CI);
             if (h.size < 1024 * 1024 && ext != QLatin1String("ts")) {   // (even trailers are > 1 MiB)
-                out = addReason(out, QStringLiteral("too small for a video (%1 bytes)").arg(h.size));
+                out = addReason(out, MX_TT("too small for a video (%1 bytes)").num(h.size));
             } else if (m.hasMatch() && !shortClip.match(stem).hasMatch()) {
                 const QString w = m.captured(1);
                 const qint64 min = isHighDefWord(w) ? 50LL << 20 : 20LL << 20;
                 if (h.size < min && w.compare(QLatin1String("ts"), Qt::CaseInsensitive) != 0
                     && w.compare(QLatin1String("cam"), Qt::CaseInsensitive) != 0)
-                    out = addReason(out, QStringLiteral("too small (%1) for a %2 video").arg(mib(h.size), w));
+                    out = addReason(out, MX_TT("too small (%1) for a %2 video").arg(mib(h.size)).user(w));
             }
         } else if (byExt == MediaType::Audio) {
             const bool lossy = ext == QLatin1String("mp3") || ext == QLatin1String("ogg") || ext == QLatin1String("wma")
                                || ext == QLatin1String("m4a") || ext == QLatin1String("aac") || ext == QLatin1String("opus");
             if (lossy && h.size < 24 * 1024)
-                out = addReason(out, QStringLiteral("too small for an audio file (%1 bytes)").arg(h.size));
+                out = addReason(out, MX_TT("too small for an audio file (%1 bytes)").num(h.size));
             if (lossy && h.size > (700LL << 20))
-                out = addReason(out, QStringLiteral("too large (%1) for a single %2 file").arg(mib(h.size), ext));
+                out = addReason(out, MX_TT("too large (%1) for a single %2 file").arg(mib(h.size)).user(ext));
             if (lossy && h.durationSec > 0 && h.bitrateKbps > 0) {
                 const double expected = double(h.durationSec) * h.bitrateKbps * 125.0;
                 const double ratio = double(h.size) / expected;
                 if (ratio < 0.5 || ratio > 2.0)
-                    out = addReason(out, QStringLiteral("size does not match %1 kbps × %2 s").arg(h.bitrateKbps).arg(h.durationSec));
+                    out = addReason(out, MX_TT("size does not match %1 kbps × %2 s").num(h.bitrateKbps).num(h.durationSec));
             }
         }
     }
 
     // 4. well-known fake patterns
     if ((ext == QLatin1String("wmv") || ext == QLatin1String("asf")) && movieWords().match(stem).hasMatch())
-        out = addReason(out, QStringLiteral("WMV/ASF \"release\" (classic DRM/codec fake)"));
+        out = addReason(out, MX_TT("WMV/ASF \"release\" (classic DRM/codec fake)"));
     if (baitWords().match(name).hasMatch())
-        out = addReason(out, QStringLiteral("fake bait words in the name"));
+        out = addReason(out, MX_TT("fake bait words in the name"));
     return out;
 }
 
@@ -210,10 +249,10 @@ QStringList ConstantSourceCountDetector::add(const QString &key, const QByteArra
     return out;
 }
 
-QString ConstantSourceCountDetector::reasonFor(int seeds) const
+TypedText ConstantSourceCountDetector::reasonFor(int seeds) const
 {
-    return QStringLiteral("same complete-source count (%1) on %2 different eD2k files")
-        .arg(seeds).arg(m_files.value(seeds).size());
+    return MX_TT("same complete-source count (%1) on %2 different eD2k files")
+        .num(seeds).num(m_files.value(seeds).size());
 }
 
 } // namespace mx::hygiene

@@ -15,7 +15,7 @@ namespace mx::diag {
 
 struct Verdict {
     DiagLevel level = DiagLevel::Unknown;
-    QString   sentence;          // empty = nothing to say (healthy, paused, finished)
+    ShownText sentence;          // empty = nothing to say (healthy, paused, finished); [lang-1] review 3: typed
 };
 
 // What the download engine knows about one download (engine/download.cpp fills it).
@@ -64,8 +64,8 @@ Verdict reportSummary(const QList<DiagGroup> &groups);
 // "carrier-grade NAT" with a level and an explanation.
 struct NatVerdict {
     DiagLevel level = DiagLevel::Unknown;
-    QString   kind;              // "", "double NAT", "carrier-grade NAT", "address mismatch"
-    QString   text;
+    ShownText kind;              // "", "double NAT", "carrier-grade NAT", "address mismatch"
+    ShownText text;              // [lang-1] review 3: typed (mx/typed_text.h)
 };
 NatVerdict natVerdict(const QString &routerWan, const QStringList &seenExternal);
 
@@ -82,7 +82,7 @@ struct DiscoveryFacts {
     QString natPmpResult;            // "no answer from 192.168.1.1"
     bool    winTried = false;
     bool    winFoundNone = false;    // the Windows UPnP service says it knows no router
-    QString winResult;
+    ShownText winResult;
     QString defaultAdapter;          // the adapter of the internet route
     bool    defaultIsVirtual = false;
     bool    firewallChecked = false, firewallOn = false;
@@ -90,7 +90,7 @@ struct DiscoveryFacts {
     int     firewallAllowRules = 0;
 };
 // Plain words: what was tried, the likely reason (only from evidence) and what to do.
-QString discoveryFailureText(const DiscoveryFacts &f);
+ShownText discoveryFailureText(const DiscoveryFacts &f);
 
 // Looks like a VPN / virtual adapter (by name and description).
 bool looksVirtualAdapter(const QString &name, const QString &humanName, QString *why = nullptr);

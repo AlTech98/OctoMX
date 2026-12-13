@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // OctoMX UI [post-1, upd-1]: Check for Updates and the signed self-update (see update_ui.h).
+#include "ui/kit/core_text.h"
 #include "ui/update_ui.h"
 #include "mx/child_process.h"
+#include "ui/restart.h"
 
 #include <QtCore/QCoreApplication>
 #include <QtCore/QDateTime>
@@ -49,6 +51,10 @@
 #include <cerrno>
 #include <csignal>
 #endif
+#ifdef Q_OS_MACOS
+#include <sys/sysctl.h>   // [lang-1] review 3: processStartStamp
+#include <sys/types.h>
+#endif
 
 namespace mx::ui {
 
@@ -78,9 +84,13 @@ QString releaseTagPage(const QString &version)
     return QStringLiteral("https://github.com/robtacconelli/OctoMX/releases/tag/v") + version;
 }
 
-// start the program file with the options of this run; it waits for this process to end first
-bool startProgram(const QString &exe, QStringList args)
+// start the program file with the options of this run; it waits for this process to end first.
+// [lang-1] newLanguage: the language the user has just chosen must show, so a language forced for this run
+// (--language, MX_LANGUAGE) is not handed on
+bool startProgram(const QString &exe, QStringList args, bool newLanguage = false, qint64 *startedPid = nullptr)
 {
+    if (newLanguage)
+        args = UpdateController::withoutForcedLanguage(args);
     // scripted runs (tests): the restarted program may get another script
     const QString nextScript = qEnvironmentVariable("MX_UPDATE_RESTART_SCRIPT");
     if (!nextScript.isEmpty()) {
@@ -98,10 +108,14 @@ bool startProgram(const QString &exe, QStringList args)
     QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
     env.insert(QStringLiteral("MX_UPDATE_WAIT_PID"), QString::number(QCoreApplication::applicationPid()));
     env.remove(QStringLiteral("MX_UPDATE_RESTART_SCRIPT"));
+    if (newLanguage)
+        env.remove(QStringLiteral("MX_LANGUAGE"));
     p.setProcessEnvironment(env);
     qint64 pid = 0;
     const bool ok = p.startDetached(&pid);
     qInfo("octomx: update: %s %s (pid %lld)", ok ? "started" : "could not start", qPrintable(userText(QDir::toNativeSeparators(exe))), pid);
+    if (startedPid)
+        *startedPid = ok ? pid : 0;
     return ok;
 }
 
@@ -185,6 +199,8 @@ std::function<void(const QString &)> UpdateController::s_messageHook;
 std::function<void(const QString &)> UpdateController::s_openUrlHook;
 std::function<void(const QString &)> UpdateController::s_balloonHook;
 std::function<bool(const QString &, const QStringList &)> UpdateController::s_startHook;
+std::function<bool(qint64)> UpdateController::s_processRunningHook;   // [lang-1]
+std::function<qint64(qint64)> UpdateController::s_processStartHook;   // [lang-1] review 3
 std::function<void()> UpdateController::s_quitHook;
 int UpdateController::s_startDelayMs = 6000;
 
@@ -418,7 +434,7 @@ void UpdateController::onResult(const UpdateChecker::Result &r)
     case UpdateChecker::Outcome::Failed:
         qInfo("octomx: update check failed: %s (HTTP %d)", qPrintable(r.error), r.httpStatus);
         if (manual)
-            message(tr("OctoMX could not check for updates.\n\n%1").arg(r.error), true);
+            message(tr("OctoMX could not check for updates.\n\n%1").arg(coreText(r.error)), true);
         break;
     }
     emit checkFinished(int(r.outcome), manual);
@@ -435,7 +451,7 @@ bool UpdateController::canAutoInstall(const ReleaseInfo &r, QString *why) const
         return no(tr("OctoMX only installs a newer published release by itself."));
     const mx::upd::Layout l = layout();
     if (!l.ok)
-        return no(l.why);
+        return no(coreText(l.why));
     if (!mx::upd::UpdateDownloader::platformAsset(r, mx::upd::platformTag()))
         return no(tr("The release has no package for this system."));
     if (!r.asset(QStringLiteral("SHA256SUMS")) || !r.asset(QStringLiteral("SHA256SUMS.sig")))
@@ -548,7 +564,7 @@ void UpdateController::failed(const ReleaseInfo &r, const QString &error, bool q
         m_dialog->close();
     emit updateFailed(error);
     // the old way still works: the download page
-    offer(r, Kind::Notify, tr("OctoMX could not install it by itself: %1").arg(error));
+    offer(r, Kind::Notify, tr("OctoMX could not install it by itself: %1").arg(coreText(error)));
 }
 
 void UpdateController::offer(const ReleaseInfo &r, Kind kind, const QString &reason)
@@ -615,7 +631,7 @@ void UpdateController::showReady()
     const int active = tray ? tray->activeDownloads() : 0;
     if (active > 0)
         o.text += QLatin1Char(' ') + (active == 1 ? tr("Your running download continues after the restart.")
-                                                  : tr("Your %1 running downloads continue after the restart.").arg(active));
+                                                  : tr("Your %n running downloads continue after the restart.", nullptr, active));
     o.text += QStringLiteral("\n\n") + tr("Restart Now installs it and starts OctoMX again. Later installs it when you close OctoMX.");
     showBox(o, [this](int a) { answerReady(a); });
 }
@@ -1073,6 +1089,86 @@ bool UpdateController::startupRecovery()
     return false;
 }
 
+bool UpdateController::startProgramAgain(bool newLanguage, qint64 *startedPid)
+{
+    return startProgram(QCoreApplication::applicationFilePath(), restartArguments(), newLanguage, startedPid);
+}
+
+// [lang-1] review 2: whether a process is still there (the restarted OctoMX gives up after kPreviousWaitMs)
+bool UpdateController::processRunning(qint64 pid)
+{
+    if (s_processRunningHook)
+        return s_processRunningHook(pid);
+    if (pid <= 0)
+        return false;
+#ifdef Q_OS_WIN
+    HANDLE h = OpenProcess(SYNCHRONIZE, FALSE, DWORD(pid));
+    if (!h)
+        return false;
+    const bool running = WaitForSingleObject(h, 0) == WAIT_TIMEOUT;
+    CloseHandle(h);
+    return running;
+#else
+    return !(::kill(pid_t(pid), 0) == -1 && errno == ESRCH);
+#endif
+}
+
+// [lang-1] review 3: Linux /proc/<pid>/stat field 22 (clock ticks after boot; a zombie counts as gone), macOS
+// kinfo_proc p_starttime, Windows the creation time; elsewhere 0 (unknown: the pid alone decides)
+qint64 UpdateController::processStartStamp(qint64 pid)
+{
+    if (s_processStartHook)
+        return s_processStartHook(pid);
+    if (pid <= 0)
+        return 0;
+#if defined(Q_OS_WIN)
+    HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, DWORD(pid));
+    if (!h)
+        return 0;
+    FILETIME created, exited, kernel, user;
+    const bool ok = GetProcessTimes(h, &created, &exited, &kernel, &user);
+    CloseHandle(h);
+    return ok ? qint64((quint64(created.dwHighDateTime) << 32) | created.dwLowDateTime) : 0;
+#elif defined(Q_OS_MACOS)
+    struct kinfo_proc info;
+    size_t size = sizeof(info);
+    int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_PID, int(pid)};
+    if (sysctl(mib, 4, &info, &size, nullptr, 0) != 0 || size == 0)
+        return 0;
+    return qint64(info.kp_proc.p_starttime.tv_sec) * 1000000 + info.kp_proc.p_starttime.tv_usec;
+#elif defined(Q_OS_LINUX)
+    QFile f(QStringLiteral("/proc/%1/stat").arg(pid));
+    if (!f.open(QIODevice::ReadOnly))
+        return 0;
+    const QByteArray line = f.readAll();
+    const int close = line.lastIndexOf(')');   // the name may hold spaces and brackets
+    if (close < 0)
+        return 0;
+    const QList<QByteArray> fields = line.mid(close + 2).split(' ');   // field 3 (state) is fields[0]
+    if (fields.size() < 20 || fields.at(0) == "Z")
+        return 0;
+    return fields.at(19).toLongLong();   // field 22
+#else
+    return 0;
+#endif
+}
+
+QStringList UpdateController::withoutForcedLanguage(const QStringList &args)
+{
+    QStringList out;
+    for (int i = 0; i < args.size(); ++i) {
+        const QString &a = args.at(i);
+        if (a == QLatin1String("--language") || a == QLatin1String("-language")) {
+            ++i;   // and its value
+            continue;
+        }
+        if (a.startsWith(QLatin1String("--language=")) || a.startsWith(QLatin1String("-language=")))
+            continue;
+        out << a;
+    }
+    return out;
+}
+
 bool UpdateController::finishOnExit()
 {
     if (!g_pending.valid)
@@ -1105,9 +1201,10 @@ bool UpdateController::finishOnExit()
     if (!p.restart)
         return false;
     const mx::upd::Layout l = layout();
+    // [lang-1] review 2: a restart for a new language asked for too: the forced language is not handed on
     return startProgram(l.exe.isEmpty() ? QDir(p.plan.programDir).filePath(mx::upd::programFile())
                                         : l.exe,
-                        restartArguments());
+                        restartArguments(), restartRequested());
 }
 
 } // namespace mx::ui

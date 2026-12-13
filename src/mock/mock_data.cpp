@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "mx/ui_text.h"
 #include "mock/mock_data.h"
 
 #include <QtCore/QCryptographicHash>
@@ -315,7 +316,7 @@ QList<SearchHit> suspectHits(quint32 qid, const QString &base, QList<int> *batch
         s.seeds = 37;   // the same complete-source count on several files: a server-side fake farm
         s.extra.insert(QStringLiteral("server"), QStringLiteral("[eD2k] DonkeyServer No2"));
         h.sources << s;
-        h.suspect = QString::fromLatin1(f.why);
+        h.suspect = ShownText::untyped(QString::fromLatin1(f.why));   // [lang-1] demo texts: read by the interface
         h.path = QStringLiteral("C:\\Shared\\") + h.fileName;
         out << h;
         if (batch)
@@ -697,7 +698,7 @@ QList<TransferInfo> downloads()
         t.size = size;
         t.done = done;
         t.state = st;
-        t.statusText = status;
+        t.statusText = ShownText::untyped(status);   // [lang-1] demo texts: read by the interface
         t.added = base;
         t.savePath = QStringLiteral("C:\\Downloads\\OctoMX\\") + name;
         t.hashes.ed2k = fakeHash(name, 16);
@@ -710,7 +711,7 @@ QList<TransferInfo> downloads()
         s.net = Net::Overlay;
         s.user = user(Net::Overlay, QStringLiteral("Quill233_21212"));
         s.connection = QStringLiteral("FTTB");
-        s.statusText = QStringLiteral("Waiting for Network Reply...");
+        s.statusText = MX_TT("Waiting for Network Reply...");
         t.sources << s;
         t.sourcesTotal = 1;
         l << t;
@@ -731,7 +732,7 @@ QList<TransferInfo> downloads()
             s.net = nets[i];
             s.user = user(nets[i], QString::fromLatin1(users[i]));
             s.connection = QString::fromLatin1(conns[i]);
-            s.statusText = QString::fromLatin1(stats[i]);
+            s.statusText = ShownText::untyped(QString::fromLatin1(stats[i]));
             s.rateBps = rates[i];
             s.bytes = i == 0 ? 30000000 : i == 1 ? 21246858 : 0;
             t.sources << s;
@@ -751,7 +752,7 @@ QList<TransferInfo> downloads()
         dht.net = Net::BitTorrent;
         dht.user = user(Net::BitTorrent, QStringLiteral("DHT"));
         dht.connection = QStringLiteral("FTTH");
-        dht.statusText = QString();
+        dht.statusText.clear();
         dht.rateBps = 351000;
         dht.bytes = 1000000000;
         TransferSource web;
@@ -764,7 +765,7 @@ QList<TransferInfo> downloads()
         more.net = Net::BitTorrent;
         more.user = user(Net::BitTorrent, QStringLiteral("+ 37 more peers"));
         more.connection = QString();
-        more.statusText = QStringLiteral("Connected, Negotiating...");
+        more.statusText = MX_TT("Connected, Negotiating...");
         t.sources << dht << web << more;
         t.sourcesTotal = 40;
         t.sourcesActive = 2;
@@ -777,7 +778,7 @@ QList<TransferInfo> downloads()
         s.net = Net::Overlay;
         s.user = user(Net::Overlay, QStringLiteral("PLONKS791_56002"));
         s.connection = QStringLiteral("Unknown");
-        s.statusText = QStringLiteral("Remotely Queued 12");
+        s.statusText = MX_TT("Remotely Queued 12");
         t.sources << s;
         t.sourcesTotal = 1;
         l << t;
@@ -802,7 +803,7 @@ QList<TransferInfo> downloads()
         s.net = Net::Overlay;
         s.user = user(Net::Overlay, QStringLiteral("fuzzyfelts_b_10023"));
         s.connection = QStringLiteral("4G");
-        s.statusText = QStringLiteral("Timed Out (Waiting for Network Reply)");
+        s.statusText = MX_TT("Timed Out (Waiting for Network Reply)");
         t.sources << s;
         l << t;
     }
@@ -825,7 +826,7 @@ QList<TransferInfo> downloads()
         s.net = Net::Gnutella;
         s.user = user(Net::Gnutella, QStringLiteral("198.51.100.23:6346"));
         s.connection = QStringLiteral("Cable");
-        s.statusText = QStringLiteral("Connecting to Remote User");
+        s.statusText = MX_TT("Connecting to Remote User");
         t.sources << s;
         l << t;
     }
@@ -894,7 +895,7 @@ QList<TransferInfo> uploads()
         t.size = size;
         t.done = done;
         t.state = st;
-        t.statusText = status;
+        t.statusText = ShownText::untyped(status);   // [lang-1] demo texts: read by the interface
         t.rateUpBps = rate;
         t.etaSec = rate > 0 ? int((size - done) / rate) : -1;
         t.peer = user(Net::Overlay, userName);
@@ -907,20 +908,20 @@ QList<TransferInfo> uploads()
     };
     l << mk(QStringLiteral("u1"), QStringLiteral("Captain Lentil - Cardboard Rocket Dub.mp3"), QStringLiteral("dj_tomek_21212"),
             QStringLiteral("Unknown"), 5576633, 0, TransferState::TimedOut,
-            QStringLiteral("Timed out (Waiting for incoming connection)"), 0);
+            MX_TR("Timed out (Waiting for incoming connection)"), 0);
     l << mk(QStringLiteral("u2"), QStringLiteral("The Gooseberry Big Band - Rooftop Pigeon Stomp.mp3"), QStringLiteral("mrgrom810003_61603"),
             QStringLiteral("Cable"), 6884352, 3416968, TransferState::Transferring, QString(), 6666);
     l << mk(QStringLiteral("u3"), QStringLiteral("Bach - Air On The G String.mp3"), QStringLiteral("Tweed317_48961"),
             QStringLiteral("VDSL"), 6110000, 583408, TransferState::Transferring, QString(), 5816);
     l << mk(QStringLiteral("u4"), QStringLiteral("Chopin - Nocturne Op 9 No 2.mp3"), QStringLiteral("robot000_61562"),
             QStringLiteral("4G"), 3654689, 0, TransferState::Connecting,
-            QStringLiteral("Waiting for incoming connection..."), 0);
+            MX_TR("Waiting for incoming connection..."), 0);
     l << mk(QStringLiteral("u5"), QStringLiteral("Big Buck Bunny 1080p.mkv"), QStringLiteral("203.0.113.77:51413"),
             QStringLiteral("FTTH"), 928670754, 0, TransferState::Queued, QStringLiteral("Queued"), 0);
     l.last().peer.net = Net::Gnutella;   // a Gnutella queue entry (PARQ): cannot be started early
     l.last().sources.first().net = Net::Gnutella;
     l << mk(QStringLiteral("u6"), QStringLiteral("Velorine - Velvet Engine.mp3"), QStringLiteral("eMule_Hans"),
-            QStringLiteral("VDSL"), 4980736, 0, TransferState::Queued, QStringLiteral("Queued (3 in line)"), 0);
+            QStringLiteral("VDSL"), 4980736, 0, TransferState::Queued, MX_TR("Queued (%1 in line)").arg(3), 0);
     l.last().peer.net = Net::ED2K;       // a queued eD2k client: Start Transfer gives it a slot now
     l.last().sources.first().net = Net::ED2K;
     return l;
@@ -934,20 +935,20 @@ QList<NetworkStatus> networks()
         NetworkStatus st;
         st.net = n;
         st.state = s;
-        st.statusText = text;
+        st.statusText = ShownText::untyped(text);
         st.peers = peers;
         st.usersOnline = users;
         st.filesOnline = files;
         st.listenPort = 6699;
         return st;
     };
-    l << mk(Net::Overlay, ConnState::Connected, QStringLiteral("Ready (5 primary links, 12 incoming)"), 5, 18234, 9123456);
-    l << mk(Net::BitTorrent, ConnState::Connected, QStringLiteral("Ready (412 DHT nodes)"), 412);
-    l << mk(Net::ED2K, ConnState::Connected, QStringLiteral("Ready (512341 users, 98123456 files) High ID"), 1, 512341, 98123456);
-    l << mk(Net::Kad, ConnState::Connected, QStringLiteral("Ready (firewalled: no, 1203 contacts)"), 1203);
-    l << mk(Net::Gnutella, ConnState::Connecting, QStringLiteral("Connecting... (2 of 3 ultrapeers)"), 2);
+    l << mk(Net::Overlay, ConnState::Connected, MX_TR("Ready (%1 primary links, %2 incoming)").arg(5).arg(12), 5, 18234, 9123456);
+    l << mk(Net::BitTorrent, ConnState::Connected, MX_TR("Ready (%1 DHT nodes)").arg(412), 412);
+    l << mk(Net::ED2K, ConnState::Connected, MX_TR("Ready (%1 users, %2 files) High ID").arg(512341).arg(98123456), 1, 512341, 98123456);
+    l << mk(Net::Kad, ConnState::Connected, MX_TR("Ready (firewalled: no, %1)").arg(countNoun(1203, MX_TR("contact"))), 1203);
+    l << mk(Net::Gnutella, ConnState::Connecting, MX_TR("Connecting... (%1 of %2 ultrapeers)").arg(2).arg(3), 2);
     l << mk(Net::Http, ConnState::Connected, QStringLiteral("Ready"), 0);
-    l << mk(Net::Web, ConnState::Connected, QStringLiteral("Ready (3 index sources)"), 3);
+    l << mk(Net::Web, ConnState::Connected, MX_TR("Ready (%1 index sources)").arg(3), 3);
     return l;
 }
 
@@ -964,7 +965,7 @@ QList<ServerEntry> servers()
         e.state = s;
         e.users = users;
         e.files = files;
-        e.description = desc;
+        e.description = ShownText::untyped(desc);
         return e;
     };
     l << mk(Net::Overlay, QStringLiteral("seed1"), QStringLiteral("seed1.octomx.example:6699"), ConnState::Connected, 18234);
@@ -1112,12 +1113,13 @@ QList<ChatMessage> roomBacklog(const ChatRoomInfo &room)
 {
     QList<ChatMessage> l;
     const QDateTime t0 = QDateTime(QDate(2026, 11, 20), QTime(18, 30), QTimeZone::UTC);
-    auto add = [&](ChatKind k, const QString &from, const QString &text, int sec) {
+    auto add = [&](ChatKind k, const QString &from, const QString &text, int sec, const TypedText &line = TypedText()) {
         ChatMessage m;
         m.roomId = room.id;
         m.kind = k;
         m.from = user(Net::Overlay, from);
-        m.text = text;
+        m.text = line.isNull() ? text : line.english();   // [lang-1] review 3: a join / leave line typed
+        m.line = line;
         m.time = t0.addSecs(sec);
         l << m;
     };
@@ -1132,7 +1134,8 @@ QList<ChatMessage> roomBacklog(const ChatRoomInfo &room)
         add(ChatKind::Motd, QString(), QStringLiteral("Everyone is welcome, keep it friendly"), 0);
         add(ChatKind::Motd, QString(), QStringLiteral("No flooding, no ads."), 0);
         add(ChatKind::Action, QStringLiteral("HelpBot_30534"), QStringLiteral("says: Please read the room rules before asking!!!"), 1);
-        add(ChatKind::Join, QStringLiteral("Twirl836_24616"), QStringLiteral("Twirl836_24616 (DSL 178 files) has entered"), 5);
+        add(ChatKind::Join, QStringLiteral("Twirl836_24616"), QString(), 5,
+            MX_TT("%1 (%2 %3 files) has entered").user(QStringLiteral("Twirl836_24616")).maybe(QStringLiteral("DSL")).num(178));
         add(ChatKind::Message, QStringLiteral("HelpBot_30534"), QStringLiteral("Hi Twirl836_24616, this is the OctoMX help room."), 6);
         add(ChatKind::Message, QStringLiteral("HelpBot_30534"),
             QStringLiteral("New versions of OctoMX: https://github.com/robtacconelli/OctoMX"), 7);
@@ -1151,12 +1154,12 @@ QList<ChatMessage> roomBacklog(const ChatRoomInfo &room)
     for (int i = 0; i < 10 && i < users.size(); ++i) {
         const ChatUser &u = users.at(i);
         if (i % 3 == 0)
-            add(ChatKind::Join, u.user.name, QStringLiteral("%1 (%2 %3 files) has entered").arg(u.user.name, u.connection).arg(u.files), 10 + i * 30);
+            add(ChatKind::Join, u.user.name, QString(), 10 + i * 30, MX_TT("%1 (%2 %3 files) has entered").user(u.user.name).maybe(u.connection).num(u.files));
         else
             add(ChatKind::Message, u.user.name, lines.at(i % lines.size()), 10 + i * 30);
     }
     add(ChatKind::Action, users.value(1).user.name, QStringLiteral("waves to everyone"), 400);
-    add(ChatKind::Part, users.value(4).user.name, QStringLiteral("%1 has left").arg(users.value(4).user.name), 420);
+    add(ChatKind::Part, users.value(4).user.name, QString(), 420, MX_TT("%1 has left").user(users.value(4).user.name));
     return l;
 }
 
@@ -1362,7 +1365,7 @@ QVariantMap whois(const UserRef &u)
     m.insert(QStringLiteral("connection"), QStringLiteral("VDSL"));
     m.insert(QStringLiteral("files"), 1234 + int(rng.bounded(3000)));
     m.insert(QStringLiteral("totalSize"), qint64(12345) * 1024 * 1024 + rng.bounded(1000000));
-    m.insert(QStringLiteral("uploads"), QStringLiteral("2 of 3 available, 0 in queue"));
+    m.insert(QStringLiteral("uploads"), MX_TR("%1 of %2 available, %3 in queue").arg(2).arg(3).arg(0));
     m.insert(QStringLiteral("onlineSec"), 2 * 3600 + 13 * 60 + int(rng.bounded(50)));
     m.insert(QStringLiteral("client"), QStringLiteral("OctoMX " MX_VERSION_STRING));
     m.insert(QStringLiteral("reachable"), true);

@@ -7,6 +7,7 @@
 #include <QtCore/QStringList>
 
 #include "mx/types.h"
+#include "mx/ui_text.h"
 
 namespace mx {
 
@@ -116,7 +117,7 @@ Readiness evaluate(const QString &name, qint64 size, qint64 headHeld, qint64 tai
     Readiness r;
     r.media = isMediaFile(name);
     if (!r.media) {
-        r.reason = QObject::tr("Preview: not an audio or video file");
+        r.reason = MX_TR("Preview: not an audio or video file");
         return r;
     }
     if (size > 0 && headHeld >= size) {   // complete
@@ -135,11 +136,11 @@ Readiness evaluate(const QString &name, qint64 size, qint64 headHeld, qint64 tai
         break;
     }
     if (size <= 0 || headHeld < r.needHead || (indexKind(name) == Index::Mp4 && !mp4.decided)) {
-        r.reason = QObject::tr("Preview: needs the beginning of the file");
+        r.reason = MX_TR("Preview: needs the beginning of the file");
         return r;
     }
     if (r.needTail > 0 && tailHeld < r.needTail) {
-        r.reason = QObject::tr("Preview: needs the end of the file");
+        r.reason = MX_TR("Preview: needs the end of the file");
         return r;
     }
     r.ready = true;

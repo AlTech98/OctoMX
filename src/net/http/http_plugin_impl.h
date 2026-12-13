@@ -42,7 +42,7 @@ public:
     void log(const QString &text) { emit logMessage(text); }
 
 private:
-    void setStatus(ConnState st, const QString &text);
+    void setStatus(ConnState st, const TypedText &text);
     PluginContext m_ctx;
     NetworkStatus m_status;
     QNetworkAccessManager *m_nam = nullptr;

@@ -111,6 +111,7 @@ A failing command stops the script with exit code 2.
 | `wait <ms>`, `echo <text>`, `expect-rows <list> <n>` | |
 | `shot <file.png>` | grab the main window with open menus composited; open dialogs are saved next to it as `<file>.<dialogObjectName>.png` |
 | `quit` | exit (code 0, or 2 if a command failed) |
+| `language <code>` | [lang-1] as the first command: the language of this run (`en`, `it`, `pseudo` ..., read before any window is built, not stored); later: fails unless that language shows |
 
 ## Screenshots and comparison
 
@@ -317,3 +318,22 @@ Settings `set_transfers_removeAction`. Test hooks: `RemoveDownloadDialog::s_exec
 | a larger normal font cuts nothing off | `fitFont()` (`kit/scale.*`); the desktop's fonts stay out: `tests/ui/desktop_theme_fonts.sh` |
 
 Tests: `tests/ui/tst_uik.cpp`, `tst_set1_core` `incompleteUploadsCleared` / `crashesAtTheEdgesAreTold`, `tst_safe_app`.
+
+## lang-1 additions (languages)
+
+- Every text a person sees goes through `tr()`; counts are one `%n` text (`tr("%n file(s)", nullptr, n)`).
+  English plural forms come from `translations/octomx_en.ts`, installed from the start of every program
+  (`kit/translation.cpp`), so tests read "1 file" without any setup. docs/TRANSLATING.md has the rules.
+- `kit/translation.*`: the shipped languages (`:/i18n/octomx_<lang>.qm` with Qt's `qtbase_<lang>.qm`), the
+  user's own `.qm`, the pseudo-language (`pseudo`: 40 % longer, accents, [brackets]) and `sourceOf()` (the
+  English source of a shown text: `kit/tips.cpp` looks menu tips up by it). A new language takes effect at
+  the next start (`restart.*`: `askRestart()` and `requestRestart()`, the safe exit then the same program).
+- `kit/core_text.*`: `coreText()` shows a text of the lower layers (`MX_TR`, `src/api/mx/ui_text.h`) in the
+  language shown; `settingText()` the label of a setting. The catalogs `kit/*_gen.h` come from
+  `tools/lang-update.sh`.
+- `kit/format.*`: units and time words through `tr()` (context `Format`); digits keep the system's format.
+- `kit/fit_check.*` finds cut, overlapping and (pseudo) untranslated texts; `kit/fit_layout.*` makes room for
+  a translation when a window is first shown (wider fixed windows, free room beside a control, wrapping
+  into free lines below). Neither ever changes English. `tests/ui/lang_fit.cpp` (`mx_langfit`) opens every
+  window in one language and scale and reports what is left; `--shots` saves the pictures.
+- `StaticText::setWrapping()`: the fitter's wrapped static text.

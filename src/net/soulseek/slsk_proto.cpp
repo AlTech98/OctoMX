@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "slsk_proto.h"
+#include "mx/ui_text.h"
 
 #include <QtCore/QRandomGenerator>
 #include <QtCore/QStringDecoder>
@@ -304,13 +305,13 @@ QString baseName(const QString &path) { return path.mid(path.lastIndexOf(QLatin1
 bool validUserName(const QString &name, QString *why)
 {
     QString w;
-    if (name.isEmpty()) w = QStringLiteral("The user name is empty");
-    else if (name.size() > 30) w = QStringLiteral("The user name is longer than 30 characters");
+    if (name.isEmpty()) w = MX_TR("The user name is empty");
+    else if (name.size() > 30) w = MX_TR("The user name is longer than 30 characters");
     else if (name.startsWith(QLatin1Char(' ')) || name.endsWith(QLatin1Char(' ')))
-        w = QStringLiteral("The user name starts or ends with a space");
+        w = MX_TR("The user name starts or ends with a space");
     for (const QChar c : name)
         if (w.isEmpty() && (c.unicode() < 32 || c.unicode() > 126))
-            w = QStringLiteral("The user name has characters Soulseek does not allow (letters without accents, digits and signs only)");
+            w = MX_TR("The user name has characters Soulseek does not allow (letters without accents, digits and signs only)");
     if (why) *why = w;
     return w.isEmpty();
 }
@@ -349,9 +350,9 @@ QString searchText(const QString &text)
 QString speedText(quint32 bps)
 {
     if (bps == 0) return QString();
-    if (bps >= 10u << 20) return QStringLiteral("%1 MB/s").arg(bps >> 20);
-    if (bps >= 1u << 20) return QStringLiteral("%1 MB/s").arg(double(bps) / (1 << 20), 0, 'f', 1);
-    return QStringLiteral("%1 KB/s").arg(qMax(1u, bps >> 10));
+    if (bps >= 10u << 20) return MX_TR("%1 MB/s").arg(bps >> 20);
+    if (bps >= 1u << 20) return MX_TR("%1 MB/s").arg(double(bps) / (1 << 20), 0, 'f', 1);
+    return MX_TR("%1 KB/s").arg(QString::number(qMax(1u, bps >> 10)));
 }
 
 QString ipText(quint32 ip)

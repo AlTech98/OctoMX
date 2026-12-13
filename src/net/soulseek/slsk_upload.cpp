@@ -3,6 +3,7 @@
 #include "slsk_plugin_impl.h"
 
 #include "mx/settings_keys.h"
+#include "mx/ui_text.h"
 
 #include <QtCore/QRandomGenerator>
 #include <QtCore/QtEndian>
@@ -142,7 +143,7 @@ bool UploadQueue::makePlace(int mine)
         const UpPtr u = m_ups.at(i);
         if (u->user != most.key() || u->stage != Waiting || u->priority > 0 || u->forced) continue;
         tellDenied(u, QStringLiteral("Too many files"));
-        end(u, mx::TransferState::Cancelled, QStringLiteral("The queue is full: the place went to a user with fewer files"));
+        end(u, mx::TransferState::Cancelled, MX_TT("The queue is full: the place went to a user with fewer files"));
         return true;
     }
     return false;
@@ -214,10 +215,10 @@ void UploadQueue::begin(const UpPtr &u)
     u->since = m_clock.elapsed();
     do { u->token = QRandomGenerator::system()->generate(); } while (u->token == 0);
     u->info.queuePosition = 0;
-    report(u, mx::TransferState::Connecting, QStringLiteral("Connecting..."));
+    report(u, mx::TransferState::Connecting, MX_TT("Connecting..."));
     m_p->withPeer(u->user, 'P', this, [this, u](PeerLink *l, const QString &why) {
         if (u->stage != Asking) return;
-        if (!l) return putBack(u, QStringLiteral("User unavailable: %1").arg(why));
+        if (!l) return putBack(u, MX_TT("User unavailable: %1").ours(why));
         l->send(peer::TransferRequest, Writer().u32(1).u32(u->token).str(u->rawPath).u64(quint64(u->file.size)).d);
         u->since = m_clock.elapsed();
     });
@@ -229,8 +230,8 @@ void UploadQueue::answered(const QString &user, quint32 token, bool yes, const Q
         if (u->stage != Asking || u->user != user || u->token != token) continue;
         const UpPtr keep = u;
         if (yes) return dial(keep);
-        if (why == QLatin1String("Complete")) return end(keep, mx::TransferState::Completed, QStringLiteral("Finished (the user has it already)"));
-        return end(keep, mx::TransferState::Cancelled, QStringLiteral("The user does not want it now"));
+        if (why == QLatin1String("Complete")) return end(keep, mx::TransferState::Completed, MX_TT("Finished (the user has it already)"));
+        return end(keep, mx::TransferState::Cancelled, MX_TT("The user does not want it now"));
     }
 }
 
@@ -240,10 +241,10 @@ void UploadQueue::dial(const UpPtr &u)
     u->since = m_clock.elapsed();
     m_p->withPeer(u->user, 'F', this, [this, u](PeerLink *l, const QString &why) {
         if (u->stage != Dialling) { if (l) l->close(); return; }
-        if (!l) return putBack(u, QStringLiteral("User unavailable: %1").arg(why));
+        if (!l) return putBack(u, MX_TT("User unavailable: %1").ours(why));
         QByteArray got;
         QTcpSocket *s = l->takeSocket(&got);
-        if (!s) return putBack(u, QStringLiteral("User unavailable"));
+        if (!s) return putBack(u, MX_TT("User unavailable"));
         s->setParent(this);
         u->sock = s;
         u->stage = Sending;
@@ -264,11 +265,11 @@ void UploadQueue::onData(const UpPtr &u)
     u->offsetBytes += u->sock->read(8 - qMin<qsizetype>(8, u->offsetBytes.size()));
     if (u->offsetBytes.size() < 8) return;
     const quint64 off = qFromLittleEndian<quint64>(u->offsetBytes.constData());
-    if (off > quint64(u->file.size)) return end(u, mx::TransferState::Error, QStringLiteral("The user asked for a place behind the end of the file"));
+    if (off > quint64(u->file.size)) return end(u, mx::TransferState::Error, MX_TT("The user asked for a place behind the end of the file"));
     u->sending = true;
     u->pos = u->start = qint64(off);
     u->startedAt = u->rateAt = m_clock.elapsed();
-    report(u, mx::TransferState::Transferring, QStringLiteral("Uploading"));
+    report(u, mx::TransferState::Transferring, MX_TT("Uploading"));
     pump(u);
 }
 
@@ -285,7 +286,7 @@ void UploadQueue::pump(const UpPtr &u)
         const QByteArray d = m_p->ctx().library ? m_p->ctx().library->read(u->file.hashes, u->pos, want) : QByteArray();
         if (d.isEmpty()) {
             tellDenied(u, QStringLiteral("File read error."));
-            return end(u, mx::TransferState::Error, QStringLiteral("Read error"));
+            return end(u, mx::TransferState::Error, MX_TT("Read error"));
         }
         u->sock->write(d);
         if (lim && exempt) lim->accountExempt(mx::RateLimiter::Up, mx::Net::Soulseek, d.size(), d.size());
@@ -311,15 +312,15 @@ void UploadQueue::socketEnded(const UpPtr &u)
         const qint64 ms = qMax<qint64>(1, m_clock.elapsed() - u->startedAt);
         // the server's speed figure of this account, as every program reports it
         if (u->sent > (1 << 20)) m_p->sendServer(srv::SendUploadSpeed, Writer().u32(quint32(qMin<qint64>(u->sent * 1000 / ms, 0x7fffffff))).d);
-        return end(u, mx::TransferState::Completed, QStringLiteral("Finished"));
+        return end(u, mx::TransferState::Completed, MX_TT("Finished"));
     }
     u->sent = qMax<qint64>(0, u->sent - left);
     if (PeerLink *l = m_p->existingPeer(u->user)) l->send(peer::UploadFailed, Writer().str(u->rawPath).d);
-    end(u, mx::TransferState::Error, QStringLiteral("Connection closed"));
+    end(u, mx::TransferState::Error, MX_TT("Connection closed"));
 }
 
 // ---------------------------------------------------------------- ends
-void UploadQueue::putBack(const UpPtr &u, const QString &why)
+void UploadQueue::putBack(const UpPtr &u, const mx::TypedText &why)
 {
     release(u);
     if (++u->fails >= kMaxFails) return end(u, mx::TransferState::Error, why);
@@ -329,7 +330,7 @@ void UploadQueue::putBack(const UpPtr &u, const QString &why)
     promoteSoon();
 }
 
-void UploadQueue::end(const UpPtr &u, mx::TransferState st, const QString &text)
+void UploadQueue::end(const UpPtr &u, mx::TransferState st, const mx::TypedText &text)
 {
     if (!m_ups.removeOne(u)) return;
     u->stage = Ending;
@@ -360,7 +361,7 @@ void UploadQueue::cancel(const QString &id)
         m_p->withPeer(u->user, 'P', this, [path = u->rawPath](PeerLink *l, const QString &) {
             if (l) l->send(peer::UploadDenied, Writer().str(path).str(QStringLiteral("Cancelled")).d);
         });
-        end(u, mx::TransferState::Cancelled, QStringLiteral("Cancelled"));
+        end(u, mx::TransferState::Cancelled, MX_TT("Cancelled"));
     }
 }
 
@@ -392,14 +393,14 @@ void UploadQueue::dropRefused()
         const ShareIndex::Entry *e = m_p->shares().findFile(u->file.path);
         if (e && e->file.size == u->file.size && !m_p->isIgnored(u->user)) continue;
         tellDenied(u, QStringLiteral("File not shared."));
-        end(u, mx::TransferState::Error, QStringLiteral("Stopped: the file is no longer shared"));
+        end(u, mx::TransferState::Error, MX_TT("Stopped: the file is no longer shared"));
     }
 }
 
 void UploadQueue::wentOffline()
 {
     const auto ups = m_ups;
-    for (const UpPtr &u : ups) end(u, mx::TransferState::Error, QStringLiteral("Not logged in to Soulseek"));
+    for (const UpPtr &u : ups) end(u, mx::TransferState::Error, MX_TT("Not logged in to Soulseek"));
     if (m_p->ctx().uploadSlots) m_p->ctx().uploadSlots->setWaiting(mx::Net::Soulseek, 0, 1000);
 }
 
@@ -409,15 +410,15 @@ void UploadQueue::tick()
     const auto ups = m_ups;
     for (const UpPtr &u : ups) {
         if (!m_ups.contains(u)) continue;
-        if (u->stage == Asking && now - u->since > 60000) putBack(u, QStringLiteral("The user did not answer"));
-        else if (u->stage == Dialling && now - u->since > 60000) putBack(u, QStringLiteral("The user did not answer"));
-        else if (u->stage == Sending && now - u->since > 120000) end(u, mx::TransferState::TimedOut, QStringLiteral("Timed Out"));
-        else if (u->stage == Ending && now - u->since > 60000) end(u, mx::TransferState::Completed, QStringLiteral("Finished"));
+        if (u->stage == Asking && now - u->since > 60000) putBack(u, MX_TT("The user did not answer"));
+        else if (u->stage == Dialling && now - u->since > 60000) putBack(u, MX_TT("The user did not answer"));
+        else if (u->stage == Sending && now - u->since > 120000) end(u, mx::TransferState::TimedOut, MX_TT("Timed Out"));
+        else if (u->stage == Ending && now - u->since > 60000) end(u, mx::TransferState::Completed, MX_TT("Finished"));
         else if (u->stage == Sending && u->sending) {
             if (now > u->rateAt) u->rate = int(u->rateBytes * 1000 / (now - u->rateAt));
             u->rateAt = now;
             u->rateBytes = 0;
-            report(u, mx::TransferState::Transferring, QStringLiteral("Uploading"));
+            report(u, mx::TransferState::Transferring, MX_TT("Uploading"));
         }
     }
     promote();
@@ -425,7 +426,7 @@ void UploadQueue::tick()
 }
 
 // ---------------------------------------------------------------- rows
-void UploadQueue::report(const UpPtr &u, mx::TransferState st, const QString &text)
+void UploadQueue::report(const UpPtr &u, mx::TransferState st, const mx::TypedText &text)
 {
     mx::TransferInfo &t = u->info;
     t.state = st;
@@ -452,7 +453,7 @@ void UploadQueue::reportQueue()
         if (u->shownRank == n) continue;
         u->shownRank = n;
         u->info.queuePosition = n;
-        report(u, mx::TransferState::Queued, QStringLiteral("Queued (%1 of %2)").arg(n).arg(total));
+        report(u, mx::TransferState::Queued, MX_TT("Queued (%1 of %2)").num(n).num(total));
     }
 }
 

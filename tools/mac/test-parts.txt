@@ -238,3 +238,12 @@ ui_tst_search_model	3	0
 bt_pacing	3	0
 core_network	3	0
 # ---- part 4: about 19 min, offscreen+cocoa+live
+ui_tst_lang	3	3
+ui_tst_lang_values	3	2
+lang_checks	3	3
+lang_shown_italian	3	1
+lang_shown_selftest	3	1
+ui_langfit_it_100	2	25
+ui_langfit_it_125	3	25
+ui_langfit_it_150	1	25
+ui_langfit_pseudo	2	25

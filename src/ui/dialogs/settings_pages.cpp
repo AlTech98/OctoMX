@@ -2,6 +2,7 @@
 // OctoMX UI: Settings pages, part 1 [ui-c]: helpers, Internet Connection, OctoMX Peer Network,
 // Other Networks (+ BitTorrent, eD2k, Kad, Gnutella, HTTP, Web Search, rats-search).
 // Coordinates are dialog client coordinates measured on reference/web/settings_*.png.
+#include "ui/kit/core_text.h"
 #include "ui/dialogs/settings_pages.h"
 
 #include <QtCore/QRegularExpression>
@@ -153,7 +154,7 @@ QString settingLabel(const QString &key)
     QString l = d ? d->label : key;
     static const QRegularExpression unit(QStringLiteral("\\s*\\((seconds|minutes|ms|KB/s|KB|MB|%|bytes)\\)$"));
     l.remove(unit);
-    return l;
+    return d ? settingText(l) : l;   // [lang-1] mx_langdump lists the label without its unit as well
 }
 
 // ========================================================================================== Form
@@ -182,18 +183,18 @@ void Form::endGroup()
 static QString checkTip(const QString &key)
 {
     static const QHash<QString, const char *> tips = {
-        {QString(overlay::Relay), QT_TR_NOOP("Pass connections on for users who cannot accept incoming ones, so they can chat and download too. Uses a little upload bandwidth. Applies when the OctoMX network connects again.")},
-        {QString(overlay::ShareHashLinks), QT_TR_NOOP("Tell the OctoMX Peer Network which other hashes (eD2k, BitTorrent, SHA-1) belong to files you have, so others find more sources.")},
-        {QString(queue::HotlistPriority), QT_TR_NOOP("On the OctoMX Peer Network, users on your Hotlist are put in front of the upload queue.")},
-        {QString(transfers::UploadsToHotlistOnly), QT_TR_NOOP("On the OctoMX Peer Network, only users on your Hotlist may download from you; everyone else is refused.")},
-        {QString(messages::IgnoreHotlistOnly), QT_TR_NOOP("Chat lines and private messages from users who are not on your Hotlist are not shown.")},
-        {QString(library::ShareIncomplete), QT_TR_NOOP("Other users may download the parts of a running download that are already checked, before the whole file is complete. A running torrent always shares its pieces with its BitTorrent peers.")},
-        {QString(bt::SuperSeeding), QT_TR_NOOP("When you are the first seed of a new torrent, hand out each piece to one peer only, so the torrent spreads faster with less upload.")},
-        {QString(bt::AnonymousMode), QT_TR_NOOP("Do not tell trackers and peers which client and version you run. Some private trackers refuse such clients.")},
-        {QString(bt::Lsd), QT_TR_NOOP("Find BitTorrent peers on your own local network, for example another computer at home with the same torrent.")},
-        {QString(bt::Pex), QT_TR_NOOP("Peers tell each other about more peers of the same torrent, so you find sources without a tracker.")},
-        {QString(bt::WebSeeds), QT_TR_NOOP("Also download torrent pieces from web servers listed in the torrent.")},
-        {QString(web::ProbeOnStart), QT_TR_NOOP("Shortly after the start, check which web torrent indexes answer, so searches skip the ones that are down.")},
+        {QString(overlay::Relay), QT_TRANSLATE_NOOP("QObject", "Pass connections on for users who cannot accept incoming ones, so they can chat and download too. Uses a little upload bandwidth. Applies when the OctoMX network connects again.")},
+        {QString(overlay::ShareHashLinks), QT_TRANSLATE_NOOP("QObject", "Tell the OctoMX Peer Network which other hashes (eD2k, BitTorrent, SHA-1) belong to files you have, so others find more sources.")},
+        {QString(queue::HotlistPriority), QT_TRANSLATE_NOOP("QObject", "On the OctoMX Peer Network, users on your Hotlist are put in front of the upload queue.")},
+        {QString(transfers::UploadsToHotlistOnly), QT_TRANSLATE_NOOP("QObject", "On the OctoMX Peer Network, only users on your Hotlist may download from you; everyone else is refused.")},
+        {QString(messages::IgnoreHotlistOnly), QT_TRANSLATE_NOOP("QObject", "Chat lines and private messages from users who are not on your Hotlist are not shown.")},
+        {QString(library::ShareIncomplete), QT_TRANSLATE_NOOP("QObject", "Other users may download the parts of a running download that are already checked, before the whole file is complete. A running torrent always shares its pieces with its BitTorrent peers.")},
+        {QString(bt::SuperSeeding), QT_TRANSLATE_NOOP("QObject", "When you are the first seed of a new torrent, hand out each piece to one peer only, so the torrent spreads faster with less upload.")},
+        {QString(bt::AnonymousMode), QT_TRANSLATE_NOOP("QObject", "Do not tell trackers and peers which client and version you run. Some private trackers refuse such clients.")},
+        {QString(bt::Lsd), QT_TRANSLATE_NOOP("QObject", "Find BitTorrent peers on your own local network, for example another computer at home with the same torrent.")},
+        {QString(bt::Pex), QT_TRANSLATE_NOOP("QObject", "Peers tell each other about more peers of the same torrent, so you find sources without a tracker.")},
+        {QString(bt::WebSeeds), QT_TRANSLATE_NOOP("QObject", "Also download torrent pieces from web servers listed in the torrent.")},
+        {QString(web::ProbeOnStart), QT_TRANSLATE_NOOP("QObject", "Shortly after the start, check which web torrent indexes answer, so searches skip the ones that are down.")},
     };
     const auto it = tips.constFind(key);
     return it == tips.constEnd() ? QString() : QObject::tr(it.value());
@@ -322,7 +323,7 @@ void buildConnectionPages(SettingsDialog *d)
         for (int i = 0; i < types.size(); ++i) {
             const bool col2 = i >= 6;
             const int row = col2 ? i - 6 : i;
-            k.radio(connectionTypeLabel(types.at(i)), identity::Connection, types.at(i), col2 ? 348 : 223, 46 + row * 16,
+            k.radio(settingText(connectionTypeLabel(types.at(i))), identity::Connection, types.at(i), col2 ? 348 : 223, 46 + row * 16,
                     col2 ? 172 : 123);
         }
         auto jump = [&](const QString &t, int y, const char *page, const QString &tip) {
@@ -493,12 +494,11 @@ namespace {
 QString autoTrackersNote(const AutoTrackers &r)
 {
     QString t = r.urls.isEmpty() ? QObject::tr("No trackers in the list.")
-                : r.urls.size() == 1 ? QObject::tr("1 tracker")
-                                     : QObject::tr("%1 trackers").arg(r.urls.size());
+                : QObject::tr("%n tracker(s)", nullptr, int(r.urls.size()));
     if (r.ignored > 0)
         t += QStringLiteral(", ") + QObject::tr("%1 ignored (no tracker address)").arg(r.ignored);
     if (r.twice > 0)
-        t += QStringLiteral(", ") + (r.twice == 1 ? QObject::tr("1 written twice") : QObject::tr("%1 written twice").arg(r.twice));
+        t += QStringLiteral(", ") + QObject::tr("%n written twice", nullptr, r.twice);
     return t;
 }
 
@@ -612,7 +612,7 @@ void buildOtherNetworkPages(SettingsDialog *d)
         f.spin(i2p::PassKBps, QObject::tr("At most"), QObject::tr("KB/s"), 90);
         f.editRow(i2p::OwnRouter, QObject::tr("Your own router"), 90);
         f.endGroup();
-        f.text(QObject::tr("How long and how many the tunnels of your I2P addresses are: the page I2P Tunnels."), 1);   // [iss-10]
+        f.text(QObject::tr("Tunnel length and number: the page I2P Tunnels."), 1);   // [iss-10] [lang-1] short: the full I2P page leaves one line for it
     }
     // [iss-10] issue #38: the tunnels of OctoMX's own I2P addresses (mx::I2pTunnels), a page of its own: the I2P page is full
     {
@@ -770,7 +770,7 @@ void buildOtherNetworkPages(SettingsDialog *d)
         state->setObjectName(QStringLiteral("soulseekState"));
         f.y += 42;
         NetworkService *net = d->core()->network();
-        auto show = [state, net] { state->setText(net->status(Net::Soulseek).statusText); };
+        auto show = [state, net] { state->setText(coreText(net->status(Net::Soulseek).statusText)); };
         QObject::connect(net, &NetworkService::networkChanged, state, [show](const NetworkStatus &st) { if (st.net == Net::Soulseek) show(); });
         QObject::connect(in, &QPushButton::clicked, d, [d, net, show, user, pass, server] {
             // what is typed counts, also while the cursor is still in the field

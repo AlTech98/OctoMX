@@ -4,6 +4,7 @@
 #include "ui/kit/list_view.h"
 #include "ui/kit/plain_text.h"
 #include "ui/kit/scale.h"
+#include "ui/kit/translation.h"
 
 #include <QtCore/QCoreApplication>
 #include <QtWidgets/QAbstractItemView>
@@ -135,10 +136,16 @@ QString lookup(const QString &key)
 
 QString forMenuEntry(const QString &text)
 {
-    QString key = text;
-    key.remove(QLatin1Char('&'));
-    key = key.section(QLatin1Char('\t'), 0, 0).trimmed();
-    return lookup(key);
+    auto clean = [](QString key) {
+        key.remove(QLatin1Char('&'));
+        return key.section(QLatin1Char('\t'), 0, 0).trimmed();
+    };
+    const QString tip = lookup(clean(text));
+    if (!tip.isEmpty())
+        return tip;
+    // [lang-1] the entries are looked up by their English wording: a translated entry by its source
+    const QString src = translation::sourceOf(text);
+    return src.isEmpty() ? QString() : lookup(clean(src));
 }
 
 void explainMenu(QMenu *menu, const QHash<QString, QString> &extra)
@@ -169,7 +176,11 @@ void explainMenu(QMenu *menu, const QHash<QString, QString> &extra)
         // a tool tip of its own (QAction's default is the text itself)
         const bool own = !a->toolTip().isEmpty() && a->toolTip().remove(QLatin1Char('&')) != key;
         if (!own) {
-            const QString tip = extra.contains(key) ? extra.value(key) : forMenuEntry(key);
+            QString src = translation::sourceOf(a->text());   // [lang-1] callers may key `extra` by the English text
+            src.remove(QLatin1Char('&'));
+            const QString tip = extra.contains(key) ? extra.value(key)
+                                : !src.isEmpty() && extra.contains(src) ? extra.value(src)
+                                                                         : forMenuEntry(a->text());
             if (!tip.isEmpty()) {
                 a->setToolTip(wrapped(tip));
                 if (a->statusTip().isEmpty())

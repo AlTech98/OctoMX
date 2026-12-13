@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "provider_def.h"
+#include "mx/ui_text.h"
 
 #include <QtCore/QFile>
 #include <QtCore/QFileInfo>
@@ -37,7 +38,7 @@ static bool compileRegex(const QString &pattern, QRegularExpression *out, QStrin
     if (dotAll) opts |= QRegularExpression::DotMatchesEverythingOption;
     QRegularExpression re(pattern, opts);
     if (!re.isValid()) {
-        if (error) *error = QStringLiteral("bad regex in %1: %2").arg(what, re.errorString());
+        if (error) *error = MX_TR("bad regex in %1: %2").arg(outsideText(what), re.errorString());
         return false;
     }
     *out = re;
@@ -51,7 +52,7 @@ static bool parseField(const QJsonValue &v, FieldSpec *f, QString *error, const 
         return true;
     }
     if (!v.isObject()) {
-        if (error) *error = QStringLiteral("field %1 must be a string or an object").arg(what);
+        if (error) *error = MX_TR("field %1 must be a string or an object").arg(outsideText(what));
         return false;
     }
     const QJsonObject o = v.toObject();
@@ -66,7 +67,7 @@ static bool parseField(const QJsonValue &v, FieldSpec *f, QString *error, const 
     const QString rx = o.value(QLatin1String("regex")).toString();
     if (!rx.isEmpty() && !compileRegex(rx, &f->regex, error, what, true)) return false;
     if (!f->valid()) {
-        if (error) *error = QStringLiteral("field %1 has no path/template/value").arg(what);
+        if (error) *error = MX_TR("field %1 has no path/template/value").arg(outsideText(what));
         return false;
     }
     return true;
@@ -76,7 +77,7 @@ bool parseProviderDef(const QJsonObject &o, ProviderDef *out, QString *error)
 {
     ProviderDef d;
     d.id = o.value(QLatin1String("id")).toString().trimmed();
-    if (d.id.isEmpty()) { if (error) *error = QStringLiteral("provider without id"); return false; }
+    if (d.id.isEmpty()) { if (error) *error = MX_TR("provider without id"); return false; }
     d.name = o.value(QLatin1String("name")).toString(d.id);
     d.homepage = o.value(QLatin1String("homepage")).toString();
     d.notes = o.value(QLatin1String("notes")).toString();
@@ -85,12 +86,12 @@ bool parseProviderDef(const QJsonObject &o, ProviderDef *out, QString *error)
     const QJsonObject rq = o.value(QLatin1String("request")).toObject();
     d.url = rq.value(QLatin1String("url")).toString();
     if (!d.url.startsWith(QLatin1String("http://")) && !d.url.startsWith(QLatin1String("https://"))) {
-        if (error) *error = QStringLiteral("%1: request.url must be http(s)").arg(d.id);
+        if (error) *error = MX_TR("%1: request.url must be http(s)").arg(outsideText(d.id));
         return false;
     }
     d.method = rq.value(QLatin1String("method")).toString(QStringLiteral("GET")).toUpper();
     if (d.method != QLatin1String("GET") && d.method != QLatin1String("POST")) {
-        if (error) *error = QStringLiteral("%1: method must be GET or POST").arg(d.id);
+        if (error) *error = MX_TR("%1: method must be GET or POST").arg(outsideText(d.id));
         return false;
     }
     d.body = rq.value(QLatin1String("body")).toString();
@@ -124,14 +125,14 @@ bool parseProviderDef(const QJsonObject &o, ProviderDef *out, QString *error)
     if (d.format == QLatin1String("html")) d.format = QStringLiteral("regex");
     if (d.format != QLatin1String("json") && d.format != QLatin1String("rss") && d.format != QLatin1String("xml")
         && d.format != QLatin1String("regex")) {
-        if (error) *error = QStringLiteral("%1: unknown response.format %2").arg(d.id, d.format);
+        if (error) *error = MX_TR("%1: unknown response.format %2").arg(outsideText(d.id), outsideText(d.format));
         return false;
     }
     d.items = rs.value(QLatin1String("items")).toString();
     if (d.items.isEmpty()) {
         if (d.format == QLatin1String("rss") || d.format == QLatin1String("xml")) d.items = QStringLiteral("item");
         else if (d.format == QLatin1String("json")) d.items = QStringLiteral("[]");
-        else { if (error) *error = QStringLiteral("%1: regex format needs response.items").arg(d.id); return false; }
+        else { if (error) *error = MX_TR("%1: regex format needs response.items").arg(outsideText(d.id)); return false; }
     }
     if (d.format == QLatin1String("regex")) {
         QRegularExpression probe;
@@ -147,12 +148,12 @@ bool parseProviderDef(const QJsonObject &o, ProviderDef *out, QString *error)
         d.fields.insert(it.key(), f);
     }
     if (!d.fields.contains(QLatin1String("name"))) {
-        if (error) *error = QStringLiteral("%1: response.fields.name is required").arg(d.id);
+        if (error) *error = MX_TR("%1: response.fields.name is required").arg(outsideText(d.id));
         return false;
     }
     if (!d.fields.contains(QLatin1String("infoHash")) && !d.fields.contains(QLatin1String("magnet"))
         && !d.fields.contains(QLatin1String("httpUrl"))) {
-        if (error) *error = QStringLiteral("%1: needs fields.infoHash, fields.magnet or fields.httpUrl").arg(d.id);
+        if (error) *error = MX_TR("%1: needs fields.infoHash, fields.magnet or fields.httpUrl").arg(outsideText(d.id));
         return false;
     }
     const QJsonObject fl = rs.value(QLatin1String("files")).toObject();
@@ -203,7 +204,7 @@ QList<QJsonObject> providerObjects(const QByteArray &json, QString *error)
     QJsonParseError pe;
     const QJsonDocument doc = QJsonDocument::fromJson(json, &pe);
     if (doc.isNull()) {
-        if (error) *error = QStringLiteral("JSON error at offset %1: %2").arg(pe.offset).arg(pe.errorString());
+        if (error) *error = MX_TR("JSON error at offset %1: %2").arg(QString::number(pe.offset)).arg(pe.errorString());
         return out;
     }
     QJsonArray arr;
@@ -212,7 +213,7 @@ QList<QJsonObject> providerObjects(const QByteArray &json, QString *error)
     else arr.append(doc.object());
     for (const QJsonValue &v : arr)
         if (v.isObject()) out << v.toObject();
-    if (out.isEmpty() && error) *error = QStringLiteral("no provider objects");
+    if (out.isEmpty() && error) *error = MX_TR("no provider objects");
     return out;
 }
 

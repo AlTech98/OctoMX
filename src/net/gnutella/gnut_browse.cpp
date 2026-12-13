@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "gnut_browse.h"
+#include "mx/ui_text.h"
 
 #include <QtNetwork/QHostAddress>
 #include <QtNetwork/QTcpSocket>
@@ -30,7 +31,7 @@ void BrowseClient::start()
     });
     connect(s, &QTcpSocket::disconnected, this, [this] {
         if (m_inBody && (m_contentLeft <= 0)) finish(true, QString());
-        else finish(m_count > 0, QStringLiteral("connection closed"));
+        else finish(m_count > 0, MX_TR("connection closed"));
     });
     connect(s, &QTcpSocket::readyRead, this, &BrowseClient::onReadyRead);
     m_timeout.start(25000);
@@ -48,7 +49,7 @@ void BrowseClient::startWithSocket(QTcpSocket *s)
     });
     connect(s, &QTcpSocket::disconnected, this, [this] {
         if (m_inBody && (m_contentLeft <= 0)) finish(true, QString());
-        else finish(m_count > 0, QStringLiteral("connection closed"));
+        else finish(m_count > 0, MX_TR("connection closed"));
     });
     connect(s, &QTcpSocket::readyRead, this, &BrowseClient::onReadyRead);
     attach(s);
@@ -81,12 +82,14 @@ void BrowseClient::onReadyRead()
             if (!m_hdr.complete()) continue;
             const HeaderBlock &h = m_hdr.block();
             if (h.code != 200) {
-                finish(false, QStringLiteral("HTTP %1 %2").arg(h.code).arg(h.reason.left(60)));
+                // [lang-1] review 3: the reason in brackets: as a string, "HTTP %1 %2" read the "Too Many Requests" of
+                // our "Server busy (HTTP 429 Too Many Requests)" as a reason of someone else
+                finish(false, MX_TR("HTTP %1 (%2)").arg(QString::number(h.code), outsideText(h.reason.left(60))));
                 return;
             }
             const QString ct = h.first(QStringLiteral("Content-Type"));
             if (!ct.contains(QLatin1String("x-gnutella-packets"), Qt::CaseInsensitive)) {
-                finish(false, QStringLiteral("browse not supported (%1)").arg(ct.left(40)));
+                finish(false, MX_TR("browse not supported (%1)").arg(outsideText(ct.left(40))));
                 return;
             }
             if (h.first(QStringLiteral("Content-Encoding")).contains(QLatin1String("deflate"), Qt::CaseInsensitive))
@@ -111,10 +114,10 @@ void BrowseClient::processBody(const QByteArray &raw)
         m_contentLeft -= in.size();
     }
     m_rawTotal += in.size();
-    if (m_rawTotal > 64LL * 1024 * 1024) { finish(m_count > 0, QStringLiteral("browse reply too large")); return; }
+    if (m_rawTotal > 64LL * 1024 * 1024) { finish(m_count > 0, MX_TR("browse reply too large")); return; }
     if (m_inflater) {
         QByteArray plain;
-        if (!m_inflater->feed(in, &plain, 16 * 1024 * 1024)) { finish(m_count > 0, QStringLiteral("inflate error")); return; }
+        if (!m_inflater->feed(in, &plain, 16 * 1024 * 1024)) { finish(m_count > 0, MX_TR("inflate error")); return; }
         m_framer.feed(plain);
     } else {
         m_framer.feed(in);
@@ -152,7 +155,7 @@ void BrowseClient::finish(bool ok, const QString &why)
     m_timeout.stop();
     if (m_sock) { m_sock->disconnect(this); m_sock->abort(); }
     if (ok) emit entries(m_batch, true);
-    else emit failed(why.isEmpty() ? QStringLiteral("browse failed") : why);
+    else emit failed(why.isEmpty() ? MX_TR("browse failed") : why);
     m_batch.clear();
 }
 

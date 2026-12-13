@@ -143,8 +143,8 @@ private:
     QString setting(const QString &key) const;
     void login();                                  // connects (listeners first)
     bool accountConfirmed() const;                 // the user pressed Log In for exactly this account and server
-    void logout(LoginState next, const QString &text);
-    void retryLater(const QString &why, int baseMs = 0);
+    void logout(LoginState next, const mx::TypedText &text);
+    void retryLater(const mx::TypedText &why, int baseMs = 0);
     void emitStatus();
     void log(const QString &t);
     bool listen();
@@ -235,7 +235,7 @@ private:
     mx::PluginContext m_ctx;
     bool m_started = false;
     LoginState m_login = LoggedOut;
-    QString m_stateText;                           // what the user reads next to the network
+    mx::TypedText m_stateText;                           // what the user reads next to the network
     QString m_user, m_pass;                        // of the running login
     QString m_server;                              // host:port of it
     QTcpSocket *m_sock = nullptr;
@@ -250,7 +250,7 @@ private:
     QTcpServer *m_listen = nullptr, *m_listenObf = nullptr;
     quint16 m_port = 0, m_obfPort = 0;
     QHash<int, int> m_mapped;                      // internal port -> external port
-    QString m_listenError;
+    mx::TypedText m_listenError;
     qint64 m_lastIncoming = -1;                    // a user reached our port (ms of m_clock)
     int m_incomingCount = 0, m_dialled = 0, m_dialledOk = 0;
 

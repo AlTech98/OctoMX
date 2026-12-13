@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "gnut_headers.h"
+#include "mx/ui_text.h"
 
 namespace mx::gnut {
 
@@ -83,21 +84,21 @@ void HeaderReader::feed(const QByteArray &data)
     if (a >= 0 && (b < 0 || a <= b)) { end = a; endLen = 4; }
     else if (b >= 0) { end = b; endLen = 2; }
     const int scanTo = end >= 0 ? end : int(m_buf.size());
-    if (scanTo > m_maxBytes) { m_error = true; m_errorText = QStringLiteral("header block too large"); return; }
+    if (scanTo > m_maxBytes) { m_error = true; m_errorText = MX_TR("header block too large"); return; }
     // line limits
     int lines = 0, lineStart = 0;
     for (int i = 0; i < scanTo; ++i) {
         if (m_buf[i] == '\n') {
-            if (i - lineStart > m_maxLine) { m_error = true; m_errorText = QStringLiteral("header line too long"); return; }
+            if (i - lineStart > m_maxLine) { m_error = true; m_errorText = MX_TR("header line too long"); return; }
             lineStart = i + 1;
-            if (++lines > m_maxLines) { m_error = true; m_errorText = QStringLiteral("too many header lines"); return; }
+            if (++lines > m_maxLines) { m_error = true; m_errorText = MX_TR("too many header lines"); return; }
         }
     }
-    if (scanTo - lineStart > m_maxLine) { m_error = true; m_errorText = QStringLiteral("header line too long"); return; }
+    if (scanTo - lineStart > m_maxLine) { m_error = true; m_errorText = MX_TR("header line too long"); return; }
     if (end < 0) return;
     if (!parseHeaderBlock(m_buf.left(end), &m_block)) {
         m_error = true;
-        m_errorText = QStringLiteral("malformed header block");
+        m_errorText = MX_TR("malformed header block");
         return;
     }
     m_rest = m_buf.mid(end + endLen);

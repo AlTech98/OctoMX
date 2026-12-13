@@ -3,6 +3,7 @@
 // https://www.emule-project.net; kademlia/kademlia/Search.cpp, SearchManager.cpp), GPL-2.0-or-later;
 // this file is distributed under GPL-3.0-or-later. See NOTICE.
 #include "kad_search.h"
+#include "mx/ui_text.h"
 
 #include "../ed2k_opcodes.h"
 #include "../ed2k_util.h"
@@ -142,7 +143,7 @@ KadQueryPlan planKadSearch(const mx::SearchQuery &q, int maxLookups)
             addLookup(word, treeExpr);
         }
     }
-    if (plan.lookups.isEmpty()) plan.error = QStringLiteral("no keyword of at least 3 characters");
+    if (plan.lookups.isEmpty()) plan.error = MX_TR("no keyword of at least 3 characters");
     return plan;
 }
 

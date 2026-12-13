@@ -121,7 +121,7 @@ public:
 
     ServerConnection *current() const;   // logged-in connection or nullptr
     bool isConnecting() const { return !m_attempts.isEmpty(); }
-    QString statusText() const;
+    mx::TypedText statusText() const;   // [lang-1] review 3: typed
 
     // operations on the current server (no-ops if offline)
     void search(const mx::SearchQuery &q);
@@ -175,14 +175,14 @@ private:
     // [iss-11] #42: the server the user chose (Connect) until its outcome is known; what became of it,
     // shown in the status line for a while; the last message each server sent while we tried it
     QString m_manualId;
-    QString m_manualNote;
+    mx::TypedText m_manualNote;
     qint64 m_manualNoteUntilMs = 0;
     // [iss-11] L4 the server's last message, kept as the reason of a refusal or a drop only when nothing came
     // after it (an ID, a status: then it was a greeting) and the connection ended within 5 s of it
     struct ServerMessage { QString text; qint64 ms = 0; bool greeting = false; };
     QHash<QString, ServerMessage> m_lastServerMessage;
     QString refusalMessage(const ServerConnection *c) const;
-    mx::Sentence failureText(const ServerConnection *c, const QString &reason, bool lower) const;
+    mx::TypedText failureText(const ServerConnection *c, const QString &reason, bool lower) const;
 public:
     static qint64 fastDropBackoffMs(quint32 n);   // [iss-11] M1
     static inline qint64 s_offerEveryMs = 60000;   // [iss-11] L2 eMule's ED2KREPUBLISHTIME; tests shorten it

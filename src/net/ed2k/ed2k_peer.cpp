@@ -9,6 +9,7 @@
 #include "ed2k_tags.h"
 #include "ed2k_upload.h"
 #include "mx/log_text.h"
+#include "mx/ui_text.h"
 
 #include <QtCore/QTimer>
 
@@ -97,7 +98,7 @@ PeerConnection::PeerConnection(Ed2kCore *core, Ed2kConnection *conn, bool outgoi
     connect(m_conn, &Ed2kConnection::dataSent, this, &PeerConnection::dataSent);
     m_handshakeTimeout.setSingleShot(true);
     m_handshakeTimeout.setInterval(40000);
-    connect(&m_handshakeTimeout, &QTimer::timeout, this, [this] { close(QStringLiteral("handshake timeout")); });
+    connect(&m_handshakeTimeout, &QTimer::timeout, this, [this] { close(MX_TR("handshake timeout")); });
 }
 
 PeerConnection::~PeerConnection()
@@ -327,7 +328,7 @@ void PeerConnection::sendMuleInfo(bool answer)
 void PeerConnection::finishHandshake()
 {
     if (m_handshakeDone) return;
-    if (m_info.userHash == m_core->userHash()) { close(QStringLiteral("connected to ourselves")); return; }
+    if (m_info.userHash == m_core->userHash()) { close(MX_TR("connected to ourselves")); return; }
     m_handshakeDone = true;
     m_handshakeTimeout.stop();
     // A sink that was attached before the handshake (our own outgoing download connection) is told
@@ -411,7 +412,7 @@ void PeerConnection::onPacket(const Packet &p)
     if (!m_handshakeDone) {
         if (p.proto == PROT_EDONKEY && p.opcode == OP_HELLO) {
             PeerInfo i;
-            if (!parseHelloPayload(p.payload, false, &i)) { close(QStringLiteral("malformed hello")); return; }
+            if (!parseHelloPayload(p.payload, false, &i)) { close(MX_TR("malformed hello")); return; }
             m_info = i;
             send(PROT_EDONKEY, OP_HELLOANSWER, buildHelloPayload(m_core, true));
             finishHandshake();
@@ -419,7 +420,7 @@ void PeerConnection::onPacket(const Packet &p)
         }
         if (p.proto == PROT_EDONKEY && p.opcode == OP_HELLOANSWER && m_helloSent) {
             PeerInfo i;
-            if (!parseHelloPayload(p.payload, true, &i)) { close(QStringLiteral("malformed hello answer")); return; }
+            if (!parseHelloPayload(p.payload, true, &i)) { close(MX_TR("malformed hello answer")); return; }
             m_info = i;
             finishHandshake();
             return;
@@ -427,7 +428,7 @@ void PeerConnection::onPacket(const Packet &p)
         if (p.proto == PROT_EMULE && (p.opcode == OP_EMULEINFO || p.opcode == OP_EMULEINFOANSWER)) { handleMisc(p); return; }
         // anything else before the handshake is a protocol violation; tolerate a few harmless ones
         if (p.proto == PROT_EMULE && (p.opcode == OP_SECIDENTSTATE || p.opcode == OP_PUBLICKEY)) return;
-        close(QStringLiteral("packet 0x%1/0x%2 before hello").arg(p.proto, 2, 16, QLatin1Char('0')).arg(p.opcode, 2, 16, QLatin1Char('0')));
+        close(MX_TR("packet 0x%1/0x%2 before hello").arg(p.proto, 2, 16, QLatin1Char('0')).arg(p.opcode, 2, 16, QLatin1Char('0')));
         return;
     }
     if (p.proto == PROT_EDONKEY && (p.opcode == OP_HELLO)) {

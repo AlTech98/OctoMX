@@ -26,6 +26,7 @@
 
 #include "mx/log_text.h"
 #include "mx/net_policy.h"
+#include "mx/ui_text.h"
 
 namespace mx::ed2k {
 
@@ -174,7 +175,7 @@ bool Ed2kCore::bindListener()
     const QHostAddress on = mx::netpolicy::listenAddress(m_cfg.s, &may, &why);
     if (!may) {
         log(QStringLiteral("not listening for TCP: %1").arg(mx::netpolicy::forLog(m_cfg.s, why)));
-        m_tcpError = why;
+        m_tcpError = mx::TypedText::either(why);   // a text of netpolicy
         m_tcpPort = want ? want : 4662;
         return false;
     }
@@ -182,13 +183,13 @@ bool Ed2kCore::bindListener()
         const quint16 p = want ? quint16(want + k) : 0;
         if (m_listener->listen(on, p)) {
             m_tcpPort = m_listener->serverPort();
-            m_tcpError = k > 0 ? QStringLiteral("port %1 busy, using %2").arg(want).arg(m_tcpPort) : QString();
+            m_tcpError = k > 0 ? MX_TT("port %1 busy, using %2").num(want).num(m_tcpPort) : mx::TypedText();
             if (k > 0) log(QStringLiteral("TCP port %1 busy, listening on %2").arg(want).arg(m_tcpPort));
             return true;
         }
     }
     log(QStringLiteral("cannot listen for TCP: %1").arg(m_listener->errorString()));
-    m_tcpError = m_listener->errorString();
+    m_tcpError = mx::TypedText::either(m_listener->errorString());
     m_tcpPort = want ? want : 4662;
     return false;
 }
@@ -237,10 +238,10 @@ void Ed2kCore::startBase()
         // [net-2] on the chosen adapter; no UDP at all while a proxy is set (eD2k UDP and Kad off)
         QString why;
         if (!mx::netpolicy::udpAllowed(m_cfg.s, &why)) {
-            m_udpError = why;
+            m_udpError = mx::TypedText::either(why);   // a text of netpolicy
             log(QStringLiteral("no UDP: %1").arg(mx::netpolicy::forLog(m_cfg.s, why)));
         } else if (!mx::netpolicy::bindUdp(m_udp, m_cfg.s, up, &why)) {
-            m_udpError = QStringLiteral("port %1: %2").arg(up).arg(why);
+            m_udpError = MX_TT("port %1: %2").num(up).maybe(why);
             if (!mx::netpolicy::bindUdp(m_udp, m_cfg.s, 0, &why))
                 log(QStringLiteral("cannot bind UDP: %1").arg(mx::netpolicy::forLog(m_cfg.s, why)));
         }

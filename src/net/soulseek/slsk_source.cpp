@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "slsk_source.h"
 #include "slsk_plugin_impl.h"
+#include "mx/ui_text.h"
 
 #include <QtCore/QtEndian>
 #include <QtNetwork/QHostAddress>
@@ -31,9 +32,9 @@ SlskSource::~SlskSource()
     if (m_file) m_file->disconnect(this);
 }
 
-void SlskSource::set(State st, const QString &text)
+void SlskSource::set(State st, const mx::TypedText &text)
 {
-    if (m_state == st && m_text == text) return;
+    if (m_state == st && m_text.english() == text.english()) return;
     m_state = st;
     m_text = text;
     emit stateChanged();   // the engine may close us in here
@@ -41,7 +42,12 @@ void SlskSource::set(State st, const QString &text)
 
 QString SlskSource::stateText() const
 {
-    if (m_state == Queued && m_place > 0) return QStringLiteral("Remotely Queued (%1)").arg(m_place);
+    return stateTyped().english();
+}
+
+mx::TypedText SlskSource::stateTyped() const
+{
+    if (m_state == Queued && m_place > 0) return MX_TT("Remotely Queued (%1)").num(m_place);
     return m_text;
 }
 
@@ -55,10 +61,10 @@ QList<QPair<qint64, qint64>> SlskSource::available() const
 
 qint64 SlskSource::preferredRequestSize() const { return qBound(qint64(1) << 20, m_rate * 20, qint64(16) << 20); }
 
-void SlskSource::fail(const QString &why)
+void SlskSource::fail(const mx::TypedText &why)
 {
     if (m_state == Failed || m_state == Closed) return;
-    dropFile(QString(), false);
+    dropFile(mx::TypedText(), false);
     m_agreed = false;
     set(Failed, why);
 }
@@ -66,16 +72,16 @@ void SlskSource::fail(const QString &why)
 void SlskSource::pluginGone()
 {
     m_plugin = nullptr;
-    fail(QStringLiteral("Soulseek is off"));
+    fail(MX_TT("Soulseek is off"));
 }
 
-void SlskSource::wentOffline() { if (m_state != Idle) fail(QStringLiteral("Not logged in to Soulseek")); }
+void SlskSource::wentOffline() { if (m_state != Idle) fail(MX_TT("Not logged in to Soulseek")); }
 
 void SlskSource::open()
 {
     if (m_state != Idle) return;
-    if (m_user.isEmpty() || m_path.isEmpty()) return fail(QStringLiteral("File/User Unavailable"));
-    set(Connecting, QStringLiteral("Connecting..."));
+    if (m_user.isEmpty() || m_path.isEmpty()) return fail(MX_TT("File/User Unavailable"));
+    set(Connecting, MX_TT("Connecting..."));
     enqueue();
 }
 
@@ -83,7 +89,7 @@ void SlskSource::close()
 {
     if (m_state == Closed) return;
     m_reqs.clear();
-    dropFile(QString(), false);
+    dropFile(mx::TypedText(), false);
     m_agreed = false;
     m_state = Closed;   // the uploader hears "Cancelled" when our turn comes
     if (m_plugin) m_plugin->sourceGone(this);
@@ -107,7 +113,7 @@ void SlskSource::ask(bool wantFile)
         const qint64 now = m_clock.elapsed();
         if (!l) {
             // known to be in the queue: the user may only be unreachable for a moment
-            if (m_state != Queued || ++m_unanswered >= 3) return fail(QStringLiteral("File/User Unavailable (%1)").arg(why));
+            if (m_state != Queued || ++m_unanswered >= 3) return fail(MX_TT("File/User Unavailable (%1)").ours(why));
             m_nextAsk = now + (m_plugin ? m_plugin->timing.queueAskMs : 120000);
             return;
         }
@@ -115,7 +121,7 @@ void SlskSource::ask(bool wantFile)
         m_nextAsk = now + (wantFile ? m_plugin->timing.queueFirstAskMs : m_plugin->timing.queueAskMs);
         if (wantFile) {
             m_unanswered = 0;
-            set(Queued, QStringLiteral("Remotely Queued"));
+            set(Queued, MX_TT("Remotely Queued"));
         } else if (++m_unanswered >= 3) {
             m_unanswered = 0;
             m_nextAsk = now;        // the queue may be gone (that program was started again): ask for a place again
@@ -138,8 +144,8 @@ void SlskSource::denied(const QString &why)
     if (m_file || m_state == Closed) return;
     const QString w = why.trimmed();
     if (w == QLatin1String("Queued")) return;
-    if (w.startsWith(QLatin1String("File not shared"))) return fail(QStringLiteral("File/User Unavailable (not shared any more)"));
-    fail(w.isEmpty() ? QStringLiteral("Refused by the user") : QStringLiteral("Refused: %1").arg(w.left(60)));
+    if (w.startsWith(QLatin1String("File not shared"))) return fail(MX_TT("File/User Unavailable (not shared any more)"));
+    fail(w.isEmpty() ? MX_TT("Refused by the user") : MX_TT("Refused: %1").user(w.left(60)));
 }
 
 void SlskSource::uploadFailed()
@@ -151,7 +157,7 @@ void SlskSource::uploadFailed()
 
 void SlskSource::userStatus(bool online)
 {
-    if (!online && m_state == Queued && !m_file) fail(QStringLiteral("File/User Unavailable (offline)"));
+    if (!online && m_state == Queued && !m_file) fail(MX_TT("File/User Unavailable (offline)"));
 }
 
 // ---------------------------------------------------------------- our turn
@@ -160,7 +166,7 @@ bool SlskSource::offered(quint32 token, quint64 size, QString *no)
     if (m_state == Failed || m_state == Closed || m_state == Idle || m_file) return false;
     if (m_size > 0 && size != quint64(m_size)) {
         *no = QStringLiteral("Cancelled");
-        QTimer::singleShot(0, this, [this] { fail(QStringLiteral("File Mismatch (the file has another size now)")); });
+        QTimer::singleShot(0, this, [this] { fail(MX_TT("File Mismatch (the file has another size now)")); });
         return false;
     }
     if (size == 0 || size > (quint64(1) << 50)) return false;
@@ -189,11 +195,11 @@ bool SlskSource::takeFile(const QString &user, const QByteArray &got, QTcpSocket
     connect(s, &QTcpSocket::readyRead, this, &SlskSource::readFile);
     connect(s, &QTcpSocket::disconnected, this, [this] {
         // what came before the end is still used, as the engine asks for it
-        if (m_file && m_file->bytesAvailable() == 0 && m_early.isEmpty()) dropFile(QStringLiteral("The user ended the transfer"), true);
+        if (m_file && m_file->bytesAvailable() == 0 && m_early.isEmpty()) dropFile(MX_TT("The user ended the transfer"), true);
         else readFile();
     });
     // queued: the plugin still goes through its sources
-    QTimer::singleShot(0, this, [this] { if (m_file && !m_offsetSent) set(Ready, QStringLiteral("Connected")); });
+    QTimer::singleShot(0, this, [this] { if (m_file && !m_offsetSent) set(Ready, MX_TT("Connected")); });
     return true;
 }
 
@@ -209,14 +215,14 @@ void SlskSource::request(qint64 offset, qint64 length)
     auto refuse = [&](const QString &why) {
         QTimer::singleShot(0, this, [this, offset, length, why] { emit requestFinished(offset, length, false, why); });
     };
-    if (!m_file || length <= 0 || offset < 0) return refuse(QStringLiteral("Not connected"));
+    if (!m_file || length <= 0 || offset < 0) return refuse(MX_TR("Not connected"));
     const qint64 at = m_reqs.isEmpty() ? m_pos : m_reqs.last().off + m_reqs.last().len;
     if (m_offsetSent && offset < at) return refuse(rangeNotAvailableError());
     if (!m_offsetSent) sendOffset(offset);
     m_reqs << Req{offset, length, 0};
     m_idleSince = 0;
     m_lastData = m_clock.elapsed();
-    set(Busy, QStringLiteral("Transferring"));
+    set(Busy, MX_TT("Transferring"));
     m_pump.start(0);
 }
 
@@ -225,7 +231,7 @@ void SlskSource::cancelRequests()
     m_reqs.clear();
     if (!m_file) return;
     m_idleSince = m_clock.elapsed();
-    set(Ready, QStringLiteral("Connected"));
+    set(Ready, MX_TT("Connected"));
 }
 
 void SlskSource::readFile()
@@ -279,7 +285,7 @@ void SlskSource::readFile()
         if (done.got >= done.len) {
             if (m_reqs.isEmpty()) {
                 m_idleSince = now;
-                if (m_pos < m_size) set(Ready, QStringLiteral("Connected"));
+                if (m_pos < m_size) set(Ready, MX_TT("Connected"));
                 if (!self || m_state == Closed) return;
             }
             emit requestFinished(done.off, done.len, true, QString());
@@ -289,17 +295,17 @@ void SlskSource::readFile()
     if (!self || !m_file) return;
     if (m_size > 0 && m_pos >= m_size) {
         // the whole rest is here: the downloader closes the connection, that says "done"
-        dropFile(QString(), true);
+        dropFile(mx::TypedText(), true);
         return;
     }
     if (starved) { m_pump.start(50); return; }
     if (m_file->state() != QAbstractSocket::ConnectedState && m_file->bytesAvailable() == 0 && m_early.isEmpty())
-        dropFile(QStringLiteral("The user ended the transfer"), true);
+        dropFile(MX_TT("The user ended the transfer"), true);
 }
 
 // Ends the file connection. why: the requests that still run fail with it. again: back into the
 // queue after a while, when the engine still keeps this source then (it closes it when it is done).
-void SlskSource::dropFile(const QString &why, bool again)
+void SlskSource::dropFile(const mx::TypedText &why, bool again)
 {
     if (QTcpSocket *s = m_file) {
         m_file = nullptr;
@@ -319,11 +325,11 @@ void SlskSource::dropFile(const QString &why, bool again)
     if (!why.isEmpty()) ++m_drops;
     if (m_drops >= 5) return fail(why);
     m_requeueAt = m_clock.elapsed() + (m_plugin ? m_plugin->timing.requeueMs : 20000);
-    set(Queued, why.isEmpty() ? QStringLiteral("Remotely Queued") : why);
+    set(Queued, why.isEmpty() ? MX_TT("Remotely Queued") : why);
     for (const Req &r : reqs) {
         if (!self || m_state == Closed) return;
         // one fault for one lost connection
-        emit requestFinished(r.off, r.len, false, first ? why : rangeNotAvailableError());
+        emit requestFinished(r.off, r.len, false, first ? why.english() : rangeNotAvailableError());
         first = false;
     }
 }
@@ -333,8 +339,8 @@ void SlskSource::tick()
     const qint64 now = m_clock.elapsed();
     if (m_state == Closed || m_state == Failed || m_state == Idle || !m_plugin) return;
     if (m_file) {
-        if (m_reqs.isEmpty() && m_idleSince && now - m_idleSince > kIdleMs) fail(QStringLiteral("Not needed now (the rest comes from others)"));
-        else if (!m_reqs.isEmpty() && now - m_lastData > 90000) dropFile(QStringLiteral("Timed Out"), true);
+        if (m_reqs.isEmpty() && m_idleSince && now - m_idleSince > kIdleMs) fail(MX_TT("Not needed now (the rest comes from others)"));
+        else if (!m_reqs.isEmpty() && now - m_lastData > 90000) dropFile(MX_TT("Timed Out"), true);
         return;
     }
     if (m_agreed) {

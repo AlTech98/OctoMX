@@ -6,6 +6,7 @@
 #include "slsk_upload.h"
 
 #include "mx/settings_keys.h"
+#include "mx/ui_text.h"
 
 #include <QtNetwork/QHostAddress>
 #include <QtNetwork/QTcpSocket>
@@ -31,7 +32,7 @@ void SoulseekPlugin::onServerReadyRead()
         const FrameReader::Result r =
             m_in.next(4, [this](quint32) { return m_login == LoggedIn ? kServerLimit : qint64(256 * 1024); }, &m);
         if (r == FrameReader::More) return;
-        if (r == FrameReader::Bad) return retryLater(QStringLiteral("the server sent something that is not Soulseek"));
+        if (r == FrameReader::Bad) return retryLater(MX_TT("the server sent something that is not Soulseek"));
         Reader rd(m);
         const quint32 code = rd.u32();
         onServerMessage(code, m.mid(4));
@@ -43,20 +44,21 @@ void SoulseekPlugin::onLoginReply(const QByteArray &d)
     Reader r(d);
     const bool ok = r.u8() != 0;
     const QString text = r.str(64 * 1024);
-    if (!r.ok()) return retryLater(QStringLiteral("the server's answer to the login was not understood"));
+    if (!r.ok()) return retryLater(MX_TT("the server's answer to the login was not understood"));
     if (!ok) {
         // only words of our own get into the state and the log: the server could answer with anything, also
         // with what it was just sent
-        if (text == QLatin1String("SVRFULL")) return retryLater(QStringLiteral("the server is full"), 60000);
-        QString why = QStringLiteral("The server refused the login");
+        if (text == QLatin1String("SVRFULL")) return retryLater(MX_TT("the server is full"), 60000);
+        mx::TypedText whyTyped = MX_TT("The server refused the login");
         if (text == QLatin1String("INVALIDPASS"))
-            why = QStringLiteral("Wrong password: this user name belongs to somebody already");
-        else if (text == QLatin1String("INVALIDUSERNAME")) why = QStringLiteral("The server does not accept this user name");
-        else if (text == QLatin1String("EMPTYPASSWORD")) why = QStringLiteral("The password is empty");
-        else if (text == QLatin1String("INVALIDVERSION")) why = QStringLiteral("The server does not accept this program version any more");
-        else if (text == QLatin1String("SVRPRIVATE")) why = QStringLiteral("The server takes no new user names now");
+            whyTyped = MX_TT("Wrong password: this user name belongs to somebody already");
+        else if (text == QLatin1String("INVALIDUSERNAME")) whyTyped = MX_TT("The server does not accept this user name");
+        else if (text == QLatin1String("EMPTYPASSWORD")) whyTyped = MX_TT("The password is empty");
+        else if (text == QLatin1String("INVALIDVERSION")) whyTyped = MX_TT("The server does not accept this program version any more");
+        else if (text == QLatin1String("SVRPRIVATE")) whyTyped = MX_TT("The server takes no new user names now");
+        const QString why = whyTyped.english();
         log(QStringLiteral("login refused: %1").arg(why));
-        return logout(Refused, why);   // not tried again until the user does
+        return logout(Refused, whyTyped);   // not tried again until the user does
     }
     m_ownIp = r.u32();
     m_loginTimer.stop();
@@ -261,7 +263,7 @@ void SoulseekPlugin::onServerMessage(quint32 code, const QByteArray &d)
     case srv::Relogged:
         // the same name logged in somewhere else: that one wins, no fight about it
         log(QStringLiteral("logged out: the same name logged in somewhere else"));
-        logout(Kicked, QStringLiteral("Logged out: your name logged in somewhere else. Press Log In to use it here"));
+        logout(Kicked, MX_TT("Logged out: your name logged in somewhere else. Press Log In to use it here"));
         break;
     case srv::AdminMessage: {
         const QString t = r.str(64 * 1024);

@@ -8,6 +8,7 @@
 #include <QtCore/QRegularExpression>
 
 #include "mx/app_paths.h"
+#include "mx/ui_text.h"
 
 namespace mx::diag {
 
@@ -32,7 +33,8 @@ FirewallState parseMacFirewall(const QString &global, const QString &blockAll, c
     FirewallState s;
     const int g = stateOf(global);
     if (g < 0) {
-        s.error = global.trimmed().isEmpty() ? QStringLiteral("no answer from socketfilterfw") : global.trimmed().left(200);
+        // [lang-1] review 2: the tool's own output has a place of its own
+        s.error = global.trimmed().isEmpty() ? MX_TR("no answer from socketfilterfw") : outsideText(global.trimmed().left(200));
         return s;
     }
     s.checked = true;
@@ -41,7 +43,7 @@ FirewallState parseMacFirewall(const QString &global, const QString &blockAll, c
     const QRegularExpressionMatch gm = QRegularExpression(QStringLiteral("State\\s*=\\s*(\\d+)")).match(global);
     s.blockAllInbound = (gm.hasMatch() && gm.captured(1).toInt() == 2) || stateOf(blockAll) == 1;
     s.inboundDefaultBlock = false;   // the application firewall asks for each new program
-    s.profiles = stateOf(stealth) == 1 ? QStringLiteral("stealth mode on") : QStringLiteral("stealth mode off");
+    s.profiles = stateOf(stealth) == 1 ? MX_TR("stealth mode on") : MX_TR("stealth mode off");
     const QString a = app.toLower();
     if (a.contains(QLatin1String("blocked")) && !a.contains(QLatin1String("not blocked")))
         s.blockRules = 1;
@@ -58,7 +60,7 @@ FirewallState checkMacFirewall(const QString &programPath)
     const QString tool = QStringLiteral("/usr/libexec/ApplicationFirewall/socketfilterfw");
     if (!QFileInfo(tool).isExecutable()) {
         FirewallState s;
-        s.error = QStringLiteral("socketfilterfw is not on this Mac");
+        s.error = MX_TR("socketfilterfw is not on this Mac");
         return s;
     }
     auto ask = [&tool](const QStringList &args) {
@@ -80,7 +82,7 @@ FirewallState checkMacFirewall(const QString &programPath)
 #else
     Q_UNUSED(programPath)
     FirewallState s;
-    s.error = QStringLiteral("not checked on this system");
+    s.error = MX_TR("not checked on this system");
     return s;
 #endif
 }

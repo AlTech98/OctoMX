@@ -204,11 +204,20 @@ void WrapLabel::paintEvent(QPaintEvent *)
 
 StaticText::StaticText(const QString &text, QWidget *parent) : QWidget(parent), m_text(text) {}
 
+QRect StaticText::wrappedRect() const
+{
+    return QFontMetrics(font()).boundingRect(rect(), m_align | Qt::AlignTop | Qt::TextWordWrap, m_text);
+}
+
 void StaticText::paintEvent(QPaintEvent *)
 {
     QPainter p(this);
     p.setFont(font());
     p.setPen(isEnabled() ? palette().color(QPalette::WindowText) : DisabledText);
+    if (m_wrap) {   // [lang-1]
+        p.drawText(rect(), m_align | Qt::AlignTop | Qt::TextWordWrap, m_text);
+        return;
+    }
     p.setFont(fitFont(font(), m_text, width()));   // [qa-2] scaled: shrink a little rather than cut
     if (p.font().pixelSize() == fontPx(11) || p.font().pixelSize() <= 0) {
         draw::text(&p, rect(), m_align, m_text);
@@ -286,6 +295,7 @@ void MenuButton::choose(QAction *a, bool emitSignal)
 void MenuButton::setTextFitter(TextFitter fitter)
 {
     m_fitter = std::move(fitter);
+    setProperty("mxFitted", bool(m_fitter));   // [lang-1] made to fit on purpose: the fit detector skips it
     refitText();
 }
 

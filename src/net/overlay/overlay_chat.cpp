@@ -6,6 +6,7 @@
 #include <QtCore/QJsonArray>
 
 #include "mx/settings_keys.h"
+#include "mx/ui_text.h"
 
 namespace mx::ovl {
 
@@ -108,6 +109,21 @@ void OverlayPlugin::emitRoomMessage(const Room &r, const QString &userId, const 
     else m.from.net = Net::Overlay;
     if (!name.isEmpty()) m.from.name = name;
     m.text = text;
+    m.kind = kind;
+    m.time = ts > 0 ? QDateTime::fromMSecsSinceEpoch(ts) : QDateTime::currentDateTime();
+    Q_EMIT ev(m_events)->messageReceived(m);
+}
+
+void OverlayPlugin::emitRoomLine(const Room &r, const QString &userId, const QString &name, const TypedText &line,
+                                 ChatKind kind, qint64 ts)
+{
+    ChatMessage m;
+    m.roomId = r.id;
+    if (!userId.isEmpty()) m.from = userRefFor(userId);
+    else m.from.net = Net::Overlay;
+    if (!name.isEmpty()) m.from.name = name;
+    m.text = line.english();
+    m.line = line;
     m.kind = kind;
     m.time = ts > 0 ? QDateTime::fromMSecsSinceEpoch(ts) : QDateTime::currentDateTime();
     Q_EMIT ev(m_events)->messageReceived(m);
@@ -379,8 +395,8 @@ void OverlayPlugin::onRoomEnvelope(Room &r, const QString &uid, const QJsonObjec
             if (!floodOk(uid)) {
                 if (!m_floodNotified.contains(uid)) {
                     m_floodNotified.insert(uid);
-                    emitRoomMessage(r, uid, name, tr("%1 is flooding the room and has been muted.").arg(name),
-                                    ChatKind::System);
+                    emitRoomLine(r, uid, name, MX_TT("%1 is flooding the room and has been muted.").user(name),
+                                 ChatKind::System);
                 }
                 return;
             }
@@ -425,7 +441,7 @@ void OverlayPlugin::onRoomEnvelope(Room &r, const QString &uid, const QJsonObjec
         m.files = static_cast<int>(qBound(qint64(0), jInt(b, "files", 0), qint64(10000000)));
         m.conn = cleanText(jStr(b, "conn", 24), 24);
         if (t == QLatin1String("join")) {
-            emitRoomMessage(r, uid, name, tr("%1 has joined the room").arg(name), ChatKind::Join, ts);
+            emitRoomLine(r, uid, name, MX_TT("%1 has joined the room").user(name), ChatKind::Join, ts);
             // answer with our heartbeat right away so the newcomer sees us without waiting
             roomHeartbeat(r);
         } else {
@@ -456,7 +472,7 @@ void OverlayPlugin::onRoomEnvelope(Room &r, const QString &uid, const QJsonObjec
     }
     if (t == QLatin1String("part")) {
         if (r.members.remove(uid) > 0) {
-            emitRoomMessage(r, uid, name, tr("%1 has left the room").arg(name), ChatKind::Part, ts);
+            emitRoomLine(r, uid, name, MX_TT("%1 has left the room").user(name), ChatKind::Part, ts);
             Q_EMIT ev(m_events)->roomUsersChanged(r.id);
         }
         return;
@@ -493,8 +509,8 @@ void OverlayPlugin::expireMembers()
         bool changed = false;
         for (auto it = r.members.begin(); it != r.members.end();) {
             if (now - it->lastMs > m_t.memberTimeoutMs) {
-                emitRoomMessage(r, it.key(), it->name, tr("%1 has left the room (timed out)").arg(it->name),
-                                ChatKind::Part);
+                emitRoomLine(r, it.key(), it->name, MX_TT("%1 has left the room (timed out)").user(it->name),
+                             ChatKind::Part);
                 it = r.members.erase(it);
                 changed = true;
             } else {

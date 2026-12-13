@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "mx/value_formats.h"
 #include "core/library.h"
 #include "core/memory_watch.h"
 #include "mx/background.h"
@@ -9,6 +10,7 @@
 
 #include "mx/log_text.h"
 #include "mx/settings_keys.h"
+#include "mx/ui_text.h"
 #include "mxhash/multi_hasher.h"
 
 #include <QtConcurrent/QtConcurrentRun>
@@ -148,6 +150,7 @@ void addIndex(QHash<QByteArray, QString> &idx, char kind, const QByteArray &h, c
 }
 
 } // namespace
+QString valueFormatLibrarySize(qint64 bytes) { return humanSize(bytes); }   // mx/value_formats.h
 
 Library::Library(Settings *settings, Database *db, QObject *parent)
     : LibraryService(parent)
@@ -229,10 +232,10 @@ void Library::setEngineLoad(HashGate::Load load)
 QString Library::hashingNote() const
 {
     if (!m_bulkRunning && m_hashQueue.isEmpty()) return QString();
-    if (m_settings->b(keys::library::HashPaused)) return QStringLiteral("paused");
+    if (m_settings->b(keys::library::HashPaused)) return MX_TR("paused");
     if (!m_settings->b(keys::library::HashGiveWay)) return QString();
-    if (m_load == HashGate::Load::Check) return QStringLiteral("slower while a download is checked");
-    if (m_load == HashGate::Load::Downloads) return QStringLiteral("slower while downloads run");
+    if (m_load == HashGate::Load::Check) return MX_TR("slower while a download is checked");
+    if (m_load == HashGate::Load::Downloads) return MX_TR("slower while downloads run");
     return QString();
 }
 
@@ -985,7 +988,7 @@ Library::HashResult Library::hashNow(const QString &path, const HashGate::Job &j
     if (m_gate->mustWait(job) && !m_gate->wait(job)) return r;
     if (!job.prompt && isBusy(path)) {   // [hash-1] hashes of a file that is being written are worthless: not read at all
         r.busy = true;
-        r.error = QStringLiteral("a download is writing it");
+        r.error = MX_TR("a download is writing it");
         return r;
     }
     ++m_hashRuns;
@@ -1037,7 +1040,7 @@ Library::HashResult Library::hashNow(const QString &path, const HashGate::Job &j
     h.finish();
     const QFileInfo after(path);
     if (after.size() != r.size || after.lastModified().toMSecsSinceEpoch() != r.mtimeMs) {
-        r.error = QStringLiteral("file changed while hashing");
+        r.error = MX_TR("file changed while hashing");
         return r;
     }
     // every file costs the main thread a moment (its row in the database, the progress): thousands of small
@@ -1176,11 +1179,11 @@ bool Library::isScanning() const
 QString Library::scanStatus() const
 {
     if (hashingNote() == QLatin1String("paused"))
-        return QStringLiteral("Hashing paused, %1 of %2 done").arg(m_hashDone).arg(m_hashTotal);
+        return MX_TR("Hashing paused, %1 of %2 done").arg(QString::number(m_hashDone), QString::number(m_hashTotal));
     if (m_inFlight > 0 || !m_hashQueue.isEmpty() || !m_promptQueue.isEmpty())
-        return QStringLiteral("Hashing %1 of %2: %3").arg(qMin(m_hashDone + 1, m_hashTotal)).arg(m_hashTotal).arg(m_current);
-    if (m_scanning) return QStringLiteral("Scanning shared folders...");
-    return QStringLiteral("Sharing %1 (%2)").arg(countNoun(fileCount(), QStringLiteral("file"))).arg(humanSize(totalBytes()));
+        return MX_TR("Hashing %1 of %2: %3").arg(QString::number(qMin(m_hashDone + 1, m_hashTotal)), QString::number(m_hashTotal), outsideText(m_current));
+    if (m_scanning) return MX_TR("Scanning shared folders...");
+    return MX_TR("Sharing %1 (%2)").arg(countNoun(fileCount(), MX_TR("file")), humanSize(totalBytes()));
 }
 
 // [net-3] additions wait for the next push (at most one every 2 s); a removal is sent at once, so

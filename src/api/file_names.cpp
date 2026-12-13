@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // [iss-12] see mx/file_names.h
 #include "mx/file_names.h"
+#include "mx/ui_text.h"   // [lang-1] the texts shown are MX_TR (translated where they are shown)
 
 #include <QtCore/QDir>
 #include <QtCore/QFile>
@@ -193,20 +194,20 @@ QString problemText(Problem p, const QString &name)
 {
     switch (p) {
     case Problem::None: return QString();
-    case Problem::Empty: return QStringLiteral("The new name is empty.");
+    case Problem::Empty: return MX_TR("The new name is empty.");
     case Problem::Dots: return QStringLiteral("\"%1\" is not a name a file can have.").arg(name);
     case Problem::Folder:
-        return QStringLiteral("A name cannot hold \"/\" or \"\\\": this renames the file where it is, it does not move it to another folder.");
+        return MX_TR("A name cannot hold \"/\" or \"\\\": this renames the file where it is, it does not move it to another folder.");
     case Problem::Repaired: return QStringLiteral("\"%1\" holds characters or a form no disk of every system takes.").arg(name);
-    case Problem::Unchanged: return QStringLiteral("The name is the same as now.");
-    case Problem::Exists: return QStringLiteral("A file or folder named \"%1\" is there already: it is never overwritten.").arg(name);
+    case Problem::Unchanged: return MX_TR("The name is the same as now.");
+    case Problem::Exists: return MX_TR("A file or folder named \"%1\" is there already: it is never overwritten.").arg(outsideText(name));
     case Problem::CaseOnly:
-        return QStringLiteral("Only upper and lower case change, and this disk does not tell them apart: rename it to another name first.");
-    case Problem::PathTooLong: return QStringLiteral("With the name \"%1\" a path would be longer than the system takes.").arg(name);
+        return MX_TR("Only upper and lower case change, and this disk does not tell them apart: rename it to another name first.");
+    case Problem::PathTooLong: return MX_TR("With the name \"%1\" a path would be longer than the system takes.").arg(outsideText(name));
     case Problem::Ours:
         return QStringLiteral("\"%1\" has the form of a working file of OctoMX or BitTorrent (a part file, a marker): choose another name.").arg(name);
     case Problem::Taken:
-        return QStringLiteral("Another download in this folder uses the name \"%1\" (now or when it is finished): it is never overwritten.").arg(name);
+        return MX_TR("Another download in this folder uses the name \"%1\" (now or when it is finished): it is never overwritten.").arg(outsideText(name));
     }
     return QString();
 }
@@ -243,7 +244,7 @@ MoveResult fromSystem(
     case ERROR_NOT_SAME_DEVICE: return MoveResult::OtherVolume;
     default: break;
     }
-    if (systemText) *systemText = QStringLiteral("system error %1").arg(e);
+    if (systemText) *systemText = MX_TR("system error %1").arg(QString::number(e));
     return MoveResult::Failed;
 #else
     if (systemText) *systemText = QString::fromLocal8Bit(std::strerror(e));
@@ -330,15 +331,15 @@ QString moveResultText(MoveResult r, const QString &systemText)
 {
     switch (r) {
     case MoveResult::Done: return QString();
-    case MoveResult::Exists: return QStringLiteral("a file or folder of that name is there already (it is never overwritten)");
-    case MoveResult::Denied: return QStringLiteral("access denied (the file may be open in another program, or the folder is read-only)");
-    case MoveResult::ReadOnly: return QStringLiteral("the disk is read-only");
-    case MoveResult::Full: return QStringLiteral("the disk is full");
-    case MoveResult::Missing: return QStringLiteral("the file is not where OctoMX left it");
-    case MoveResult::OtherVolume: return QStringLiteral("the new place is on another disk (a rename never copies)");
+    case MoveResult::Exists: return MX_TR("a file or folder of that name is there already (it is never overwritten)");
+    case MoveResult::Denied: return MX_TR("access denied (the file may be open in another program, or the folder is read-only)");
+    case MoveResult::ReadOnly: return MX_TR("the disk is read-only");
+    case MoveResult::Full: return MX_TR("the disk is full");
+    case MoveResult::Missing: return MX_TR("the file is not where OctoMX left it");
+    case MoveResult::OtherVolume: return MX_TR("the new place is on another disk (a rename never copies)");
     case MoveResult::Failed: break;
     }
-    return systemText.isEmpty() ? QStringLiteral("the system refused it") : systemText;
+    return systemText.isEmpty() ? MX_TR("the system refused it") : systemText;
 }
 
 } // namespace mx::names

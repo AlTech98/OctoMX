@@ -137,7 +137,7 @@ struct SourceSlot {
     bool         removedByUser = false;    // [glue-2] TransferService::cancelSource
     // [engine-4] reporting (every known source is a row in the Transfers tree)
     int          order = 0;                // insertion order (stable rows)
-    QString      lastError;                // why it was last closed / banned (original WinMX wording)
+    ShownText    lastError;                // why it was last closed / banned (original WinMX wording; [lang-1] typed)
     int          queueRank = 0;            // last remote queue rank seen (0 = none)
     bool         aeqParked = false;        // left a remote queue longer than the AEQ limit
     bool         candidateFromName = false; // found by the background size+name search

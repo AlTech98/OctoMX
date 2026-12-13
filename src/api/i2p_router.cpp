@@ -7,6 +7,7 @@
 #include "mx/net_policy.h"
 #include "mx/services.h"
 #include "mx/settings_keys.h"
+#include "mx/ui_text.h"
 
 #include <QtCore/QCoreApplication>
 #include <QtCore/QDir>
@@ -133,18 +134,18 @@ qint64 I2p::routerPid() const { return m_process ? m_process->processId() : 0; }
 
 QString I2p::waitingText() const
 {
-    if (m_status.state == I2pStatus::Off) return QStringLiteral("Waiting for I2P (it is off)");
-    return QStringLiteral("Waiting for I2P");
+    if (m_status.state == I2pStatus::Off) return MX_TR("Waiting for I2P (it is off)");
+    return MX_TR("Waiting for I2P");
 }
 
-void I2p::setStatus(I2pStatus::State s, const QString &text, const QString &logText)
+void I2p::setStatus(I2pStatus::State s, const TypedText &text)
 {
-    // [iss-10] text is shown as it is; logText (the values in it marked) is what the log gets, when there are values
-    if (m_status.state == s && m_status.text == text) return;
-    if (m_status.state != s) qCInfo(lcI2p).noquote() << (logText.isEmpty() ? text : logText);
+    // [iss-10] text is shown as it is; the log gets it with the values of others marked; [lang-1] typed
+    if (m_status.state == s && m_status.text == text.english()) return;
+    if (m_status.state != s) qCInfo(lcI2p).noquote() << text.logged();
     m_status.state = s;
     m_status.text = text;
-    shownText(text, "i2p status");
+    shownText(text.english(), "i2p status");
     emit changed();
 }
 
@@ -160,7 +161,7 @@ void I2p::update()
 {
     if (!m_active || !m_settings->b(keys::i2p::Enabled)) {
         stopRouter();
-        setStatus(I2pStatus::Off, QStringLiteral("Off"));
+        setStatus(I2pStatus::Off, MX_TT("Off"));
         return;
     }
     if (netpolicy::Monitor *m = netpolicy::Monitor::instance())
@@ -173,7 +174,7 @@ void I2p::update()
     stopRouter();
     m_running = config;
     if (!own.isEmpty()) {
-        setStatus(I2pStatus::Starting, QStringLiteral("Connecting to your I2P router"));
+        setStatus(I2pStatus::Starting, MX_TT("Connecting to your I2P router"));
         probeOwnRouter();
         return;
     }
@@ -181,20 +182,20 @@ void I2p::update()
     if (!v.allowed) {
         m_running.clear();
         m_retry.start(5000);
-        setStatus(I2pStatus::Error, v.reason, v.logReason);
+        setStatus(I2pStatus::Error, v.reason.toTyped());
         return;
     }
     if (policy.bindWanted() && adapter.v4().isNull()) {
-        const Sentence t = Sentence(QStringLiteral("The network adapter \"%1\" has no IPv4 address")).user(policy.bind);
-        setStatus(I2pStatus::Error, t.shown(), t.logged());
+        const Sentence t = Sentence(MX_TR("The network adapter \"%1\" has no IPv4 address")).user(policy.bind);
+        setStatus(I2pStatus::Error, t.typed());
         return;
     }
     if (policy.proxy.kind == netpolicy::Proxy::Socks5 && !policy.proxy.user.isEmpty()) {
-        setStatus(I2pStatus::Error, QStringLiteral("The I2P router cannot use a SOCKS5 proxy with a password"));
+        setStatus(I2pStatus::Error, MX_TT("The I2P router cannot use a SOCKS5 proxy with a password"));
         return;
     }
     if (!QFileInfo(m_program).isExecutable()) {
-        setStatus(I2pStatus::Error, QStringLiteral("The I2P router (%1) is missing").arg(QFileInfo(m_program).fileName()));
+        setStatus(I2pStatus::Error, MX_TT("The I2P router (%1) is missing").user(QFileInfo(m_program).fileName()));
         return;
     }
     startRouter();
@@ -204,9 +205,9 @@ void I2p::update()
 void I2p::startRouter()
 {
     QDir().mkpath(dataDir());
-    setStatus(I2pStatus::Starting, QStringLiteral("Starting"));
+    setStatus(I2pStatus::Starting, MX_TT("Starting"));
     if (!m_args.isEmpty() || knownRouters(dataDir()) >= kEnoughRouters) return launch();
-    setStatus(I2pStatus::Starting, QStringLiteral("Fetching the list of I2P routers"));
+    setStatus(I2pStatus::Starting, MX_TT("Fetching the list of I2P routers"));
     QStringList servers;
     for (const char *s : kListServers) servers.insert(QRandomGenerator::global()->bounded(int(servers.size()) + 1), QString::fromLatin1(s));
     fetchRouterList(servers);
@@ -215,7 +216,7 @@ void I2p::startRouter()
 void I2p::fetchRouterList(QStringList servers)
 {
     if (servers.isEmpty()) {
-        setStatus(I2pStatus::Error, QStringLiteral("No list of I2P routers could be fetched, trying again in a minute"));
+        setStatus(I2pStatus::Error, MX_TT("No list of I2P routers could be fetched, trying again in a minute"));
         m_retry.start(60000);
         return;
     }
@@ -277,13 +278,13 @@ void I2p::launch()
         m_port = 0;
         m_running = QStringLiteral("failed");
         const int wait = qMin(300, 5 << qMin(m_failures++, 6));
-        setStatus(I2pStatus::Error, (m_status.state == I2pStatus::Error ? m_status.text : QStringLiteral("The I2P router ended, it is started again")));
+        setStatus(I2pStatus::Error, (m_status.state == I2pStatus::Error ? m_status.text.toTyped() : MX_TT("The I2P router ended, it is started again")));
         m_retry.start(wait * 1000);
     };
     connect(p, &QProcess::finished, this, ended);
     connect(p, &QProcess::errorOccurred, this, [this, p, ended](QProcess::ProcessError e) {
         if (e != QProcess::FailedToStart || p != m_process) return;
-        setStatus(I2pStatus::Error, QStringLiteral("The I2P router could not be started: %1").arg(p->errorString()));
+        setStatus(I2pStatus::Error, MX_TT("The I2P router could not be started: %1").user(p->errorString()));
         ended();
     });
     m_noTunnels.invalidate();
@@ -306,11 +307,11 @@ void I2p::readRouter()
         if (line.startsWith(QLatin1String("sam "))) {
             m_host = QStringLiteral("127.0.0.1");
             m_port = line.mid(4).toUShort();
-            setStatus(I2pStatus::Starting, QStringLiteral("Connecting to the I2P network"));
+            setStatus(I2pStatus::Starting, MX_TT("Connecting to the I2P network"));
         } else if (line.startsWith(QLatin1String("error "))) {
             // the router's own words; an exception of i2pd can name a path of the profile: marked in the log
-            const Sentence t = Sentence(QStringLiteral("I2P: %1")).user(line.mid(6));
-            setStatus(I2pStatus::Error, t.shown(), t.logged());
+            const Sentence t = Sentence(MX_TR("I2P: %1")).user(line.mid(6));
+            setStatus(I2pStatus::Error, t.typed());
         } else if (line.startsWith(QLatin1String("state ")) && m_port) {
             QHash<QString, QString> v;
             for (const QString &f : line.mid(6).split(QLatin1Char(' '))) v.insert(f.section(QLatin1Char('='), 0, 0), f.section(QLatin1Char('='), 1));
@@ -322,11 +323,11 @@ void I2p::readRouter()
                 m_noTunnels.start();
             }
             if (v.value(QStringLiteral("clock")) == QLatin1String("wrong"))
-                setStatus(I2pStatus::Error, QStringLiteral("I2P needs the right time: the clock of this computer is off"));
+                setStatus(I2pStatus::Error, MX_TT("I2P needs the right time: the clock of this computer is off"));
             else if (tunnels || (ready() && m_noTunnels.elapsed() < 120000))
-                setStatus(I2pStatus::Ready, QStringLiteral("Ready"));
+                setStatus(I2pStatus::Ready, MX_TT("Ready"));
             else
-                setStatus(I2pStatus::Starting, QStringLiteral("Connecting to the I2P network"));
+                setStatus(I2pStatus::Starting, MX_TT("Connecting to the I2P network"));
         }
     }
 }
@@ -360,7 +361,7 @@ void I2p::probeOwnRouter()
     const QString host = u.host();
     const quint16 port = quint16(u.port(7656));
     if (host.isEmpty()) {
-        setStatus(I2pStatus::Error, QStringLiteral("The address of your I2P router is not valid"));
+        setStatus(I2pStatus::Error, MX_TT("The address of your I2P router is not valid"));
         return;
     }
     if (!m_probe) {
@@ -372,12 +373,12 @@ void I2p::probeOwnRouter()
             m_host = m_probe->peerName();
             m_port = ok ? m_probe->peerPort() : 0;
             m_probe->abort();
-            setStatus(ok ? I2pStatus::Ready : I2pStatus::Error, ok ? QStringLiteral("Ready (your own router)") : QStringLiteral("Your I2P router refused the connection (SAM bridge)"));
+            setStatus(ok ? I2pStatus::Ready : I2pStatus::Error, ok ? MX_TT("Ready (your own router)") : MX_TT("Your I2P router refused the connection (SAM bridge)"));
             QTimer::singleShot(ok ? 30000 : 5000, m_probe, [this] { probeOwnRouter(); });
         });
         connect(m_probe, &QTcpSocket::errorOccurred, this, [this](QAbstractSocket::SocketError) {
             m_port = 0;
-            setStatus(I2pStatus::Error, QStringLiteral("Your I2P router does not answer (is its SAM bridge on?)"));
+            setStatus(I2pStatus::Error, MX_TT("Your I2P router does not answer (is its SAM bridge on?)"));
             QTimer::singleShot(5000, m_probe, [this] { probeOwnRouter(); });
         });
     }

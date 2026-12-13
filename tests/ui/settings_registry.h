@@ -324,6 +324,7 @@ inline const Proof kProofs[] = {
     {"misc/logMaxSizeMB", "test", "tests/core/tst_set1_core.cpp", "logFile", ""},
     {"misc/logKeepFiles", "test", "tests/core/tst_set1_core.cpp", "logFile", ""},
     {"misc/languageFile", "test", "tests/ui/tst_uig_lang.cpp", "loadFromAppearancePageAndReset", ""},
+    {"misc/language", "test", "tests/ui/tst_lang.cpp", "languageChoiceTakesEffectAtTheNextStart", ""},   // [lang-1]
     {"ui/geometry", "internal", "src/app/main.cpp", "ui::Geometry", "main window position and size, saved at exit"},
     {"ui/maximized", "internal", "src/ui/main_window.cpp", "ui::Maximized", "main window maximized at exit"},
     {"ui/lastPage", "internal", "src/ui/main_window.cpp", "ui::LastPage", "the page shown at exit (used with ui/restoreLastPage)"},

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // [diag-1] Windows Defender Firewall check (see win_firewall.h). Read only.
 #include "core/diag/win_firewall.h"
+#include "mx/ui_text.h"
 
 #include <QtCore/QDir>
 #include <QtCore/QFileInfo>
@@ -19,7 +20,7 @@ FirewallState checkWindowsFirewall(const QString &programPath)
 {
     Q_UNUSED(programPath)
     FirewallState s;
-    s.error = QStringLiteral("not checked on this system");
+    s.error = MX_TR("not checked on this system");
     return s;
 }
 #else
@@ -43,7 +44,7 @@ FirewallState checkWindowsFirewall(const QString &programPath)
     INetFwPolicy2 *pol = nullptr;
     HRESULT hr = CoCreateInstance(kClsidPolicy2, nullptr, CLSCTX_INPROC_SERVER, kIidPolicy2, reinterpret_cast<void **>(&pol));
     if (FAILED(hr) || !pol) {
-        s.error = QStringLiteral("the firewall service could not be asked (error 0x%1)").arg(quint32(hr), 8, 16, QLatin1Char('0'));
+        s.error = MX_TR("the firewall service could not be asked (error 0x%1)").arg(quint32(hr), 8, 16, QLatin1Char('0'));
         if (SUCCEEDED(ci)) CoUninitialize();
         return s;
     }
@@ -51,10 +52,10 @@ FirewallState checkWindowsFirewall(const QString &programPath)
     pol->get_CurrentProfileTypes(&types);
     QStringList names;
     const NET_FW_PROFILE_TYPE2 all[] = {NET_FW_PROFILE2_DOMAIN, NET_FW_PROFILE2_PRIVATE, NET_FW_PROFILE2_PUBLIC};
-    const char *labels[] = {"Domain", "Private", "Public"};
+    const QString labels[] = {MX_TR("Domain"), MX_TR("Private"), MX_TR("Public")};   // as Windows names them
     for (int i = 0; i < 3; ++i) {
         if (!(types & all[i])) continue;
-        names << QLatin1String(labels[i]);
+        names << labels[i];
         VARIANT_BOOL on = VARIANT_FALSE, block = VARIANT_FALSE;
         NET_FW_ACTION inAction = NET_FW_ACTION_BLOCK;
         pol->get_FirewallEnabled(all[i], &on);

@@ -84,6 +84,19 @@ step() { echo; echo "=== $* ($(date +%T))"; }
 fail() { say "FAILED: $*"; exit 1; }
 
 say "OctoMX release $VERSION ($VERSION_FULL), $(date -u +%Y-%m-%dT%H:%MZ)$([ "$SRC" != "$ROOT" ] && echo ", source $SRC")"
+# [lang-1] no language ships incomplete or stale: tools/lang/check_all.sh, the same command as the ctest
+# lang_checks (the generated catalogs of the core's texts and the settings' labels current with the source,
+# every translation complete and current, no interface text without tr()). The settings' labels come from the
+# program mx_langdump: a small Linux tree of its own builds it (the release trees build no test programs)
+step "Translations"
+LANGTREE=$LOG/langdump
+( source "$ROOT/toolchain/env.sh" > /dev/null 2>&1
+  "$ROOT/tools/configure-linux.sh" -S "$SRC" "$LANGTREE" -DMX_UI_ONLY=ON -DMX_BUILD_TESTS=OFF > "$LOG/langdump.cmake.log" 2>&1 \
+    && ninja -C "$LANGTREE" mx_langdump > "$LOG/langdump.build.log" 2>&1 ) \
+  || { tail -n 20 "$LOG/langdump.build.log" "$LOG/langdump.cmake.log" 2>/dev/null; fail "mx_langdump for the translation checks (see $LOG/langdump.*.log)"; }
+"$SRC/tools/lang/check_all.sh" --root "$SRC" --dump "$LANGTREE/bin/mx_langdump" > "$LOG/translations.log" 2>&1 \
+  || { tail -n 40 "$LOG/translations.log"; fail "a translation check failed (see $LOG/translations.log; the fix is tools/lang-update.sh)"; }
+say "translations: complete and current, catalogs current ($(ls "$SRC"/translations/octomx_*.ts | wc -l) files)"
 # Optimised build with full debug info (split off below), no tests, no fault-injection hooks.
 COMMON_ARGS=(-DCMAKE_BUILD_TYPE=Release
              "-DCMAKE_CXX_FLAGS_RELEASE=-O2 -g -DNDEBUG" "-DCMAKE_C_FLAGS_RELEASE=-O2 -g -DNDEBUG"

@@ -3,6 +3,7 @@
 #include "gnut_tls.h"
 #include "gnut_huge.h"
 #include "gnut_zlib.h"
+#include "mx/ui_text.h"
 
 #include "mxhash/encoding.h"
 
@@ -48,13 +49,13 @@ UploadSession::~UploadSession()
 
 void UploadSession::cancel()
 {
-    endUpload(mx::TransferState::Cancelled, QStringLiteral("Cancelled"));
+    endUpload(mx::TransferState::Cancelled, MX_TT("Cancelled"));
     closeNow();
 }
 
 void UploadSession::stopNotShared()
 {
-    endUpload(mx::TransferState::Error, QStringLiteral("Stopped: the file is no longer shared"));
+    endUpload(mx::TransferState::Error, MX_TT("Stopped: the file is no longer shared"));
     closeNow();
 }
 
@@ -64,7 +65,7 @@ void UploadSession::closeNow()
     m_done = true;
     if (!m_uploadId.isEmpty() && !m_queued)   // [glue-3] a queued row lives on in the plugin's queue
         endUpload(m_remaining > 0 ? mx::TransferState::Error : mx::TransferState::Completed,
-                  m_remaining > 0 ? QStringLiteral("Connection closed") : QStringLiteral("Finished"));
+                  m_remaining > 0 ? MX_TT("Connection closed") : MX_TT("Finished"));
     if (m_haveSlot) { m_host->releaseSlot(this); m_haveSlot = false; }
     m_idle.stop();
     m_pumpTimer.stop();
@@ -293,7 +294,7 @@ void UploadSession::serveFile(const HeaderBlock &req, const mx::SharedFile &f, b
     }
     // a new file on this connection = a new upload entry
     if (m_uploadSha1 != f.hashes.sha1 || m_uploadId.isEmpty()) {
-        if (!m_uploadId.isEmpty() && !m_queued) endUpload(mx::TransferState::Completed, QStringLiteral("Finished"));
+        if (!m_uploadId.isEmpty() && !m_queued) endUpload(mx::TransferState::Completed, MX_TT("Finished"));
         m_queued = false;
         m_uploadId = QStringLiteral("gnut-up-%1").arg(++s_uploadCounter);
         m_uploadSha1 = f.hashes.sha1;
@@ -343,7 +344,7 @@ void UploadSession::serveFile(const HeaderBlock &req, const mx::SharedFile &f, b
                 ex << qMakePair(QStringLiteral("Retry-After"), QString::number(q.pollMin));
                 if (!f.hashes.sha1.isEmpty()) ex << qMakePair(QStringLiteral("X-Gnutella-Content-URN"), sha1Urn(f.hashes.sha1));
                 m_info.state = mx::TransferState::Queued;
-                m_info.statusText = QStringLiteral("Queued (%1 of %2)").arg(q.position).arg(q.length);
+                m_info.statusText = MX_TT("Queued (%1 of %2)").num(q.position).num(q.length);
                 m_info.queuePosition = q.position;   // [glue-3]
                 report(true);
                 sendSimple(503, QStringLiteral("Queued"), ex, QByteArray(), m_closeAfter);
@@ -352,7 +353,7 @@ void UploadSession::serveFile(const HeaderBlock &req, const mx::SharedFile &f, b
             } else {
                 ex << qMakePair(QStringLiteral("Retry-After"), QStringLiteral("300"));
                 m_info.state = mx::TransferState::Error;
-                m_info.statusText = QStringLiteral("Busy (queue full)");
+                m_info.statusText = MX_TT("Busy (queue full)");
                 sendSimple(503, QStringLiteral("Busy"), ex, QByteArray(), true);
             }
             return;
@@ -390,7 +391,7 @@ void UploadSession::serveFile(const HeaderBlock &req, const mx::SharedFile &f, b
     m_offset = first;
     m_remaining = end - first;
     m_info.state = mx::TransferState::Transferring;
-    m_info.statusText = QStringLiteral("Uploading");
+    m_info.statusText = MX_TT("Uploading");
     if (!m_rateClock.isValid()) m_rateClock.start();
     m_reportTimer.start();
     report(true);
@@ -407,7 +408,7 @@ void UploadSession::pump()
         if (allowed <= 0) { m_pumpTimer.start(50); return; }
         const QByteArray data = m_host->library()->read(m_file.hashes, m_offset, allowed);
         if (data.isEmpty()) {
-            endUpload(mx::TransferState::Error, QStringLiteral("Read error"));
+            endUpload(mx::TransferState::Error, MX_TT("Read error"));
             closeNow();
             return;
         }
@@ -457,7 +458,7 @@ void UploadSession::report(bool force)
     m_host->reportUpload(m_info);
 }
 
-void UploadSession::endUpload(mx::TransferState st, const QString &text)
+void UploadSession::endUpload(mx::TransferState st, const mx::TypedText &text)
 {
     if (m_uploadId.isEmpty()) return;
     m_info.state = st;

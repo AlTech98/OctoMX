@@ -6,6 +6,7 @@
 #include "bt_worker.h"
 #include "mx/durable_file.h"
 #include "mx/file_names.h"
+#include "mx/ui_text.h"
 #include "mx/log_text.h"
 
 #include <QtCore/QDir>
@@ -42,9 +43,9 @@ QString namesNotice(const QStringList &told)
 {
     if (told.isEmpty())
         return QString();
-    return QStringLiteral("A file of that name in this folder belongs to another download, another torrent or the library: this torrent "
-                          "writes %1.")
-        .arg(told.join(QStringLiteral(", ")));
+    return MX_TR("A file of that name in this folder belongs to another download, another torrent or the library: this torrent "
+                 "writes %1.")
+        .arg(outsideText(told.join(QStringLiteral(", "))));
 }
 
 QString filePathOf(const lt::file_storage &fs, const QMap<int, QString> &names, int i)
@@ -109,14 +110,16 @@ QString describe(const lt::error_code &ec, const QString &file)
 {
     QString why = QString::fromLocal8Bit(ec.message().c_str());
     if (ec == boost::system::errc::file_exists)
-        why = QStringLiteral("a file of that name is there already (it is never overwritten)");
+        why = MX_TR("a file of that name is there already (it is never overwritten)");
     else if (ec == boost::system::errc::permission_denied || ec == boost::system::errc::operation_not_permitted)
-        why = QStringLiteral("access denied (the file may be open in another program, or the disk is read-only): %1").arg(why);
+        why = MX_TR("access denied (the file may be open in another program, or the disk is read-only): %1").arg(outsideText(why));
     else if (ec == boost::system::errc::read_only_file_system)
-        why = QStringLiteral("the disk is read-only");
+        why = MX_TR("the disk is read-only");
     else if (ec == boost::system::errc::no_space_on_device)
-        why = QStringLiteral("the disk is full");
-    return QStringLiteral("Cannot rename \"%1\": %2").arg(QFileInfo(file).fileName(), why);
+        why = MX_TR("the disk is full");
+    // [lang-1] "the file": the engine's "Cannot rename %1: %2. Nothing was changed." holds this text; with the same
+    // start this one would read every such sentence as a file name and a reason of someone else
+    return MX_TR("Cannot rename the file \"%1\": %2").arg(outsideText(QFileInfo(file).fileName()), maybeProgramText(why));
 }
 
 } // namespace
@@ -360,15 +363,15 @@ void Worker::renameFiles(const QString &id, const QMap<int, QString> &paths, boo
         post([sink = m_sink, id, why, snap] { sink->wRenamed(id, false, why, snap); });
     };
     if (!t || t->removing)
-        return fail(QStringLiteral("the torrent is not there any more"));
+        return fail(MX_TR("the torrent is not there any more"));
     if (defer(t, [this, id, paths, quiet] { renameFiles(id, paths, quiet); }))
         return;   // added a moment ago: as soon as libtorrent has it
     if (deferNames(t, [this, id, paths, quiet] { renameFiles(id, paths, quiet); }))
         return;   // [iss-12] once its names are decided
     if (!t->ti || !t->ti->is_valid())
-        return fail(QStringLiteral("its file list is not known yet"));
+        return fail(MX_TR("its file list is not known yet"));
     if (t->renaming)
-        return fail(QStringLiteral("a rename of it runs already"));
+        return fail(MX_TR("a rename of it runs already"));
     const lt::file_storage &fs = t->ti->layout();
     const QString save = t->haveStatus && !t->st.save_path.empty() ? QString::fromStdString(t->st.save_path) : t->rec.savePath;
     auto r = std::make_shared<Torrent::Renaming>();
@@ -387,21 +390,21 @@ void Worker::renameFiles(const QString &id, const QMap<int, QString> &paths, boo
         const QString np = cleanRel(it.value());
         if (i < 0 || i >= fs.num_files() || np.isEmpty() || np.startsWith(QLatin1String("../")) || np == QLatin1String("..")
             || QDir::isAbsolutePath(np))
-            return fail(QStringLiteral("no such file in the torrent, or a path outside its folder"));
+            return fail(MX_TR("no such file in the torrent, or a path outside its folder"));
         const QString cur = cleanRel(filePathOf(fs, t->rec.names, i));
         if (np == cur)
             continue;
         values << QDir::toNativeSeparators(cur) << QFileInfo(cur).fileName();
         if (newPaths.contains(np.toLower()))
-            return fail(QStringLiteral("two files would get the same name"));
+            return fail(MX_TR("two files would get the same name"));
         newPaths.insert(np.toLower());
         // a case-only change is the same file on a disk that does not tell case apart: libtorrent decides
         if (np.compare(cur, Qt::CaseInsensitive) != 0 && (isFileThere(QDir(save).filePath(np)) || QFileInfo(QDir(save).filePath(np)).isDir()))
-            return fail(QStringLiteral("\"%1\" is there already (it is never overwritten)").arg(QDir::toNativeSeparators(np)));
+            return fail(MX_TR("\"%1\" is there already (it is never overwritten)").arg(QDir::toNativeSeparators(np)));
         // the file under its present name is another torrent's (this one was stopped before it wrote, see
         // Download::torrentClash): it is not moved, neither by us nor by libtorrent
         if (otherFiles.contains(key(QDir(save).filePath(cur))) && isFileThere(QDir(save).filePath(cur)))
-            return fail(QStringLiteral("the file \"%1\" on the disk is another torrent's: remove this download (that file is kept) or add it again in another folder")
+            return fail(MX_TR("the file \"%1\" on the disk is another torrent's: remove this download (that file is kept) or add it again in another folder")
                             .arg(QDir::toNativeSeparators(cur)));
         const QString nk = key(QDir(save).filePath(np));
         bool usedByOther = others.contains(nk) || otherFiles.contains(nk);
@@ -409,7 +412,7 @@ void Worker::renameFiles(const QString &id, const QMap<int, QString> &paths, boo
              up = QFileInfo(up).absolutePath())
             usedByOther = otherFiles.contains(key(up));   // a folder of ours where another torrent has a file
         if (usedByOther)
-            return fail(QStringLiteral("another torrent uses \"%1\" in this folder (it is never overwritten)").arg(QDir::toNativeSeparators(np)));
+            return fail(MX_TR("another torrent uses \"%1\" in this folder (it is never overwritten)").arg(QDir::toNativeSeparators(np)));
         r->todo.push_back({i, np});
         r->newPaths << np;
         for (const QString &part : cur.split(QLatin1Char('/')) + np.split(QLatin1Char('/')))
@@ -508,12 +511,13 @@ void Worker::renameNext(Torrent &t)
         QString sys;
         const names::MoveResult mr = names::renameNoReplace(oldAbs, newAbs, &sys);
         if (mr != names::MoveResult::Done)
-            return renameFailed(t, QStringLiteral("Cannot rename \"%1\": %2").arg(QFileInfo(oldAbs).fileName(), names::moveResultText(mr, sys)));
+            return renameFailed(t, MX_TR("Cannot rename the file \"%1\": %2").arg(outsideText(QFileInfo(oldAbs).fileName()), maybeProgramText(names::moveResultText(mr, sys))));
     } else {
         const QFileInfo n(newAbs);
         if ((n.exists() || n.isSymLink()) && oldRel.compare(np, Qt::CaseInsensitive) != 0)   // never take a file that is not ours
-            return renameFailed(t, QStringLiteral("Cannot rename \"%1\": a file or folder of that name is there already (it is never overwritten)")
-                                       .arg(QFileInfo(oldAbs).fileName()));
+            return renameFailed(t, MX_TR("Cannot rename the file \"%1\": %2")
+                                       .arg(outsideText(QFileInfo(oldAbs).fileName()),
+                                            programText(MX_TR("a file or folder of that name is there already (it is never overwritten)"))));
     }
     r.inFlight = i;
     t.h.rename_file(lt::file_index_t(i), QDir::toNativeSeparators(np).toStdString());
@@ -913,7 +917,7 @@ void Worker::namingStep(Torrent &t, bool ok, const QString &why)
         t.naming = -1;
         removeStage(t);
         const QString save = QDir::toNativeSeparators(!t.rec.savePath.isEmpty() ? t.rec.savePath : QString::fromStdString(t.st.save_path));
-        t.namingError = QStringLiteral("Cannot prepare the names in %1: %2").arg(save, reason);
+        t.namingError = MX_TR("Cannot prepare the names in %1: %2").arg(outsideText(save), maybeProgramText(reason));
         post([sink = m_sink, id = t.id, msg = t.namingError] { sink->wTorrentError(id, msg); });
         if (next > 0) {
             ++t.namingTries;
@@ -1140,11 +1144,11 @@ bool BtPlugin::renameTorrentFiles(const QString &id, const QMap<int, QString> &p
         return false;
     };
     if (paths.isEmpty())
-        return fail(QStringLiteral("nothing to rename"));
+        return fail(MX_TR("nothing to rename"));
     for (auto it = paths.cbegin(); it != paths.cend(); ++it) {
         const QString p = cleanRel(it.value());
         if (it.key() < 0 || p.isEmpty() || p == QLatin1String("..") || p.startsWith(QLatin1String("../")) || QDir::isAbsolutePath(p))
-            return fail(QStringLiteral("a path outside the torrent's folder"));
+            return fail(MX_TR("a path outside the torrent's folder"));
     }
     if (!m_snap.contains(id)) {
         // not added yet: the names hold from the moment it is (Download::startTorrent gives them first); kept
@@ -1159,12 +1163,12 @@ bool BtPlugin::renameTorrentFiles(const QString &id, const QMap<int, QString> &p
     }
     const TorrentSnapshot &sn = m_snap[id];
     if (!sn.hasMetadata)
-        return fail(QStringLiteral("its file list is not known yet"));
+        return fail(MX_TR("its file list is not known yet"));
     if (m_renaming.contains(id) || sn.renaming)
-        return fail(QStringLiteral("a rename of it runs already"));
+        return fail(MX_TR("a rename of it runs already"));
     for (auto it = paths.cbegin(); it != paths.cend(); ++it)
         if (it.key() >= sn.files.size())
-            return fail(QStringLiteral("no such file in the torrent"));
+            return fail(MX_TR("no such file in the torrent"));
     m_renaming.insert(id);
     m_snap[id].renaming = true;
     Worker *w = m_worker;

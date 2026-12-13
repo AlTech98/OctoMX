@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "http_index_provider.h"
 #include "mx/log_text.h"
+#include "mx/ui_text.h"
 
 #include <QtConcurrent/QtConcurrentRun>
 #include <QtCore/QFutureWatcher>
@@ -29,16 +30,18 @@ void SearchBackend::markOk(int latencyMs, int results)
     m_health.consecutiveFailures = 0;
     m_health.backoffUntil = QDateTime();
     m_health.lastError.clear();
+    m_health.lastWhy.clear();
     m_health.lastResultCount = results;
     emit healthChanged();
 }
 
-void SearchBackend::markFailed(const QString &error, int latencyMs, int minBackoffSec)
+void SearchBackend::markFailed(const TypedText &error, int latencyMs, int minBackoffSec)
 {
     const QDateTime now = QDateTime::currentDateTimeUtc();
     m_health.lastAttempt = now;
     if (latencyMs >= 0) m_health.lastLatencyMs = latencyMs;
-    m_health.lastError = error;
+    m_health.lastError = error.english();
+    m_health.lastWhy = error;
     m_health.consecutiveFailures++;
     // back-off: 30 s, 1 min, 2 min, ... capped at 30 min
     const int f = qMin(m_health.consecutiveFailures, 7);
@@ -279,7 +282,7 @@ void HttpIndexProvider::startPage(Job *j)
     }
     const QString url = expandRequest(j->def.url, j->def, j->q, j->page, true);
     QNetworkRequest req{QUrl(url, QUrl::TolerantMode)};
-    if (!req.url().isValid()) { finishJob(j, false, QStringLiteral("invalid URL")); return; }
+    if (!req.url().isValid()) { finishJob(j, false, MX_TR("invalid URL")); return; }
     req.setTransferTimeout(j->def.timeoutMs);
     for (auto it = j->def.headers.constBegin(); it != j->def.headers.constEnd(); ++it)
         req.setRawHeader(it.key().toUtf8(), it.value().toUtf8());
@@ -305,24 +308,24 @@ void HttpIndexProvider::pageFinished(quint64 serial, QNetworkReply *reply, bool 
     j->reply = nullptr;
     const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
     if (tooLarge) {
-        const QString err = QStringLiteral("response larger than %1 bytes").arg(j->def.maxBytes);
+        const TypedText err = MX_TT("response larger than %1 bytes").num(j->def.maxBytes);
         markFailed(err, int(latency));
-        finishJob(j, j->anyOk, err);
+        finishJob(j, j->anyOk, err.english());
         return;
     }
     if (reply->error() != QNetworkReply::NoError) {
         const bool timedOut = reply->error() == QNetworkReply::OperationCanceledError
                               || reply->error() == QNetworkReply::TimeoutError;
-        QString err = timedOut ? QStringLiteral("timed out")
-                          : (status > 0 ? QStringLiteral("HTTP %1").arg(status) : reply->errorString());
+        const TypedText err = timedOut ? MX_TT("timed out")
+                              : (status > 0 ? MX_TT("HTTP %1").num(status) : TypedText::outside(reply->errorString()));
         int minBackoff = 0;
         if (status == 429) {   // [diag-1] "too many requests": at least Retry-After, at least 5 minutes
             const int ra = reply->rawHeader("Retry-After").trimmed().toInt();
             minBackoff = qBound(300, ra, 3600);
         }
         markFailed(err, int(latency), minBackoff);
-        qCInfo(lcWeb) << m_def.id << "failed:" << err;
-        finishJob(j, j->anyOk, err);
+        qCInfo(lcWeb) << m_def.id << "failed:" << err.logged();
+        finishJob(j, j->anyOk, err.english());
         return;
     }
     const QByteArray body = reply->readAll();
@@ -341,7 +344,7 @@ void HttpIndexProvider::parsed(quint64 serial, const ParseResult &res, qint64 la
     Job *j = job(serial);
     if (!j) return;
     if (!res.ok) {
-        markFailed(res.error, int(latency));
+        markFailed(res.why, int(latency));
         qCInfo(lcWeb) << m_def.id << "unparsable response:" << res.error;
         finishJob(j, j->anyOk, res.error);
         return;

@@ -32,6 +32,8 @@ class SetupWizard : public QWizard {
     Q_OBJECT
 public:
     enum PageId { Welcome, ScreenName, Connection, TcpPort, UdpPort, Folders, Networks, Finish };
+    // [lang-1] exec() result on the first start when the language was changed: build the wizard again
+    static constexpr int LanguageChanged = 2;
 
     struct PortTest {
         bool ok = false;
@@ -49,6 +51,13 @@ public:
     explicit SetupWizard(mx::Core *core, QWidget *parent = nullptr);
 
     bool recommended() const;
+    // [lang-1] the first start (app/main.cpp, before any other window): a new language rebuilds the wizard
+    void setFirstRun(bool on) { m_firstRun = on; }
+    // [lang-1] the language the settings asked for when the wizard opened (later runs: a change needs a restart)
+    QString languageAtStart() const { return m_languageAtStart; }
+    // [lang-1] everything the user entered, for the wizard built again in a new language (app/main.cpp)
+    QVariantList inputState() const;
+    void restoreInputState(const QVariantList &state);
     // write everything to Settings (called by accept(); public for tests)
     void applySettings();
     // add the chosen shared folders to the library (needs a started core)
@@ -73,6 +82,9 @@ private:
     mx::Core *m_core;
     QRadioButton *m_recommended = nullptr;
     QComboBox *m_scale = nullptr;   // [ui-e] interface size
+    QComboBox *m_language = nullptr;   // [lang-1]
+    bool m_firstRun = false;
+    QString m_languageAtStart;
     QRadioButton *m_custom = nullptr;
     QLineEdit *m_name = nullptr;
     QList<QRadioButton *> m_conn;

@@ -9,6 +9,7 @@
 //   * wording: user-visible strings have no em/en dashes, no ellipsis character (U+2026) and no glyph the UI font
 //     lacks (the "▸" in two messages drew as a box)
 //   * small format fixes (exact-mode rate with a decimal comma, elision never splits a surrogate pair)
+#include <QtCore/QSet>
 #include <QtCore/QDirIterator>
 #include <QtCore/QElapsedTimer>
 #include <QtCore/QAbstractProxyModel>
@@ -369,7 +370,7 @@ private slots:
         h.fileName = QStringLiteral("Sintel.2010.1080p.BluRay.mkv");
         h.key = QStringLiteral("fake:1");
         h.size = 1341;
-        h.suspect = QStringLiteral("1080p video of 1 341 bytes (too small for a video)");
+        h.suspect = mx::ShownText::untyped(QStringLiteral("1080p video of 1 341 bytes (too small for a video)"));
         h.hashes.ed2k = QByteArray(16, '\x22');
         SearchSource src;
         src.net = Net::ED2K;
@@ -570,6 +571,21 @@ private slots:
         const QRawFont font = QRawFont::fromFont(normalFont());
         QStringList bad;
         int seen = 0;
+        QSet<QString> enPlurals;   // [lang-1] the %n texts the English translation has forms for
+        {
+            QFile en(root + QStringLiteral("/translations/octomx_en.ts"));
+            QVERIFY(en.open(QIODevice::ReadOnly));
+            static const QRegularExpression src(QStringLiteral("<message numerus=\"yes\">\\s*<source>([^<]*)</source>"));
+            auto m = src.globalMatch(QString::fromUtf8(en.readAll()));
+            while (m.hasNext()) {
+                QString t = m.next().captured(1);
+                t.replace(QStringLiteral("&quot;"), QStringLiteral("\\\"")).replace(QStringLiteral("&apos;"), QStringLiteral("'"));
+                t.replace(QStringLiteral("&lt;"), QStringLiteral("<")).replace(QStringLiteral("&gt;"), QStringLiteral(">"));
+                t.replace(QStringLiteral("&amp;"), QStringLiteral("&")).replace(QStringLiteral("\n"), QStringLiteral("\\n"));
+                enPlurals.insert(t);
+            }
+            QVERIFY2(enPlurals.size() > 50, qPrintable(QString::number(enPlurals.size())));
+        }
         // tr("...") and QObject::tr("...") with adjacent literals ("a" "b")
         static const QRegularExpression call(QStringLiteral("\\btr\\(\\s*((?:\"(?:[^\"\\\\]|\\\\.)*\"\\s*)+)"));
         static const QRegularExpression lit(QStringLiteral("\"((?:[^\"\\\\]|\\\\.)*)\""));
@@ -591,8 +607,10 @@ private slots:
                     QString why;
                     if (text.contains(QChar(0x2014)) || text.contains(QChar(0x2013)))
                         why = QStringLiteral("dash");
-                    else if (text.contains(QStringLiteral("%n")))   // a plain "file(s)" phrase is classic WinMX
-                        why = QStringLiteral("%n plural (no translator is loaded: \"3 file(s)\")");
+                    else if (text.contains(QStringLiteral("%n")) && !enPlurals.contains(text))
+                        // [lang-1] a %n text shows "3 file(s)" unless translations/octomx_en.ts gives its English forms
+                        // (tools/lang-update.sh adds them); a plain "file(s)" phrase is classic WinMX
+                        why = QStringLiteral("%n plural without English forms in translations/octomx_en.ts (run tools/lang-update.sh)");
                     else if (text.contains(QChar(0x2026)))
                         why = QStringLiteral("ellipsis character (use ...)");
                     else

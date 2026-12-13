@@ -152,12 +152,12 @@ public:
         u.proto = QStringLiteral("UDP");
         u.port = 4672;
         u.ok = false;
-        u.error = QStringLiteral("The bound address is already in use");
+        u.error = mx::ShownText::untyped(QStringLiteral("The bound address is already in use"));
         d.bindings << t << u;
         d.tcpIn = Reach::No;
-        d.tcpEvidence = QStringLiteral("server assigned a LowID");
+        d.tcpEvidence = mx::ShownText::untyped(QStringLiteral("server assigned a LowID"));
         d.externalAddress = QStringLiteral("203.0.113.77");
-        d.externalSeenBy = QStringLiteral("eD2k server Test");
+        d.externalSeenBy = mx::ShownText::untyped(QStringLiteral("eD2k server Test"));
         return d;
     }
     void recheckConnectivity() override { ++rechecks; }
@@ -243,20 +243,20 @@ void TstDiag::reportText()
     r.os = QStringLiteral("Test OS");
     r.generated = QDateTime(QDate(2026, 11, 21), QTime(12, 0));
     r.level = DiagLevel::Limited;
-    r.summary = QStringLiteral("Works, but you cannot be reached from the internet on eD2k (slower, fewer sources).");
+    r.summary = mx::ShownText::untyped(QStringLiteral("Works, but you cannot be reached from the internet on eD2k (slower, fewer sources)."));
     DiagGroup g;
     g.id = QStringLiteral("net.eD2k");
     g.title = QStringLiteral("eD2k");
     g.net = Net::ED2K;
     g.level = DiagLevel::Limited;
-    g.result = QStringLiteral("Works, not reachable from the internet");
+    g.result = mx::ShownText::untyped(QStringLiteral("Works, not reachable from the internet"));
     DiagItem i;
     i.id = QStringLiteral("ed2k.reach.tcp");
-    i.check = QStringLiteral("Reachable from the internet (TCP)");
+    i.check = mx::ShownText::untyped(QStringLiteral("Reachable from the internet (TCP)"));
     i.level = DiagLevel::Limited;
-    i.result = QStringLiteral("No");
-    i.details = QStringLiteral("server assigned a LowID, seen as 203.0.113.77");
-    i.explain = QStringLiteral("In your router, forward TCP port 4662 to 192.168.1.70.");
+    i.result = mx::ShownText::untyped(QStringLiteral("No"));
+    i.details = mx::ShownText::untyped(QStringLiteral("server assigned a LowID, seen as 203.0.113.77"));
+    i.explain = mx::ShownText::untyped(QStringLiteral("In your router, forward TCP port 4662 to 192.168.1.70."));
     g.items << i;
     r.groups << g;
     DiagGroup d;
@@ -264,7 +264,7 @@ void TstDiag::reportText()
     d.downloadId = QStringLiteral("abc");
     d.title = QStringLiteral("ubuntu.iso");
     d.level = DiagLevel::Broken;
-    d.result = QStringLiteral("No peer answered: 43 addresses tried, all timed out.");
+    d.result = mx::ShownText::untyped(QStringLiteral("No peer answered: 43 addresses tried, all timed out."));
     r.groups << d;
     r.logLines << QStringLiteral("2026-11-21 12:00:00.000 W mx.diag: port mapping failed for 203.0.113.77");
     const QString hidden = diagReportText(r, true);
@@ -470,7 +470,7 @@ void TstDiag::summaryVerdicts()
         DiagItem i;
         i.id = id;
         i.level = lv;
-        i.result = result;
+        i.result = mx::ShownText::untyped(result);
         return i;
     };
     QList<DiagGroup> gs;
@@ -1071,7 +1071,7 @@ void TstDiag::summaryReasons()
         DiagItem i;
         i.id = id;
         i.level = lv;
-        i.result = result;
+        i.result = mx::ShownText::untyped(result);
         return i;
     };
     DiagGroup gen;
@@ -1088,7 +1088,7 @@ void TstDiag::summaryReasons()
     QString s = reportSummary({gen, ed}).sentence;
     QVERIFY2(s.contains(QLatin1String("on eD2k (slower, fewer sources): no router answered the port mapping requests, see General.")), qPrintable(s));
     QVERIFY(!s.contains(QLatin1String("not your internet router")));
-    gen.items[0].result = QStringLiteral("Home Router (at 192.168.1.1)");
+    gen.items[0].result = mx::ShownText::untyped(QStringLiteral("Home Router (at 192.168.1.1)"));
     gen.items[0].level = DiagLevel::Ok;
     gen.level = DiagLevel::Ok;
     ed.items << item(QStringLiteral("ed2k.blocked"), DiagLevel::Limited, QStringLiteral("Blocked before the router"));

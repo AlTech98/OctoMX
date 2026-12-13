@@ -193,7 +193,7 @@ private slots:
         const QString id = m_core->engine()->download(r);
         m_core->engine()->clearNextStream();
         QVERIFY(!id.isEmpty());
-        m_core->engine()->downloadObject(id)->setStreamNote(QStringLiteral("Streaming: idle, no player (the cache goes in 4 h 0 min)"));
+        m_core->engine()->downloadObject(id)->setStreamNote(mx::TypedText::untyped(QStringLiteral("Streaming: idle, no player (the cache goes in 4 h 0 min)")));
         auto *list = m_mw->findChild<MxListView *>(QStringLiteral("downloadList"));
         QVERIFY(list);
         bool found = false;

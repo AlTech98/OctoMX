@@ -82,3 +82,47 @@ qt_add_resources(mxui mxui_themes
     PREFIX "/mx/themes"
     BASE ${CMAKE_CURRENT_BINARY_DIR}/themes
     FILES ${MX_THEME_PACKS})
+# [lang-1] The languages: translations/octomx_<lang>.ts (tools/lang-update.sh keeps them current) compiled by
+# lrelease and embedded as ":/i18n/octomx_<lang>.qm", with Qt's own translation of its standard dialogs and
+# buttons (":/i18n/qtbase_<lang>.qm", from the Qt installation's translations folder). octomx_en.ts holds only
+# the English plural forms ("%n file(s)"); it is also compiled into ":/i18n/catalog.qm", every source text
+# marked as untranslated, which the pseudo-language translates (only texts the translators can see).
+find_package(Qt6 REQUIRED COMPONENTS LinguistTools)
+file(GLOB MX_TS CONFIGURE_DEPENDS ${PROJECT_SOURCE_DIR}/translations/octomx_*.ts)
+set(MX_I18N_DIR ${CMAKE_CURRENT_BINARY_DIR}/i18n)
+file(MAKE_DIRECTORY ${MX_I18N_DIR})
+set(MX_QM)
+set(MX_QT_TRANSLATIONS "${QT6_INSTALL_PREFIX}/${QT6_INSTALL_TRANSLATIONS}")
+foreach(ts IN LISTS MX_TS)
+    get_filename_component(base ${ts} NAME_WE)
+    string(REGEX REPLACE "^octomx_" "" lang ${base})
+    add_custom_command(OUTPUT ${MX_I18N_DIR}/${base}.qm
+        COMMAND Qt6::lrelease -silent ${ts} -qm ${MX_I18N_DIR}/${base}.qm
+        DEPENDS ${ts} VERBATIM)
+    list(APPEND MX_QM ${MX_I18N_DIR}/${base}.qm)
+    if(lang STREQUAL "en")
+        add_custom_command(OUTPUT ${MX_I18N_DIR}/catalog.qm
+            COMMAND Qt6::lrelease -silent -markuntranslated "~~MX~~" ${ts} -qm ${MX_I18N_DIR}/catalog.qm
+            DEPENDS ${ts} VERBATIM)
+        list(APPEND MX_QM ${MX_I18N_DIR}/catalog.qm)
+    else()
+        set(qtqm "${MX_QT_TRANSLATIONS}/qtbase_${lang}.qm")
+        if(NOT EXISTS "${qtqm}")
+            string(REGEX REPLACE "_.*$" "" short "${lang}")
+            set(qtqm "${MX_QT_TRANSLATIONS}/qtbase_${short}.qm")
+        endif()
+        if(EXISTS "${qtqm}")
+            configure_file("${qtqm}" ${MX_I18N_DIR}/qtbase_${lang}.qm COPYONLY)
+            list(APPEND MX_QM ${MX_I18N_DIR}/qtbase_${lang}.qm)
+        else()
+            message(WARNING "Qt's own translation for ${lang} (qtbase_${lang}.qm) is not in ${MX_QT_TRANSLATIONS}: "
+                            "the standard dialogs and buttons stay English (the test ui_tst_lang fails)")
+        endif()
+    endif()
+endforeach()
+if(MX_QM)
+    qt_add_resources(mxui mxui_i18n
+        PREFIX "/i18n"
+        BASE ${MX_I18N_DIR}
+        FILES ${MX_QM})
+endif()

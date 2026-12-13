@@ -6,6 +6,7 @@
 # Format: [file] then one argument per line, exactly as written in the code, "  # " and the reason.
 
 [src/api/i2p_router.cpp]
+text.logged()  # marked where built: a typed text (mx/typed_text.h logged()), the values of others marked
 t.samOptions()  # program: the numbers of the tunnel settings
 text  # program: a status text without values (I2p::setStatus logs logText when it has values)
 logText  # marked where built: a Sentence (mx/log_text.h) of I2p::update, I2p::readRouter, the values marked
@@ -107,6 +108,7 @@ error  # program: the probe's own words, or the helper's answer marked (Diagnost
 userValuesIn(v.sentence, {f.indexName})  # program: a verdict sentence (diag_rules.cpp, numbers), the index name marked
 userValuesIn(m_verdicts.value(f.id).sentence, {f.indexName})  # program: a verdict sentence, the index name marked
 report().summary  # program: the general verdict sentence (diag_rules.cpp, names of the checks)
+reachText(x.reach).english()  # program: "reached", "not reached", "unknown"
 
 [src/core/diag/port_mapper.cpp]
 s.sock->errorString()  # error
@@ -135,6 +137,7 @@ e.tryExternal  # number
 removed  # count
 failures.join(QStringLiteral(", "))  # protocols, ports and errors
 userValuesIn(why, routerValues())  # program: the port mapping verdict, the routers' names, addresses and links marked
+userValuesIn(why.logged(), routerValues())  # marked where built: a typed text, the router's answers marked, and the router's values
 
 [src/core/engine/download_rename.cpp]
 m_rec.id  # id
@@ -214,6 +217,7 @@ lost  # number
 lostBytes  # number
 valuesMarked(m_rec, m_partPath, text)  # program: a store, torrent or Verify File text, the name, folders and paths marked
 valuesMarked(m_rec, m_partPath, notice)  # program: a Verify File notice, the name and paths marked
+why.logged()  # marked where built: a typed text (mx/typed_text.h logged()), the values of others marked
 
 [src/core/engine/download_order.cpp]
 m_rec.id  # id
@@ -336,6 +340,7 @@ id  # id
 id.left(8)  # id
 
 [src/net/bt/bt_plugin.cpp]
+why.logged()  # marked where built: a typed text, the values of others marked
 want  # number
 m.internalPort  # number
 m.externalPort  # number
@@ -505,7 +510,7 @@ m_port  # number
 m_tlsError  # error (OpenSSL)
 m_tls->certificateInfo()  # program (certificate kind and date)
 tlsModeName(m)  # program
-countNoun(closed, QStringLiteral("ultrapeer link"))  # number
+countNoun(closed, MX_TR("ultrapeer link"))  # number
 mx::netpolicy::forLog(m_ctx.settings, why)  # program: why it does not listen, the adapter's name and the proxy marked
 
 [src/net/gnutella/gnut_search.cpp]
@@ -554,6 +559,7 @@ q->delivered  # number
 transferring  # number
 m_adaptiveLimit  # number
 userValuesIn(why, {m_finalUrl.toString(), m_origUrl.toString(), m_finalUrl.host(), m_origUrl.host()})  # program or a network error, the links and hosts in it marked
+userValuesIn(why.logged(), {m_finalUrl.toString(), m_origUrl.toString(), m_finalUrl.host(), m_origUrl.host()})  # marked where built: a typed text, and the addresses
 
 [src/net/overlay/i2p_node.cpp]
 value(line, "RESULT")  # program: the SAM bridge result code
@@ -634,6 +640,7 @@ err  # error
 res.error  # error
 res.skipped  # number
 res.rawItems  # number
+err.logged()  # marked where built: a typed text, the server's message marked
 
 [src/net/web/web_plugin.cpp]
 id  # id
@@ -694,6 +701,9 @@ v  # setting value, a font choice
 baseId  # program (the id of a built-in theme the 5.x colours were made for)
 replaced  # count
 
+[src/ui/kit/translation.cpp]
+c  # program: the code of a shipped language ("it", "en", "pseudo")
+
 [src/ui/main_window_b.cpp]
 label  # program (name of a script check)
 clock->elapsed()  # time
@@ -724,6 +734,9 @@ mw->notice()  # script driver (a test tool): the notice line a script waits for
 url  # program (system settings page)
 m  # program (registrations moved to the current names)
 assocName(a)  # program
+
+[src/ui/restart.cpp]
+g_startedPid  # number
 
 [src/ui/script_driver.cpp]
 msg  # marked: built in ScriptDriver::step

@@ -8,6 +8,7 @@
 #include "mx/log_text.h"
 #include "mx/net_policy.h"
 #include "mx/settings_keys.h"
+#include "mx/ui_text.h"
 
 #include <QtCore/QDateTime>
 #include <QtCore/QDir>
@@ -328,21 +329,21 @@ NetworkStatus NetworkManager::status(Net n) const
         NetworkStatus st;
         st.net = n;
         st.state = ConnState::Disabled;
-        st.statusText = QStringLiteral("Not available");
+        st.statusText = MX_TT("Not available");
         return st;
     }
     NetworkStatus st = p->status();
     st.net = n;
     if (!isEnabled(n)) {
         st.state = ConnState::Disabled;
-        st.statusText = QStringLiteral("Disabled");
+        st.statusText = MX_TT("Disabled");
     } else if (!m_running.value(p) && m_blocked.contains(p)) {
         st.state = ConnState::Error;   // [net-2] the proxy / adapter policy keeps it off
         st.statusText = m_blocked.value(p);
     } else if (!m_running.value(p) && st.state != ConnState::Error) {
         st.state = ConnState::Disconnected;
         if (st.statusText.isEmpty() || st.statusText.startsWith(QLatin1String("Connect")))
-            st.statusText = QStringLiteral("Not connected");
+            st.statusText = MX_TT("Not connected");
     }
     shownText(st.statusText, "network status");   // [iss-10] the Networks page, the status bar, the API
     return st;
@@ -369,11 +370,11 @@ QString NetworkManager::overallHeadline() const
 {
     // original WinMX wording (docs/UI_SPEC.md §3.1.1): green / yellow / red lamp
     switch (overallState()) {
-    case ConnState::Connected:    return QStringLiteral("Ready");
-    case ConnState::Connecting:   return QStringLiteral("Finding network connections");
+    case ConnState::Connected:    return MX_TR("Ready");
+    case ConnState::Connecting:   return MX_TR("Finding network connections");
     case ConnState::Error:
     case ConnState::Disconnected:
-    case ConnState::Disabled:     return QStringLiteral("Not connected");
+    case ConnState::Disabled:     return MX_TR("Not connected");
     }
     return QString();
 }
@@ -382,20 +383,20 @@ QString NetworkManager::overallDetail() const
 {
     switch (overallState()) {
     case ConnState::Connected:
-        return QStringLiteral("You can search and download now.");
+        return MX_TR("You can search and download now.");
     case ConnState::Connecting:
-        return QStringLiteral("Connecting: searching and downloading work in a moment...");
+        return MX_TR("Connecting: searching and downloading work in a moment...");
     case ConnState::Error: {
         // [net-2] the adapter is missing / the proxy is not reached through it: say so
         const netpolicy::Verdict v = m_policy->verdict(Net::Unknown);
-        if (!v.allowed) return v.reason + QStringLiteral(". Transfers continue when it is back.");
-        return QStringLiteral("OctoMX could not connect to any network. It will keep trying.");
+        if (!v.allowed) return MX_TR("%1. Transfers continue when it is back.").arg(programText(v.reason));
+        return MX_TR("OctoMX could not connect to any network. It will keep trying.");
     }
     case ConnState::Disconnected:
-        return QStringLiteral("Click Connect to join the network.");
+        return MX_TR("Click Connect to join the network.");
     case ConnState::Disabled:
-        return m_plugins.isEmpty() ? QStringLiteral("No networks are available.")
-                                   : QStringLiteral("All networks are disabled. Enable one in Settings.");
+        return m_plugins.isEmpty() ? MX_TR("No networks are available.")
+                                   : MX_TR("All networks are disabled. Enable one in Settings.");
     }
     return QString();
 }
@@ -500,7 +501,7 @@ void NetworkManager::setScreenName(const QString &name)
 QString NetworkManager::titleSummary() const
 {
     if (overallState() != ConnState::Connected) {
-        return overallState() == ConnState::Connecting ? QStringLiteral("Connecting...") : QStringLiteral("Offline");
+        return overallState() == ConnState::Connecting ? MX_TR("Connecting...") : MX_TR("Offline");
     }
     // [engine-4] P = primary connections (hubs we search through), S = secondary (peers we exchange
     // data / queue slots with): the numbers the original WinMX showed; see NetworkSummary
@@ -510,7 +511,7 @@ QString NetworkManager::titleSummary() const
         if (st.state == ConnState::Connected) primary += primaryOf(st);
     }
     const int secondary = m_secondaryCounter ? m_secondaryCounter() : (m_sourceCounter ? m_sourceCounter() : 0);
-    return QStringLiteral("Online P=%1 S=%2").arg(primary).arg(secondary);
+    return MX_TR("Online P=%1 S=%2").arg(primary).arg(secondary);
 }
 
 int NetworkManager::primaryOf(const NetworkStatus &st)

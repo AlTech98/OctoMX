@@ -27,6 +27,7 @@
 #include "mx/durable_file.h"
 #include "mx/file_names.h"
 #include "mx/log_text.h"
+#include "mx/ui_text.h"
 
 #include <filesystem>
 #include <system_error>
@@ -168,39 +169,39 @@ bool Download::canRename(QString *why) const
         return false;
     };
     if (streamRestricts())
-        return no(QStringLiteral("It is a stream: its cache is deleted when the stream ends."));
+        return no(MX_TR("It is a stream: its cache is deleted when the stream ends."));
     if (m_removing)
-        return no(QStringLiteral("It is being removed."));
+        return no(MX_TR("It is being removed."));
     if (TransferState(m_rec.state) == TransferState::Cancelled)
-        return no(QStringLiteral("It was cancelled."));
+        return no(MX_TR("It was cancelled."));
     if (m_completing)
-        return no(QStringLiteral("It is being finished (moved to its folder) right now; rename it in a moment."));
+        return no(MX_TR("It is being finished (moved to its folder) right now; rename it in a moment."));
     if (m_verify.running)
-        return no(QStringLiteral("It is being verified now."));
+        return no(MX_TR("It is being verified now."));
     if (m_restartPending)
-        return no(QStringLiteral("It is being restarted."));
+        return no(MX_TR("It is being restarted."));
     if (!m_movingTo.isEmpty())
-        return no(QStringLiteral("It is being moved to another folder."));
+        return no(MX_TR("It is being moved to another folder."));
     if (m_promoting)
-        return no(QStringLiteral("Its data is being handed over to BitTorrent right now; rename it in a moment."));
+        return no(MX_TR("Its data is being handed over to BitTorrent right now; rename it in a moment."));
     if (m_renaming)
-        return no(QStringLiteral("A rename of it runs already."));
+        return no(MX_TR("A rename of it runs already."));
     if (torrentData(m_torrent != nullptr, m_part != nullptr, m_partPath, m_torrentId)) {
         TorrentBackend *be = m_host->backend();
         const TorrentSnapshot sn = be ? be->snapshot(m_torrentId) : TorrentSnapshot();
         if (sn.id.isEmpty())
-            return no(QStringLiteral("The torrent is not in the BitTorrent session now (BitTorrent is off, or it was removed there)."));
+            return no(MX_TR("The torrent is not in the BitTorrent session now (BitTorrent is off, or it was removed there)."));
         if (!sn.hasMetadata)
-            return no(QStringLiteral("Its file list is not known yet: it can be renamed once BitTorrent has it."));
+            return no(MX_TR("Its file list is not known yet: it can be renamed once BitTorrent has it."));
         if (sn.renaming)
-            return no(QStringLiteral("A rename of it runs already."));
+            return no(MX_TR("A rename of it runs already."));
         return true;
     }
     if (isFinished()) {
         if (m_notOwned)
-            return no(QStringLiteral("The file was in your library before this download; rename it in its folder."));
+            return no(MX_TR("The file was in your library before this download; rename it in its folder."));
         if (m_rec.savePath.isEmpty() || !QFileInfo(m_rec.savePath).isFile())
-            return no(QStringLiteral("Its file is not where OctoMX left it."));
+            return no(MX_TR("Its file is not where OctoMX left it."));
     }
     return true;
 }
@@ -224,7 +225,7 @@ bool Download::rename(const QString &newNameIn, const QString &inner, QString *e
     if (torrentData(m_torrent != nullptr, m_part != nullptr, m_partPath, m_torrentId))
         return renameTorrentFiles(newName, inner, error);
     if (!inner.isEmpty())
-        return fail(QStringLiteral("It is one file: there is nothing inside it to rename."));
+        return fail(MX_TR("It is one file: there is nothing inside it to rename."));
     const QString old = m_rec.name;
     if (!isFinished()) {
         // its data is in <incomplete>/<id>.part: only the name it gets when it is finished changes
@@ -241,7 +242,7 @@ bool Download::rename(const QString &newNameIn, const QString &inner, QString *e
         qCInfo(lcEngine) << m_rec.id << "renamed (unfinished):" << userText(old) << "->" << userText(newName);
         persist(true);
         markDirty(true);
-        m_host->renamed(this, true, QStringLiteral("%1 is now called %2.").arg(quoted(old), quoted(newName)));
+        m_host->renamed(this, true, MX_TR("%1 is now called %2.").arg(outsideText(quoted(old)), outsideText(quoted(newName))));
         return true;
     }
     // a finished file: renamed in its folder
@@ -259,7 +260,7 @@ bool Download::rename(const QString &newNameIn, const QString &inner, QString *e
         QDir().mkpath(QFileInfo(marker).absolutePath());
         QFile m(marker);
         if (!m.open(QIODevice::WriteOnly | QIODevice::Truncate))
-            return fail(QStringLiteral("Cannot write in the profile folder (%1): nothing was renamed.").arg(QDir::toNativeSeparators(QFileInfo(marker).absolutePath())));
+            return fail(MX_TR("Cannot write in the profile folder (%1): nothing was renamed.").arg(QDir::toNativeSeparators(QFileInfo(marker).absolutePath())));
         m.write((kMarkerMagic + QLatin1Char('\n') + m_rec.id + QLatin1Char('\n') + from + QLatin1Char('\n') + to + QLatin1Char('\n')).toUtf8());
         durable::syncFile(m);
         m.close();
@@ -271,7 +272,7 @@ bool Download::rename(const QString &newNameIn, const QString &inner, QString *e
         if (!marker.isEmpty())
             QFile::remove(marker);
         qCInfo(lcEngine) << m_rec.id << "rename of" << userText(from) << "to" << userText(newName) << "failed:" << err;
-        return fail(QStringLiteral("Cannot rename %1: %2. Nothing was changed.").arg(quoted(oldLeaf), err));
+        return fail(MX_TR("Cannot rename %1: %2. Nothing was changed.").arg(outsideText(quoted(oldLeaf)), maybeProgramText(err)));
     }
     durable::syncDir(dir);
     durable::noteRenamed(from, to);
@@ -279,7 +280,7 @@ bool Download::rename(const QString &newNameIn, const QString &inner, QString *e
     finishFileRename(from, to);
     // the marker stays until the next start reads it (resolveInterruptedRename): the record is written
     // by the database when it can, and a stop before that must not lose the new name
-    m_host->renamed(this, true, QStringLiteral("%1 is now called %2.").arg(quoted(oldLeaf), quoted(newName)));
+    m_host->renamed(this, true, MX_TR("%1 is now called %2.").arg(outsideText(quoted(oldLeaf)), outsideText(quoted(newName))));
     return true;
 }
 
@@ -362,7 +363,7 @@ bool Download::renameTorrentFiles(const QString &newName, const QString &innerIn
     TorrentBackend *be = m_host->backend();
     const TorrentSnapshot sn = be ? be->snapshot(m_torrentId) : TorrentSnapshot();
     if (sn.id.isEmpty() || !sn.hasMetadata)
-        return fail(QStringLiteral("Its file list is not known yet."));
+        return fail(MX_TR("Its file list is not known yet."));
     QStringList cur;
     QList<int> real;
     for (int i = 0; i < sn.files.size(); ++i) {
@@ -372,7 +373,7 @@ bool Download::renameTorrentFiles(const QString &newName, const QString &innerIn
             real << i;
     }
     if (real.isEmpty())
-        return fail(QStringLiteral("It holds no files."));
+        return fail(MX_TR("It holds no files."));
     // what is renamed: a file (isFile) or a folder, by its path inside the save folder
     QString from;
     bool isFile = false;
@@ -398,7 +399,7 @@ bool Download::renameTorrentFiles(const QString &newName, const QString &innerIn
             const QString top = cur.at(real.first()).section(QLatin1Char('/'), 0, 0);
             for (int i : std::as_const(real))
                 if (!cur.at(i).startsWith(top + QLatin1Char('/')))
-                    return fail(QStringLiteral("Its files are not in one folder: rename them one by one (Select Files...)."));
+                    return fail(MX_TR("Its files are not in one folder: rename them one by one (Select Files...)."));
             from = top;
         }
     } else {
@@ -413,7 +414,7 @@ bool Download::renameTorrentFiles(const QString &newName, const QString &innerIn
             for (int i : std::as_const(real))
                 any = any || cur.at(i).startsWith(inner + QLatin1Char('/'));
             if (!any)
-                return fail(QStringLiteral("There is no file or folder %1 in it.").arg(quoted(innerIn)));
+                return fail(MX_TR("There is no file or folder %1 in it.").arg(outsideText(quoted(innerIn))));
         }
         from = inner;
     }
@@ -457,7 +458,10 @@ bool Download::renameTorrentFiles(const QString &newName, const QString &innerIn
             return fail(names::problemText(names::Problem::Taken, newName));
     QString err;
     if (!be->renameTorrentFiles(m_torrentId, paths, &err))
-        return fail(QStringLiteral("Cannot rename %1: %2.").arg(quoted(oldLeaf), err.isEmpty() ? QStringLiteral("BitTorrent cannot rename it") : err));
+        // [lang-1] "BitTorrent cannot ...": with the start of "Cannot rename %1: %2. Nothing was changed." this one would
+        // read those sentences (and the plugin's "Cannot rename the file ...") as a name and a reason of someone else
+        return fail(MX_TR("BitTorrent cannot rename %1: %2.")
+                        .arg(outsideText(quoted(oldLeaf)), err.isEmpty() ? programText(MX_TR("it gave no reason")) : maybeProgramText(err)));
     m_renaming = true;
     m_renameIsKeep = false;   // keepNameInTorrent says so after this
     m_renameOld = oldLeaf;
@@ -510,11 +514,11 @@ void Download::onTorrentRenamed(bool ok, const QString &error)
         return;
     }
     const QString newLeaf = QFileInfo(m_renameToAbs).fileName();
-    Sentence text = ok ? Sentence(QStringLiteral("%1 is now called %2.")).user(quoted(m_renameOld)).user(quoted(newLeaf))
-                  : partly ? Sentence(QStringLiteral("Cannot rename %1: %2. Some of its files have the new name; see the list of its files."))
-                                 .user(quoted(m_renameOld)).both(error, userValuesIn(error, {m_renameOld, newLeaf}))
-                           : Sentence(QStringLiteral("Cannot rename %1: %2. Nothing was changed."))
-                                 .user(quoted(m_renameOld)).both(error, userValuesIn(error, {m_renameOld, newLeaf}));
+    Sentence text = ok ? Sentence(MX_TR("%1 is now called %2.")).user(quoted(m_renameOld)).user(quoted(newLeaf))
+                  : partly ? Sentence(MX_TR("Cannot rename %1: %2. Some of its files have the new name; see the list of its files."))
+                                 .user(quoted(m_renameOld)).both(maybeProgramText(error), userValuesIn(error, {m_renameOld, newLeaf}))
+                           : Sentence(MX_TR("Cannot rename %1: %2. Nothing was changed."))
+                                 .user(quoted(m_renameOld)).both(maybeProgramText(error), userValuesIn(error, {m_renameOld, newLeaf}));
     qCInfo(lcEngine).noquote() << m_rec.id << (ok ? "rename done:" : "rename failed:") << text.logged();
     m_renameFrom.clear();
     m_renameFromAbs.clear();

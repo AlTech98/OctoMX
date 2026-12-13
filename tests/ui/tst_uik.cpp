@@ -37,7 +37,7 @@ TransferSource source(const QString &user)
     s.net = Net::Overlay;
     s.id = user;
     s.user = uib::user(user);
-    s.statusText = QStringLiteral("Transferring");
+    s.statusText = mx::ShownText::untyped(QStringLiteral("Transferring"));
     return s;
 }
 QString order(const QAbstractItemModel *m)

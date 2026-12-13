@@ -18,6 +18,7 @@
 
 #include "mx/log_text.h"
 #include "mx/net_policy.h"
+#include "mx/ui_text.h"
 #include <QtNetwork/QNetworkAccessManager>
 #include <QtNetwork/QNetworkReply>
 
@@ -274,69 +275,72 @@ mx::PluginDiagnostics KadPlugin::diagnostics() const
     udp.port = m_core->udpLocalPort() ? m_core->udpLocalPort() : m_core->wantedUdpPort();
     udp.ok = m_core->udpLocalPort() != 0;
     udp.error = m_core->udpBindError();
-    udp.purpose = QStringLiteral("Kad and eD2k client UDP");
+    udp.purpose = MX_TR("Kad and eD2k client UDP");
     d.bindings << udp;
     mx::PortBinding tcp;
     tcp.proto = QStringLiteral("TCP");
     tcp.port = m_core->tcpPort();
     tcp.ok = m_core->listening();
     tcp.error = m_core->tcpBindError();
-    tcp.purpose = QStringLiteral("Kad firewall check, eD2k peers");
+    tcp.purpose = MX_TR("Kad firewall check, eD2k peers");
     d.bindings << tcp;
     const KadNode::FirewallInfo f = m_node->firewallInfo();
     if (!f.checksOn) {
-        d.tcpEvidence = d.udpEvidence = QStringLiteral("Kad firewall checks are switched off");
+        d.tcpEvidence = d.udpEvidence = MX_TT("Kad firewall checks are switched off");
     } else {
         if (f.tcpAcks >= 2) {
             d.tcpIn = mx::Reach::Yes;
-            d.tcpEvidence = QStringLiteral("Kad firewall check: %1 nodes connected back").arg(f.tcpAcks);
+            d.tcpEvidence = MX_TT("Kad firewall check: %1 nodes connected back").num(f.tcpAcks);
         } else if (f.tcpChecked) {
             d.tcpIn = m_node->firewalled() ? mx::Reach::No : mx::Reach::Yes;
-            d.tcpEvidence = m_node->firewalled() ? QStringLiteral("Kad firewall check: %1 nodes answered, none could connect back").arg(f.tcpAnswers)
-                                                 : QStringLiteral("Kad firewall check passed");
+            d.tcpEvidence = m_node->firewalled() ? MX_TT("Kad firewall check: %1 nodes answered, none could connect back").num(f.tcpAnswers)
+                                                 : MX_TT("Kad firewall check passed");
         } else {
-            d.tcpEvidence = QStringLiteral("Kad firewall check running (%1 of %2 answers)").arg(f.tcpAnswers).arg(f.tcpNeeded);
+            d.tcpEvidence = MX_TT("Kad firewall check running (%1 of %2 answers)").num(f.tcpAnswers).num(f.tcpNeeded);
         }
         if (f.udpVerified) {
             d.udpIn = mx::Reach::Yes;
-            d.udpEvidence = QStringLiteral("Kad UDP firewall test packet arrived");
+            d.udpEvidence = MX_TT("Kad UDP firewall test packet arrived");
         } else if (f.udpTimedOut || f.udpFinished >= f.udpNeeded) {
             d.udpIn = m_node->udpFirewalled() ? mx::Reach::No : mx::Reach::Yes;
-            d.udpEvidence = f.udpTimedOut ? QStringLiteral("Kad UDP firewall test timed out") : QStringLiteral("Kad UDP firewall test finished");
+            d.udpEvidence = f.udpTimedOut ? MX_TT("Kad UDP firewall test timed out") : MX_TT("Kad UDP firewall test finished");
         } else {
-            d.udpEvidence = QStringLiteral("Kad UDP firewall test running (%1 of %2)").arg(f.udpFinished).arg(f.udpNeeded);
+            d.udpEvidence = MX_TT("Kad UDP firewall test running (%1 of %2)").num(f.udpFinished).num(f.udpNeeded);
         }
     }
     if (m_node->kadIp()) {
         d.externalAddress = kadIpToString(m_node->kadIp());
-        d.externalSeenBy = QStringLiteral("Kad nodes");
+        d.externalSeenBy = MX_TT("Kad nodes");
     }
     d.externalUdpPort = m_node->externalPort();
     if (d.externalUdpPort > 0 && d.externalUdpPort != udp.port)
-        d.items << mx::DiagItem{QStringLiteral("kad.extport"), QStringLiteral("External UDP port"), mx::DiagLevel::Limited,
-                                QString::number(d.externalUdpPort), QStringLiteral("internal %1").arg(udp.port),
-                                QStringLiteral("Kad nodes see your UDP port %1 as %2: the router translates the port, so it is not forwarded. "
-                                               "Forward UDP port %1 to this computer (or enable UPnP).").arg(udp.port).arg(d.externalUdpPort)};
+        d.items << mx::DiagItem{QStringLiteral("kad.extport"), MX_TT("External UDP port"), mx::DiagLevel::Limited,
+                                mx::TypedText::outside(QString::number(d.externalUdpPort)),   // a port number, as it is
+                                MX_TT("internal %1").num(udp.port),
+                                MX_TT("Kad nodes see your UDP port %1 as %2: the router translates the port, so it is not forwarded. "
+                                               "Forward UDP port %1 to this computer (or enable UPnP).").num(udp.port).num(d.externalUdpPort)};
     d.dhtNodes = m_node->contacts();
     d.dhtReplies = int(qMin<quint64>(m_node->counters().packetsIn, 0x7fffffff));
-    d.items << mx::DiagItem{QStringLiteral("kad.buddy"), QStringLiteral("Buddy"), mx::DiagLevel::Ok,
-                            m_node->hasBuddy() ? QStringLiteral("Yes") : QStringLiteral("No"),
-                            m_node->firewalled() ? QStringLiteral("firewalled users need one to be reached") : QStringLiteral("not needed"), QString()};
+    d.items << mx::DiagItem{QStringLiteral("kad.buddy"), MX_TT("Buddy"), mx::DiagLevel::Ok,
+                            m_node->hasBuddy() ? MX_TT("Yes") : MX_TT("No"),
+                            m_node->firewalled() ? MX_TT("firewalled users need one to be reached") : MX_TT("not needed"), mx::TypedText()};
     // [iss-11] how far publishing is, and what runs: for a firewalled user everything hangs on the buddy
-    d.items << mx::DiagItem{QStringLiteral("kad.publish"), QStringLiteral("Published"), mx::DiagLevel::Ok,
-                            QStringLiteral("%1 of %2 files, %3 of %4 keywords").arg(QString::number(m_node->publishedFileCount()), QString::number(m_node->sharedFileCount()),
-                                     QString::number(m_node->storedKeywordCount()), QString::number(m_node->publishedKeywordCount())),
-                            QStringLiteral("lookups: %1; buddy searches %2, offers %3").arg(m_node->lookupSummary(), QString::number(m_node->counters().buddyRequests),
-                                     QString::number(m_node->counters().buddyOffers)),
-                            QStringLiteral("Files and keywords a Kad node stored for this session. Firewalled, nothing is published while there is no buddy.")};
+    // [lang-1] numbers as numbers; the lookup kinds are protocol names (as they are)
+    const QString lookups = m_node->lookupSummary();
+    d.items << mx::DiagItem{QStringLiteral("kad.publish"), MX_TT("Published"), mx::DiagLevel::Ok,
+                            MX_TT("%1 of %2 files, %3 of %4 keywords").num(m_node->publishedFileCount()).num(m_node->sharedFileCount())
+                                .num(m_node->storedKeywordCount()).num(m_node->publishedKeywordCount()),
+                            lookups.isEmpty() ? MX_TT("lookups: none; buddy searches %1, offers %2").num(qint64(m_node->counters().buddyRequests)).num(qint64(m_node->counters().buddyOffers))
+                                              : MX_TT("lookups: %1; buddy searches %2, offers %3").user(lookups).num(qint64(m_node->counters().buddyRequests)).num(qint64(m_node->counters().buddyOffers)),
+                            MX_TT("Files and keywords a Kad node stored for this session. Firewalled, nothing is published while there is no buddy.")};
     {   // [enc-1] Kad 2 packet obfuscation (contacts of version 6 and later; always on, as in eMule)
         const KadCounters &k = m_node->counters();
         const quint64 inAll = k.obfuscatedIn + k.plainIn;
-        mx::DiagItem e{QStringLiteral("kad.encryption"), QStringLiteral("Obfuscation"),
+        mx::DiagItem e{QStringLiteral("kad.encryption"), MX_TT("Obfuscation"),
                        k.packetsOut > 0 ? mx::DiagLevel::Ok : mx::DiagLevel::Unknown,
-                       QStringLiteral("%1 of %2 packets sent obfuscated").arg(k.obfuscatedOut).arg(k.packetsOut),
-                       QStringLiteral("%1 of %2 received").arg(k.obfuscatedIn).arg(inAll),
-                       QStringLiteral("Kad packets to contacts whose Kad ID is known are obfuscated (eMule Kad 2); bootstrap and "
+                       MX_TT("%1 of %2 packets sent obfuscated").num(qint64(k.obfuscatedOut)).num(qint64(k.packetsOut)),
+                       MX_TT("%1 of %2 received").num(qint64(k.obfuscatedIn)).num(qint64(inAll)),
+                       MX_TT("Kad packets to contacts whose Kad ID is known are obfuscated (eMule Kad 2); bootstrap and "
                                       "first contact packets are plain. This hides the content from simple filtering, not your IP address.")};
         d.items << e;
     }
@@ -366,8 +370,8 @@ mx::NetworkStatus KadPlugin::status() const
     st.listenPort = m_core->udpLocalPort();
     if (!m_started || !m_node || !m_node->running()) {
         st.state = mx::ConnState::Disconnected;
-        st.statusText = QStringLiteral("Offline");
-        if (mx::netpolicy::loopbackOnly()) st.statusText += QStringLiteral(", restricted to this computer (MX_LOOPBACK_ONLY)");
+        // [iss-11] loopback only; [lang-1] whole texts
+        st.statusText = mx::netpolicy::loopbackOnly() ? MX_TT("Offline, restricted to this computer (MX_LOOPBACK_ONLY)") : MX_TT("Offline");
         return st;
     }
     const KadNode *n = m_node.get();
@@ -375,7 +379,7 @@ mx::NetworkStatus KadPlugin::status() const
     st.peers = n->contacts();
     st.firewalled = n->firewalled();
     if (n->kadIp()) st.externalAddress = kadIpToString(n->kadIp());
-    QString text = n->statusText();
+    mx::TypedText text = n->statusTyped();   // [lang-1] review 3: typed
     if (n->connected()) {
         const quint32 users = n->estimatedUsers();
         if (users) {
@@ -389,23 +393,27 @@ mx::NetworkStatus KadPlugin::status() const
         const KadCounters &k = n->counters();
         const quint64 answered = k.answeredHello + k.answeredReq + k.answeredBootstrap + k.answeredPing + k.answeredSearch
                                  + k.answeredPublish + k.answeredFirewall + k.answeredBuddy;
-        text += QStringLiteral(", %1 answered").arg(mx::countNoun(qint64(answered), QStringLiteral("request")));
+        // [lang-1] review 2: whole texts with counted nouns, the node's status a text of ours
+        const mx::TypedText requests = mx::typedNoun(qint64(answered), MX_TR("request"));
         // [iss-11] how far the shared files are on Kad; firewalled without a buddy nothing is published
         // (eMule does the same: nobody could reach us), and the line says so
+        mx::TypedText publish;
         if (const int shared = n->sharedFileCount()) {
             // [iss-11] M2 said plainly whenever a firewalled user has no buddy: nobody can call us through Kad.
             // L-c only what is known: the check still running, the first buddy search not over yet
             if (n->publishWaitsForBuddy() && !n->firewallKnown())
-                text += QStringLiteral(", shared files not published yet: checking whether others can reach you");
+                publish = MX_TT("shared files not published yet: checking whether others can reach you");
             else if (n->publishWaitsForBuddy() && !n->buddySearchFailed())
-                text += QStringLiteral(", shared files not published yet: firewalled, looking for a buddy");
+                publish = MX_TT("shared files not published yet: firewalled, looking for a buddy");
             else if (n->publishWaitsForBuddy())
-                text += QStringLiteral(", shared files not published: firewalled, no buddy found (nobody can reach you through Kad)");
+                publish = MX_TT("shared files not published: firewalled, no buddy found (nobody can reach you through Kad)");
             else
-                text += QStringLiteral(", %1 of %2 published").arg(n->publishedFileCount()).arg(mx::countNoun(shared, QStringLiteral("shared file")));
+                publish = MX_TT("%1 of %2 published").num(n->publishedFileCount()).arg(mx::typedNoun(shared, MX_TR("shared file")));
         }
+        text = publish.isEmpty() ? MX_TT("%1, %2 answered").arg(text).arg(requests)
+                                 : MX_TT("%1, %2 answered, %3").arg(text).arg(requests).arg(publish);
     }
-    if (mx::netpolicy::loopbackOnly()) text += QStringLiteral(", restricted to this computer (MX_LOOPBACK_ONLY)");   // [iss-11] G-2
+    if (mx::netpolicy::loopbackOnly()) text = MX_TT("%1, restricted to this computer (MX_LOOPBACK_ONLY)").arg(text);   // [iss-11] G-2
     st.statusText = text;
     st.rateDownBps = m_core->rateDownBps();
     st.rateUpBps = m_core->rateUpBps();
@@ -420,7 +428,7 @@ QList<mx::ServerEntry> KadPlugin::servers() const
         e.net = mx::Net::Kad;
         e.id = hp;
         e.address = hp;
-        e.name = QStringLiteral("Bootstrap node");
+        e.name = MX_TR("Bootstrap node");
         e.isStatic = true;
         e.state = mx::ConnState::Disconnected;
         out << e;
@@ -434,8 +442,10 @@ QList<mx::ServerEntry> KadPlugin::servers() const
             e.id = e.address;
             e.name = QStringLiteral("Kad %1").arg(c->id.toHex().left(8));
             e.state = c->type <= 2 ? mx::ConnState::Connected : (c->type == 4 ? mx::ConnState::Error : mx::ConnState::Connecting);
-            e.description = QStringLiteral("Kad v%1, type %2%3, TCP %4").arg(QString::number(c->version), QString::number(c->type),
-                                     c->ipVerified ? QStringLiteral(", verified") : QString(), QString::number(c->tcpPort));
+            // [lang-1] review 2: one whole text per case
+            e.description = (c->ipVerified ? MX_TT("Kad v%1, type %2, verified, TCP %3") : MX_TT("Kad v%1, type %2, TCP %3"))
+                                .num(c->version).num(c->type).num(c->tcpPort);
+            e.ownDescription = true;
             out << e;
         }
     }

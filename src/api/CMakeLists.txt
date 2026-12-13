@@ -46,6 +46,9 @@ add_library(mxapi STATIC
     # [iss-10] user text in log lines, marked for the problem report
     mx/log_text.h
     log_text.cpp
+    # [lang-1] review 3: texts of ours with their values typed, from where they are made to the widget
+    mx/typed_text.h
+    typed_text.cpp
     # [ren-1] copies installed before 5.0: legacy profile folder, database, download folder, settings
     mx/legacy_names.h
     legacy_names.cpp

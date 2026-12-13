@@ -137,7 +137,7 @@ public:
     void editTrackers(const QString &id, const TrackerEdit &edit);
     void removeTorrent(const QString &id, bool deleteFiles, bool quiet = false);   // [i2p-1] quiet: its trackers are not told
     // [net-3] the upload rows of a torrent end now with this reason (it stops being offered)
-    void endUploads(const QString &id, const QString &why);
+    void endUploads(const QString &id, const TypedText &why);
     // [net-3] the Library's shared files (canonical paths): a finished torrent whose shared file left
     // the list stops seeding ("not shared"), and seeds again once all of them are back
     void applySharing(const QSet<QString> &sharedPaths);

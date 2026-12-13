@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "ui/kit/core_text.h"
 #include "ui/models/transfer_model.h"
 
 #include <algorithm>
 #include <numeric>
 #include <utility>
 
+#include <QtCore/QCoreApplication>
 #include <QtCore/QTimer>
 
 #include "mx/services.h"
@@ -61,15 +63,25 @@ QColor statusColor(const QString &text, TransferState st, bool upload)
 QString classicSourceStatus(const QString &raw)
 {
     if (raw == QLatin1String("Connecting"))
-        return QStringLiteral("Connecting to Remote User");
+        return QStringLiteral(QT_TRANSLATE_NOOP("CoreText", "Connecting to Remote User"));
     if (raw == QLatin1String("Handshake") || raw == QLatin1String("Connected"))
-        return QStringLiteral("Connected, Negotiating...");
+        return QStringLiteral(QT_TRANSLATE_NOOP("CoreText", "Connected, Negotiating..."));
     if (raw == QLatin1String("Waiting"))
-        return QStringLiteral("Remotely Queued");
+        return QStringLiteral(QT_TRANSLATE_NOOP("CoreText", "Remotely Queued"));
     // [ui-e] a BitTorrent peer that has the whole file (engine: "Seed")
     if (raw == QLatin1String("Seed") || raw == QLatin1String("Seeding"))
-        return QStringLiteral("Connected (complete source)");
+        return QStringLiteral(QT_TRANSLATE_NOOP("CoreText", "Connected (complete source)"));
     return raw;
+}
+
+// [lang-1] review 3: a source's status in the language shown: typed from the engine (each value as its kind
+// says), a bare peer state in the classic wording, a list as lines (each a whole text) shown with commas
+QString shownSourceStatus(const ShownText &st)
+{
+    const QString classic = classicSourceStatus(st);
+    if (classic != st)
+        return coreText(classic);
+    return coreTextLines(st).replace(QLatin1Char('\n'), QStringLiteral(", "));
 }
 
 // [ui-e] the Network column: "BT+eD2k" for a file row, "eD2k", "OctoMX, DSL", "Kad network" ... for a source
@@ -99,12 +111,15 @@ QString sourceNetworkText(const TransferSource &s)
 {
     const QString net = search::netLabel(s.net);
     if (isConnectionType(s.connection) && s.connection != QLatin1String("Unknown"))
-        return net.isEmpty() ? s.connection : net + QStringLiteral(", ") + s.connection;
+        return net.isEmpty() ? settingText(s.connection) : net + QStringLiteral(", ") + settingText(s.connection);
     if (isConnectionType(s.connection))
         return net;
     // a channel row ("DHT", "Tracker", "Search") already names where the sources come from
-    if (!s.connection.isEmpty() && s.connection != net)
-        return net.isEmpty() ? search::connectionText(s.connection) : net + QStringLiteral(" ") + search::connectionText(s.connection);
+    if (!s.connection.isEmpty() && s.connection != net) {
+        // [lang-1] review 2: a connection text of ours is translated, the peer's own shown as it is
+        const QString c = s.ownConnection ? coreText(s.connection) : search::connectionText(s.connection);
+        return net.isEmpty() ? c : net + QStringLiteral(" ") + c;
+    }
     return net;
 }
 
@@ -128,11 +143,11 @@ bool plainTransferring(const TransferInfo &t)
 QString displayStatus(const TransferInfo &t)
 {
     if (!t.statusText.isEmpty() && !plainTransferring(t))
-        return t.statusText;
+        return coreText(t.statusText);   // [lang-1] the core's English text in the language shown
     switch (t.state) {
     case TransferState::Transferring: return fmt::percent(t.done, t.size);
     case TransferState::Verifying: return QObject::tr("Checking...");
-    default: return transferStateText(t.state);
+    default: return coreText(transferStateText(t.state));
     }
 }
 
@@ -333,7 +348,7 @@ QString TransferModel::networkText(const TransferInfo &t) const
             n = t.networks.first();   // [iss-10] the network of the upload (a seed of the library: BT)
         const QString net = search::netLabel(n);
         if (isConnectionType(s.connection) && s.connection != QLatin1String("Unknown"))
-            return net.isEmpty() ? s.connection : net + QStringLiteral(", ") + s.connection;
+            return net.isEmpty() ? settingText(s.connection) : net + QStringLiteral(", ") + settingText(s.connection);
         if (!net.isEmpty())
             return net;
     }
@@ -655,12 +670,10 @@ QString TransferModel::summaryText() const
     }
     // [ui-e] "at 449 KB/s total" (classic with exact byte counts: "at 460 540 bytes per second total")
     // [qa-2] singular forms: "1 downloads from 1 users" (real core, one active download)
-    const QString who = users == 1 ? tr("1 user") : tr("%1 users").arg(users);
+    const QString who = tr("%n user(s)", nullptr, users);
     if (m_uploads)
-        return n == 1 ? tr("1 upload to %1 at %2 total").arg(who, fmt::rateLong(bps))
-                      : tr("%1 uploads to %2 at %3 total").arg(n).arg(who, fmt::rateLong(bps));
-    return n == 1 ? tr("1 download from %1 at %2 total").arg(who, fmt::rateLong(bps))
-                  : tr("%1 downloads from %2 at %3 total").arg(n).arg(who, fmt::rateLong(bps));
+        return tr("%n upload(s) to %1 at %2 total", nullptr, n).arg(who, fmt::rateLong(bps));
+    return tr("%n download(s) from %1 at %2 total", nullptr, n).arg(who, fmt::rateLong(bps));
 }
 
 QVariant TransferModel::data(const QModelIndex &i, int role) const
@@ -721,8 +734,8 @@ static QString orderMarks(const TransferInfo &t)
     if (t.isUpload || transfers::isFinished(t) || (!t.sequential && !t.firstLastFirst))
         return QString();
     if (t.sequential && t.firstLastFirst)
-        return QStringLiteral("  [Seq F+L]");
-    return t.sequential ? QStringLiteral("  [Seq]") : QStringLiteral("  [F+L]");
+        return QStringLiteral("  ") + QCoreApplication::translate("TransferModel", "[Seq F+L]");
+    return QStringLiteral("  ") + (t.sequential ? QCoreApplication::translate("TransferModel", "[Seq]") : QCoreApplication::translate("TransferModel", "[F+L]"));
 }
 
 static QString orderTip(const TransferInfo &t)
@@ -766,7 +779,7 @@ QVariant TransferModel::fileData(const TransferInfo &t, int col, int role) const
         case DUser: {
             const int n = userCount(t);
             if (n > 1)
-                return tr("%1 users - %2").arg(n).arg(afsAeq(t));
+                return tr("%n user(s) - %1", nullptr, n).arg(afsAeq(t));
             if (n == 1 && t.sources.isEmpty())
                 return tr("1 user - %1").arg(afsAeq(t));
             return afsAeq(t);
@@ -817,13 +830,13 @@ QVariant TransferModel::fileData(const TransferInfo &t, int col, int role) const
             return nets.isEmpty() ? tr("No source found yet") : tr("Sources found on: %1").arg(nets);
         }
         if (col == DStatus) {
-            QString tip = t.errorText.isEmpty() ? displayStatus(t) : displayStatus(t) + QLatin1Char('\n') + mx::ui::oneLine(t.errorText);   // [iss-13] it may quote a path
+            QString tip = t.errorText.isEmpty() ? displayStatus(t) : displayStatus(t) + QLatin1Char('\n') + mx::ui::oneLine(coreText(t.errorText));   // [iss-13] it may quote a path
             // [ui-i] what the bar shows, in numbers: "412 MB of 1.09 GB (38 %), 6 parts downloading"
             if (showsBar(t)) {
                 const QString line = piecebar::tipLine(t.done, t.size, t.pieceMap);
                 tip = plainTransferring(t) ? line : tip + QLatin1Char('\n') + line;
             }
-            if (!t.diagnosis.isEmpty()) tip += QStringLiteral("\n\n") + t.diagnosis;   // [diag-1] why it is slow
+            if (!t.diagnosis.isEmpty()) tip += QStringLiteral("\n\n") + coreTextLines(t.diagnosis);   // [diag-1] why it is slow
             if (!t.isUpload && (t.sequential || t.firstLastFirst))   // [dl-1] the download order
                 tip += QStringLiteral("\n\n") + orderTip(t);
             return tip;
@@ -840,15 +853,15 @@ QVariant TransferModel::sourceData(const TransferInfo &t, const TransferSource &
     switch (role) {
     case Qt::DisplayRole:
         switch (col) {
-        case DUser: return s.user.name.isEmpty() ? (s.user.id.isEmpty() ? netName(s.net) : s.user.id) : s.user.name;
+        case DUser: return s.user.name.isEmpty() ? (s.user.id.isEmpty() ? netName(s.net) : s.user.id) : s.ownName ? coreText(s.user.name) : s.user.name;
         case DSpeed:
             if (fmt::exactSizes())
-                return s.connection.isEmpty() ? QString() : search::connectionText(s.connection);
+                return s.connection.isEmpty() ? QString() : s.ownConnection ? coreText(s.connection) : search::connectionText(s.connection);
             return sourceNetworkText(s);
         case DBytes: return s.bytes > 0 ? fmt::size(s.bytes) : QString();
         case DStatus:
-            if (!s.statusText.isEmpty())
-                return classicSourceStatus(s.statusText);
+            if (!s.statusText.isEmpty())   // [lang-1] a list comes as lines, each a whole text
+                return shownSourceStatus(s.statusText);
             return s.rateBps > 0 ? tr("Transferring") : QString();
         case DRate:
         case DFileDown: return s.rateBps > 0 ? fmt::rate(s.rateBps) : QString();
@@ -867,7 +880,8 @@ QVariant TransferModel::sourceData(const TransferInfo &t, const TransferSource &
         if (col == DUser)
             return s.client.isEmpty() ? netName(s.net) : QStringLiteral("%1 (%2)").arg(netName(s.net), mx::ui::oneLine(s.client));
         if (col == DStatus)   // [ui-e] the full text of a status the column cuts off
-            return s.statusText.isEmpty() ? QVariant() : QVariant(classicSourceStatus(s.statusText));
+            return s.statusText.isEmpty() ? QVariant()
+                                          : QVariant(shownSourceStatus(s.statusText));
         if (col == DBytes && s.bytes > 0)
             return fmt::exactBytes(s.bytes);
         return {};

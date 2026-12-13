@@ -2,6 +2,7 @@
 #include "mx/types.h"
 #include "mx/plugin.h"
 #include "mx/services.h"
+#include "mx/ui_text.h"
 
 #include <QtCore/QFileInfo>
 #include <QtCore/QHash>
@@ -617,23 +618,28 @@ QString countNoun(qint64 n, const QString &singular, const QString &plural)
     return QStringLiteral("%1 %2").arg(n).arg(word);
 }
 
-QString transferStateText(TransferState s)
+TypedText transferStateTyped(TransferState s)
 {
     switch (s) {
-    case TransferState::Queued:         return QStringLiteral("Locally Queued");
-    case TransferState::FindingSources: return QStringLiteral("Finding sources...");
-    case TransferState::Connecting:     return QStringLiteral("Connecting...");
-    case TransferState::RemotelyQueued: return QStringLiteral("Remotely Queued");
-    case TransferState::Transferring:   return QStringLiteral("Transferring");
-    case TransferState::Paused:         return QStringLiteral("Paused");
-    case TransferState::Verifying:      return QStringLiteral("Verifying...");
-    case TransferState::Completed:      return QStringLiteral("Complete");
-    case TransferState::Seeding:        return QStringLiteral("Sharing");
-    case TransferState::Error:          return QStringLiteral("Error");
-    case TransferState::Cancelled:      return QStringLiteral("Cancelled");
-    case TransferState::TimedOut:       return QStringLiteral("Timed out");
+    case TransferState::Queued:         return MX_TT("Locally Queued");
+    case TransferState::FindingSources: return MX_TT("Finding sources...");
+    case TransferState::Connecting:     return MX_TT("Connecting...");
+    case TransferState::RemotelyQueued: return MX_TT("Remotely Queued");
+    case TransferState::Transferring:   return MX_TT("Transferring");
+    case TransferState::Paused:         return MX_TT("Paused");
+    case TransferState::Verifying:      return MX_TT("Verifying...");
+    case TransferState::Completed:      return MX_TT("Complete");
+    case TransferState::Seeding:        return MX_TT("Sharing");
+    case TransferState::Error:          return MX_TT("Error");
+    case TransferState::Cancelled:      return MX_TT("Cancelled");
+    case TransferState::TimedOut:       return MX_TT("Timed out");
     }
-    return QString();
+    return TypedText();
+}
+
+QString transferStateText(TransferState s)
+{
+    return transferStateTyped(s).english();
 }
 
 

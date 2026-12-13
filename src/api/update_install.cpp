@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // OctoMX [upd-1]: signature, manifest, unpacking and the journalled file swap (see
 // mx/update_install.h).
+#include "mx/ui_text.h"
 #include "mx/update_install.h"
 #include "mx/child_process.h"
 
@@ -160,13 +161,13 @@ QByteArray formatSignatureFile(const QString &keyId, const QByteArray &signature
 
 bool parseSignatureFile(const QByteArray &text, QString *keyId, QByteArray *signature64, QString *error)
 {
-    auto fail = [error](const char *why) {
+    auto fail = [error](const QString &why) {   // [lang-1] review 2: texts of ours, translated where shown
         if (error)
-            *error = QString::fromLatin1(why);
+            *error = why;
         return false;
     };
     if (text.size() > 4096)
-        return fail("the signature file is too large");
+        return fail(MX_TR("the signature file is too large"));
     QString id;
     QByteArray sig;
     bool header = false;
@@ -176,21 +177,21 @@ bool parseSignatureFile(const QByteArray &text, QString *keyId, QByteArray *sign
             continue;
         if (!header) {
             if (l != kSignatureHeader)
-                return fail("not an OctoMX signature file");
+                return fail(MX_TR("not an OctoMX signature file"));
             header = true;
         } else if (l.startsWith("key ")) {
             id = QString::fromLatin1(l.mid(4).trimmed());
         } else if (l.startsWith("ed25519 ")) {
             const auto r = QByteArray::fromBase64Encoding(l.mid(8).trimmed(), QByteArray::AbortOnBase64DecodingErrors);
             if (!r)
-                return fail("the signature is not valid base64");
+                return fail(MX_TR("the signature is not valid base64"));
             sig = *r;
         }
     }
     if (!header)
-        return fail("not an OctoMX signature file");
+        return fail(MX_TR("not an OctoMX signature file"));
     if (sig.size() != 64)
-        return fail("the signature has the wrong length");
+        return fail(MX_TR("the signature has the wrong length"));
     if (keyId)
         *keyId = id;
     if (signature64)
@@ -204,7 +205,7 @@ SigCheck verifySums(const QByteArray &sums, const QByteArray &sigFile)
     QString id, why;
     QByteArray sig;
     if (!parseSignatureFile(sigFile, &id, &sig, &why)) {
-        r.error = QStringLiteral("The release signature cannot be read (%1).").arg(why);
+        r.error = MX_TR("The release signature cannot be read (%1).").arg(programText(why));
         return r;
     }
     const QList<PublicKey> keys = trustedKeys();
@@ -219,8 +220,8 @@ SigCheck verifySums(const QByteArray &sums, const QByteArray &sigFile)
             return r;
         }
     }
-    r.error = known ? QStringLiteral("The release signature does not match: the checksum list was changed or not signed by the OctoMX release key.")
-                    : QStringLiteral("The release is signed with a key this version does not know (%1).").arg(id.left(32));
+    r.error = known ? MX_TR("The release signature does not match: the checksum list was changed or not signed by the OctoMX release key.")
+                    : MX_TR("The release is signed with a key this version does not know (%1).").arg(outsideText(id.left(32)));
     return r;
 }
 
@@ -241,13 +242,13 @@ QByteArray sha256OfFile(const QString &path, QString *error)
     QFile f(path);
     if (!f.open(QIODevice::ReadOnly)) {
         if (error)
-            *error = QStringLiteral("cannot read %1 (%2)").arg(QDir::toNativeSeparators(path), f.errorString());
+            *error = MX_TR("cannot read \"%1\" (%2)").arg(QDir::toNativeSeparators(path), f.errorString());
         return {};
     }
     QCryptographicHash h(QCryptographicHash::Sha256);
     if (!h.addData(&f)) {
         if (error)
-            *error = QStringLiteral("cannot read %1").arg(QDir::toNativeSeparators(path));
+            *error = MX_TR("cannot read \"%1\"").arg(QDir::toNativeSeparators(path));
         return {};
     }
     return h.result().toHex();
@@ -319,25 +320,25 @@ bool parseManifest(const QByteArray &text, Manifest *out, QString *error)
         }
         const QRegularExpressionMatch mm = re.match(l);
         if (!mm.hasMatch())
-            return fail(QStringLiteral("line %1 is not \"sha256 size path\"").arg(lineNo));
+            return fail(MX_TR("line %1 is not \"sha256 size path\"").arg(QString::number(lineNo)));
         ManifestEntry e;
         e.sha256 = mm.captured(1).toLatin1();
         e.size = mm.captured(2).toLongLong();
         e.path = mm.captured(3);
         if (!isSafeManifestPath(e.path))
-            return fail(QStringLiteral("line %1: the path \"%2\" is not allowed").arg(lineNo).arg(e.path.left(80)));
+            return fail(MX_TR("line %1: the path \"%2\" is not allowed").arg(QString::number(lineNo), outsideText(e.path.left(80))));
         const QString key = e.path.toLower();   // Windows file names ignore case
         if (seen.contains(key))
-            return fail(QStringLiteral("line %1: \"%2\" is listed twice").arg(lineNo).arg(e.path.left(80)));
+            return fail(MX_TR("line %1: \"%2\" is listed twice").arg(QString::number(lineNo), outsideText(e.path.left(80))));
         seen.insert(key);
         m.files << e;
     }
     if (parseVersion(m.version).isEmpty())
-        return fail(QStringLiteral("no version line"));
+        return fail(MX_TR("no version line"));
     if (m.platform.isEmpty())
-        return fail(QStringLiteral("no platform line"));
+        return fail(MX_TR("no platform line"));
     if (m.files.isEmpty())
-        return fail(QStringLiteral("no files"));
+        return fail(MX_TR("no files"));
     *out = m;
     return true;
 }
@@ -356,12 +357,12 @@ bool readManifest(const QString &dir, Manifest *out, QString *error)
     QFile f(QDir(dir).filePath(QString::fromLatin1(kManifestName)));
     if (!f.open(QIODevice::ReadOnly)) {
         if (error)
-            *error = QStringLiteral("no %1").arg(QString::fromLatin1(kManifestName));
+            *error = MX_TR("the package has no %1").arg(outsideText(QString::fromLatin1(kManifestName)));
         return false;
     }
     if (f.size() > 4 * 1024 * 1024) {
         if (error)
-            *error = QStringLiteral("%1 is too large").arg(QString::fromLatin1(kManifestName));
+            *error = MX_TR("%1 is too large").arg(programText(QString::fromLatin1(kManifestName)));   // [lang-1] a name of ours
         return false;
     }
     return parseManifest(f.readAll(), out, error);
@@ -374,19 +375,19 @@ bool verifyTree(const QString &dir, const Manifest &m, QString *error)
         const QFileInfo fi(d.filePath(e.path));
         if (!fi.isFile() || fi.isSymLink()) {
             if (error)
-                *error = QStringLiteral("%1 is missing").arg(e.path);
+                *error = MX_TR("\"%1\" is missing").arg(outsideText(e.path));
             return false;
         }
         if (fi.size() != e.size) {
             if (error)
-                *error = QStringLiteral("%1 has the wrong size (%2, expected %3)").arg(e.path, QString::number(fi.size()), QString::number(e.size));
+                *error = MX_TR("%1 has the wrong size (%2, expected %3)").arg(outsideText(e.path), QString::number(fi.size()), QString::number(e.size));
             return false;
         }
         QString why;
         const QByteArray h = sha256OfFile(fi.filePath(), &why);
         if (h != e.sha256) {
             if (error)
-                *error = h.isEmpty() ? why : QStringLiteral("%1 has the wrong checksum").arg(e.path);
+                *error = h.isEmpty() ? why : MX_TR("%1 has the wrong checksum").arg(outsideText(e.path));
             return false;
         }
     }
@@ -430,10 +431,10 @@ bool unzip(const QString &zipPath, const QString &destDir, qint64 maxTotalBytes,
     };
     QFile f(zipPath);
     if (!f.open(QIODevice::ReadOnly))
-        return fail(QStringLiteral("cannot open the archive (%1)").arg(f.errorString()));
+        return fail(MX_TR("cannot open the archive (%1)").arg(f.errorString()));
     const qint64 size = f.size();
     if (size < 22)
-        return fail(QStringLiteral("not a zip archive"));
+        return fail(MX_TR("not a zip archive"));
     // end of central directory: the last 22 bytes + up to 64 KiB of comment
     const qint64 tailLen = qMin<qint64>(size, 22 + 65535);
     f.seek(size - tailLen);
@@ -445,100 +446,100 @@ bool unzip(const QString &zipPath, const QString &destDir, qint64 maxTotalBytes,
             break;
         }
     if (eocd < 0)
-        return fail(QStringLiteral("not a zip archive (no central directory)"));
+        return fail(MX_TR("not a zip archive (no central directory)"));
     const uchar *e = reinterpret_cast<const uchar *>(tail.constData()) + eocd;
     const quint16 entries = le16(e + 10);
     const quint32 cdSize = le32(e + 12), cdOff = le32(e + 16);
     if (entries == 0xffff || cdSize == 0xffffffffu || cdOff == 0xffffffffu)
-        return fail(QStringLiteral("zip64 archives are not supported"));
+        return fail(MX_TR("zip64 archives are not supported"));
     if (qint64(cdOff) + cdSize > size || cdSize > 16 * 1024 * 1024)
-        return fail(QStringLiteral("the zip central directory is damaged"));
+        return fail(MX_TR("the zip central directory is damaged"));
     f.seek(cdOff);
     const QByteArray cd = f.read(cdSize);
     if (cd.size() != qint64(cdSize))
-        return fail(QStringLiteral("the zip central directory is damaged"));
+        return fail(MX_TR("the zip central directory is damaged"));
     const QDir dest(destDir);
     if (!QDir().mkpath(destDir))
-        return fail(QStringLiteral("cannot create %1").arg(QDir::toNativeSeparators(destDir)));
+        return fail(MX_TR("cannot create \"%1\"").arg(QDir::toNativeSeparators(destDir)));
     qint64 total = 0;
     qsizetype pos = 0;
     const uchar *c = reinterpret_cast<const uchar *>(cd.constData());
     QByteArray in(256 * 1024, Qt::Uninitialized), outBuf(256 * 1024, Qt::Uninitialized);
     for (int n = 0; n < entries; ++n) {
         if (pos + 46 > cd.size() || le32(c + pos) != 0x02014b50u)
-            return fail(QStringLiteral("the zip central directory is damaged"));
+            return fail(MX_TR("the zip central directory is damaged"));
         const quint16 madeBy = le16(c + pos + 4), flags = le16(c + pos + 8), method = le16(c + pos + 10);
         const quint32 crc = le32(c + pos + 16), csize = le32(c + pos + 20), usize = le32(c + pos + 24);
         const quint16 nameLen = le16(c + pos + 28), extraLen = le16(c + pos + 30), commentLen = le16(c + pos + 32);
         const quint32 extAttr = le32(c + pos + 38), lho = le32(c + pos + 42);
         if (pos + 46 + nameLen > cd.size())
-            return fail(QStringLiteral("the zip central directory is damaged"));
+            return fail(MX_TR("the zip central directory is damaged"));
         const QByteArray rawName = cd.mid(pos + 46, nameLen);
         pos += 46 + nameLen + extraLen + commentLen;
         const QString name = (flags & 0x800) ? QString::fromUtf8(rawName) : QString::fromLatin1(rawName);
         if (flags & 0x1)
-            return fail(QStringLiteral("encrypted zip entries are not supported"));
+            return fail(MX_TR("encrypted zip entries are not supported"));
         if (csize == 0xffffffffu || usize == 0xffffffffu || lho == 0xffffffffu)
-            return fail(QStringLiteral("zip64 archives are not supported"));
+            return fail(MX_TR("zip64 archives are not supported"));
         if (!safeArchiveName(name))
-            return fail(QStringLiteral("the archive contains an unsafe name: %1").arg(name.left(80)));
+            return fail(MX_TR("the archive contains an unsafe name: %1").arg(outsideText(name.left(80))));
         if ((madeBy >> 8) == 3 && ((extAttr >> 16) & 0170000) == 0120000)
-            return fail(QStringLiteral("the archive contains a symbolic link: %1").arg(name.left(80)));
+            return fail(MX_TR("the archive contains a symbolic link: %1").arg(outsideText(name.left(80))));
         if (name.endsWith(QLatin1Char('/'))) {
             if (!dest.mkpath(name))
-                return fail(QStringLiteral("cannot create %1").arg(name));
+                return fail(MX_TR("cannot create \"%1\"").arg(outsideText(name)));
             continue;
         }
         total += usize;
         if (total > maxTotalBytes)
-            return fail(QStringLiteral("the archive unpacks to more than %1 MB").arg(maxTotalBytes / (1024 * 1024)));
+            return fail(MX_TR("the archive unpacks to more than %1 MB").arg(QString::number(maxTotalBytes / (1024 * 1024))));
         if (method != 0 && method != 8)
-            return fail(QStringLiteral("unsupported zip compression method %1 (%2)").arg(method).arg(name.left(80)));
+            return fail(MX_TR("unsupported zip compression method %1 (%2)").arg(QString::number(method)).arg(outsideText(name.left(80))));
         // local header: its own name / extra lengths give the data offset
         if (!f.seek(lho))
-            return fail(QStringLiteral("the zip archive is damaged"));
+            return fail(MX_TR("the zip archive is damaged"));
         const QByteArray lh = f.read(30);
         if (lh.size() != 30 || le32(reinterpret_cast<const uchar *>(lh.constData())) != 0x04034b50u)
-            return fail(QStringLiteral("the zip archive is damaged (%1)").arg(name.left(80)));
+            return fail(MX_TR("the zip archive is damaged (%1)").arg(outsideText(name.left(80))));
         const qint64 dataOff = qint64(lho) + 30 + le16(reinterpret_cast<const uchar *>(lh.constData()) + 26) +
                                le16(reinterpret_cast<const uchar *>(lh.constData()) + 28);
         if (dataOff + csize > size || !f.seek(dataOff))
-            return fail(QStringLiteral("the zip archive is damaged (%1)").arg(name.left(80)));
+            return fail(MX_TR("the zip archive is damaged (%1)").arg(outsideText(name.left(80))));
         const QString outPath = dest.filePath(name);
         if (!QDir().mkpath(QFileInfo(outPath).absolutePath()))
-            return fail(QStringLiteral("cannot create the folder of %1").arg(name));
+            return fail(MX_TR("cannot create the folder of %1").arg(outsideText(name)));
         QFile out(outPath);
         if (!out.open(QIODevice::WriteOnly | QIODevice::Truncate))
-            return fail(QStringLiteral("cannot write %1 (%2)").arg(name, out.errorString()));
+            return fail(MX_TR("cannot write \"%1\" (%2)").arg(outsideText(name), out.errorString()));
         uLong crcNow = crc32(0L, Z_NULL, 0);
         qint64 written = 0;
         quint32 left = csize;
         if (method == 0) {
             if (csize != usize)
-                return fail(QStringLiteral("the zip archive is damaged (%1)").arg(name.left(80)));
+                return fail(MX_TR("the zip archive is damaged (%1)").arg(outsideText(name.left(80))));
             while (left > 0) {
                 const qint64 got = f.read(in.data(), qMin<qint64>(left, in.size()));
                 if (got <= 0)
-                    return fail(QStringLiteral("the zip archive is truncated"));
+                    return fail(MX_TR("the zip archive is truncated"));
                 left -= quint32(got);
                 crcNow = crc32(crcNow, reinterpret_cast<const Bytef *>(in.constData()), uInt(got));
                 if (out.write(in.constData(), got) != got)
-                    return fail(QStringLiteral("cannot write %1 (%2)").arg(name, out.errorString()));
+                    return fail(MX_TR("cannot write \"%1\" (%2)").arg(outsideText(name), out.errorString()));
                 written += got;
             }
         } else {
             z_stream zs{};
             if (inflateInit2(&zs, -MAX_WBITS) != Z_OK)
-                return fail(QStringLiteral("zlib error"));
+                return fail(MX_TR("zlib error"));
             std::unique_ptr<z_stream, void (*)(z_stream *)> guard(&zs, [](z_stream *z) { inflateEnd(z); });
             int zr = Z_OK;
             while (zr != Z_STREAM_END) {
                 if (zs.avail_in == 0) {
                     if (left == 0)
-                        return fail(QStringLiteral("the zip entry %1 is truncated").arg(name.left(80)));
+                        return fail(MX_TR("the zip entry %1 is truncated").arg(outsideText(name.left(80))));
                     const qint64 got = f.read(in.data(), qMin<qint64>(left, in.size()));
                     if (got <= 0)
-                        return fail(QStringLiteral("the zip archive is truncated"));
+                        return fail(MX_TR("the zip archive is truncated"));
                     left -= quint32(got);
                     zs.next_in = reinterpret_cast<Bytef *>(in.data());
                     zs.avail_in = uInt(got);
@@ -547,20 +548,20 @@ bool unzip(const QString &zipPath, const QString &destDir, qint64 maxTotalBytes,
                 zs.avail_out = uInt(outBuf.size());
                 zr = inflate(&zs, Z_NO_FLUSH);
                 if (zr != Z_OK && zr != Z_STREAM_END)
-                    return fail(QStringLiteral("the zip entry %1 is damaged (zlib %2)").arg(name.left(80), QString::number(zr)));
+                    return fail(MX_TR("the zip entry %1 is damaged (zlib %2)").arg(outsideText(name.left(80)), QString::number(zr)));
                 const qint64 produced = outBuf.size() - zs.avail_out;
                 written += produced;
                 if (written > qint64(usize))
-                    return fail(QStringLiteral("the zip entry %1 is larger than stated").arg(name.left(80)));
+                    return fail(MX_TR("the zip entry %1 is larger than stated").arg(outsideText(name.left(80))));
                 crcNow = crc32(crcNow, reinterpret_cast<const Bytef *>(outBuf.constData()), uInt(produced));
                 if (produced && out.write(outBuf.constData(), produced) != produced)
-                    return fail(QStringLiteral("cannot write %1 (%2)").arg(name, out.errorString()));
+                    return fail(MX_TR("cannot write \"%1\" (%2)").arg(outsideText(name), out.errorString()));
             }
         }
         if (written != qint64(usize) || crcNow != crc)
-            return fail(QStringLiteral("the zip entry %1 is damaged (size or CRC)").arg(name.left(80)));
+            return fail(MX_TR("the zip entry %1 is damaged (size or CRC)").arg(outsideText(name.left(80))));
         if (!out.flush())
-            return fail(QStringLiteral("cannot write %1 (%2)").arg(name, out.errorString()));
+            return fail(MX_TR("cannot write \"%1\" (%2)").arg(outsideText(name), out.errorString()));
         out.close();
         // a Unix-made zip keeps the executable bit
         if ((madeBy >> 8) == 3 && ((extAttr >> 16) & 0111))
@@ -574,12 +575,12 @@ bool untarXz(const QString &archive, const QString &destDir, QString *error)
     const QString tar = QStandardPaths::findExecutable(QStringLiteral("tar"));
     if (tar.isEmpty()) {
         if (error)
-            *error = QStringLiteral("the program tar is not installed");
+            *error = MX_TR("the program tar is not installed");
         return false;
     }
     if (!QDir().mkpath(destDir)) {
         if (error)
-            *error = QStringLiteral("cannot create %1").arg(destDir);
+            *error = MX_TR("cannot create \"%1\"").arg(outsideText(destDir));
         return false;
     }
     QProcess p;
@@ -590,7 +591,7 @@ bool untarXz(const QString &archive, const QString &destDir, QString *error)
     if (!p.waitForStarted(10000) || !p.waitForFinished(10 * 60 * 1000) || p.exitStatus() != QProcess::NormalExit ||
         p.exitCode() != 0) {
         if (error)
-            *error = QStringLiteral("tar could not unpack the archive (%1)").arg(QString::fromLocal8Bit(p.readAll()).trimmed().left(200));
+            *error = MX_TR("tar could not unpack the archive (%1)").arg(outsideText(QString::fromLocal8Bit(p.readAll()).trimmed().left(200)));
         if (p.state() != QProcess::NotRunning) {
             p.kill();
             p.waitForFinished(2000);
@@ -607,7 +608,7 @@ bool unpackArchive(const QString &archive, const QString &destDir, QString *erro
     if (archive.endsWith(QLatin1String(".tar.xz"), Qt::CaseInsensitive))
         return untarXz(archive, destDir, error);
     if (error)
-        *error = QStringLiteral("unknown archive type");
+        *error = MX_TR("unknown archive type");
     return false;
 }
 
@@ -703,7 +704,7 @@ bool dirWritable(const QString &dir, QString *error)
         QFile::remove(a);
         QFile::remove(b);
         if (error)
-            *error = QStringLiteral("OctoMX cannot write to %1").arg(QDir::toNativeSeparators(dir));
+            *error = MX_TR("OctoMX cannot write to \"%1\"").arg(QDir::toNativeSeparators(dir));
     }
     return ok;
 }
@@ -778,13 +779,13 @@ Layout detectLayout(const QString &appDir, const QString &platform)
         // flag): the update box offers the download page
         l.programDir = programDirOf(appDir, platform);
         l.exe = l.programDir.isEmpty() ? QString() : QDir(l.programDir).filePath(programFile(platform));
-        l.why = QStringLiteral("The macOS version of OctoMX does not install updates by itself yet: download the new version "
+        l.why = MX_TR("The macOS version of OctoMX does not install updates by itself yet: download the new version "
                                "from the release page and replace OctoMX.app with it (your profile and downloads stay where they are).");
         return l;
     }
     if (!win) {
         if (QFileInfo(prog).fileName() != QLatin1String("bin")) {
-            l.why = QStringLiteral("This copy of OctoMX is not one of the published packages (for example a developer build or a "
+            l.why = MX_TR("This copy of OctoMX is not one of the published packages (for example a developer build or a "
                                    "distribution package), so it is not updated automatically.");
             return l;
         }
@@ -794,14 +795,14 @@ Layout detectLayout(const QString &appDir, const QString &platform)
     l.exe = QDir(prog).filePath(programFile(platform));
     QString why;
     if (!readManifest(prog, &l.manifest, &why)) {
-        l.why = QStringLiteral("This copy of OctoMX is not one of the published packages (%1: for example a developer build or a "
-                               "distribution package), so it is not updated automatically.").arg(why);
+        l.why = MX_TR("This copy of OctoMX is not one of the published packages (%1: for example a developer build or a "
+                               "distribution package), so it is not updated automatically.").arg(programText(why));
         return l;
     }
     if (l.manifest.platform != platform || !l.manifest.contains(programFile(platform)) || !QFileInfo::exists(l.exe) ||
         (!win && !l.manifest.contains(launcherFile(platform)))) {
-        l.why = QStringLiteral("The folder of this OctoMX does not look like a published %1 package, so it is not updated automatically.")
-                    .arg(platform);
+        l.why = MX_TR("The folder of this OctoMX does not look like a published %1 package, so it is not updated automatically.")
+                    .arg(outsideText(platform));
         return l;
     }
     l.ours = true;
@@ -816,7 +817,7 @@ Layout detectLayout(const QString &appDir, const QString &platform)
     }
     for (const QString &d : std::as_const(dirs)) {
         if (!dirWritable(d)) {
-            l.why = QStringLiteral("OctoMX cannot write to its folder %1 (for example Program Files without administrator rights, a "
+            l.why = MX_TR("OctoMX cannot write to its folder %1 (for example Program Files without administrator rights, a "
                                    "read-only drive or a folder owned by another user), so the update cannot be installed automatically.")
                         .arg(QDir::toNativeSeparators(d));
             return l;
@@ -837,41 +838,41 @@ bool checkStagedTree(const QString &stageDir, const QString &version, const QStr
     const QStringList entries = QDir(stageDir).entryList(QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden | QDir::System);
     const QString want = packageDirName(version, platform);
     if (entries != QStringList{want})
-        return fail(QStringLiteral("the archive does not hold exactly one folder %1 (it holds: %2)").arg(want, entries.join(QStringLiteral(", ")).left(200)));
+        return fail(MX_TR("the archive does not hold exactly one folder %1 (it holds: %2)").arg(outsideText(want), outsideText(entries.join(QStringLiteral(", ")).left(200))));
     const QString top = QDir(stageDir).filePath(want);
     if (!QFileInfo(top).isDir() || QFileInfo(top).isSymLink())
-        return fail(QStringLiteral("%1 is not a folder").arg(want));
+        return fail(MX_TR("%1 is not a folder").arg(outsideText(want)));
     Manifest m;
     QString why;
     if (!readManifest(top, &m, &why))
-        return fail(QStringLiteral("the new package has no valid manifest (%1)").arg(why));
+        return fail(MX_TR("the new package has no valid manifest (%1)").arg(programText(why)));
     if (compareVersions(m.version, version) != 0)
-        return fail(QStringLiteral("the new package says it is version %1, not %2").arg(m.version, version));
+        return fail(MX_TR("the new package says it is version %1, not %2").arg(outsideText(m.version), outsideText(version)));
     if (m.platform != platform)
-        return fail(QStringLiteral("the new package is for %1, not %2").arg(m.platform, platform));
+        return fail(MX_TR("the new package is for %1, not %2").arg(outsideText(m.platform), outsideText(platform)));
     QDirIterator it(top, QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden | QDir::System, QDirIterator::Subdirectories);
     while (it.hasNext()) {
         it.next();
         if (it.fileInfo().isSymLink())
-            return fail(QStringLiteral("the new package contains a symbolic link (%1)").arg(it.fileInfo().fileName()));
+            return fail(MX_TR("the new package contains a symbolic link (%1)").arg(it.fileInfo().fileName()));
     }
     if (!verifyTree(top, m, &why))
-        return fail(QStringLiteral("the new package is incomplete or damaged: %1").arg(why));
+        return fail(MX_TR("the new package is incomplete or damaged: %1").arg(programText(why)));
     const QString exe = QDir(top).filePath(programFile(platform));
     if (!m.contains(programFile(platform)))
-        return fail(QStringLiteral("the new package has no %1").arg(programFile(platform)));
+        return fail(MX_TR("the new package has no \"%1\"").arg(outsideText(programFile(platform))));
     if (platform == QLatin1String("win64")) {
         if (!isPe64(exe))
-            return fail(QStringLiteral("%1 of the new package is not a 64-bit Windows program").arg(programFile(platform)));
+            return fail(MX_TR("%1 of the new package is not a 64-bit Windows program").arg(outsideText(programFile(platform))));
     } else if (isMacTag(platform)) {
         if (!isMachO(exe) || !QFileInfo(exe).isExecutable())
-            return fail(QStringLiteral("%1 of the new package is not a macOS program").arg(programFile(platform)));
+            return fail(MX_TR("%1 of the new package is not a macOS program").arg(outsideText(programFile(platform))));
     } else {
         const QString launcher = QDir(top).filePath(launcherFile(platform));
         if (!m.contains(launcherFile(platform)) || !startsWithShebang(launcher) || !QFileInfo(launcher).isExecutable())
-            return fail(QStringLiteral("the new package has no %1 launcher").arg(launcherFile(platform)));
+            return fail(MX_TR("the new package has no \"%1\" launcher").arg(outsideText(launcherFile(platform))));
         if (!isElf64(exe) || !QFileInfo(exe).isExecutable())
-            return fail(QStringLiteral("%1 of the new package is not a 64-bit Linux program").arg(programFile(platform)));
+            return fail(MX_TR("%1 of the new package is not a 64-bit Linux program").arg(outsideText(programFile(platform))));
     }
     if (topDir)
         *topDir = top;
@@ -887,7 +888,7 @@ namespace {
 QString nativeError()
 {
 #ifdef Q_OS_WIN
-    return QStringLiteral("Windows error %1").arg(GetLastError());
+    return MX_TR("Windows error %1").arg(QString::number(GetLastError()));
 #else
     return QString::fromLocal8Bit(strerror(errno));
 #endif
@@ -906,14 +907,14 @@ bool moveFile(const QString &from, const QString &to, bool replace, QString *err
 #else
     if (!replace && QFileInfo::exists(to)) {
         if (error)
-            *error = QStringLiteral("%1 exists").arg(to);
+            *error = MX_TR("there is already a file at %1").arg(outsideText(to));   // [lang-1] review 3: "%1 exists" read "target" of "target exists: %1" as a value
         return false;
     }
     if (::rename(QFile::encodeName(from).constData(), QFile::encodeName(to).constData()) == 0)
         return true;
 #endif
     if (error)
-        *error = QStringLiteral("cannot move %1 to %2 (%3)").arg(QDir::toNativeSeparators(from), QDir::toNativeSeparators(to), nativeError());
+        *error = MX_TR("cannot move %1 to %2 (%3)").arg(QDir::toNativeSeparators(from), QDir::toNativeSeparators(to), maybeProgramText(nativeError()));
     return false;
 }
 
@@ -975,7 +976,7 @@ bool writeJournal(const QString &programDir, const Journal &j, QString *error)
     QSaveFile f(QDir(programDir).filePath(QString::fromLatin1(kJournalName)));
     if (!f.open(QIODevice::WriteOnly)) {
         if (error)
-            *error = QStringLiteral("cannot write the update journal (%1)").arg(f.errorString());
+            *error = MX_TR("cannot write the update journal (%1)").arg(f.errorString());
         return false;
     }
     QByteArray t = kJournalHeader + '\n';
@@ -990,7 +991,7 @@ bool writeJournal(const QString &programDir, const Journal &j, QString *error)
     f.write(t);
     if (!f.commit()) {
         if (error)
-            *error = QStringLiteral("cannot write the update journal (%1)").arg(f.errorString());
+            *error = MX_TR("cannot write the update journal (%1)").arg(f.errorString());
         return false;
     }
     return true;
@@ -1074,7 +1075,7 @@ struct Swapper {
             const bool wasOurs = oldSet.contains(f);
             if (exists(live(f))) {
                 if (!wasOurs) {
-                    error = QStringLiteral("the file %1 is in the way and does not belong to OctoMX").arg(f);
+                    error = MX_TR("the file %1 is in the way and does not belong to OctoMX").arg(outsideText(f));
                     return false;
                 }
                 if (!exists(backup(f))) {
@@ -1092,7 +1093,7 @@ struct Swapper {
                 if (!tick())
                     return false;
                 if (!QFile::remove(live(g))) {
-                    error = QStringLiteral("cannot remove %1").arg(g);
+                    error = MX_TR("cannot remove \"%1\"").arg(outsideText(g));
                     return false;
                 }
             } else if (!tick() || !moveFile(live(g), backup(g), false, &error)) {
@@ -1187,12 +1188,12 @@ bool swapInstall(const SwapPlan &plan, QString *error, int crashAfterOps)
     const QString prog = QDir::cleanPath(plan.programDir);
     QLockFile lock(QDir(prog).filePath(QString::fromLatin1(kLockName)));
     if (!lock.tryLock(3000))
-        return fail(QStringLiteral("another OctoMX is updating this folder"));
+        return fail(MX_TR("another OctoMX is updating this folder"));
     const QString platform = plan.newManifest.platform;
     const QString exeRel = programFile(platform);
     QString stageRel = QDir(prog).relativeFilePath(plan.stageTop);
     if (!stageRel.startsWith(QLatin1String(".new-")) || stageRel.contains(QLatin1String("..")))
-        return fail(QStringLiteral("the staging folder is not inside the program folder"));
+        return fail(MX_TR("the staging folder is not inside the program folder"));
     Journal j;
     j.state = QStringLiteral("swapping");
     j.from = plan.fromVersion;
@@ -1226,16 +1227,16 @@ bool swapInstall(const SwapPlan &plan, QString *error, int crashAfterOps)
     const QSet<QString> oldSet(j.oldFiles.cbegin(), j.oldFiles.cend());
     for (const QString &f : std::as_const(j.newFiles)) {
         if (!exists(QDir(plan.stageTop).filePath(f)))
-            return fail(QStringLiteral("the staged file %1 is missing").arg(f));
+            return fail(MX_TR("the staged file %1 is missing").arg(outsideText(f)));
         if (!oldSet.contains(f) && exists(QDir(prog).filePath(f)))
-            return fail(QStringLiteral("the file %1 is in the way: it is not part of the installed OctoMX, so it is left alone and the "
+            return fail(MX_TR("the file %1 is in the way: it is not part of the installed OctoMX, so it is left alone and the "
                                        "update is not installed").arg(QDir::toNativeSeparators(f)));
     }
     if (exists(QDir(prog).filePath(QString::fromLatin1(kJournalName))))
-        return fail(QStringLiteral("an earlier update of this folder is not finished"));
+        return fail(MX_TR("an earlier update of this folder is not finished"));
     const QString oldDir = QDir(prog).filePath(j.old);
     if (exists(oldDir) && !QDir(oldDir).removeRecursively())
-        return fail(QStringLiteral("cannot remove the old files of an earlier update (%1)").arg(QDir::toNativeSeparators(oldDir)));
+        return fail(MX_TR("cannot remove the old files of an earlier update (%1)").arg(QDir::toNativeSeparators(oldDir)));
     QString why;
     if (!keptEntries.isEmpty()) {
         // the new MANIFEST.txt (still staged) goes on listing the kept starter files: "what the installed
@@ -1243,7 +1244,7 @@ bool swapInstall(const SwapPlan &plan, QString *error, int crashAfterOps)
         const QString stagedManifest = QDir(plan.stageTop).filePath(QString::fromLatin1(kManifestName));
         QFile in(stagedManifest);
         if (!in.open(QIODevice::ReadOnly))
-            return fail(QStringLiteral("cannot read the new %1").arg(QString::fromLatin1(kManifestName)));
+            return fail(MX_TR("cannot read the new %1").arg(outsideText(QString::fromLatin1(kManifestName))));
         QByteArray t = in.readAll();
         in.close();
         if (!t.endsWith('\n'))
@@ -1257,10 +1258,10 @@ bool swapInstall(const SwapPlan &plan, QString *error, int crashAfterOps)
         }
         Manifest check;
         if (!parseManifest(t, &check, &why))
-            return fail(QStringLiteral("the new %1 cannot list the kept files (%2)").arg(QString::fromLatin1(kManifestName), why));
+            return fail(MX_TR("the new %1 cannot list the kept files (%2)").arg(outsideText(QString::fromLatin1(kManifestName)), programText(why)));
         QSaveFile out(stagedManifest);
         if (!out.open(QIODevice::WriteOnly) || out.write(t) != t.size() || !out.commit())
-            return fail(QStringLiteral("cannot write the new %1 (%2)").arg(QString::fromLatin1(kManifestName), out.errorString()));
+            return fail(MX_TR("cannot write the new %1 (%2)").arg(outsideText(QString::fromLatin1(kManifestName)), out.errorString()));
         qInfo("octomx: update: kept in place (starter files under the legacy program names): %s", qPrintable(names.join(QLatin1Char(' '))));
     }
     if (!writeJournal(prog, j, &why))
@@ -1275,9 +1276,9 @@ bool swapInstall(const SwapPlan &plan, QString *error, int crashAfterOps)
         if (s.backward()) {
             QFile::remove(QDir(prog).filePath(QString::fromLatin1(kJournalName)));
             QDir(oldDir).removeRecursively();
-            return fail(QStringLiteral("%1; the update was undone, the installed version is unchanged").arg(first));
+            return fail(MX_TR("%1; the update was undone, the installed version is unchanged").arg(programText(first)));
         }
-        return fail(QStringLiteral("%1; undoing it failed too (%2): OctoMX finishes or undoes it at the next start").arg(first, s.error));
+        return fail(MX_TR("%1; undoing it failed too (%2): OctoMX finishes or undoes it at the next start").arg(programText(first), programText(s.error)));
     }
     j.state = QStringLiteral("committed");
     if (!writeJournal(prog, j, &why))
@@ -1330,7 +1331,7 @@ Recovery recoverInstall(const QString &programDir, int crashAfterOps)
     Journal j;
     if (!loadJournal(prog, &j)) {
         r.what = Recovery::Failed;
-        r.error = QStringLiteral("the update journal cannot be read");
+        r.error = MX_TR("the update journal cannot be read");
         return r;
     }
     r.from = j.from;

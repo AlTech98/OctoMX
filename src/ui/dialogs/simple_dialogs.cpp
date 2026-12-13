@@ -310,7 +310,7 @@ BundleFilesDialog::BundleFilesDialog(const QString &bundleName, const QList<Bund
     setWindowTitle(tr("Select Files To Download"));
     setFixedSize(SS(460, 330));
     // [qa-1] no literal "(s)" (no translations are loaded)
-    const QString count = m_files.size() == 1 ? tr("1 file") : tr("%1 files").arg(m_files.size());
+    const QString count = tr("%n file(s)", nullptr, int(m_files.size()));
     auto *l = new QLabel(tr("The bundle \"%1\" contains %2. Check the files you want to download:").arg(bundleName, count),
                          this);
     l->setWordWrap(true);

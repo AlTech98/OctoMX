@@ -2,6 +2,7 @@
 #include "ed2k_search.h"
 #include "ed2k_io.h"
 #include "ed2k_opcodes.h"
+#include "mx/ui_text.h"
 
 #include <QtCore/QUrl>
 #include <functional>
@@ -61,13 +62,13 @@ struct Parser {
     }
     // primary: run of words (concatenated) | phrase | ( or )
     SearchNodePtr primary() {
-        if (++depth > 32) { err = QStringLiteral("expression too deep"); return nullptr; }
+        if (++depth > 32) { err = MX_TR("expression too deep"); return nullptr; }
         SearchNodePtr r;
         if (peek().t == Tok::LParen) {
             ++p;
             r = orExpr();
             if (!r) return nullptr;
-            if (peek().t != Tok::RParen) { err = QStringLiteral("missing ')'"); return nullptr; }
+            if (peek().t != Tok::RParen) { err = MX_TR("missing ')'"); return nullptr; }
             ++p;
         } else if (peek().t == Tok::Word || peek().t == Tok::Phrase) {
             QString s = peek().s;
@@ -75,7 +76,7 @@ struct Parser {
             while (peek().t == Tok::Word || peek().t == Tok::Phrase) { s += QLatin1Char(' ') + peek().s; ++p; }
             r = kw(s);
         } else {
-            err = QStringLiteral("keyword expected");
+            err = MX_TR("keyword expected");
             return nullptr;
         }
         --depth;
@@ -84,7 +85,7 @@ struct Parser {
     // andExpr: primary { [AND] primary | NOT primary }
     SearchNodePtr andExpr() {
         SearchNodePtr left;
-        if (peek().t == Tok::NotT) { err = QStringLiteral("NOT needs a left operand"); return nullptr; }
+        if (peek().t == Tok::NotT) { err = MX_TR("NOT needs a left operand"); return nullptr; }
         left = primary();
         if (!left) return nullptr;
         for (;;) {
@@ -115,9 +116,9 @@ SearchNodePtr parseSearchExpression(const QString &text, QString *error)
 {
     Parser ps;
     ps.t = tokenize(text.left(512));
-    if (ps.t.size() <= 1) { if (error) *error = QStringLiteral("empty query"); return nullptr; }
+    if (ps.t.size() <= 1) { if (error) *error = MX_TR("empty query"); return nullptr; }
     SearchNodePtr n = ps.orExpr();
-    if (n && ps.peek().t != Tok::End) { n.reset(); ps.err = QStringLiteral("unexpected token"); }
+    if (n && ps.peek().t != Tok::End) { n.reset(); ps.err = MX_TR("unexpected token"); }
     if (!n && error) *error = ps.err;
     return n;
 }

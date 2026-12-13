@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // [diag-1] Connection Test window (see connection_test.h)
+#include "ui/kit/core_text.h"
 #include "ui/dialogs/connection_test.h"
 
 #include <QtCore/QDir>
@@ -226,10 +227,27 @@ void ConnectionTestDialog::refresh()
         updateButtons();
         return;
     }
+    // [lang-1] the core's English texts in the language shown (Copy Report keeps English: report())
     m_report = d->report();
+    m_report.summary = ShownText::untyped(coreTextLines(m_report.summary));
+    m_report.testStep = coreText(m_report.testStep);
+    for (DiagGroup &g : m_report.groups) {
+        if (g.downloadId.isEmpty())
+            g.title = coreText(g.title);
+        // [lang-1] review 3: typed from the core; the translation kept for the display only (untyped: never read again)
+        g.result = ShownText::untyped(coreText(g.result));
+        g.explain = ShownText::untyped(coreTextLines(g.explain));
+        for (DiagItem &i : g.items) {
+            i.check = ShownText::untyped(coreText(i.check));
+            i.result = ShownText::untyped(coreText(i.result));
+            // [lang-1] a list: one whole text per line (the core never joins values of someone else with words of ours)
+            i.details = ShownText::untyped(coreTextLines(i.details).replace(QLatin1Char('\n'), QStringLiteral(", ")));
+            i.explain = ShownText::untyped(coreTextLines(i.explain));
+        }
+    }
     static_cast<Lamp *>(m_lamp)->setColor(levelColor(m_report.level));
     m_windowMask = AddressMasker();
-    const QString summary = m_hide && m_hide->isChecked() ? m_windowMask.mask(m_report.summary) : m_report.summary;
+    const QString summary = m_hide && m_hide->isChecked() ? m_windowMask.mask(m_report.summary) : QString(m_report.summary);
     m_summary->setText(summary);
     m_summary->setToolTip(summary);
     if (!m_report.testRunning)
@@ -245,7 +263,7 @@ void ConnectionTestDialog::refresh()
         if (!g.downloadId.isEmpty() && !downloadsHeader) downloadsHeader = true;
         const QString title = g.downloadId.isEmpty() ? g.title : tr("Download: %1").arg(g.title);
         QList<QStandardItem *> grow = makeRow(g.id, title, g.result, QString(), g.level,
-                                              g.explain.isEmpty() ? g.result : g.result + QStringLiteral("\n\n") + g.explain, true);
+                                              g.explain.isEmpty() ? QString(g.result) : g.result + QStringLiteral("\n\n") + g.explain, true);
         for (const DiagItem &i : g.items) {
             QString ex = QStringLiteral("%1: %2").arg(i.check, i.result);
             if (!i.details.isEmpty()) ex += QStringLiteral(" (%1)").arg(i.details);
@@ -310,7 +328,7 @@ QString ConnectionTestDialog::summaryText() const { return m_summary->text(); }
 QString ConnectionTestDialog::reportText() const
 {
     DiagnosticsService *d = m_core->diagnostics();
-    return diagReportText(d ? d->report() : m_report, m_hide->isChecked());
+    return diagReportText(d ? d->report() : DiagReport(), m_hide->isChecked());   // [lang-1] English, never the shown texts
 }
 
 void ConnectionTestDialog::updateButtons()

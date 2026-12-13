@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "ui/kit/core_text.h"
 #include "ui/pages/networks_page.h"
 #include "ui/dialogs/connection_test.h"
 
@@ -141,7 +142,7 @@ void NetworksPage::refreshI2p()
         m_statusStale = true;
         return;
     }
-    m_i2p->setText(tr("I2P: %1").arg(i2p ? i2p->status().text : tr("Off")));
+    m_i2p->setText(tr("I2P: %1").arg(i2p ? coreText(i2p->status().text) : tr("Off")));   // [lang-1] review 3: through coreText
 }
 
 void NetworksPage::buildWpn()
@@ -380,8 +381,8 @@ void NetworksPage::refreshStatus()
     NetworkService *net = core()->network();
     const ConnState s = net->overallState();
     m_lamp->setState(s == ConnState::Connected ? 2 : s == ConnState::Connecting ? 1 : 0);
-    m_headline->setText(net->overallHeadline());
-    m_detail->setText(net->overallDetail());
+    m_headline->setText(coreText(net->overallHeadline()));   // [lang-1] the core's English texts
+    m_detail->setText(coreTextLines(net->overallDetail()));
     m_connect->setEnabled(s != ConnState::Connected && s != ConnState::Connecting);
     m_disconnect->setEnabled(s == ConnState::Connected || s == ConnState::Connecting);
     emit statusChanged();
@@ -556,7 +557,7 @@ void NetworksPage::removeServer()
     if (victims.isEmpty())
         return;
     if (QMessageBox::question(this, tr("OctoMX"), victims.size() == 1 ? tr("Remove the server %1?").arg(victims.first().name.isEmpty() ? victims.first().address : victims.first().name)
-                                                        : tr("Remove these %1 servers?").arg(victims.size()), QMessageBox::Ok | QMessageBox::Cancel) !=
+                                                        : tr("Remove these %n servers?", nullptr, int(victims.size())), QMessageBox::Ok | QMessageBox::Cancel) !=
         QMessageBox::Ok)
         return;
     for (const ServerEntry &e : victims)
@@ -584,7 +585,7 @@ void NetworksPage::importList()
     // binary eD2k server.met (also gzip'ed), "host:port name" text lists and ed2k://|server| links
     const int n = core()->network()->importServerList(Net::ED2K, path);
     const QString msg = n < 0 ? tr("%1 is not a server list OctoMX can read.").arg(QFileInfo(path).fileName())
-                              : n == 1 ? tr("1 server imported.") : tr("%1 servers imported.").arg(n);   // [qa-2] no "(s)"
+                              : tr("%n server(s) imported.", nullptr, n);   // [qa-2] no "(s)"
     if (s_importHook)
         m_lastImportMessage = msg;
     else

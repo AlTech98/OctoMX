@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "ui/kit/core_text.h"
 #include "ui/models/server_model.h"
 
 #include "mx/services.h"
@@ -143,28 +144,36 @@ QString ServerModel::serverStatusText(const ServerEntry &e)
         const qint64 nodes = e.nodes >= 0 ? e.nodes : (dht ? e.users : -1);
         const qint64 users = dht ? -1 : e.users;
         if (nodes >= 0)
-            parts << (nodes == 1 ? QObject::tr("1 node") : QObject::tr("%1 nodes").arg(fmt::number(nodes)));
+            parts << (QObject::tr("%1 node(s)", nullptr, int(nodes)).arg(fmt::number(nodes)));
         if (users >= 0)
-            parts << (users == 1 ? QObject::tr("1 user") : QObject::tr("%1 users").arg(fmt::number(users)));   // [qa-2] not "1 users"
+            parts << (QObject::tr("%1 user(s)", nullptr, int(users)).arg(fmt::number(users)));   // [qa-2] not "1 users"
         if (e.files >= 0)
-            parts << (e.files == 1 ? QObject::tr("1 file") : QObject::tr("%1 files").arg(fmt::number(e.files)));
+            parts << (QObject::tr("%1 file(s)", nullptr, int(e.files)).arg(fmt::number(e.files)));
         return parts.isEmpty() ? QObject::tr("Ready") : QObject::tr("Ready (%1)").arg(parts.join(QStringLiteral(", ")));
     }
     case ConnState::Connecting:
         return QObject::tr("Connecting...");
     case ConnState::Error:
-        return e.description.isEmpty() ? QObject::tr("Connection refused") : e.description;
+        return e.description.isEmpty() ? QObject::tr("Connection refused") : e.ownDescription ? coreText(e.description) : QString(e.description);
     case ConnState::Disabled:
         return QObject::tr("Disabled");
     default:
-        return e.description;
+        return e.ownDescription ? coreText(e.description) : QString(e.description);   // [lang-1] typed per row
     }
 }
 
 QString ServerModel::networkRowText(const NetworkStatus &s, bool enabled)
 {
-    QString status = s.statusText;
-    status.replace(QStringLiteral(" \u00B7 "), QStringLiteral(", "));   // [ui-e] the original WinMX wording uses commas
+    // [ui-e] the original WinMX wording uses commas; [lang-1] each part in the language shown
+    QString status;
+    if (!s.statusText.typed().isNull()) {   // [lang-1] review 3: typed from the plugin
+        status = coreText(s.statusText).replace(QStringLiteral(" \u00B7 "), QStringLiteral(", "));
+    } else {
+        QStringList parts = s.statusText.split(QStringLiteral(" \u00B7 "));
+        for (QString &p : parts)
+            p = coreText(p);
+        status = parts.join(QStringLiteral(", "));
+    }
     if (!enabled && (s.net != Net::Soulseek || status.isEmpty()))   // [slsk-1] it says what it needs (an account)
         status = QObject::tr("Disabled");
     else if (status.isEmpty())
@@ -204,7 +213,7 @@ QVariant ServerModel::data(const QModelIndex &i, int role) const
     const ServerEntry e = serverAt(i);
     switch (role) {
     case Qt::DisplayRole: {
-        const QString name = e.name.isEmpty() ? netName(e.net) : e.name;
+        const QString name = e.name.isEmpty() ? netName(e.net) : e.ownName ? coreText(e.name) : e.name;
         return oneLine(QStringLiteral("[%1]  %2  %3").arg(name, e.address, serverStatusText(e)));   // [iss-13] a server's words: one line
     }
     case Qt::ForegroundRole: return stateColor(e.state);

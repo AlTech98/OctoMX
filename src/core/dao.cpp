@@ -115,8 +115,8 @@ static DownloadRecord readDownload(const QSqlQuery &q)
     r.size = v("size").toLongLong();
     r.hashes = hashesFromJson(v("hashes").toString());
     r.state = v("state").toInt();
-    r.statusText = v("status_text").toString();
-    r.errorText = v("error_text").toString();
+    r.statusText = ShownText::untyped(v("status_text").toString());   // [lang-1] its pieces are not stored: read by the interface
+    r.errorText = ShownText::untyped(v("error_text").toString());
     r.saveDir = v("save_dir").toString();
     r.savePath = v("save_path").toString();
     r.uri = v("uri").toString();

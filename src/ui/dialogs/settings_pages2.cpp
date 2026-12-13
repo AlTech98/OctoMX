@@ -2,10 +2,13 @@
 // OctoMX UI: Settings pages, part 2 [ui-c]: Incoming Msgs & Privacy, Library, Channels,
 // Search, File Transfers (+ Queuing), Bandwidth Throttle, File Launching, Miscellaneous.
 #include "ui/dialogs/settings_pages.h"
+#include "ui/kit/core_text.h"
+#include "ui/kit/translation.h"
 #include "ui/kit/session.h"
 #include "ui/kit/sound.h"
 #include "ui/dialogs/share_dialogs.h"
 
+#include <QtCore/QCoreApplication>
 #include <QtCore/QDir>
 #include <QtCore/QSignalBlocker>
 #include <QtCore/QTimer>
@@ -226,6 +229,7 @@ private:
 
 // Shared folders (LibraryService, not a setting): list + Add / Remove.
 class SharedFoldersBox : public QWidget {
+    Q_OBJECT   // [lang-1] tr() looks its texts up as mx::ui::SharedFoldersBox (QWidget without it)
 public:
     SharedFoldersBox(mx::Core *core, QWidget *parent) : QWidget(parent), m_core(core)
     {
@@ -406,7 +410,11 @@ void buildLibraryPages(SettingsDialog *d)
         // one line per group, the extensions cut with "..." to the width; the tool tip has them all
         QString table, full;
         const QFontMetrics fm(normalFont());
-        for (const QString &row : settingDefault(library::FileTypes).toStringList()) {
+        for (QString row : settingDefault(library::FileTypes).toStringList()) {
+            // [lang-1] "Audio (.mp3 ...)": the group's name in the interface's language (kindName's texts)
+            const int paren = row.indexOf(QLatin1String(" ("));
+            if (paren > 0)
+                row = QCoreApplication::translate("QObject", row.left(paren).toUtf8().constData()) + row.mid(paren);
             table += fmt::elide(row, fm, S(258)) + QLatin1Char('\n');
             full += row + QLatin1Char('\n');
         }
@@ -547,16 +555,23 @@ void buildSearchPages(SettingsDialog *d)
 
         k.group(QObject::tr("File Type Buttons"), 226, 171, 288, 98);
         const struct { const char *labelKey; const char *def; const char *typeKey; } rows[] = {
-            {"search/typeButtonAudioLabel", QT_TR_NOOP("Audio"), "search/typeButtonAudio"},
-            {"search/typeButtonVideoLabel", QT_TR_NOOP("Video"), "search/typeButtonVideo"},
-            {"search/typeButtonPicturesLabel", QT_TR_NOOP("Pictures"), "search/typeButtonPictures"},
+            {"search/typeButtonAudioLabel", QT_TRANSLATE_NOOP("QObject", "Audio"), "search/typeButtonAudio"},
+            {"search/typeButtonVideoLabel", QT_TRANSLATE_NOOP("QObject", "Video"), "search/typeButtonVideo"},
+            {"search/typeButtonPicturesLabel", QT_TRANSLATE_NOOP("QObject", "Pictures"), "search/typeButtonPictures"},
         };
         int y = 190;
         for (const auto &r : rows) {
             const QString lk = QString::fromLatin1(r.labelKey);
             if (!k.s->value(lk).isValid())
-                k.s->setValue(lk, QObject::tr(r.def));   // UI-side key (see status: settings keys wanted)
-            k.edit(lk, 238, y + 1, 67, 19);
+                k.s->setValue(lk, QString::fromLatin1(r.def));   // UI-side key (see status: settings keys wanted)
+            QLineEdit *caption = k.edit(lk, 238, y + 1, 67, 19);
+            // [lang-1] the English default caption (the schema's) shows as the translated default, greyed: the
+            // Search page shows the translation for it, and it follows a later change of language
+            if (translation::currentLanguage() != QLatin1String("en") && caption->text() == QLatin1String(r.def)) {
+                const QSignalBlocker block(caption);
+                caption->clear();
+                caption->setPlaceholderText(QObject::tr(r.def));
+            }
             MenuButton *mb = k.place(fileTypeButton(nullptr, k.s), 313, y, 171, 20);
             mb->setObjectName(PageKit::nameFor(QString::fromLatin1(r.typeKey)));
             mb->setToolTip(QObject::tr("The file type this quick button on the Search page selects. The box on the left is its caption."));
@@ -652,16 +667,16 @@ void buildTransferPages(SettingsDialog *d)
         // the running / pending upload and running download time outs): the download engine has its own
         // source and stall handling and read none of them (UI_SPEC 8.11). [ui-k] Clear incomplete uploads is back
         const struct { const char *check; const char *text; const char *spin; const char *tip; } rows[] = {
-            {"transfers/autoClearCompleted", QT_TR_NOOP("Clear complete downloads after"), "transfers/clearCompleteDownloadsSec",
-             QT_TR_NOOP("Ticked: a finished download leaves the Transfers list this many seconds after it completed. "
+            {"transfers/autoClearCompleted", QT_TRANSLATE_NOOP("QObject", "Clear complete downloads after"), "transfers/clearCompleteDownloadsSec",
+             QT_TRANSLATE_NOOP("QObject", "Ticked: a finished download leaves the Transfers list this many seconds after it completed. "
                         "The file stays on disk. Off by default.")},
-            {"transfers/autoClearUploads", QT_TR_NOOP("Clear complete uploads after"), "transfers/clearCompleteUploadsSec",
-             QT_TR_NOOP("Ticked: an upload that went through leaves the upload list this many seconds after it ended. Off by default.")},
-            {"transfers/clearIncompleteUploads", QT_TR_NOOP("Clear incomplete uploads after"), "transfers/clearIncompleteUploadsSec",
-             QT_TR_NOOP("Ticked: an upload that ended early (the other user disconnected, cancelled or timed out, or it failed) "
+            {"transfers/autoClearUploads", QT_TRANSLATE_NOOP("QObject", "Clear complete uploads after"), "transfers/clearCompleteUploadsSec",
+             QT_TRANSLATE_NOOP("QObject", "Ticked: an upload that went through leaves the upload list this many seconds after it ended. Off by default.")},
+            {"transfers/clearIncompleteUploads", QT_TRANSLATE_NOOP("QObject", "Clear incomplete uploads after"), "transfers/clearIncompleteUploadsSec",
+             QT_TRANSLATE_NOOP("QObject", "Ticked: an upload that ended early (the other user disconnected, cancelled or timed out, or it failed) "
                         "leaves the upload list this many seconds after it ended. On by default, after 300 seconds.")},
-            {nullptr, QT_TR_NOOP("Pending downloads timeout after"), "transfers/pendingDownloadTimeoutSec",
-             QT_TR_NOOP("A download that finds no source that answers within this time is marked as timed out and "
+            {nullptr, QT_TRANSLATE_NOOP("QObject", "Pending downloads timeout after"), "transfers/pendingDownloadTimeoutSec",
+             QT_TRANSLATE_NOOP("QObject", "A download that finds no source that answers within this time is marked as timed out and "
                         "tried again later (default 300 seconds).")},
         };
         const int ys[] = {61, 82, 103, 124};
@@ -697,9 +712,9 @@ void buildTransferPages(SettingsDialog *d)
     {
         PageKit k(d, d->addPage(QStringLiteral("transfers/queuing"), QObject::tr("Queuing"), QStringLiteral("transfers")));
         const struct { const char *t; const char *key; int y; } rows[] = {
-            {QT_TR_NOOP("Max total downloads"), "transfers/maxDownloads", 62},
-            {QT_TR_NOOP("Max total uploads"), "transfers/maxUploads", 152},
-            {QT_TR_NOOP("Max uploads per user"), "transfers/maxUploadsPerUser", 184},
+            {QT_TRANSLATE_NOOP("QObject", "Max total downloads"), "transfers/maxDownloads", 62},
+            {QT_TRANSLATE_NOOP("QObject", "Max total uploads"), "transfers/maxUploads", 152},
+            {QT_TRANSLATE_NOOP("QObject", "Max uploads per user"), "transfers/maxUploadsPerUser", 184},
         };
         for (const auto &r : rows) {
             k.label(QObject::tr(r.t), 230, r.y + 5, 156, Qt::AlignRight);
@@ -712,7 +727,7 @@ void buildTransferPages(SettingsDialog *d)
         k.label(QObject::tr("reported connection speed to"), 244, 267, 190, Qt::AlignRight);
         QComboBox *sp = k.combo(QString(), 436, 262, 74, 21);
         for (const QString &t : connectionTypes())   // [qa-1] short labels (owner request)
-            sp->addItem(t, t);
+            sp->addItem(settingText(t), t);   // [lang-1] Unknown, Cable, Satellite in the interface's language
         sp->setObjectName(PageKit::nameFor(queue::ChangedSpeed));
         sp->setToolTip(settingTip(queue::ChangedSpeed));
         k.b->bind(sp, queue::ChangedSpeed);
@@ -784,7 +799,7 @@ void buildTransferPages(SettingsDialog *d)
         k.label(QObject::tr("BW Graph Rolling Avg. Duration"), 220, 313, 174, Qt::AlignRight);
         QComboBox *avg = k.combo(QString(), 397, 308, 81, 21);
         for (const char *s : {"1", "2", "4", "8", "16"})
-            avg->addItem(QString::fromLatin1(s) == QLatin1String("1") ? QObject::tr("1 second") : QObject::tr("%1 seconds").arg(QString::fromLatin1(s)),
+            avg->addItem(QObject::tr("%n second(s)", nullptr, QByteArray(s).toInt()),
                          QString::fromLatin1(s));
         avg->setObjectName(PageKit::nameFor(bandwidth::GraphAverageSec));
         avg->setToolTip(settingTip(bandwidth::GraphAverageSec));
@@ -851,9 +866,9 @@ void buildTransferPages(SettingsDialog *d)
         ed->setObjectName(PageKit::nameFor(launch::Entries));
         k.b->bind(ed, launch::Entries);
         k.label(QObject::tr("( %path% stands for the path of the file )"), 266, 114, 254);
-        const struct { const char *t; int y; } labels[] = {{QT_TR_NOOP("File Ext"), 134}, {QT_TR_NOOP("Action"), 166},
-                                                         {QT_TR_NOOP("Command"), 197}, {QT_TR_NOOP("Params"), 228},
-                                                         {QT_TR_NOOP("Working Dir"), 258}};
+        const struct { const char *t; int y; } labels[] = {{QT_TRANSLATE_NOOP("QObject", "File Ext"), 134}, {QT_TRANSLATE_NOOP("QObject", "Action"), 166},
+                                                         {QT_TRANSLATE_NOOP("QObject", "Command"), 197}, {QT_TRANSLATE_NOOP("QObject", "Params"), 228},
+                                                         {QT_TRANSLATE_NOOP("QObject", "Working Dir"), 258}};
         for (const auto &l : labels)
             k.label(QObject::tr(l.t), 215, l.y, 63, Qt::AlignRight);
         k.label(QObject::tr("A NEW ENTRY IS ONLY KEPT"), 215, 291, 305, Qt::AlignHCenter);
@@ -889,6 +904,7 @@ void buildTransferPages(SettingsDialog *d)
                                                  : QObject::tr("Players found on this computer:") + found,
                                  223, 132, 297, 120);
         list->setObjectName(QStringLiteral("previewPlayersFound"));
+        list->setProperty("mxFitTextLines", 1);   // [lang-1] the lines after the first are players: names and paths (fit_check.cpp)
         k.wrap(QObject::tr("Only audio and video files are ever previewed, and only as the argument of the player."), 215, 262, 305, 26);
     }
     {

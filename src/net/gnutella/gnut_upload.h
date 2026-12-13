@@ -73,7 +73,7 @@ private:
     void sendSimple(int code, const QString &reason, const QList<QPair<QString, QString>> &extra = {},
                     const QByteArray &body = QByteArray(), bool close = false);
     void pump();
-    void endUpload(mx::TransferState st, const QString &text);
+    void endUpload(mx::TransferState st, const mx::TypedText &text);
     void report(bool force);
     void closeNow();
 

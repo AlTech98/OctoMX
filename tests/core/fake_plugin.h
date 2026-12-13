@@ -134,7 +134,7 @@ public:
     void setConnState(ConnState s, const QString &text = QString())
     {
         st.state = s;
-        st.statusText = text.isEmpty() ? (s == ConnState::Connected ? QStringLiteral("Connected") : QString()) : text;
+        st.statusText = mx::ShownText::untyped(text.isEmpty() ? (s == ConnState::Connected ? QStringLiteral("Connected") : QString()) : text);
         st.peers = s == ConnState::Connected ? peersWhenConnected : 0;
         emit statusChanged(st);
     }

@@ -8,6 +8,8 @@
 #include <QtCore/QHash>
 #include <QtCore/QList>
 #include <QtCore/QMetaType>
+
+#include "mx/typed_text.h"
 #include <QtCore/QString>
 #include <QtCore/QStringList>
 
@@ -25,11 +27,12 @@ DiagLevel diagWorse(DiagLevel a, DiagLevel b);
 // One check: a row of the list.
 struct DiagItem {
     QString   id;          // stable, e.g. "bt.port.tcp"
-    QString   check;       // "Listen port (TCP 6881)"
+    // [lang-1] review 3: the texts carry their pieces typed (mx/typed_text.h)
+    ShownText check;       // "Listen port (TCP 6881)"
     DiagLevel level = DiagLevel::Unknown;
-    QString   result;      // short: "Yes", "Mapped, external 6881", "LowID"
-    QString   details;     // evidence in a few words
-    QString   explain;     // plain words for the text box: what it means and what to do
+    ShownText result;      // short: "Yes", "Mapped, external 6881", "LowID"
+    ShownText details;     // evidence in a few words
+    ShownText explain;     // plain words for the text box: what it means and what to do
 };
 
 // A group of checks: "General", one per network, one per active download.
@@ -39,8 +42,8 @@ struct DiagGroup {
     Net       net = Net::Unknown;
     QString   downloadId;  // non-empty for a download group (TransferInfo::id)
     DiagLevel level = DiagLevel::Unknown;
-    QString   result;      // one line for the group row ("Reachable", "Firewalled, works")
-    QString   explain;
+    ShownText result;      // one line for the group row ("Reachable", "Firewalled, works") ([lang-1] typed)
+    ShownText explain;
     QList<DiagItem> items;
 };
 
@@ -49,7 +52,7 @@ struct DiagReport {
     QString   version;     // MX_VERSION_STRING
     QString   os;          // QSysInfo::prettyProductName() + kernel / wine note
     DiagLevel level = DiagLevel::Unknown;
-    QString   summary;     // "Everything works", "Works, but you cannot be reached from the internet ..."
+    ShownText summary;     // [lang-1] review 3: typed; "Everything works", "Works, but you cannot be reached from the internet ..."
     QList<DiagGroup> groups;
     QStringList logLines;  // the last warnings / errors of the text log (at most 200)
     QString   logFile;     // <profile>/logs/octomx.log

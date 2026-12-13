@@ -208,7 +208,7 @@ void HotlistPane::removeRows(const QList<int> &rows)
     }
     if (victims.isEmpty())
         return;
-    const QString what = victims.size() == 1 ? victims.first().first.name : tr("%1 users").arg(victims.size());
+    const QString what = victims.size() == 1 ? victims.first().first.name : tr("%n users", nullptr, int(victims.size()));
     if (m_core->settings()->value(kConfirmRemove).toBool() &&
         QMessageBox::question(this, tr("Hotlist"), tr("Remove %1 from your hotlist?").arg(what),
                               QMessageBox::Ok | QMessageBox::Cancel) != QMessageBox::Ok)

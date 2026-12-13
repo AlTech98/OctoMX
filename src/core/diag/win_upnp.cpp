@@ -2,6 +2,7 @@
 // [diag-1 follow-up] Windows UPnP NAT API fallback (see win_upnp.h). llvm-mingw has no natupnp.h:
 // the three interfaces used are declared here (vtable order as in the Windows SDK header).
 #include "core/diag/win_upnp.h"
+#include "mx/ui_text.h"
 
 #ifdef Q_OS_WIN
 #include <windows.h>
@@ -15,7 +16,7 @@ namespace mx::diag {
 static WinUpnpResult notWindows()
 {
     WinUpnpResult r;
-    r.error = QStringLiteral("only on Windows");
+    r.error = MX_TR("only on Windows");
     return r;
 }
 WinUpnpResult winUpnpProbe() { return notWindows(); }
@@ -66,14 +67,14 @@ template <typename F> WinUpnpResult withCollection(F fn)
     IUPnPNAT *nat = nullptr;
     HRESULT h = CoCreateInstance(kClsidUPnPNAT, nullptr, CLSCTX_ALL, kIidUPnPNAT, reinterpret_cast<void **>(&nat));
     if (FAILED(h) || !nat) {
-        r.error = QStringLiteral("the Windows UPnP NAT API is not available (%1)").arg(hr(h));
+        r.error = MX_TR("the Windows UPnP NAT API is not available (%1)").arg(outsideText(hr(h)));
     } else {
         IStaticPortMappingCollection *col = nullptr;
         h = nat->get_StaticPortMappingCollection(&col);
         if (FAILED(h)) {
-            r.error = QStringLiteral("Windows could not ask for a UPnP router (%1)").arg(hr(h));
+            r.error = MX_TR("Windows could not ask for a UPnP router (%1)").arg(outsideText(hr(h)));
         } else if (!col) {
-            r.error = QStringLiteral("Windows found no UPnP router either");
+            r.error = MX_TR("Windows found no UPnP router either");
         } else {
             r.available = true;
             fn(col, r);
@@ -94,7 +95,7 @@ WinUpnpResult winUpnpProbe()
         r.count = int(n);
         if (!r.ok) {   // a collection that cannot even count is no router (a stub API)
             r.available = false;
-            r.error = QStringLiteral("the Windows UPnP NAT API answered, but cannot list mappings (no usable router)");
+            r.error = MX_TR("the Windows UPnP NAT API answered, but cannot list mappings (no usable router)");
         }
     });
 }
@@ -116,7 +117,7 @@ WinUpnpResult winUpnpAdd(int externalPort, const QString &proto, int internalPor
             SysFreeString(ip);
             m->Release();
         } else {
-            r.error = QStringLiteral("the router refused the mapping (%1)").arg(hr(h));
+            r.error = MX_TR("the router refused the mapping (%1)").arg(outsideText(hr(h)));
         }
         SysFreeString(p);
         SysFreeString(c);
@@ -130,7 +131,7 @@ WinUpnpResult winUpnpRemove(int externalPort, const QString &proto)
         BSTR p = bstr(proto);
         const HRESULT h = col->Remove(externalPort, p);
         r.ok = SUCCEEDED(h);
-        if (!r.ok) r.error = QStringLiteral("removal failed (%1)").arg(hr(h));
+        if (!r.ok) r.error = MX_TR("removal failed (%1)").arg(outsideText(hr(h)));
         SysFreeString(p);
     });
 }

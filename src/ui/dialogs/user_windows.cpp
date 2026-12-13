@@ -13,6 +13,7 @@
 
 #include "mx/services.h"
 #include "mx/settings_keys.h"
+#include "ui/kit/core_text.h"
 #include "ui/kit/plain_text.h"
 #include "ui/kit/selection_menu.h"
 #include "ui/kit/colors.h"
@@ -54,11 +55,11 @@ QString humanDuration(qint64 sec)
     const qint64 d = sec / 86400, h = (sec % 86400) / 3600, m = (sec % 3600) / 60;
     QStringList parts;
     if (d)
-        parts << (d == 1 ? QObject::tr("1 day") : QObject::tr("%1 days").arg(d));
+        parts << (QObject::tr("%n day(s)", nullptr, d));
     if (h)
-        parts << (h == 1 ? QObject::tr("1 hour") : QObject::tr("%1 hours").arg(h));
+        parts << (QObject::tr("%n hour(s)", nullptr, h));
     if (!d)
-        parts << (m == 1 ? QObject::tr("1 minute") : QObject::tr("%1 minutes").arg(m));
+        parts << (QObject::tr("%n minute(s)", nullptr, m));
     return parts.join(QLatin1Char(' '));
 }
 } // namespace
@@ -118,7 +119,7 @@ QList<QPair<QString, QString>> WhoisWindow::format(const UserRef &u, const QVari
     rows << qMakePair(tr("Network:"), v.isValid() ? v.toString() : netName(u.net));
     v = take({QStringLiteral("connection")});
     if (v.isValid())
-        rows << qMakePair(tr("Connection:"), v.toString());
+        rows << qMakePair(tr("Connection:"), settingText(v.toString()));   // [lang-1] Cable, Unknown ...
     v = take({QStringLiteral("files")});
     const QVariant size = take({QStringLiteral("totalsize")});
     if (v.isValid()) {
@@ -130,7 +131,7 @@ QList<QPair<QString, QString>> WhoisWindow::format(const UserRef &u, const QVari
     }
     v = take({QStringLiteral("uploads"), QStringLiteral("slots")});
     if (v.isValid())
-        rows << qMakePair(tr("Uploads:"), v.toString());
+        rows << qMakePair(tr("Uploads:"), v.toString());   // the other program's own words: shown as they are
     const QVariant secs = take({QStringLiteral("onlinesec")});
     v = take({QStringLiteral("online")});
     if (secs.isValid())
@@ -587,7 +588,7 @@ void IgnoredWindow::reload()
         if (sel.contains(m_model->user(r).key()))
             m_list->selectionModel()->select(m_model->index(r), QItemSelectionModel::Select);
     const int n = m_model->userCount();
-    m_status->setFields({n == 1 ? tr("1 user in list") : tr("%1 users in list").arg(n)});
+    m_status->setFields({tr("%n user(s) in list", nullptr, n)});
     updateButtons();
 }
 

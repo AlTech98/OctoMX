@@ -12,6 +12,8 @@
 #include <QtCore/QStringList>
 #include <QtCore/QVariantMap>
 
+#include "mx/typed_text.h"   // [lang-1] review 3: ShownText, the lines shown all the time carry their pieces typed
+
 #define MX_APP_NAME "OctoMX"
 // [post-1] defined by the top-level CMakeLists.txt from project(OctoMX VERSION ...); these
 // fallbacks only serve a build without it
@@ -130,6 +132,7 @@ struct SearchSource {
     UserRef user;                  // may be invalid for swarm-type sources (BitTorrent, Kad counts)
     QString uri;                   // magnet:, ed2k://, http(s)://, or internal source descriptor
     QString connection;            // original WinMX "Speed" column text: "DSL", "Cable", "T1"... or network label
+    bool    ownConnection = false; // [lang-1] connection is a text of ours ("HTTP mirror"), not the peer's own
     int     pingMs = -1;
     int     seeds = -1;            // complete sources (BT seeders, eD2k complete sources)
     int     peers = -1;            // total known sources / leechers
@@ -187,7 +190,7 @@ struct SearchHit {
     // [added by glue-2] why this hit looks like a fake ("archive wrapped around a media file", ...);
     // empty = nothing suspicious. Set by the core search hygiene (settings search/flagSuspects,
     // search/hideSuspects); the UI may grey the row or show the reason as a tooltip.
-    QString   suspect;
+    ShownText suspect;             // [lang-1] review 3: typed (mx/typed_text.h)
     // [engine-4] plain numbers for sortable columns, kept up to date by the core as hits merge
     // (computed from `sources` each time the hit is emitted):
     int        totalPeers = -1;    // every peer known across all networks (BT swarm seeds + leechers,
@@ -233,7 +236,8 @@ enum class TransferState : int {
     Cancelled,
     TimedOut,
 };
-QString transferStateText(TransferState s);   // original WinMX wording
+QString transferStateText(TransferState s);
+TypedText transferStateTyped(TransferState s);   // [lang-1] review 3: the same, typed   // original WinMX wording
 // [added by core-5] "1 peer" / "3 peers": a count with its noun in singular or plural (plural
 // defaults to singular + "s"); for every core-produced status text
 QString countNoun(qint64 n, const QString &singular, const QString &plural = QString());
@@ -241,7 +245,7 @@ QString countNoun(qint64 n, const QString &singular, const QString &plural = QSt
 struct TransferSource {            // one peer/channel feeding (or fed by) a transfer
     Net     net = Net::Unknown;
     UserRef user;
-    QString statusText;            // "Transferring", "Remotely Queued (12)", "Connecting..."
+    ShownText statusText;          // "Transferring", "Remotely Queued (12)", "Connecting..." ([lang-1] typed)
     qint64  bytes = 0;             // bytes moved through this source
     int     rateBps = 0;
     QString connection;
@@ -250,6 +254,8 @@ struct TransferSource {            // one peer/channel feeding (or fed by) a tra
     // TransferService::cancelSource / setSourcePriority); empty = not addressable (e.g. BT peers)
     QString id;
     int     priority = 0;          // -1 low, 0 normal, 1 high (setSourcePriority)
+    bool    ownName = false;       // [lang-1] user.name is a text of ours ("BitTorrent swarm"): translated where shown
+    bool    ownConnection = false; // [lang-1] connection is a text of ours ("Search", "Web seed"): translated where shown
 };
 
 struct TransferInfo {
@@ -263,8 +269,8 @@ struct TransferInfo {
     int       rateUpBps = 0;
     int       etaSec = -1;
     TransferState state = TransferState::Queued;
-    QString   statusText;          // full status string to display
-    QString   errorText;
+    ShownText statusText;          // full status string to display ([lang-1] review 3: typed, mx/typed_text.h)
+    ShownText errorText;
     FileHashes hashes;
     bool      isBundle = false;
     QList<BundleFile> files;
@@ -388,7 +394,7 @@ enum class ConnState : int { Disabled = 0, Disconnected, Connecting, Connected, 
 struct NetworkStatus {
     Net       net = Net::Unknown;
     ConnState state = ConnState::Disabled;
-    QString   statusText;          // "Connected to 3 servers", "DHT: 312 nodes"...
+    ShownText statusText;          // "Connected to 3 servers", "DHT: 312 nodes"... ([lang-1] typed)
     int       peers = 0;           // connected peers / servers / DHT nodes (whatever is meaningful)
     int       primaryLinks = -1;   // [added by core-5] links that are "Primary Connections" (each peer
                                    // once; -1 = the core derives it from peers, see NetworkSummary)
@@ -410,8 +416,12 @@ struct ServerEntry {
     qint64    users = -1;          // people (eD2k server users, ...), never DHT nodes
     qint64    files = -1;
     int       pingMs = -1;
-    QString   description;
+    ShownText description;         // [lang-1] review 3: typed; a server's own text is TypedText::outside()
     bool      isStatic = false;    // user-added / keep forever
+    // [lang-1] review 2: the name / description is a text of ours (MX_TR: the interface translates it); else
+    // it is the server's own or a host name and is shown as it is
+    bool      ownName = false;
+    bool      ownDescription = false;
     qint64    nodes = -1;          // [added by core-5] DHT rows (BitTorrent, Kad, Rats): nodes known
 };
 
@@ -516,6 +526,8 @@ struct ChatMessage {
     UserRef   from;
     QString   text;
     ChatKind  kind = ChatKind::Message;
+    TypedText line;                // [lang-1] review 3: a Join / Part / System line of ours with its pieces typed
+                                   // (text is its English); null for what people wrote
     QDateTime time;
     UserRef   to;                  // [added by core] private messages: the recipient (set on the local
                                    // echo of a PM we sent; from == ourselves then)

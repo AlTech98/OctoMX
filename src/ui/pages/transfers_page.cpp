@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "ui/kit/core_text.h"
 #include "ui/pages/transfers_page.h"
 #include "ui/dialogs/connection_test.h"
 
+#include <cmath>
 #include <functional>
 #include <memory>
 
+#include <QtCore/QCoreApplication>
 #include <QtCore/QDir>
 #include <QtCore/QElapsedTimer>
 #include <QtCore/QFileInfo>
@@ -39,6 +42,7 @@
 #include "ui/dialogs/save_folder.h"
 #include "ui/dialogs/simple_dialogs.h"
 #include "ui/dialogs/trackers_dialog.h"
+#include "ui/kit/fit_layout.h"
 #include "ui/kit/tips.h"
 #include "ui/kit/text_filter.h"
 #include "ui/kit/selection_menu.h"
@@ -61,7 +65,7 @@ const QLatin1StringView kAeqKey = keys::search::AutoEnterQueue;
 
 // The original WinMX's "Bandwidth Priority" submenu (menu_transfers_upload_bandwidth_priority.png) on the
 // three-level priority of the service API: x10 ... x1.5 = high, Normal, 90% ... 10% = low.
-const char *const kPrioItems[] = {"x10", "x8", "x6", "x5", "x4", "x3", "x2", "x1.5", "Normal", "90%", "80%", "70%", "60%", "50%",
+const char *const kPrioItems[] = {"x10", "x8", "x6", "x5", "x4", "x3", "x2", "x1.5", QT_TRANSLATE_NOOP("TransfersPage", "Normal"), "90%", "80%", "70%", "60%", "50%",
                                   "40%", "30%", "20%", "10%"};
 int prioOfItem(const char *item)
 {
@@ -77,7 +81,7 @@ void addPriorityMenu(QMenu *bp, int current, const std::function<void(int)> &app
 {
     auto *group = new QActionGroup(bp);
     for (const char *item : kPrioItems) {
-        QAction *a = bp->addAction(QString::fromLatin1(item));
+        QAction *a = bp->addAction(QCoreApplication::translate("TransfersPage", item));   // [lang-1] "Normal"
         a->setCheckable(true);
         a->setActionGroup(group);
         a->setChecked(qstrcmp(item, itemOfPrio(current)) == 0);
@@ -154,10 +158,16 @@ int buttonTextWidth(const PushButton *b)
     return w + 2 * uiLine() + S(8);
 }
 
-int centreRow(const QList<PushButton *> &btns, const QList<int> &widths, const QList<int> &gapsBefore, int width, int y, int h,
+int centreRow(const QList<PushButton *> &btns, const QList<int> &widthsIn, const QList<int> &gapsBefore, int width, int y, int h,
               int step = 22)
 {
     // widths / gaps / y / h / step in design pixels, `width` in device pixels
+    // [lang-1] a translation (not English: fit::autoFit()) longer than the classic width gets the width its text
+    // needs; the row then wraps as it does for a narrow window
+    QList<int> widths = widthsIn;
+    if (fit::autoFit())
+        for (int i = 0; i < widths.size() && i < btns.size(); ++i)
+            widths[i] = qMax(widths[i], int(std::ceil(buttonTextWidth(btns[i]) / uiScale())));
     int total = 0;
     for (int i = 0; i < widths.size(); ++i)
         total += widths[i] + gapsBefore.value(i);
@@ -849,7 +859,7 @@ void TransfersPage::removeDownloads(const QList<TransferInfo> &sel, RemoveWay wa
         st->setValue(QStringLiteral("ui/resumedFiles"), resumed);
     if (choice == RemoveDownloadDialog::Keep)
         showNotice(items.size() == 1 ? tr("Removed \"%1\" from the list; its file stays on the disk.").arg(items.first().t.name)
-                                     : tr("Removed %1 downloads from the list; their files stay on the disk.").arg(items.size()));
+                                     : tr("Removed %n downloads from the list; their files stay on the disk.", nullptr, int(items.size())));
 }
 
 void TransfersPage::onFilesDeleted(const QString &id, const QString &name, const QStringList &trashed, const QStringList &deleted,
@@ -867,7 +877,7 @@ void TransfersPage::onFilesDeleted(const QString &id, const QString &name, const
 
 void TransfersPage::reportDeletes()
 {
-    const QString where = trash::placeName();
+    const QString where = coreText(trash::placeName());
     QStringList parts;
     if (m_trashedNames.size() == 1)
         parts << tr("Moved \"%1\" to the %2.").arg(m_trashedNames.first(), where);
@@ -887,9 +897,9 @@ void TransfersPage::reportDeletes()
         for (int i = 0; i < failed.size() && i < 5; ++i)
             shown << QDir::toNativeSeparators(failed.at(i));
         if (failed.size() > 5)
-            shown << tr("and %1 more").arg(failed.size() - 5);
+            shown << tr("and %n more", nullptr, int(failed.size() - 5));   // [lang-1] review 2: a real plural
         launchFailed(tr("These files could not be deleted and are still on the disk:\n\n%1\n\n%2")
-                         .arg(shown.join(QLatin1Char('\n')), errors.value(0)));
+                         .arg(shown.join(QLatin1Char('\n')), coreText(errors.value(0))));
         return;
     }
     if (!parts.isEmpty())
@@ -913,7 +923,7 @@ void TransfersPage::changeDestination(const QList<TransferInfo> &items)
             same = false;
     }
     const QString start = same ? common : core()->transfers()->incomingDir();
-    s_dirTitle = items.size() == 1 ? tr("Change Destination") : tr("Change Destination of %1 Downloads").arg(items.size());
+    s_dirTitle = items.size() == 1 ? tr("Change Destination") : tr("Change Destination of %n Downloads", nullptr, int(items.size()));
     const QString dir = s_dirHook ? s_dirHook(this, start) : QFileDialog::getExistingDirectory(this, s_dirTitle, start);
     if (dir.isEmpty())
         return;
@@ -1145,7 +1155,7 @@ void TransfersPage::addVerifyEntries(QMenu *menu, const QList<TransferInfo> &tar
     r->setToolTip(canRestart.isEmpty() ? tr("Cannot be restarted now: %1").arg(whyNotRestart)
                                        : tr("Throw away what was received (a finished file goes to the %1) and download the whole file "
                                             "again from the beginning; you are asked first")
-                                             .arg(trash::placeName()));
+                                             .arg(coreText(trash::placeName())));
 }
 
 // [trk-1] Edit Trackers... for every selected download with a torrent; [iss-3] the others are
@@ -1191,7 +1201,7 @@ void TransfersPage::verifyDownloads(const QStringList &ids)
 QString TransfersPage::restartQuestion(const QList<TransferInfo> &items) const
 {
     TransferService *ts = core()->transfers();
-    const QString where = trash::placeName();
+    const QString where = coreText(trash::placeName());
     QStringList lines;
     for (const TransferInfo &t : items) {
         const DownloadDiskInfo di = ts->diskInfo(t.id);
@@ -1208,11 +1218,11 @@ QString TransfersPage::restartQuestion(const QList<TransferInfo> &items) const
                                   .arg(QLocale::system().formattedDataSize(di.bytes), where);
         QString line = tr("\"%1\": %2").arg(t.name, what);
         if (!di.kept.isEmpty())
-            line += tr("; %1 stays on the disk (%2)").arg(QDir::toNativeSeparators(di.kept.first()), di.keptWhy);
+            line += tr("; %1 stays on the disk (%2)").arg(QDir::toNativeSeparators(di.kept.first()), coreText(di.keptWhy));
         lines << line;
     }
     const QString head = items.size() == 1 ? tr("Restart \"%1\" from the beginning?").arg(items.first().name)
-                                           : tr("Restart these %1 downloads from the beginning?").arg(items.size());
+                                           : tr("Restart these %n downloads from the beginning?", nullptr, int(items.size()));
     return tr("%1\n\n%2\n\nEverything is then downloaded again from zero, with the same sources, folder, name and options.")
         .arg(head, lines.join(QLatin1Char('\n')));
 }
@@ -1420,7 +1430,7 @@ void TransfersPage::showDownloadMenu(const QModelIndex &viewIndex, const QPoint 
                 if (transfers::isFinished(x) && x.state != TransferState::Cancelled) {
                     whyNot = x.i2pMode < 0 ? tr("Nothing to pause: a finished file of eD2k, Gnutella, OctoMX or Soulseek is offered from "
                                                 "Shared Files (stop sharing it there); only a torrent that seeds can be paused here.")
-                                           : tr("Nothing to pause: the torrent does not seed now (%1).").arg(x.statusText);
+                                           : tr("Nothing to pause: the torrent does not seed now (%1).").arg(coreText(x.statusText));
                     break;
                 }
         p->setToolTip(!whyNot.isEmpty() ? whyNot
@@ -1505,7 +1515,7 @@ void TransfersPage::showDownloadMenu(const QModelIndex &viewIndex, const QPoint 
         // [ui-h] the File Launching entries (Settings) that have a program, or a Windows verb
         if (!t.isBundle && !t.savePath.isEmpty()) {
             for (const QVariantMap &e : launcher::menuEntries(core()->settings(), t.savePath)) {
-                QAction *a = new QAction(e.value(QStringLiteral("title")).toString(), menu);
+                QAction *a = new QAction(launcher::entryTitle(e), menu);
                 a->setObjectName(QStringLiteral("actLaunch_") + e.value(QStringLiteral("title")).toString());
                 connect(a, &QAction::triggered, this, [this, e, path = t.savePath] {
                     QString why;
@@ -1735,7 +1745,7 @@ void TransfersPage::addI2pMenu(QMenu *menu, const QList<TransferInfo> &all)
                     refused << x.name;
             if (!refused.isEmpty())
                 showNotice(refused.size() == 1 ? tr("\"%1\" keeps how it used I2P: the change was refused.").arg(refused.first())
-                                               : tr("%1 torrents keep how they used I2P: the change was refused.").arg(refused.size()));
+                                               : tr("%n torrents keep how they used I2P: the change was refused.", nullptr, int(refused.size())));
         });
         a->setCheckable(true);
         a->setChecked(mode == mode0);
@@ -1794,7 +1804,7 @@ void TransfersPage::addLaunchEntries(QMenu *menu, const TransferInfo &t, bool fi
     if (t.isBundle || t.savePath.isEmpty())
         return;
     for (const QVariantMap &e : launcher::menuEntries(core()->settings(), t.savePath)) {
-        QAction *a = menu->addAction(e.value(QStringLiteral("title")).toString(), this, [this, e, path = t.savePath] {
+        QAction *a = menu->addAction(launcher::entryTitle(e), this, [this, e, path = t.savePath] {
             QString why;
             if (!launcher::runEntry(this, core()->settings(), e, path, &why) && !why.isEmpty())
                 launchFailed(why);

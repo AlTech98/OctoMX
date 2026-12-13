@@ -1026,9 +1026,11 @@ public:
         if (st.userOnly) {
             const bool win11 = QOperatingSystemVersion::current() >= QOperatingSystemVersion::Windows11;
             const QString t = a == Assoc::Torrent ? QStringLiteral(".torrent") : typeName(a).toUpper();
-            st.note = win11 ? QStringLiteral("Windows lets only you change this: click Default apps..., then under OctoMX click %1 and choose OctoMX.").arg(t)
-                            : QStringLiteral("Windows lets only you change this: click Default apps..., then \"Choose default apps by %1\", %2, and choose OctoMX.")
-                                  .arg(a == Assoc::Torrent ? QStringLiteral("file type") : QStringLiteral("protocol"), t);
+            // [lang-1] review 3: shown in Settings, so translated
+            st.note = win11 ? QCoreApplication::translate("OsIntegration", "Windows lets only you change this: click Default apps..., then under OctoMX click %1 and choose OctoMX.").arg(t)
+                      : a == Assoc::Torrent
+                          ? QCoreApplication::translate("OsIntegration", "Windows lets only you change this: click Default apps..., then \"Choose default apps by file type\", %1, and choose OctoMX.").arg(t)
+                          : QCoreApplication::translate("OsIntegration", "Windows lets only you change this: click Default apps..., then \"Choose default apps by protocol\", %1, and choose OctoMX.").arg(t);
         }
         return st;
     }

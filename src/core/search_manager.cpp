@@ -12,6 +12,7 @@
 
 #include "mx/log_text.h"
 #include "mx/settings_keys.h"
+#include "mx/ui_text.h"
 
 #include <QtCore/QFileInfo>
 #include <QtCore/QPointer>
@@ -180,7 +181,7 @@ quint32 SearchManager::startSearch(SearchQuery q)
     connect(&s->timeout, &QTimer::timeout, this, [this, id] { finish(id); });
     if (targets.isEmpty()) {
         QTimer::singleShot(0, this, [this, id] {
-            emit searchProgress(id, Net::Unknown, QStringLiteral("No networks are available for searching."));
+            emit searchProgress(id, Net::Unknown, MX_TR("No networks are available for searching."));
             finish(id);
         });
         return id;
@@ -204,8 +205,9 @@ quint32 SearchManager::startSearch(SearchQuery q)
 void SearchManager::progress(Search *s, NetworkPlugin *p, bool done)
 {
     const int n = s->counts.value(p);
-    QString text = QStringLiteral("%1: %2 result%3").arg(netName(p->net())).arg(n).arg(n == 1 ? QLatin1String("") : QLatin1String("s"));
-    if (done) text += QStringLiteral(" (done)");
+    // one literal per .arg chain: the collector reads the places from the call right after the literal
+    const QString text = done ? MX_TR("%1: %2 (done)").arg(netName(p->net()), countNoun(n, MX_TR("result")))
+                              : MX_TR("%1: %2").arg(netName(p->net()), countNoun(n, MX_TR("result")));
     emit searchProgress(s->q.id, p->net(), text);
 }
 
@@ -287,7 +289,7 @@ void SearchManager::onHits(NetworkPlugin *p, quint32 id, const QList<SearchHit> 
         if (r.index < 0) {
             if (!allowNew) {   // [iss-2] a new matching row the search limit (search/maxResults) refused
                 SearchCut c;
-                c.source = QStringLiteral("All networks");
+                c.source = MX_TR("All networks");
                 c.reason = SearchCut::OurLimit;
                 c.limit = s->q.maxResults;
                 c.delivered = s->merger->size();
@@ -330,14 +332,9 @@ void SearchManager::onHits(NetworkPlugin *p, quint32 id, const QList<SearchHit> 
                 const int i = s->merger->indexOfKey(k);
                 if (i < 0) continue;
                 SearchHit &x = s->merger->hitAt(i);
-                const QString reason = s->constantSeeds.reasonFor(s->constantSeeds.flaggedValue(k));
-                // the count in the reason grows; keep one entry of this kind
-                QStringList parts = x.suspect.isEmpty() ? QStringList() : x.suspect.split(QStringLiteral("; "));
-                parts.erase(std::remove_if(parts.begin(), parts.end(),
-                                           [](const QString &r) { return r.startsWith(QLatin1String("same complete-source count")); }),
-                            parts.end());
-                parts << reason;
-                x.suspect = parts.join(QStringLiteral("; "));
+                const TypedText reason = s->constantSeeds.reasonFor(s->constantSeeds.flaggedValue(k));
+                // the count in the reason grows; keep one entry of this kind ([lang-1] review 3: typed)
+                x.suspect = hygiene::addReason(hygiene::withoutReasons(x.suspect, QStringLiteral("same complete-source count")), reason);
                 s->dirty.insert(k);
             }
         }
@@ -583,7 +580,7 @@ void SearchManager::requestBundleFiles(quint32 id, const QString &hitKey)
     if (!h.isBundle || !h.files.isEmpty()) return;
     if (h.hashes.btih.isEmpty()) {   // [engine-4] nobody could ever answer: say so
         QTimer::singleShot(0, this, [this, id, hitKey] {
-            emit bundleFilesUnavailable(id, hitKey, QStringLiteral("The index gave no torrent identity for this entry, so its file list is unknown"));
+            emit bundleFilesUnavailable(id, hitKey, MX_TR("The index gave no torrent identity for this entry, so its file list is unknown"));
         });
         return;
     }
@@ -606,8 +603,8 @@ void SearchManager::requestBundleFiles(quint32 id, const QString &hitKey)
             const QList<QPair<quint32, QString>> left = m_pendingBundles.take(btih);
             for (const auto &w : left)
                 emit bundleFilesUnavailable(w.first, w.second,
-                                            QStringLiteral("No network could get the file list of this torrent (no peer answered within %1 s)")
-                                                .arg(m_bundleTimeoutMs / 1000));
+                                            MX_TR("No network could get the file list of this torrent (no peer answered within %1 s)")
+                                                .arg(QString::number(m_bundleTimeoutMs / 1000)));
         });
     }
     if (!m_network) return;
@@ -763,7 +760,7 @@ static QString hashDisplayName(const FileHashes &h)
     if (!h.tth.isEmpty()) return QStringLiteral("tth:") + hash::toBase32(h.tth);
     if (!h.sha256.isEmpty()) return QStringLiteral("sha256:") + QString::fromLatin1(h.sha256.toHex());
     if (!h.md5.isEmpty()) return QStringLiteral("md5:") + QString::fromLatin1(h.md5.toHex());
-    return QStringLiteral("unknown file");
+    return MX_TR("unknown file");
 }
 
 void SearchManager::startHashSearch(Search *s, const QList<NetworkPlugin *> &targets)
@@ -810,11 +807,11 @@ void SearchManager::startHashSearch(Search *s, const QList<NetworkPlugin *> &tar
             if (!p) continue;
             if (p->capabilities() & NetworkPlugin::CanFindSources) p->findSources(dl, s->q.hashes, size, s->q.text);
             if (p->capabilities() & NetworkPlugin::CanHashLinks) p->lookupHashLinks(s->q.hashes, size);
-            emit searchProgress(id, p->net(), QStringLiteral("%1: looking up sources").arg(netName(p->net())));
+            emit searchProgress(id, p->net(), MX_TR("%1: looking up sources").arg(netName(p->net())));
             s = m_searches.value(id);
             if (!s) return;
         }
-        if (lookups.isEmpty()) emit searchProgress(id, Net::Unknown, QStringLiteral("No networks can look up this hash right now."));
+        if (lookups.isEmpty()) emit searchProgress(id, Net::Unknown, MX_TR("No networks can look up this hash right now."));
         if (!s->dirty.isEmpty()) flushNow();
     });
 }
@@ -843,8 +840,7 @@ void SearchManager::onSourcesFound(NetworkPlugin *p, const QString &downloadId, 
     for (const QString &k : r.changedKeys) s->dirty.insert(k);
     s->counts[p] += sources.size();
     s->dirty.insert(s->merger->hits().at(r.index).key);
-    emit searchProgress(s->q.id, p->net(), QStringLiteral("%1: %2 source%3").arg(netName(p->net())).arg(s->counts.value(p))
-                                               .arg(s->counts.value(p) == 1 ? QLatin1String("") : QLatin1String("s")));
+    emit searchProgress(s->q.id, p->net(), MX_TR("%1: %2").arg(netName(p->net()), countNoun(s->counts.value(p), MX_TR("source"))));
     if (!m_flushTimer.isActive()) m_flushTimer.start();
 }
 

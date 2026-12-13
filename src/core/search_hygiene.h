@@ -27,7 +27,7 @@ bool isSyntheticEd2kHash(const QByteArray &ed2k);
 
 // Reason why the hit looks fake, or an empty string. `reportedType` is the MediaType the network
 // claimed for the file (MediaType::Any = none).
-QString suspectReason(const SearchHit &h, MediaType reportedType = MediaType::Any);
+ShownText suspectReason(const SearchHit &h, MediaType reportedType = MediaType::Any);   // [lang-1] review 3: typed
 
 // Media columns of a network hit (eD2k / Kad / Gnutella tags, overlay fields): length in seconds,
 // bitrate in kbps, sample rate in Hz. Drops values no file can have, and a bitrate on anything but
@@ -37,7 +37,9 @@ QString suspectReason(const SearchHit &h, MediaType reportedType = MediaType::An
 void sanitizeMedia(SearchHit &h);
 
 // Combines reasons ("a; b"), without duplicates.
-QString addReason(const QString &existing, const QString &reason);
+ShownText addReason(const ShownText &existing, const TypedText &reason);
+// the reasons less those whose English starts with `startingWith`
+ShownText withoutReasons(const ShownText &existing, const QString &startingWith);
 
 // Cross-hit detector for constant eD2k complete-source counts within one search: feed every eD2k
 // hit; returns the keys (as given to add()) that are now suspect because the same seeds value
@@ -47,7 +49,7 @@ class ConstantSourceCountDetector {
 public:
     explicit ConstantSourceCountDetector(int minSeeds = 20, int minFiles = 8) : m_minSeeds(minSeeds), m_minFiles(minFiles) {}
     QStringList add(const QString &key, const QByteArray &fileId, int seeds);
-    QString reasonFor(int seeds) const;
+    TypedText reasonFor(int seeds) const;
     int flaggedValue(const QString &key) const { return m_flagged.value(key, -1); }
 
 private:

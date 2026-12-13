@@ -256,6 +256,9 @@ bool parseIni(const QByteArray &data, Ini *ini, QString *error)
 // once, however many times the manifest names it. A theme whose files all sit in one folder of the
 // archive (someone zipped the folder itself) is read from inside that folder.
 class Source {
+    // [lang-1] the same context as tr() above, so that lupdate files these texts where they are looked up
+    Q_DECLARE_TR_FUNCTIONS(mx::ui::themes)
+
 public:
     virtual ~Source() = default;
     bool has(const QString &name) const { return m_names.contains(name); }
@@ -341,6 +344,9 @@ private:
 // an unpacked theme folder: only regular files, within the same limits as an archive (the bytes
 // counted are the bytes read)
 class FolderSource : public Source {
+    // [lang-1] the same context as tr() above, so that lupdate files these texts where they are looked up
+    Q_DECLARE_TR_FUNCTIONS(mx::ui::themes)
+
 public:
     explicit FolderSource(const QString &dir) : m_dir(dir) {}
     bool open(QString *error)
@@ -412,6 +418,9 @@ private:
 
 // Turns the files of a theme into a theme: the manifest's rules, every file it names checked by content
 class Parser {
+    // [lang-1] the same context as tr() above, so that lupdate files these texts where they are looked up
+    Q_DECLARE_TR_FUNCTIONS(mx::ui::themes)
+
 public:
     Parser(Source &files, ThemeData *t, QString *error) : m_files(files), m_t(t), m_error(error) {}
     bool run(bool infoOnly);

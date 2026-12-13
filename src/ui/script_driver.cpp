@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ui/script_driver.h"
 
+#include "ui/kit/translation.h"
+
 #include <QtCore/QDir>
 #include <QtCore/QFile>
 #include <QtCore/QFileInfo>
@@ -53,6 +55,22 @@ bool ScriptDriver::loadFile(const QString &path, QString *error)
     if (m_baseDir.isEmpty())
         m_baseDir = QFileInfo(path).absolutePath();
     return true;
+}
+
+QString ScriptDriver::languageOf(const QString &path)
+{
+    QFile f(path);
+    if (!f.open(QIODevice::ReadOnly | QIODevice::Text))
+        return QString();
+    QTextStream ts(&f);
+    while (!ts.atEnd()) {
+        const QString line = ts.readLine().trimmed();
+        if (line.isEmpty() || line.startsWith(QLatin1Char('#')))
+            continue;
+        const QStringList w = line.split(QLatin1Char(' '), Qt::SkipEmptyParts);
+        return w.size() == 2 && w.first() == QLatin1String("language") ? w.at(1) : QString();
+    }
+    return QString();
 }
 
 void ScriptDriver::start(int initialDelayMs)
@@ -277,6 +295,17 @@ bool ScriptDriver::exec(const QString &line, QString *error, int *delay)
         const QString key = args.value(0);
         const QString value = rest.section(QLatin1Char(' '), 1);
         m_main->core()->settings()->setValue(key, value);
+        return true;
+    }
+    // [lang-1] "language <code>" as the first command chooses the language of the run (app/main.cpp reads it
+    // before any window is built, languageOf()); here it only checks that this language shows
+    if (verb == QLatin1String("language")) {
+        const QString want = translation::resolve(rest.trimmed());
+        if (translation::currentLanguage() != want) {
+            *error = QStringLiteral("the language is %1, not %2: \"language <code>\" must be the first command of the script")
+                         .arg(translation::currentLanguage(), want);
+            return false;
+        }
         return true;
     }
     if (verb == QLatin1String("echo")) {

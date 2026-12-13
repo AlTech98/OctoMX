@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "http_source.h"
+#include "mx/ui_text.h"
 
 #include <QtNetwork/QHostAddress>
 
@@ -19,7 +20,6 @@ QString hostKey(const QUrl &u)
     return u.host(QUrl::FullyEncoded).toLower() + QLatin1Char(':')
          + QString::number(u.port(sch == QLatin1String("https") ? 443 : 80));
 }
-QString fmtBytes(qint64 n) { return QString::number(n); }
 } // namespace
 
 HttpRangeSource::HttpRangeSource(HttpPlugin *plugin, const QString &downloadId, const FileHashes &hashes,
@@ -108,27 +108,28 @@ void HttpRangeSource::updateExtra()
 void HttpRangeSource::updateState()
 {
     State st;
-    QString text;
+    TypedText text;   // [lang-1] review 3: typed to the Transfers window
     const bool busy = m_busyUntilMs > now();
     const int wait = busy ? int((m_busyUntilMs - now() + 999) / 1000) : 0;
     switch (m_phase) {
-    case PIdle: st = Idle; text = QStringLiteral("Idle"); break;
-    case PClosed: st = Closed; text = QStringLiteral("Closed"); break;
+    case PIdle: st = Idle; text = MX_TT("Idle"); break;
+    case PClosed: st = Closed; text = MX_TT("Closed"); break;
     case PFailed: st = Failed; text = m_error; break;
     case PProbing:
-        if (busy) { st = Queued; text = QStringLiteral("Server busy, retry in %1 s").arg(wait); }
-        else { st = Connecting; text = m_connectNote.isEmpty() ? QStringLiteral("Connecting...") : m_connectNote; }
+        if (busy) { st = Queued; text = MX_TT("Server busy, retry in %1 s").num(wait); }
+        else { st = Connecting; text = m_connectNote.isEmpty() ? MX_TT("Connecting...") : m_connectNote; }
         break;
     case PReady:
     default:
-        if (busy) { st = Queued; text = QStringLiteral("Server busy, retry in %1 s").arg(wait); }
-        else if (m_reqs.empty()) { st = Ready; text = m_supportsRanges ? QStringLiteral("Ready") : QStringLiteral("Ready (no range support)"); }
-        else { st = Busy; text = m_supportsRanges ? QStringLiteral("Transferring") : QStringLiteral("Transferring (no range support)"); }
+        if (busy) { st = Queued; text = MX_TT("Server busy, retry in %1 s").num(wait); }
+        else if (m_reqs.empty()) { st = Ready; text = m_supportsRanges ? MX_TT("Ready") : MX_TT("Ready (no range support)"); }
+        else { st = Busy; text = m_supportsRanges ? MX_TT("Transferring") : MX_TT("Transferring (no range support)"); }
         break;
     }
-    if (st == m_state && text == m_stateText) return;
+    if (st == m_state && text.english() == m_stateText) return;
     m_state = st;
-    m_stateText = text;
+    m_stateText = text.english();
+    m_stateTyped = text;
     emit stateChanged();
 }
 
@@ -161,22 +162,22 @@ void HttpRangeSource::onProbeDone(const ProbeOutcome &o)
     if (!r.ok) {
         if (o.busy) {
             ++m_busyStreak;
-            if (m_busyStreak > 30) { failSource(QStringLiteral("Server busy for too long: %1").arg(r.error)); return; }
+            if (m_busyStreak > 30) { failSource(MX_TT("Server busy for too long: %1").arg(r.why)); return; }
             const int wait = r.retryAfterSec >= 0 ? qMax(1, r.retryAfterSec) : qMin(300, 5 << qMin(6, m_busyStreak - 1));
             m_busyUntilMs = now() + wait * 1000LL;
             m_probeTimer.start(wait * 1000);
             updateState();
             return;
         }
-        if (o.permanent) { failSource(r.error); return; }
+        if (o.permanent) { failSource(r.why); return; }
         ++m_probeAttempts;
         ++m_retries;
         if (m_probeAttempts > m_cfg.maxRetries) {
-            failSource(QStringLiteral("%1 (after %2 attempts)").arg(r.error, QString::number(m_probeAttempts)));
+            failSource(MX_TT("%1 (after %2 attempts)").arg(r.why).num(m_probeAttempts));
             return;
         }
         const int delay = qMin(60000, m_cfg.retryBaseMs << qMin(10, m_probeAttempts - 1));
-        m_connectNote = QStringLiteral("Connecting... (retry %1: %2)").arg(m_probeAttempts).arg(r.error);
+        m_connectNote = MX_TT("Connecting... (retry %1: %2)").num(m_probeAttempts).arg(r.why);
         m_probeTimer.start(delay);
         updateState();
         return;
@@ -194,16 +195,16 @@ void HttpRangeSource::onProbeDone(const ProbeOutcome &o)
     updateExtra();
 
     if (m_expectedSize > 0 && m_remoteSize >= 0 && m_remoteSize != m_expectedSize) {
-        failSource(QStringLiteral("Size mismatch: the server's file is %1 bytes, expected %2")
-                       .arg(fmtBytes(m_remoteSize), fmtBytes(m_expectedSize)));
+        failSource(MX_TT("Size mismatch: the server's file is %1 bytes, expected %2")
+                       .num(m_remoteSize).num(m_expectedSize));
         return;
     }
     if (isStrongEtag(m_prevEtag) && isStrongEtag(m_etag) && m_prevEtag != m_etag) {
-        failSource(QStringLiteral("File changed on the server since the download started (ETag %1 → %2)").arg(m_prevEtag, m_etag));
+        failSource(MX_TT("File changed on the server since the download started (ETag %1 → %2)").user(m_prevEtag).user(m_etag));
         return;
     }
     if (!r.hashes.isEmpty() && m_hashes.conflicts(r.hashes)) {
-        failSource(QStringLiteral("The server's file has a different hash than this download"));
+        failSource(MX_TT("The server's file has a different hash than this download"));
         return;
     }
     if (m_plugin && (!r.mirrors.isEmpty() || !r.hashes.isEmpty()))
@@ -228,19 +229,19 @@ void HttpRangeSource::deferFail(qint64 offset, qint64 length, const QString &why
 void HttpRangeSource::request(qint64 offset, qint64 length)
 {
     if (m_plugin) m_cfg = m_plugin->config();
-    if (m_phase != PReady) { deferFail(offset, length, QStringLiteral("Source not ready (%1)").arg(m_stateText)); return; }
-    if (offset < 0 || length <= 0) { deferFail(offset, length, QStringLiteral("Invalid range")); return; }
+    if (m_phase != PReady) { deferFail(offset, length, MX_TT("Source not ready (%1)").arg(m_stateTyped).english()); return; }
+    if (offset < 0 || length <= 0) { deferFail(offset, length, MX_TR("Invalid range")); return; }
     const qint64 sz = effectiveSize();
     if (sz >= 0 && offset + length > sz) {
-        deferFail(offset, length, QStringLiteral("Range %1+%2 outside the file (%3 bytes)").arg(offset).arg(length).arg(sz));
+        deferFail(offset, length, MX_TR("Range %1+%2 outside the file (%3 bytes)").arg(QString::number(offset), QString::number(length), QString::number(sz)));
         return;
     }
     if (!m_supportsRanges && offset != 0) {
-        deferFail(offset, length, QStringLiteral("%1 (cannot start at offset %2)").arg(QLatin1String(kHttpErrorNoRanges)).arg(offset));
+        deferFail(offset, length, MX_TR("%1 (cannot start at offset %2)").arg(MX_TR("HTTP server does not support byte ranges")).arg(offset));
         return;
     }
     if (int(m_reqs.size()) >= maxPendingRequests()) {
-        deferFail(offset, length, QStringLiteral("Too many outstanding requests (max %1)").arg(maxPendingRequests()));
+        deferFail(offset, length, MX_TR("Too many outstanding requests (max %1)").arg(QString::number(maxPendingRequests())));
         return;
     }
     auto q = std::make_unique<Req>();
@@ -366,30 +367,30 @@ bool HttpRangeSource::validateHeaders(Req *q)
     const qint64 end = q->offset + q->length - 1;
 
     if ((st == 200 || st == 206) && isStrongEtag(m_etag) && isStrongEtag(etag) && etag != m_etag) {
-        failSource(QStringLiteral("File changed on the server (ETag %1 → %2)").arg(m_etag, etag));
+        failSource(MX_TT("File changed on the server (ETag %1 → %2)").user(m_etag).user(etag));
         return false;
     }
     if ((st == 200 || st == 206) && m_etag.isEmpty() && !m_lastModified.isEmpty()) {
         const QString lm = QString::fromLatin1(r->rawHeader("Last-Modified")).trimmed();
         if (!lm.isEmpty() && lm != m_lastModified) {
-            failSource(QStringLiteral("File changed on the server (Last-Modified %1 → %2)").arg(m_lastModified, lm));
+            failSource(MX_TT("File changed on the server (Last-Modified %1 → %2)").user(m_lastModified).user(lm));
             return false;
         }
     }
     if (st == 206) {
         const ContentRange cr = parseContentRange(r->rawHeader("Content-Range"));
         if (!cr.valid || cr.unsatisfied) {
-            failSource(QStringLiteral("Server sent an invalid Content-Range: \"%1\"")
-                           .arg(QString::fromLatin1(r->rawHeader("Content-Range").left(80))));
+            failSource(MX_TT("Server sent an invalid Content-Range: \"%1\"")
+                           .user(QString::fromLatin1(r->rawHeader("Content-Range").left(80))));
             return false;
         }
         if (cr.total >= 0 && sz >= 0 && cr.total != sz) {
-            failSource(QStringLiteral("File changed on the server (size %1 → %2)").arg(sz).arg(cr.total));
+            failSource(MX_TT("File changed on the server (size %1 → %2)").num(sz).num(cr.total));
             return false;
         }
         if (!q->ranged || cr.first > pos || cr.last < pos) {
-            failSource(QStringLiteral("Server sent the wrong range (bytes %1-%2, requested %3-%4)")
-                           .arg(cr.first).arg(cr.last).arg(pos).arg(end));
+            failSource(MX_TT("Server sent the wrong range (bytes %1-%2, requested %3-%4)")
+                           .num(cr.first).num(cr.last).num(pos).num(end));
             return false;
         }
         q->skip = pos - cr.first;
@@ -399,7 +400,7 @@ bool HttpRangeSource::validateHeaders(Req *q)
     if (st == 200) {
         const qint64 cl = contentLengthOf(r);
         if (sz >= 0 && cl >= 0 && cl != sz) {
-            failSource(QStringLiteral("File changed on the server (size %1 → %2)").arg(sz).arg(cl));
+            failSource(MX_TT("File changed on the server (size %1 → %2)").num(sz).num(cl));
             return false;
         }
         if (q->ranged) {
@@ -408,8 +409,8 @@ bool HttpRangeSource::validateHeaders(Req *q)
             qCInfo(lcHttp) << "server answered 200 to a range request; no range support:" << userText(m_finalUrl.toString());
             markNoRanges();
             if (pos != 0) {
-                failReq(q, QStringLiteral("%1 (server answered a range request with the whole file)")
-                               .arg(QLatin1String(kHttpErrorNoRanges)));
+                failReq(q, MX_TR("%1 (server answered a range request with the whole file)")
+                               .arg(MX_TR("HTTP server does not support byte ranges")));
                 return false;
             }
             q->ranged = false;
@@ -420,10 +421,10 @@ bool HttpRangeSource::validateHeaders(Req *q)
     if (st == 416) {
         const ContentRange cr = parseContentRange(r->rawHeader("Content-Range"));
         if (cr.valid && cr.total >= 0 && sz >= 0 && cr.total != sz) {
-            failSource(QStringLiteral("File changed on the server (size %1 → %2)").arg(sz).arg(cr.total));
+            failSource(MX_TT("File changed on the server (size %1 → %2)").num(sz).num(cr.total));
             return false;
         }
-        failReq(q, QStringLiteral("Server rejected the range %1-%2 (HTTP 416)").arg(pos).arg(end));
+        failReq(q, MX_TR("Server rejected the range %1-%2 (HTTP 416)").arg(pos).arg(end));
         return false;
     }
     if (st == 429 || st == 503) {
@@ -431,7 +432,7 @@ bool HttpRangeSource::validateHeaders(Req *q)
         return false;
     }
     if (st >= 500) {
-        retryReq(q, describeError(r));
+        retryReq(q, describeErrorTyped(r));
         return false;
     }
     if ((st == 403 || st == 404 || st == 410) && !m_reresolved && m_finalUrl != m_origUrl) {
@@ -439,13 +440,13 @@ bool HttpRangeSource::validateHeaders(Req *q)
         qCInfo(lcHttp) << "HTTP" << st << "from" << userText(m_finalUrl.toString()) << "→ re-resolving" << userText(m_origUrl.toString());
         m_reresolved = true;
         m_finalUrl = m_origUrl;
-        retryReq(q, QStringLiteral("HTTP %1, re-resolving").arg(st), false);
+        retryReq(q, MX_TT("HTTP %1, re-resolving").num(st), false);
         return false;
     }
-    if (st == 404) { failSource(QStringLiteral("File not found (HTTP 404)")); return false; }
-    if (st == 410) { failSource(QStringLiteral("File gone (HTTP 410)")); return false; }
-    if (st == 403) { failSource(QStringLiteral("Access denied (HTTP 403)")); return false; }
-    failSource(st >= 400 ? describeError(r) : QStringLiteral("Unexpected HTTP status %1").arg(st));
+    if (st == 404) { failSource(MX_TT("File not found (HTTP 404)")); return false; }
+    if (st == 410) { failSource(MX_TT("File gone (HTTP 410)")); return false; }
+    if (st == 403) { failSource(MX_TT("Access denied (HTTP 403)")); return false; }
+    failSource(st >= 400 ? describeErrorTyped(r) : MX_TT("Unexpected HTTP status %1").num(st));
     return false;
 }
 
@@ -465,8 +466,8 @@ void HttpRangeSource::markNoRanges()
             ++i;
         }
     }
-    for (const auto &d : dead) deferFail(d.first, d.second, QStringLiteral("%1 (cannot start at offset %2)")
-                                                                .arg(QLatin1String(kHttpErrorNoRanges)).arg(d.first));
+    for (const auto &d : dead) deferFail(d.first, d.second, MX_TR("%1 (cannot start at offset %2)")
+                                                                .arg(MX_TR("HTTP server does not support byte ranges")).arg(QString::number(d.first)));
     emit availabilityChanged();
     updateState();
 }
@@ -573,7 +574,7 @@ void HttpRangeSource::onFinished(quint64 id)
         if (!q || !q->reply) return;
     }
     if (isRedirectStatus(q->status)) {
-        QString err;
+        TypedText err;
         const QUrl next = q->redir.next(q->url, q->reply, m_cfg, &err);
         if (!next.isValid()) { failSource(err); return; }
         QNetworkReply *old = q->reply;
@@ -595,10 +596,10 @@ void HttpRangeSource::onReplyDone(Req *q)
     if (q->delivered >= q->length) { completeReq(q, q->length); return; }
     QNetworkReply *r = q->reply;
     const auto err = r ? r->error() : QNetworkReply::UnknownNetworkError;
-    if (err == QNetworkReply::SslHandshakeFailedError) { failSource(describeError(r)); return; }
+    if (err == QNetworkReply::SslHandshakeFailedError) { failSource(describeErrorTyped(r)); return; }
     if (err != QNetworkReply::NoError && err != QNetworkReply::OperationCanceledError
         && !isTransientNetworkError(err) && q->status == 0) {
-        failSource(describeError(r));
+        failSource(describeErrorTyped(r));
         return;
     }
     if (err == QNetworkReply::NoError && effectiveSize() < 0 && !q->ranged && q->offset == 0) {
@@ -609,9 +610,9 @@ void HttpRangeSource::onReplyDone(Req *q)
         emit availabilityChanged();
         return;
     }
-    const QString why = err != QNetworkReply::NoError
-        ? describeError(r)
-        : QStringLiteral("Connection closed early (%1 of %2 bytes)").arg(QString::number(q->delivered), QString::number(q->length));
+    const TypedText why = err != QNetworkReply::NoError
+        ? describeErrorTyped(r)
+        : MX_TT("Connection closed early (%1 of %2 bytes)").num(q->delivered).num(q->length);
     retryReq(q, why);
 }
 
@@ -638,7 +639,7 @@ void HttpRangeSource::failReq(Req *q, const QString &why)
     if (gen == m_gen) updateState();
 }
 
-void HttpRangeSource::retryReq(Req *q, const QString &why, bool countAttempt)
+void HttpRangeSource::retryReq(Req *q, const TypedText &why, bool countAttempt)
 {
     releaseReply(q, false);
     if (countAttempt) {
@@ -647,14 +648,14 @@ void HttpRangeSource::retryReq(Req *q, const QString &why, bool countAttempt)
     }
     if (q->attempts > m_cfg.maxRetries) {
         ++m_failStreak;
-        const QString err = QStringLiteral("%1 (gave up after %2 attempts)").arg(why, QString::number(q->attempts));
+        const TypedText err = MX_TT("%1 (gave up after %2 attempts)").arg(why).num(q->attempts);
         if (m_failStreak >= 3) { failSource(err); return; }
-        failReq(q, err);
+        failReq(q, err.english());
         return;
     }
     const int delay = countAttempt ? qMin(60000, m_cfg.retryBaseMs << qMin(10, q->attempts - 1)) : 0;
     q->notBeforeMs = now() + delay;
-    qCInfo(lcHttp) << "retry" << q->attempts << "in" << delay << "ms:" << userValuesIn(why, {m_finalUrl.toString(), m_origUrl.toString(), m_finalUrl.host(), m_origUrl.host()}) << userText(m_finalUrl.toString())
+    qCInfo(lcHttp) << "retry" << q->attempts << "in" << delay << "ms:" << userValuesIn(why.logged(), {m_finalUrl.toString(), m_origUrl.toString(), m_finalUrl.host(), m_origUrl.host()}) << userText(m_finalUrl.toString())
                    << "at" << (q->offset + q->delivered);
     if (delay == 0) QTimer::singleShot(0, this, &HttpRangeSource::kick);
 }
@@ -674,16 +675,16 @@ void HttpRangeSource::busyReq(Req *q, int retryAfterSec)
         return;
     }
     ++m_busyStreak;
-    if (m_busyStreak > 30) { failSource(QStringLiteral("Server busy for too long")); return; }
+    if (m_busyStreak > 30) { failSource(MX_TT("Server busy for too long")); return; }
     const int wait = retryAfterSec >= 0 ? qMax(1, retryAfterSec) : qMin(300, 5 << qMin(6, m_busyStreak - 1));
     m_busyUntilMs = now() + wait * 1000LL;
     q->notBeforeMs = m_busyUntilMs;
     updateState();
 }
 
-void HttpRangeSource::failSource(const QString &why)
+void HttpRangeSource::failSource(const TypedText &why)
 {
-    qCWarning(lcHttp) << "source failed:" << userValuesIn(why, {m_finalUrl.toString(), m_origUrl.toString(), m_finalUrl.host(), m_origUrl.host()}) << userText(m_origUrl.toString());
+    qCWarning(lcHttp) << "source failed:" << userValuesIn(why.logged(), {m_finalUrl.toString(), m_origUrl.toString(), m_finalUrl.host(), m_origUrl.host()}) << userText(m_origUrl.toString());
 
     ++m_gen;
     std::vector<std::pair<qint64, qint64>> pending;
@@ -701,7 +702,7 @@ void HttpRangeSource::failSource(const QString &why)
     m_error = why;
     const quint64 gen = m_gen;
     for (const auto &p : pending) {
-        emit requestFinished(p.first, p.second, false, why);
+        emit requestFinished(p.first, p.second, false, why.english());
         if (gen != m_gen) return;
     }
     updateState();
@@ -722,9 +723,9 @@ void HttpRangeSource::tick()
         if (!q || !q->reply || q->replyFinished) continue;
         if (!q->headersDone) {
             if (t - q->startedMs > m_cfg.timeoutSec * 1000LL)
-                retryReq(q, QStringLiteral("No response from the server within %1 s").arg(m_cfg.timeoutSec));
+                retryReq(q, MX_TT("No response from the server within %1 s").num(m_cfg.timeoutSec));
         } else if (q->reply->bytesAvailable() == 0 && t - q->lastNetMs > m_cfg.stallSec * 1000LL) {
-            retryReq(q, QStringLiteral("Stalled: no data for %1 s").arg(m_cfg.stallSec));
+            retryReq(q, MX_TT("Stalled: no data for %1 s").num(m_cfg.stallSec));
         }
     }
     kick();

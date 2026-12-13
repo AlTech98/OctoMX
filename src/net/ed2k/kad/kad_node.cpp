@@ -3,6 +3,7 @@
 // https://www.emule-project.net; kademlia/net/PacketTracking.cpp, KademliaUDPListener.cpp), GPL-2.0-or-later;
 // this file is distributed under GPL-3.0-or-later. See NOTICE.
 #include "kad_node.h"
+#include "mx/ui_text.h"
 
 #include "../ed2k_opcodes.h"
 #include "../ed2k_search.h"
@@ -241,7 +242,7 @@ QString KadNode::lookupSummary() const
     for (const Lookup *l : std::as_const(m_lookups)) ++n[lookupTypeName(l->type())];
     QStringList parts;
     for (auto it = n.cbegin(); it != n.cend(); ++it) parts << QStringLiteral("%1 %2").arg(it.key(), QString::number(it.value()));
-    return parts.isEmpty() ? QStringLiteral("none") : parts.join(QStringLiteral(", "));
+    return parts.join(QStringLiteral(", "));   // [lang-1] empty: none (the caller says so in its own sentence)
 }
 
 int KadNode::publishedFileCount() const
@@ -257,17 +258,22 @@ int KadNode::publishedFileCount() const
 
 QString KadNode::statusText() const
 {
-    if (!m_running) return QStringLiteral("Offline");
+    return statusTyped().english();
+}
+
+mx::TypedText KadNode::statusTyped() const
+{
+    if (!m_running) return MX_TT("Offline");
     if (!connected()) {
-        if (contacts() > 0) return QStringLiteral("Bootstrapping... (%1)").arg(mx::countNoun(contacts(), QStringLiteral("contact")));
-        return QStringLiteral("Bootstrapping...");
+        if (contacts() > 0) return MX_TT("Bootstrapping... (%1)").arg(mx::typedNoun(contacts(), MX_TR("contact")));
+        return MX_TT("Bootstrapping...");
     }
-    QString fw;
-    if (!firewalled()) fw = QStringLiteral("open");
-    else if (hasBuddy()) fw = QStringLiteral("firewalled, buddy");
-    else if (directCallbackPossible()) fw = QStringLiteral("firewalled, UDP open");
-    else fw = QStringLiteral("firewalled");
-    return QStringLiteral("Connected: %1, %2").arg(mx::countNoun(contacts(), QStringLiteral("contact"))).arg(fw);
+    mx::TypedText fw;
+    if (!firewalled()) fw = MX_TT("open");
+    else if (hasBuddy()) fw = MX_TT("firewalled, buddy");
+    else if (directCallbackPossible()) fw = MX_TT("firewalled, UDP open");
+    else fw = MX_TT("firewalled");
+    return MX_TT("Connected: %1, %2").arg(mx::typedNoun(contacts(), MX_TR("contact"))).arg(fw);
 }
 
 // ---------------------------------------------------------------- persistence
@@ -1439,7 +1445,7 @@ void KadNode::processSourceResult(Lookup &l, const SearchResEntry &e)
 // ---------------------------------------------------------------- searches API
 bool KadNode::search(const mx::SearchQuery &q, QString *error)
 {
-    if (!m_running || contacts() == 0) { if (error) *error = QStringLiteral("Kad is not connected"); return false; }
+    if (!m_running || contacts() == 0) { if (error) *error = MX_TR("Kad is not connected"); return false; }
     KadQueryPlan plan = planKadSearch(q);
     if (!plan.error.isEmpty()) { if (error) *error = plan.error; return false; }
     Query query;
@@ -1460,7 +1466,7 @@ bool KadNode::search(const mx::SearchQuery &q, QString *error)
     for (const KadLookupPlan &lp : std::as_const(plan.lookups)) kws << lp.keyword;
     emit logMessage(QStringLiteral("searching \"%1\" (keyword lookup%2 %3)").arg(userText(q.text), plan.lookups.size() > 1 ? QStringLiteral("s") : QString(),
                                                                                        userText(kws.join(QStringLiteral(", ")))));
-    if (!started && m_pendingKeywordLookups.isEmpty()) { m_queries.remove(q.id); if (error) *error = QStringLiteral("no contacts"); return false; }
+    if (!started && m_pendingKeywordLookups.isEmpty()) { m_queries.remove(q.id); if (error) *error = MX_TR("no contacts"); return false; }
     return true;
 }
 

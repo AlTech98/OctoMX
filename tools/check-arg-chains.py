@@ -12,6 +12,8 @@
 # an edit elsewhere in the file does not touch it. Only a chain whose earlier values can never hold outside text
 # (numbers in a variable, OctoMX's own words, addresses made from numbers) belongs there; a chain with outside text
 # is written as one .arg(a, b) call instead (QString::number() for a number).
+# [lang-1] A chain that starts with MX_TT("...") is a mx::TypedText, not a QString::arg chain: its .arg / .num / .user
+# calls collect the values and the text is filled once (src/api/typed_text.cpp fill()); it is not counted.
 import os
 import re
 import sys
@@ -97,6 +99,42 @@ def strip_comments(src):
     return ''.join(out)
 
 
+def masked(src):
+    """string and character literals blanked (same length): parentheses inside them do not count"""
+    return re.sub(r'"(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\'', lambda x: '"' + ' ' * (len(x.group(0)) - 2) + '"', src)
+
+
+def typed_chain(ms, at):
+    """[lang-1] the chain that holds the .arg( at `at` starts with MX_TT(...) (a mx::TypedText, mx/typed_text.h): its
+    values are collected and filled in one pass (typed_text.cpp fill()), a value is never searched for a %n again"""
+    i = at
+    while True:
+        j = i - 1
+        while j >= 0 and ms[j] in ' \t\n':
+            j -= 1
+        if j < 0 or ms[j] != ')':
+            return False
+        depth = 0
+        k = j
+        while k >= 0:
+            if ms[k] == ')':
+                depth += 1
+            elif ms[k] == '(':
+                depth -= 1
+                if depth == 0:
+                    break
+            k -= 1
+        if k < 0:
+            return False
+        head = ms[:k].rstrip()
+        if re.search(r'\bMX_TT$', head):
+            return True
+        m = re.search(r'\.\s*(arg|num|user|maybe|ours)$', head)
+        if not m:
+            return False
+        i = m.start()
+
+
 def chains():
     found = []
     for dp, dn, fn in os.walk(os.path.join(ROOT, 'src')):
@@ -107,6 +145,7 @@ def chains():
             p = os.path.join(dp, f)
             rel = os.path.relpath(p, ROOT).replace(os.sep, '/')
             src = strip_comments(open(p, encoding='utf-8', errors='replace').read())
+            ms = masked(src)
             for m in re.finditer(r'\.arg\(', src):
                 inner, end = args_of(src, m.end() - 1)
                 if inner is None or not re.match(r'\s*\.arg\(', src[end + 1:end + 40]):
@@ -114,6 +153,8 @@ def chains():
                 a = ' '.join(inner.split())
                 if top_level_commas(a) or NUMBER.match(a):
                     continue   # several values at once (or a width form), or a number
+                if typed_chain(ms, m.start()):
+                    continue   # [lang-1] a typed text: one pass by its type
                 found.append((rel, src.count('\n', 0, m.start()) + 1, a))
     return found
 

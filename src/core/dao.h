@@ -28,8 +28,8 @@ struct DownloadRecord {
     qint64     size = 0;
     FileHashes hashes;
     int        state = 0;            // mx::TransferState
-    QString    statusText;
-    QString    errorText;
+    ShownText  statusText;   // [lang-1] review 3: typed while the program runs (mx/typed_text.h)
+    ShownText  errorText;
     QString    saveDir;              // requested directory (empty = incoming dir)
     QString    savePath;             // final absolute path once known
     QString    uri;                  // original link / .torrent path

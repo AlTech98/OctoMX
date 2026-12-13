@@ -564,7 +564,7 @@ int Cli::diagWatch(QStringList a)
             for (const DiagItem &it : g.items)
                 if (it.id.startsWith(prefix)) parts << QStringLiteral("%1=%2 (%3)").arg(it.id, it.result, it.details);
         const QString net = [&] {
-            for (const NetworkStatus &st : core->network()->networks()) if (st.net == Net::Kad) return st.statusText;
+            for (const NetworkStatus &st : core->network()->networks()) if (st.net == Net::Kad) return QString(st.statusText);
             return QString();
         }();
         say(QStringLiteral("watch %1 | %2 | %3").arg(QTime::currentTime().toString(QStringLiteral("HH:mm:ss")), parts.join(QStringLiteral(" | ")), net));

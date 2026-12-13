@@ -26,6 +26,7 @@
 #include "mx/log_text.h"
 #include "mx/net_policy.h"
 #include "mx/settings_keys.h"
+#include "mx/ui_text.h"
 
 namespace mx {
 
@@ -52,7 +53,7 @@ BtPlugin::BtPlugin(QObject *parent) : NetworkPlugin(parent)
     m_events = new BitTorrentEvents(this);
     m_status.net = Net::BitTorrent;
     m_status.state = ConnState::Disconnected;
-    m_status.statusText = QStringLiteral("Offline");
+    m_status.statusText = MX_TT("Offline");
     m_clock.start();
     m_hashPool.setMaxThreadCount(1);
     m_libraryPool.setMaxThreadCount(1);
@@ -162,7 +163,7 @@ void BtPlugin::start()
     const Config cfg = m_cfg;
     toWorker([w, cfg] { w->goOnline(cfg); });
     m_status.state = ConnState::Connecting;
-    m_status.statusText = QStringLiteral("Starting...");
+    m_status.statusText = MX_TT("Starting...");
     emit statusChanged(m_status);
     if (m_hidden)
         m_hidden->start();
@@ -342,7 +343,7 @@ QList<ServerEntry> BtPlugin::servers() const
     const ConnState dhtState = !m_started || !m_cfg.dht ? ConnState::Disconnected
                                : m_status.peers > 0     ? ConnState::Connected
                                                         : ConnState::Connecting;
-    auto add = [&](const QString &addr, const QString &desc, bool isStatic, ConnState st) {
+    auto add = [&](const QString &addr, const TypedText &desc, bool isStatic, ConnState st) {
         ServerEntry e;
         e.net = Net::BitTorrent;
         e.id = addr;
@@ -352,20 +353,21 @@ QList<ServerEntry> BtPlugin::servers() const
         e.name = parseHostPort(addr, &host, &port, 6881) ? host : addr;
         e.state = st;
         e.description = desc;
+        e.ownDescription = true;   // [lang-1]
         e.isStatic = isStatic;
         // [core-5] a DHT row counts nodes, not users
         if (st == ConnState::Connected && !addr.contains(QLatin1String("://"))) {
             e.nodes = m_status.peers;
-            e.description += QStringLiteral(", %1").arg(countNoun(m_status.peers, QStringLiteral("node")));
+            e.description = MX_TT("%1, %2").arg(desc).arg(typedNoun(m_status.peers, MX_TR("node")));
         }
         out << e;
     };
     for (const QString &n : m_cfg.bootstrapNodes)
-        add(n, QStringLiteral("DHT bootstrap router"), false, dhtState);
+        add(n, MX_TT("DHT bootstrap router"), false, dhtState);
     for (const QString &n : m_userNodes)
-        add(n, QStringLiteral("DHT node (user-added)"), true, dhtState);
+        add(n, MX_TT("DHT node (user-added)"), true, dhtState);
     for (const QString &t : m_userTrackers)
-        add(t, QStringLiteral("Tracker (added to all public torrents)"), true,
+        add(t, MX_TT("Tracker (added to all public torrents)"), true,
             m_started ? ConnState::Connected : ConnState::Disconnected);
     return out;
 }
@@ -446,10 +448,10 @@ void BtPlugin::setSharedFiles(const QList<SharedFile> &files)
         if (!seedLibrary || !paths.contains(path))
             drop << qMakePair(path, id);
     });
-    const QString why = seedLibrary ? QStringLiteral("Stopped: the file is no longer shared")
-                                    : QStringLiteral("Stopped: shared files are not offered on BitTorrent any more");
+    const TypedText why = seedLibrary ? MX_TT("Stopped: the file is no longer shared")
+                                      : MX_TT("Stopped: shared files are not offered on BitTorrent any more");
     for (const auto &d : std::as_const(drop)) {
-        qCInfo(lcBt) << "not seeding" << userText(d.first) << "any more:" << why;
+        qCInfo(lcBt) << "not seeding" << userText(d.first) << "any more:" << why.logged();
         Worker *w = m_worker;
         const QString id = d.second;
         toWorker([w, id, why] { w->endUploads(id, why); });
@@ -509,7 +511,7 @@ QString BtPlugin::addTorrent(const QString &uri, const QByteArray &torrentFile, 
         return QString();
     };
     if (!m_inited)
-        return fail(QStringLiteral("BitTorrent plugin not initialised"));
+        return fail(MX_TR("BitTorrent plugin not initialised"));
     auto atp = std::make_shared<lt::add_torrent_params>();
     Record rec;
     rec.savePath = QDir::cleanPath(saveDir.isEmpty() ? defaultSaveDir() : saveDir);
@@ -525,26 +527,26 @@ QString BtPlugin::addTorrent(const QString &uri, const QByteArray &torrentFile, 
         const QUrl url(u);
         const QString local = url.isLocalFile() ? url.toLocalFile() : u;
         if (!QFileInfo(local).isFile())
-            return fail(QStringLiteral("Unsupported link or file not found: %1").arg(u));
+            return fail(MX_TR("Unsupported link or file not found: %1").arg(outsideText(u)));
         bytes = readFile(local, kMaxTorrentFile);
         if (bytes.isEmpty())
-            return fail(QStringLiteral("Cannot read %1").arg(local));
+            return fail(MX_TR("Cannot read \"%1\"").arg(outsideText(local)));
     }
     if (!bytes.isEmpty()) {
         lt::error_code ec;
         *atp = lt::load_torrent_buffer(lt::span<char const>(bytes.constData(), bytes.size()), ec, lt::load_torrent_limits{});
         if (ec || !atp->ti)
-            return fail(QStringLiteral("Invalid .torrent: %1").arg(QString::fromStdString(ec.message())));
+            return fail(MX_TR("Invalid .torrent: %1").arg(QString::fromStdString(ec.message())));
     } else if (u.startsWith(QLatin1String("magnet:"), Qt::CaseInsensitive)) {
         lt::error_code ec;
         lt::parse_magnet_uri(u.toStdString(), *atp, ec);
         if (ec)
-            return fail(QStringLiteral("Invalid magnet link: %1").arg(QString::fromStdString(ec.message())));
+            return fail(MX_TR("Invalid magnet link: %1").arg(QString::fromStdString(ec.message())));
         rec.uri = u;
         rec.name = QString::fromStdString(atp->name);
         addExtraTrackers(*atp, m_cfg.extraTrackers);   // [trk-1]
     } else {
-        return fail(QStringLiteral("Nothing to add (no magnet link and no .torrent data)"));
+        return fail(MX_TR("Nothing to add (no magnet link and no .torrent data)"));
     }
     if (paused)
         atp->flags = (lt::torrent_flags::default_flags | lt::torrent_flags::paused) & ~lt::torrent_flags::auto_managed;
@@ -559,7 +561,7 @@ QString BtPlugin::addParams(std::shared_ptr<lt::add_torrent_params> atp, Record 
     const lt::info_hash_t ih = atp->ti ? atp->ti->info_hashes() : atp->info_hashes;
     if (!ih.has_v1() && !ih.has_v2()) {
         if (error)
-            *error = QStringLiteral("No info-hash");
+            *error = MX_TR("No info-hash");
         return QString();
     }
     const QString id = hexId(ih);
@@ -657,7 +659,7 @@ QString BtPlugin::addParams(std::shared_ptr<lt::add_torrent_params> atp, Record 
     if (m_isHidden) snap.ranOpenly = false;
     if (m_started && !(atp->flags & lt::torrent_flags::paused) && rec.startAfter <= QDateTime::currentMSecsSinceEpoch()) {   // [i2p-1] see snapshotFromParams()
         snap.state = atp->ti ? TransferState::FindingSources : TransferState::FindingSources;
-        snap.statusText = atp->ti ? QStringLiteral("Starting") : QStringLiteral("Fetching metadata");
+        snap.statusText = atp->ti ? MX_TR("Starting") : MX_TR("Fetching metadata");
     }
     showI2pWait(snap);
     m_snap.insert(id, snap);
@@ -710,7 +712,7 @@ void BtPlugin::fetchUrl(const QString &url, const QString &saveDir, bool paused,
                 return;
             }
             if (err.isEmpty())
-                err = QStringLiteral("not a .torrent file");
+                err = MX_TR("not a .torrent file");
         }
         qCInfo(lcBt) << "fetching" << userText(url) << "failed:" << err;
         emit m_events->urlTorrentFailed(url, err);
@@ -753,7 +755,7 @@ void BtPlugin::pauseTorrent(const QString &id)
     m_pausedHere.insert(id);   // [i2p-2] keepPaused()
     if (!it->finished) {
         it->state = TransferState::Paused;
-        it->statusText = QStringLiteral("Paused");
+        it->statusText = MX_TR("Paused");
     }
     it->rateDownBps = it->rateUpBps = 0;
     noteChanged(id);
@@ -776,7 +778,7 @@ void BtPlugin::resumeTorrent(const QString &id)
     }
     if (it->state == TransferState::Paused || it->state == TransferState::Error) {
         it->state = TransferState::FindingSources;
-        it->statusText = QStringLiteral("Resuming");
+        it->statusText = MX_TR("Resuming");
     }
     noteChanged(id);
     Worker *w = m_worker;
@@ -800,7 +802,7 @@ bool BtPlugin::setSeedingPaused(const QString &id, bool paused)
         it->paused = true;
         it->rateDownBps = it->rateUpBps = 0;
         if (it->finished)
-            it->statusText = QStringLiteral("Completed, paused");
+            it->statusText = MX_TR("Completed, paused");
     }
     noteChanged(id);
     Worker *w = m_worker;
@@ -1012,17 +1014,17 @@ bool BtPlugin::startSeed(const QString &path, QString *error, bool background)
         return false;
     };
     if (!m_inited)
-        return fail(QStringLiteral("BitTorrent plugin not initialised"));
+        return fail(MX_TR("BitTorrent plugin not initialised"));
     if (!fi.exists() || !fi.isFile())
-        return fail(QStringLiteral("File not found: %1").arg(path));
+        return fail(MX_TR("File not found: %1").arg(outsideText(path)));
     if (!fi.isReadable())
-        return fail(QStringLiteral("File not readable: %1").arg(path));
+        return fail(MX_TR("File not readable: %1").arg(outsideText(path)));
     if (fi.size() <= 0)
-        return fail(QStringLiteral("Cannot seed an empty file"));
+        return fail(MX_TR("Cannot seed an empty file"));
     {
         QFile f(fi.absoluteFilePath());
         if (!f.open(QIODevice::ReadOnly))
-            return fail(QStringLiteral("Cannot open %1: %2").arg(path, f.errorString()));
+            return fail(MX_TR("Cannot open %1: %2").arg(outsideText(path), f.errorString()));
     }
     const QString c = canonicalPath(path);
     if (error)
@@ -1158,7 +1160,7 @@ void BtPlugin::onSeedHashed(const QString &path, const QByteArray &torrent, cons
     m_hashing.remove(path);
     if (m_haveShared && !m_seedWanted.contains(path)) {   // [net-3] unshared while it was hashed
         qCInfo(lcBt) << "not seeding" << userText(path) << ": no longer shared";
-        emit m_events->seedFailed(path, QStringLiteral("no longer shared"));
+        emit m_events->seedFailed(path, MX_TR("no longer shared"));
         return;
     }
     QString err = error;

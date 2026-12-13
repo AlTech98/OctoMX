@@ -21,7 +21,7 @@ TransferInfo dl(const QString &id, TransferState st, const QString &status, qint
     t.id = id;
     t.name = id + QStringLiteral(".mp3");
     t.state = st;
-    t.statusText = status;
+    t.statusText = mx::ShownText::untyped(status);
     t.done = done;
     t.size = size;
     return t;
@@ -34,7 +34,7 @@ TransferSource srcRow(const QString &user, const QString &status, int rate = 0)
     s.user.id = user;
     s.user.name = user;
     s.connection = QStringLiteral("DSL");
-    s.statusText = status;
+    s.statusText = mx::ShownText::untyped(status);
     s.rateBps = rate;
     return s;
 }

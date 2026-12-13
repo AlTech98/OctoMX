@@ -43,7 +43,7 @@ private:
     void onGetData();
     void onGetFinished();
     void absorb(QNetworkReply *r, bool wholeEntity);
-    void finish(bool ok, const QString &error = QString(), bool permanent = false);
+    void finish(bool ok, const TypedText &error = TypedText(), bool permanent = false);
     bool handleErrorStatus(int st, QNetworkReply *r);   // true if finished
     QNetworkReply *track(QNetworkReply *r);
 

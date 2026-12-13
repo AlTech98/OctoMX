@@ -128,6 +128,17 @@ public:
     // after the core has shut down: install a ready update (and start the new version after Restart
     // Now). Returns true when a new process was started.
     static bool finishOnExit();
+    // [lang-1] start this program file again with the options of this run (it waits for this process to end);
+    // newLanguage: without --language and MX_LANGUAGE, so the language just chosen shows
+    static bool startProgramAgain(bool newLanguage = false, qint64 *startedPid = nullptr);
+    // [lang-1] whether the process is still there (tests: s_processRunningHook)
+    static bool processRunning(qint64 pid);
+    static std::function<bool(qint64 pid)> s_processRunningHook;
+    // [lang-1] review 3: when the process started (an opaque stamp; 0 = unknown or gone): the same pid with
+    // another stamp is another program that got the number (tests: s_processStartHook)
+    static qint64 processStartStamp(qint64 pid);
+    static std::function<qint64(qint64 pid)> s_processStartHook;
+    static QStringList withoutForcedLanguage(const QStringList &args);
     static bool hasPendingInstall();
     // the result of startupRecovery() for the first window: "Updated to ..." (from, to) or a problem
     static QString justUpdatedFrom();

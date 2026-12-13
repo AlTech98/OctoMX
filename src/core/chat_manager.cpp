@@ -8,6 +8,7 @@
 
 #include "mx/log_text.h"
 #include "mx/settings_keys.h"
+#include "mx/ui_text.h"
 
 #include <QtCore/QDateTime>
 #include <QtCore/QRandomGenerator>
@@ -16,8 +17,8 @@
 namespace mx {
 
 namespace {
-const QString kOffline = QStringLiteral("Chat is offline: no chat network is available.");
-const QString kNotConnected = QStringLiteral("Not connected to the OctoMX network yet. Please wait or press Connect.");
+const QString kOffline = MX_TR("Chat is offline: no chat network is available.");
+const QString kNotConnected = MX_TR("Not connected to the OctoMX network yet. Please wait or press Connect.");
 }
 
 ChatManager::ChatManager(Settings *settings, NetworkManager *network, UserManager *users, UserListsDao *dao,
@@ -73,7 +74,7 @@ ChatManager::ChatManager(Settings *settings, NetworkManager *network, UserManage
                 // the backend dropped every room
                 const QStringList ids = m_joinOrder;
                 for (const QString &id : ids) {
-                    system(id, QStringLiteral("Disconnected from the chat network."));
+                    system(id, MX_TR("Disconnected from the chat network."));
                 }
             }
             m_wasConnected = connected;
@@ -93,7 +94,7 @@ ChatManager::ChatManager(Settings *settings, NetworkManager *network, UserManage
         connect(m_users, &UserService::whoisResult, this, [this](const UserRef &u, const QVariantMap &info) {
             const QString room = m_pendingWhois.take(u.key());
             if (room.isNull()) return;
-            system(room, QStringLiteral("Whois %1:").arg(u.name.isEmpty() ? u.id : u.name));
+            system(room, MX_TR("Whois %1:").arg(outsideText(u.name.isEmpty() ? u.id : u.name)));
             for (auto it = info.constBegin(); it != info.constEnd(); ++it)
                 system(room, QStringLiteral("  %1: %2").arg(it.key(), it.value().toString()));
         });
@@ -365,7 +366,7 @@ void ChatManager::sendMessage(const QString &roomId, const QString &text)
     case ChatCommand::Text:
     case ChatCommand::Me: {
         if (c.type == ChatCommand::Me && c.text.isEmpty()) {
-            system(roomId, QStringLiteral("Usage: /me <action>"), ChatKind::Error);
+            system(roomId, MX_TR("Usage: /me <action>"), ChatKind::Error);
             return;
         }
         if (!m_backend) { system(roomId, kOffline); return; }
@@ -385,13 +386,13 @@ void ChatManager::sendMessage(const QString &roomId, const QString &text)
     case ChatCommand::Topic:
         if (c.text.isEmpty()) {
             const QString t = m_joined.value(roomId).topic;
-            system(roomId, t.isEmpty() ? QStringLiteral("No topic is set.") : QStringLiteral("Topic: ") + t, ChatKind::Topic);
+            system(roomId, t.isEmpty() ? MX_TR("No topic is set.") : MX_TR("Topic: %1").arg(outsideText(t)), ChatKind::Topic);
         } else {
             setTopic(roomId, c.text);
         }
         return;
     case ChatCommand::Join:
-        if (c.target.isEmpty()) system(roomId, QStringLiteral("Usage: /join <room>"), ChatKind::Error);
+        if (c.target.isEmpty()) system(roomId, MX_TR("Usage: /join <room>"), ChatKind::Error);
         else joinRoom(c.target);
         return;
     case ChatCommand::Part: {
@@ -405,12 +406,12 @@ void ChatManager::sendMessage(const QString &roomId, const QString &text)
     }
     case ChatCommand::Msg: {
         if (c.target.isEmpty() || c.text.isEmpty()) {
-            system(roomId, QStringLiteral("Usage: /msg <user> <text>"), ChatKind::Error);
+            system(roomId, MX_TR("Usage: /msg <user> <text>"), ChatKind::Error);
             return;
         }
         const UserRef u = resolveUser(c.target, roomId);
         if (!u.isValid()) {
-            system(roomId, QStringLiteral("No such user: %1").arg(c.target), ChatKind::Error);
+            system(roomId, MX_TR("No such user: %1").arg(outsideText(c.target)), ChatKind::Error);
             return;
         }
         sendPrivateMessage(u, c.text);
@@ -419,7 +420,7 @@ void ChatManager::sendMessage(const QString &roomId, const QString &text)
     case ChatCommand::Ignore:
     case ChatCommand::Unignore: {
         if (c.target.isEmpty()) {
-            system(roomId, QStringLiteral("Usage: /%1 <user>").arg(c.name), ChatKind::Error);
+            system(roomId, MX_TR("Usage: /%1 <user>").arg(outsideText(c.name)), ChatKind::Error);
             return;
         }
         UserRef u = resolveUser(c.target, roomId);
@@ -434,12 +435,12 @@ void ChatManager::sendMessage(const QString &roomId, const QString &text)
         }
         const bool on = c.type == ChatCommand::Ignore;
         if (m_users) m_users->ignore(u, on);
-        system(roomId, on ? QStringLiteral("%1 is now ignored.").arg(u.name) : QStringLiteral("%1 is no longer ignored.").arg(u.name));
+        system(roomId, on ? MX_TR("%1 is now ignored.").arg(outsideText(u.name)) : MX_TR("%1 is no longer ignored.").arg(outsideText(u.name)));
         return;
     }
     case ChatCommand::Whois: {
         if (c.target.isEmpty()) {
-            system(roomId, QStringLiteral("Usage: /whois <user>"), ChatKind::Error);
+            system(roomId, MX_TR("Usage: /whois <user>"), ChatKind::Error);
             return;
         }
         UserRef u = resolveUser(c.target, roomId);
@@ -461,7 +462,7 @@ void ChatManager::sendMessage(const QString &roomId, const QString &text)
         return;
     case ChatCommand::Motd: {
         const QString motd = m_joined.value(roomId).motd;
-        if (motd.isEmpty()) system(roomId, QStringLiteral("No message of the day is set."));
+        if (motd.isEmpty()) system(roomId, MX_TR("No message of the day is set."));
         else for (const QString &l : motd.split(QLatin1Char('\n'))) system(roomId, l, ChatKind::Motd);
         return;
     }
@@ -471,7 +472,7 @@ void ChatManager::sendMessage(const QString &roomId, const QString &text)
         m_backend->setMotd(roomId, c.text);
         return;
     case ChatCommand::Unknown:
-        system(roomId, QStringLiteral("Unknown command: /%1. Type /help for a list of commands.").arg(c.name), ChatKind::Error);
+        system(roomId, MX_TR("Unknown command: /%1. Type /help for a list of commands.").arg(outsideText(c.name)), ChatKind::Error);
         return;
     }
 }
@@ -491,7 +492,7 @@ void ChatManager::sendPrivateMessage(const UserRef &to, const QString &text)
         m.text = text;
         if (!m.from.isValid()) {
             m.kind = ChatKind::Error;
-            m.text = QStringLiteral("Not connected to %1 yet.").arg(netName(to.net));
+            m.text = MX_TR("Not connected to %1 yet.").arg(netName(to.net));
             emit messageReceived(m);
             return;
         }

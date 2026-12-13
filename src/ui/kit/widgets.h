@@ -40,6 +40,7 @@ public:
     bool isSelected() const { return m_selected || isChecked(); }
     // blank slot (unused tab-strip slot): no text, not clickable
     void setBlank(bool b) { m_blank = b; setEnabled(!b); update(); }
+    bool hasIcon() const { return m_hasIcon; }   // [lang-1] the fit detector
     QSize sizeHint() const override;
 
 protected:
@@ -89,6 +90,12 @@ public:
     void setText(const QString &t) { m_text = t; update(); }
     QString text() const { return m_text; }
     void setAlignment(int hAlign) { m_align = hAlign; update(); }
+    int alignment() const { return m_align; }   // [lang-1] the fit detector
+    // [lang-1] a translation that does not fit one line: the text wraps at word ends from the top
+    // (kit/fit_layout.cpp makes the control higher first); English never wraps
+    void setWrapping(bool on) { m_wrap = on; update(); }
+    bool wrapping() const { return m_wrap; }
+    QRect wrappedRect() const;   // the area the wrapped text takes (wrapping() only)
 
 protected:
     void paintEvent(QPaintEvent *) override;
@@ -96,6 +103,7 @@ protected:
 private:
     QString m_text;
     int m_align = Qt::AlignLeft;
+    bool m_wrap = false;
 };
 
 class PushButton : public QPushButton {
@@ -153,6 +161,7 @@ class LegendItem : public QWidget {
 public:
     LegendItem(const QString &colorKey, const QString &text, QWidget *parent = nullptr);
     QSize sizeHint() const override;
+    QString text() const { return m_text; }   // [lang-1] the fit detector
 
 protected:
     void paintEvent(QPaintEvent *) override;

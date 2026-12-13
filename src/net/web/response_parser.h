@@ -17,7 +17,8 @@ using ItemContext = QVariantList;
 
 struct ParseResult {
     bool ok = false;               // the document could be read (possibly with 0 items)
-    QString error;
+    QString error;                 // English (why.english())
+    TypedText why;                 // [lang-1] review 3: the same, typed for the Connection Test
     int rawItems = 0;              // items found in the document
     int skipped = 0;               // items dropped (malformed / no hash / no name)
     qint64 total = -1;             // [iss-2] matches the index says it has (response.total), -1 = not said
@@ -40,6 +41,7 @@ QString variantText(const QVariant &v);
 
 // The JSON document as a QVariant (map/list) or invalid + *error. Rejects documents > 4 MB.
 QVariant parseJsonVariant(const QByteArray &body, QString *error);
+QVariant parseJsonVariant(const QByteArray &body, TypedText *error);   // [lang-1] review 3: the reason typed
 
 // Add the details document to the innermost item of ctx under `key` and re-extract the record.
 bool applyDetails(const ProviderDef &def, ItemContext ctx, const QByteArray &body, TorrentRecord *rec);

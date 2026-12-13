@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // [str-1] OctoMX core: the small HTTP/1.1 server of the streaming API (see http_server.h).
 #include "core/stream/http_server.h"
+#include "mx/ui_text.h"
 
 #include "core/log.h"
 #include "mx/net_policy.h"
@@ -403,8 +404,8 @@ bool HttpServer::listen(const QList<QHostAddress> &addresses, quint16 port, QStr
                 continue;
             }
             if (error)
-                *error = busy ? QStringLiteral("Port %1 is in use by another program on %2.").arg(p).arg(a.toString())
-                              : QStringLiteral("Cannot listen on %1 port %2: %3").arg(a.toString()).arg(p).arg(s->errorString());
+                *error = busy ? MX_TR("Port %1 is in use by another program on %2.").arg(QString::number(p), outsideText(a.toString()))
+                              : MX_TR("Cannot listen on %1 port %2: %3").arg(outsideText(a.toString()), QString::number(p), outsideText(s->errorString()));
             if (inUse) *inUse = busy;
             delete s;
             close();
@@ -417,7 +418,7 @@ bool HttpServer::listen(const QList<QHostAddress> &addresses, quint16 port, QStr
         m_addresses << a;
     }
     if (m_servers.isEmpty()) {
-        if (error) *error = QStringLiteral("No address to listen on.");
+        if (error) *error = MX_TR("No address to listen on.");
         return false;
     }
     m_port = p;

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // RatsNode: see rats_node.h. The only translation unit (with nothing else) that includes librats.
 #include "rats_node.h"
+#include "mx/ui_text.h"
 
 #include <QtCore/QCoreApplication>
 #include <QtCore/QDir>
@@ -297,7 +298,7 @@ bool RatsNode::Shared::build(quint16 listenPort, QString *error)
         for (const QString &t : cfg.jsonTypes) registerJsonType(t.toStdString());
 
     if (!n.start()) {
-        if (error) *error = QStringLiteral("cannot listen on port %1").arg(listenPort);
+        if (error) *error = MX_TR("cannot listen on port %1").arg(listenPort);
         node->stop();
         node.reset();
         json = nullptr;

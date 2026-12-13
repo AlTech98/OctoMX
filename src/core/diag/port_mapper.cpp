@@ -20,6 +20,7 @@
 
 #include "mx/log_text.h"
 #include "mx/net_policy.h"
+#include "mx/ui_text.h"
 
 #include <thread>
 
@@ -42,12 +43,12 @@ QString xmlEscape(const QString &s) { return s.toHtmlEscaped(); }
 QString pmpResultText(int code)
 {
     switch (code) {
-    case 1: return QStringLiteral("NAT-PMP version not supported");
-    case 2: return QStringLiteral("NAT-PMP refused (not authorized)");
-    case 3: return QStringLiteral("NAT-PMP network failure (the router has no internet address)");
-    case 4: return QStringLiteral("NAT-PMP out of resources");
-    case 5: return QStringLiteral("NAT-PMP operation not supported");
-    default: return QStringLiteral("NAT-PMP error %1").arg(code);
+    case 1: return MX_TR("NAT-PMP version not supported");
+    case 2: return MX_TR("NAT-PMP refused (not authorized)");
+    case 3: return MX_TR("NAT-PMP network failure (the router has no internet address)");
+    case 4: return MX_TR("NAT-PMP out of resources");
+    case 5: return MX_TR("NAT-PMP operation not supported");
+    default: return MX_TR("NAT-PMP error %1").arg(code);
     }
 }
 
@@ -93,7 +94,7 @@ PortMapper::PortMapper(QObject *parent)
             return;
         }
         m_pmpDiscovering = false;
-        m_router.natPmpError = QStringLiteral("no answer from %1").arg(m_router.gateway.isEmpty() ? QStringLiteral("the gateway") : m_router.gateway);
+        m_router.natPmpError = m_router.gateway.isEmpty() ? MX_TR("no answer from the gateway") : MX_TR("no answer from the router at %1").arg(outsideText(m_router.gateway));
         discoveryFinished();
     });
 }
@@ -130,7 +131,7 @@ void PortMapper::setEnabled(bool upnp, bool natpmp, const QString &offReason)
             Entry &e = m_entries[k];
             if (e.m.result == PortMapping::Mapped && m_router.upnpFound)
                 deleteUpnp(e.m.proto, e.m.externalPort, [](bool, const QString &) {});
-            setResult(e, PortMapping::Off, offReason.isEmpty() ? QStringLiteral("port mapping is switched off (Settings, Internet Connection)") : offReason);
+            setResult(e, PortMapping::Off, offReason.isEmpty() ? MX_TR("port mapping is switched off (Settings, Internet Connection)") : offReason);
         }
         m_pump.stop();
         // a discovery still in flight must not report anything any more
@@ -168,7 +169,7 @@ void PortMapper::setWanted(const QList<Want> &wants)
             e.m.proto = w.proto;
             e.m.internalPort = w.port;
             e.m.result = (m_upnp || m_natpmp) ? PortMapping::Pending : PortMapping::Off;
-            if (!m_upnp && !m_natpmp) e.m.error = QStringLiteral("port mapping is switched off (Settings, Internet Connection)");
+            if (!m_upnp && !m_natpmp) e.m.error = MX_TT("port mapping is switched off (Settings, Internet Connection)");
             m_entries.insert(k, e);
             m_order << k;
             emit mappingChanged(e.m);
@@ -298,7 +299,7 @@ QList<AdapterAddr> searchAdapters()
     QList<AdapterAddr> want = adapterAddresses();
     if (want.isEmpty()) {
         const QHostAddress src = localAddressTowards(QHostAddress(QStringLiteral("8.8.8.8")), 53);
-        if (!src.isNull()) want << AdapterAddr{QStringLiteral("default route"), src, 0};
+        if (!src.isNull()) want << AdapterAddr{MX_TR("default route"), src, 0};
     }
     return want;
 }
@@ -442,7 +443,7 @@ void PortMapper::startDiscovery()
     if (m_upnp && forceWindows) {
         qCInfo(lcDiag) << "UPnP: own discovery skipped (MX_UPNP_FORCE_WINDOWS=1), asking Windows";
         m_router.searchSkipped = true;
-        m_router.upnpError = QStringLiteral("own search skipped");
+        m_router.upnpError = MX_TR("own search skipped");
     } else if (m_upnp) {
         if (!m_testDescription.isEmpty()) {
             m_locations << m_testDescription;
@@ -472,7 +473,7 @@ void PortMapper::startDiscovery()
             }
             ensureSearchSockets();
             for (SearchSocket &so : m_search) so.answers = 0;
-            if (m_search.isEmpty()) m_router.upnpError = QStringLiteral("no network adapter with an IPv4 address to search on");
+            if (m_search.isEmpty()) m_router.upnpError = MX_TR("no network adapter with an IPv4 address to search on");
             upnpRunning = !m_search.isEmpty() || m_descPending > 0;
             if (!m_search.isEmpty()) {
                 sendSearches(0);
@@ -487,7 +488,7 @@ void PortMapper::startDiscovery()
         m_pmpDiscovering = true;
         natPmpStart();
     } else if (m_natpmp) {
-        m_router.natPmpError = QStringLiteral("no default gateway found");
+        m_router.natPmpError = MX_TR("no default gateway found");
     }
     if (!upnpRunning && !m_pmpDiscovering) discoveryFinished();
 }
@@ -649,10 +650,10 @@ void PortMapper::ssdpDone()
     recordAdapters();
     if (m_locations.isEmpty() && m_descPending == 0 && m_candidates.isEmpty()) {
         if (m_router.upnpError.isEmpty())
-            m_router.upnpError = m_router.ssdpReplies > 0 ? QStringLiteral("devices answered, but none is an internet gateway")
+            m_router.upnpError = m_router.ssdpReplies > 0 ? MX_TR("devices answered, but none is an internet gateway")
                                                           : m_router.unicastTried
-                                                              ? QStringLiteral("no UPnP router answered, also not when asked directly (a firewall on this computer can hide the router's answer)")
-                                                              : QStringLiteral("no UPnP router answered (a firewall on this computer can hide the router's answer)");
+                                                              ? MX_TR("no UPnP router answered, also not when asked directly (a firewall on this computer can hide the router's answer)")
+                                                              : MX_TR("no UPnP router answered (a firewall on this computer can hide the router's answer)");
         if (!m_pmpDiscovering) discoveryFinished();
         return;
     }
@@ -679,7 +680,7 @@ void PortMapper::fetchDescription(const QUrl &url)
         --m_descPending;
         if (!m_router.searching) return;
         if (r->error() != QNetworkReply::NoError) {
-            m_router.upnpError = QStringLiteral("router description %1: %2").arg(url.toString(), r->errorString());
+            m_router.upnpError = MX_TR("router description %1: %2").arg(outsideText(url.toString()), outsideText(r->errorString()));
         } else {
             QXmlStreamReader x(r->readAll());
             QString urlBase, friendly, manu, model, curType, curCtl, el;
@@ -718,7 +719,7 @@ void PortMapper::fetchDescription(const QUrl &url)
                 }
             }
             if (services.isEmpty()) {
-                m_router.upnpError = QStringLiteral("%1 offers no port mapping service").arg(friendly.isEmpty() ? url.host() : friendly);
+                m_router.upnpError = MX_TR("%1 offers no port mapping service").arg(outsideText(friendly.isEmpty() ? url.host() : friendly));
             } else {
                 // WANIPConnection before WANPPPConnection
                 std::stable_sort(services.begin(), services.end(), [](const auto &a, const auto &b) {
@@ -816,15 +817,19 @@ void PortMapper::chooseRouter()
         m_router.others.clear();
         for (int i = 1; i < m_candidates.size(); ++i) {
             const RouterInfo &c = m_candidates.at(i);
-            m_router.others << QStringLiteral("%1 at %2, internet address %3").arg(c.friendlyName.isEmpty() ? QStringLiteral("a router") : c.friendlyName, c.address,
-                                                                               c.upnpWan.isEmpty() ? QStringLiteral("unknown") : c.upnpWan);
+            // [lang-1] review 2: the device's own name has a place of its own; our words are whole texts
+            // [lang-1] review 3: the classic wording; "a router" and "unknown" texts of ours, the rest as it is
+            m_router.others << MX_TT("%1 at %2, internet address %3")
+                                   .arg(c.friendlyName.isEmpty() ? MX_TT("a router") : TypedText::outside(c.friendlyName))
+                                   .user(c.address)
+                                   .arg(c.upnpWan.isEmpty() ? MX_TT("unknown") : TypedText::outside(c.upnpWan));
         }
         qCInfo(lcDiag).noquote() << QStringLiteral("UPnP router: %1 (%2 %3) at %4%5, internet address %6, this computer %7, found by %8%9%10")
                                        .arg(userText(best.friendlyName), best.manufacturer, best.model, userText(best.address),
                                             best.address == gw ? QStringLiteral(" (default gateway)") : QStringLiteral(" (NOT the default gateway %1)").arg(userText(gw)),
                                             best.upnpWan.isEmpty() ? QStringLiteral("unknown") : userText(best.upnpWan), userText(best.localAddress), m_router.foundBy,
                                             m_router.answeredOn.isEmpty() ? QString() : QStringLiteral(" (%1)").arg(userText(m_router.answeredOn)),
-                                            m_router.others.isEmpty() ? QString() : QStringLiteral("; also answered: ") + userText(m_router.others.join(QStringLiteral("; "))));
+                                            m_router.others.isEmpty() ? QString() : QStringLiteral("; also answered: ") + userText(typedList(m_router.others).english()));
         m_pmpDiscovering = false;
         m_pmpTimer.stop();
     }
@@ -844,7 +849,7 @@ void PortMapper::natPmpStart()
         if (mine.isNull() || netpolicy::localAddressTowards(gw) != mine) {
             m_pmpDiscovering = false;
             m_pmpTimer.stop();
-            m_router.natPmpError = QStringLiteral("the gateway is not reached through the chosen adapter");
+            m_router.natPmpError = MX_TR("the gateway is not reached through the chosen adapter");
             QTimer::singleShot(0, this, [this] { discoveryFinished(); });
             return;
         }
@@ -939,13 +944,13 @@ void PortMapper::discoveryFinished()
     m_router.searched = true;
     m_router.when = QDateTime::currentDateTime();
     if (!m_router.upnpFound && !m_router.natPmpAnswered && !m_router.winNat) {
-        QStringList parts;
-        parts << (m_upnp ? QStringLiteral("UPnP: %1").arg(m_router.upnpError.isEmpty() ? QStringLiteral("no answer") : m_router.upnpError)
-                         : QStringLiteral("UPnP: off"));
-        parts << (m_natpmp ? QStringLiteral("NAT-PMP: %1").arg(m_router.natPmpError.isEmpty() ? QStringLiteral("no answer") : m_router.natPmpError)
-                           : QStringLiteral("NAT-PMP: off"));
-        if (m_router.winTried) parts << QStringLiteral("Windows: %1").arg(m_router.winResult);
-        const QString why = QStringLiteral("No router answered; %1.").arg(parts.join(QStringLiteral("; ")));
+        // [lang-1] review 2: one whole text; the router's own error is ours only when it is one of our texts
+        const QString upnp = !m_upnp ? MX_TR("off") : m_router.upnpError.isEmpty() ? MX_TR("no answer") : m_router.upnpError;
+        const QString natpmp = !m_natpmp ? MX_TR("off") : m_router.natPmpError.isEmpty() ? MX_TR("no answer") : m_router.natPmpError;
+        // review 3: typed to the Connection Test (PortMapping::error)
+        const TypedText why = m_router.winTried
+                                  ? MX_TT("No router answered; UPnP: %1; NAT-PMP: %2; Windows: %3.").maybe(upnp).ours(natpmp).arg(m_router.winResult)
+                                  : MX_TT("No router answered; UPnP: %1; NAT-PMP: %2.").maybe(upnp).ours(natpmp);
         // back off: 30 s, 1 min, 2 min, 5 min, then every 10 min (announcements still heal it at once)
         static const int steps[] = {30, 60, 120, 300, 600};
         const int sec = steps[qMin(m_failRounds, 4)];
@@ -966,7 +971,7 @@ void PortMapper::discoveryFinished()
         for (int i = 0; i < m_router.adapters.size(); ++i)
             where << QStringLiteral("%1 (%2)").arg(userText(m_router.adapters.at(i)), countNoun(m_router.adapterAnswers.value(i), QStringLiteral("answer")));
         qCWarning(lcDiag).noquote() << QStringLiteral("port mapping failed for %1: %2 Searched on: %3. Next search in %4 s.")
-                                          .arg(countNoun(n, QStringLiteral("port")), userValuesIn(why, routerValues()),
+                                          .arg(countNoun(n, QStringLiteral("port")), userValuesIn(why.logged(), routerValues()),
                                                where.isEmpty() ? QStringLiteral("no adapter") : where.join(QStringLiteral(", ")))
                                           .arg(sec);
     } else {
@@ -981,7 +986,7 @@ void PortMapper::winFallback()
     qCInfo(lcDiag) << "UPnP: own search found no router, asking the Windows UPnP service";
     auto done = [this](const WinUpnpResult &r) {
         m_router.winNat = r.available;
-        m_router.winResult = r.available ? QStringLiteral("Windows found a UPnP router (%1 mappings listed)").arg(r.count) : r.error;
+        m_router.winResult = r.available ? MX_TT("Windows found a UPnP router (%1 mappings listed)").num(r.count) : TypedText::either(r.error);
         if (r.available && !r.externalAddress.isEmpty()) m_router.upnpWan = r.externalAddress;
         qCInfo(lcDiag).noquote() << QStringLiteral("UPnP (Windows): %1").arg(m_router.winResult);
         discoveryFinished();
@@ -989,7 +994,7 @@ void PortMapper::winFallback()
     if (m_testWin) {
         WinUpnpResult r;
         r.available = m_testWinAvailable;
-        r.error = m_testWinAvailable ? QString() : QStringLiteral("Windows found no UPnP router either");
+        r.error = m_testWinAvailable ? QString() : MX_TR("Windows found no UPnP router either");
         QTimer::singleShot(0, this, [done, r] { done(r); });
         return;
     }
@@ -1024,11 +1029,11 @@ void PortMapper::winAdd(const QString &key)
                 // Windows said it knew a router, now it does not (or the API is a stub, as in wine):
                 // back to "no router", search again later
                 self->m_router.winNat = false;
-                self->m_router.winResult = QStringLiteral("Windows reported a router, then could not use it (%1)").arg(r.error);
+                self->m_router.winResult = MX_TT("Windows reported a router, then could not use it (%1)").maybe(r.error);
                 qCInfo(lcDiag).noquote() << "UPnP (Windows):" << self->m_router.winResult;
-                const QString why = QStringLiteral("No router answered; UPnP: %1; Windows: %2.")
-                                        .arg(self->m_router.upnpError.isEmpty() ? QStringLiteral("no answer") : self->m_router.upnpError,
-                                             self->m_router.winResult);
+                // [lang-1] review 2: the router's own error is ours only when it is one of our texts
+                const QString upnp = self->m_router.upnpError.isEmpty() ? MX_TR("no answer") : self->m_router.upnpError;
+                const TypedText why = MX_TT("No router answered; UPnP: %1; Windows: %2.").maybe(upnp).arg(self->m_router.winResult);
                 for (const QString &k : std::as_const(self->m_order)) {
                     Entry &x = self->m_entries[k];
                     if (x.remove) continue;
@@ -1153,7 +1158,7 @@ void PortMapper::setResult(Entry &e, PortMapping::Result r, const QString &error
 {
     const bool changed = e.m.result != r || e.m.error != error;
     e.m.result = r;
-    e.m.error = error;
+    e.m.error = ShownText::untyped(error);
     e.m.when = QDateTime::currentDateTime();
     if (r != PortMapping::Mapped) {
         if (r != PortMapping::Failed) e.m.externalPort = 0;
@@ -1177,7 +1182,7 @@ void PortMapper::addUpnp(const QString &key)
     const QString client = internalClient();
     if (client.isEmpty()) {
         m_requestBusy = false;
-        scheduleRetry(e, QStringLiteral("no local address towards the router"));
+        scheduleRetry(e, MX_TR("no local address towards the router"));
         return;
     }
     const int ext = e.tryExternal > 0 ? e.tryExternal : e.m.internalPort;
@@ -1306,7 +1311,7 @@ void PortMapper::mapPmp(const QString &key, int lifetime)
     if (!m_pmp || m_pmp->writeDatagram(p, gw, m_testPmpPort ? m_testPmpPort : kPmpPort) < 0) {
         m_requestBusy = false;
         m_pmpWaiting.remove((op << 16) | e.m.internalPort);
-        scheduleRetry(e, QStringLiteral("could not send the NAT-PMP request"));
+        scheduleRetry(e, MX_TR("could not send the NAT-PMP request"));
         return;
     }
     // no answer within 2 s: retry later
@@ -1321,7 +1326,7 @@ void PortMapper::mapPmp(const QString &key, int lifetime)
                 m_entries.remove(key);
             } else {
                 e.m.method = QStringLiteral("NAT-PMP");
-                scheduleRetry(e, QStringLiteral("no answer"));
+                scheduleRetry(e, MX_TR("no answer"));
             }
         }
         pump();
@@ -1364,8 +1369,8 @@ void PortMapper::soapTo(const QString &controlUrl, const QString &serviceType, c
             return;
         }
         QString err;
-        if (status > 0) err = QStringLiteral("%1 %2").arg(status).arg(reason.isEmpty() ? QStringLiteral("HTTP error") : reason);
-        else if (r->error() == QNetworkReply::OperationCanceledError || r->error() == QNetworkReply::TimeoutError) err = QStringLiteral("no answer");
+        if (status > 0) err = QStringLiteral("%1 %2").arg(status).arg(reason.isEmpty() ? MX_TR("HTTP error") : reason);
+        else if (r->error() == QNetworkReply::OperationCanceledError || r->error() == QNetworkReply::TimeoutError) err = MX_TR("no answer");
         else err = r->errorString();
         if (leaves.contains(QStringLiteral("errorCode")))
             err += QStringLiteral(" (UPnP error %1%2)").arg(leaves.value(QStringLiteral("errorCode")),

@@ -7,6 +7,7 @@
 #include "mx/net_policy.h"
 #include "mx/settings_keys.h"
 #include "mx/soulseek_account.h"
+#include "mx/ui_text.h"
 
 #include <QtCore/QCryptographicHash>
 #include <QtCore/QRandomGenerator>
@@ -58,7 +59,7 @@ SoulseekPlugin::SoulseekPlugin(QObject *parent) : NetworkPlugin(parent)
     m_retry.setSingleShot(true);
     connect(&m_retry, &QTimer::timeout, this, [this] { login(); });
     m_loginTimer.setSingleShot(true);
-    connect(&m_loginTimer, &QTimer::timeout, this, [this] { retryLater(QStringLiteral("the server did not answer")); });
+    connect(&m_loginTimer, &QTimer::timeout, this, [this] { retryLater(MX_TT("the server did not answer")); });
     m_tick.setInterval(1000);
     connect(&m_tick, &QTimer::timeout, this, &SoulseekPlugin::tick);
     m_flush.setSingleShot(true);
@@ -103,7 +104,7 @@ void SoulseekPlugin::init(const mx::PluginContext &ctx)
         if (key == QString(keys::soulseek::UserName) || key == QString(keys::soulseek::Password) || key == QString(keys::soulseek::Server)) {
             // never a login with a half typed account or server: a new name would be made an account, and any
             // server gets the password. The user presses Log In
-            if (m_login != NeedsAccount && !accountConfirmed()) logout(NeedsAccount, QString());
+            if (m_login != NeedsAccount && !accountConfirmed()) logout(NeedsAccount, mx::TypedText());
             else if (m_login == NeedsAccount) emitStatus();
         } else if (key == QString(keys::soulseek::Port) || key == QString(keys::soulseek::Obfuscation)) {
             QTimer::singleShot(0, this, [this] {
@@ -129,7 +130,7 @@ void SoulseekPlugin::stop()
     m_tick.stop();
     const auto searches = m_searches;
     for (const auto &s : searches) if (!s->done) emit searchDone(s->q.id);
-    logout(LoggedOut, QString());
+    logout(LoggedOut, mx::TypedText());
 }
 
 void SoulseekPlugin::connectServer(const QString &)
@@ -141,7 +142,7 @@ void SoulseekPlugin::connectServer(const QString &)
 
 void SoulseekPlugin::disconnectServer(const QString &)
 {
-    if (m_started) logout(LoggedOut, QStringLiteral("Logged out"));
+    if (m_started) logout(LoggedOut, MX_TT("Logged out"));
 }
 
 // ---------------------------------------------------------------- login
@@ -156,7 +157,7 @@ bool SoulseekPlugin::listen()
     QString why;
     const QHostAddress on = mx::netpolicy::listenAddress(m_ctx.settings, &may, &why);
     if (!may || (m_ctx.settings && mx::netpolicy::fromSettings(m_ctx.settings).proxy.active())) {
-        m_listenError = why.isEmpty() ? QStringLiteral("a proxy is set") : why;
+        m_listenError = why.isEmpty() ? MX_TT("a proxy is set") : mx::TypedText::either(why);   // a text of netpolicy
         return false;   // we can still connect to the others, also when they ask for it
     }
     auto open = [&](bool obf, int from) {
@@ -167,7 +168,7 @@ bool SoulseekPlugin::listen()
         for (int i = 0; i < 10 && !ok; ++i) ok = from == 0 ? s->listen(on, 0) : from + i < 65536 && s->listen(on, quint16(from + i));
         if (!ok) ok = s->listen(on, 0);
         if (!ok) {
-            m_listenError = s->errorString();
+            m_listenError = mx::TypedText::either(s->errorString());
             delete s;
             s = nullptr;
         }
@@ -202,7 +203,7 @@ void SoulseekPlugin::login()
 {
     if (!m_started) return;
     m_retry.stop();
-    logout(LoggedOut, QString());
+    logout(LoggedOut, mx::TypedText());
     const QString user = setting(keys::soulseek::UserName), pass = setting(keys::soulseek::Password);
     if (!accountConfirmed()) {   // whoever starts us: the user's Log In decides about the account
         m_login = NeedsAccount;
@@ -214,7 +215,7 @@ void SoulseekPlugin::login()
     m_pass = pass;
     QString why;
     if (!validUserName(user, &why)) {
-        logout(Refused, why);
+        logout(Refused, mx::TypedText::either(why));   // one of the whole texts of validUserName()
         return;
     }
     m_server = setting(keys::soulseek::Server).trimmed();
@@ -223,12 +224,12 @@ void SoulseekPlugin::login()
     const QString host = colon > 0 ? m_server.left(colon) : m_server;
     const int port = colon > 0 ? m_server.mid(colon + 1).toInt() : 2242;
     if (host.isEmpty() || port < 1 || port > 65535) {
-        logout(Refused, QStringLiteral("The server address \"%1\" is not valid").arg(m_server));
+        logout(Refused, MX_TT("The server address \"%1\" is not valid").user(m_server));
         return;
     }
     m_sock = newSocket(&why);
     if (!m_sock) {
-        retryLater(why);
+        retryLater(mx::TypedText::either(why));   // a text of netpolicy or of the system
         return;
     }
     m_sock->setParent(this);
@@ -254,11 +255,11 @@ void SoulseekPlugin::login()
         if (s->bytesAvailable() > 0) onServerReadyRead();
         if (m_sock != s) return;
         // closed before the answer to a login: the server shuts out this address or account for a while
-        if (m_login == LoggingIn) retryLater(QStringLiteral("the server closed the connection without an answer"), 5 * 60 * 1000);
-        else if (m_login == LoggedIn) retryLater(QStringLiteral("the connection to the server was lost"));
+        if (m_login == LoggingIn) retryLater(MX_TT("the server closed the connection without an answer"), 5 * 60 * 1000);
+        else if (m_login == LoggedIn) retryLater(MX_TT("the connection to the server was lost"));
     });
     connect(s, &QTcpSocket::errorOccurred, this, [this, s](QAbstractSocket::SocketError) {
-        if (m_login == Connecting) retryLater(s->errorString());
+        if (m_login == Connecting) retryLater(mx::TypedText::either(s->errorString()));
     });
     m_loginTimer.start(kLoginTimeoutMs);
     s->connectToHost(host, quint16(port));
@@ -266,7 +267,7 @@ void SoulseekPlugin::login()
 }
 
 // Ends the server connection and everything that depends on it.
-void SoulseekPlugin::logout(LoginState next, const QString &text)
+void SoulseekPlugin::logout(LoginState next, const mx::TypedText &text)
 {
     m_loginTimer.stop();
     m_retry.stop();
@@ -294,7 +295,7 @@ void SoulseekPlugin::logout(LoginState next, const QString &text)
     m_pierces.clear();
     const auto waits = m_waits.values();
     for (Wait *w : waits)
-        if (m_waits.key(w, 0) != 0) finishWait(w, nullptr, QStringLiteral("not logged in to Soulseek"));
+        if (m_waits.key(w, 0) != 0) finishWait(w, nullptr, MX_TR("not logged in to Soulseek"));
     const auto links = m_links;
     for (PeerLink *l : links) l->close();
     m_links.clear();
@@ -307,9 +308,9 @@ void SoulseekPlugin::logout(LoginState next, const QString &text)
     for (SlskSource *s : src) s->wentOffline();
     const auto br = m_browses;
     m_browses.clear();
-    for (const Browse &b : br) emit browseFailed(b.id, b.user, QStringLiteral("Not logged in to Soulseek"));
+    for (const Browse &b : br) emit browseFailed(b.id, b.user, MX_TR("Not logged in to Soulseek"));
     const QStringList who = m_whois.keys();
-    for (const QString &u : who) finishWhois(u, QStringLiteral("Not logged in to Soulseek"));
+    for (const QString &u : who) finishWhois(u, MX_TR("Not logged in to Soulseek"));
     if (next != Connecting && next != WaitingRetry) {
         delete m_listen;
         delete m_listenObf;
@@ -326,14 +327,15 @@ void SoulseekPlugin::logout(LoginState next, const QString &text)
     emitStatus();
 }
 
-void SoulseekPlugin::retryLater(const QString &why, int baseMs)
+void SoulseekPlugin::retryLater(const mx::TypedText &whyTyped, int baseMs)
 {
+    const QString why = whyTyped.english();   // texts of ours or a socket error: no value of someone else
     const int base = qMax(baseMs > 0 ? qMin(baseMs, timing.reconnectBaseMs * 20) : 0, timing.reconnectBaseMs);
     qint64 ms = qMin<qint64>(kMaxRetryMs, qint64(base) << qMin(m_failures, 8));
     ms += QRandomGenerator::global()->bounded(int(ms / 5) + 1);   // not everybody at once after a server restart
     ++m_failures;
     log(QStringLiteral("not connected: %1, trying again in %2 seconds").arg(why, QString::number((ms + 999) / 1000)));
-    logout(WaitingRetry, QStringLiteral("Trying again soon: %1").arg(why));
+    logout(WaitingRetry, MX_TT("Trying again soon: %1").arg(whyTyped));
     if (m_started) m_retry.start(int(ms));
 }
 
@@ -363,12 +365,12 @@ mx::NetworkStatus SoulseekPlugin::status() const
     case NeedsAccount:
         st.state = mx::ConnState::Disabled;
         st.statusText = setting(keys::soulseek::UserName).isEmpty() || setting(keys::soulseek::Password).isEmpty()
-                            ? QStringLiteral("Needs a user name and a password (Settings, Soulseek)")
-                            : QStringLiteral("Press Log In (Settings, Soulseek) to use the new user name and password");
+                            ? MX_TT("Needs a user name and a password (Settings, Soulseek)")
+                            : MX_TT("Press Log In (Settings, Soulseek) to use the new user name and password");
         break;
     case LoggedOut:
         st.state = mx::ConnState::Disconnected;
-        st.statusText = m_stateText.isEmpty() ? QStringLiteral("Not connected") : m_stateText;
+        st.statusText = m_stateText.isEmpty() ? MX_TT("Not connected") : m_stateText;
         break;
     case WaitingRetry:
         st.state = mx::ConnState::Connecting;
@@ -376,15 +378,15 @@ mx::NetworkStatus SoulseekPlugin::status() const
         break;
     case Connecting:
         st.state = mx::ConnState::Connecting;
-        st.statusText = QStringLiteral("Connecting to the server...");
+        st.statusText = MX_TT("Connecting to the server...");
         break;
     case LoggingIn:
         st.state = mx::ConnState::Connecting;
-        st.statusText = QStringLiteral("Logging in...");
+        st.statusText = MX_TT("Logging in...");
         break;
     case LoggedIn:
         st.state = mx::ConnState::Connected;
-        st.statusText = QStringLiteral("Logged in");   // without the name: it also goes into the Connection Test report
+        st.statusText = MX_TT("Logged in");   // without the name: it also goes into the Connection Test report
         st.peers = 1;
         st.primaryLinks = 1;
         st.firewalled = m_port == 0 || m_hidden;
@@ -416,9 +418,10 @@ QList<mx::ServerEntry> SoulseekPlugin::servers() const
     mx::ServerEntry e;
     e.net = net();
     e.id = e.address = m_server.isEmpty() ? setting(keys::soulseek::Server) : m_server;
-    e.name = QStringLiteral("Soulseek server");
+    e.name = MX_TR("Soulseek server");
     e.state = m_started ? status().state : mx::ConnState::Disconnected;
     e.description = status().statusText;
+    e.ownName = e.ownDescription = true;   // [lang-1]
     e.isStatic = true;
     return {e};
 }
@@ -451,23 +454,23 @@ mx::PluginDiagnostics SoulseekPlugin::diagnostics() const
         b.proto = QStringLiteral("TCP");
         b.port = port ? port : want;
         b.ok = port != 0;
-        b.error = port ? QString() : m_listenError;
+        b.error = port ? mx::TypedText() : m_listenError;
         b.purpose = purpose;
         d.bindings << b;
     };
     const int want = m_ctx.settings ? m_ctx.settings->i(keys::soulseek::Port) : 2234;
-    bind(m_port, want, QStringLiteral("Soulseek users"));
-    if (m_obfPort) bind(m_obfPort, want + 1, QStringLiteral("Soulseek users (obfuscated)"));
+    bind(m_port, want, MX_TR("Soulseek users"));
+    if (m_obfPort) bind(m_obfPort, want + 1, MX_TR("Soulseek users (obfuscated)"));
     if (m_hidden) {
         d.tcpIn = mx::Reach::No;
-        d.tcpEvidence = QStringLiteral("a router or container shows its own address for everybody who connects");
+        d.tcpEvidence = MX_TT("a router or container shows its own address for everybody who connects");
     } else if (m_lastIncoming >= 0) {
         d.tcpIn = mx::Reach::Yes;
-        d.tcpEvidence = mx::countNoun(m_incomingCount, QStringLiteral("connection")) + QStringLiteral(" from other users came in");
+        d.tcpEvidence = MX_TT("%1 from other users came in").arg(mx::typedNoun(m_incomingCount, MX_TR("connection")));
     }
     if (m_ownIp) {
         d.externalAddress = ipText(m_ownIp);
-        d.externalSeenBy = QStringLiteral("Soulseek server");
+        d.externalSeenBy = MX_TT("Soulseek server");
     }
     const QString host = m_server.section(QLatin1Char(':'), 0, 0);
     if (!host.isEmpty() && QHostAddress(host).isNull()) d.hosts << host;
@@ -515,7 +518,7 @@ void SoulseekPlugin::sendPrivateMessage(const mx::UserRef &to, const QString &te
         m.kind = mx::ChatKind::Error;
         m.from = to;
         m.time = QDateTime::currentDateTime();
-        m.text = QStringLiteral("The message was not sent: not logged in to Soulseek.");
+        m.text = MX_TR("The message was not sent: not logged in to Soulseek.");
         emit m_chat.messageReceived(m);
         return;
     }
@@ -580,10 +583,10 @@ void SoulseekPlugin::tick()
     for (int i = int(m_browses.size()) - 1; i >= 0; --i)
         if (now - m_browses.at(i).at > 10 * 60 * 1000) {
             const Browse b = m_browses.takeAt(i);
-            emit browseFailed(b.id, b.user, QStringLiteral("The user did not answer"));
+            emit browseFailed(b.id, b.user, MX_TR("The user did not answer"));
         }
     const QStringList who = m_whois.keys();
-    for (const QString &u : who) if (now - m_whois.value(u).at > 20000) finishWhois(u, m_whois.value(u).stats ? QString() : QStringLiteral("The user did not answer"));
+    for (const QString &u : who) if (now - m_whois.value(u).at > 20000) finishWhois(u, m_whois.value(u).stats ? QString() : MX_TR("The user did not answer"));
     if (m_seenSearches > 0) {
         emit incomingSearches(m_seenSearches);
         m_seenSearches = 0;

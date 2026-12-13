@@ -11,6 +11,9 @@
 #include <QtCore/QStringList>
 #include <QtCore/QTimer>
 
+#include "mx/typed_text.h"
+#include "mx/ui_text.h"
+
 class QNetworkAccessManager;
 class QProcess;
 class QTcpSocket;
@@ -45,7 +48,7 @@ struct I2pTunnels {
 struct I2pStatus {
     enum State { Off = 0, Starting, Ready, Error };
     State state = Off;
-    QString text = QStringLiteral("Off");
+    ShownText text = MX_TT("Off");   // [lang-1] review 3: typed (mx/typed_text.h)
 };
 
 class I2p : public QObject {
@@ -85,7 +88,7 @@ private:
     void readRouter();
     void fetchRouterList(QStringList servers);
     void probeOwnRouter();
-    void setStatus(I2pStatus::State s, const QString &text, const QString &logText = QString());
+    void setStatus(I2pStatus::State s, const TypedText &text);
     void sendPassLimits();
     QString dataDir() const { return m_profile + QStringLiteral("/i2p"); }
 

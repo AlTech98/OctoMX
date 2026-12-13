@@ -13,6 +13,7 @@
 
 #include "mx/log_text.h"
 #include "mx/settings_keys.h"
+#include "mx/ui_text.h"
 
 namespace mx::ovl {
 
@@ -163,24 +164,24 @@ OverlaySource::~OverlaySource()
     if (m_plugin) m_plugin->unregisterSource(m_sid);
 }
 
-QString OverlaySource::stateText() const
+TypedText OverlaySource::stateTyped() const
 {
     // [ovl-2] through a relayed circuit (both ends firewalled, a third user carries the bytes, at most
     // librats' per-circuit cap of 10 Mbit/s): say so in the row
     const bool relayed = m_plugin && m_plugin->node() && m_plugin->node()->peerTransport(m_nodeId) == QLatin1String("relay");
     switch (m_state) {
-    case Idle: return tr("Idle");
-    case Connecting: return tr("Connecting...");
+    case Idle: return MX_TT("Idle");
+    case Connecting: return MX_TT("Connecting...");
     case Queued: {
-        const QString q = m_queuePos > 0 ? tr("Remotely Queued (%1)").arg(m_queuePos) : tr("Remotely Queued");
-        return relayed ? tr("%1, relayed").arg(q) : q;
+        const TypedText q = m_queuePos > 0 ? MX_TT("Remotely Queued (%1)").num(m_queuePos) : MX_TT("Remotely Queued");
+        return relayed ? MX_TT("%1, relayed").arg(q) : q;
     }
-    case Ready: return relayed ? tr("Waiting (relayed)") : tr("Waiting");
-    case Busy: return relayed ? tr("Transferring (relayed)") : tr("Transferring");
-    case Failed: return m_error.isEmpty() ? tr("Failed") : m_error;
-    case Closed: return tr("Closed");
+    case Ready: return relayed ? MX_TT("Waiting (relayed)") : MX_TT("Waiting");
+    case Busy: return relayed ? MX_TT("Transferring (relayed)") : MX_TT("Transferring");
+    case Failed: return m_error.isEmpty() ? MX_TT("Failed") : m_error;
+    case Closed: return MX_TT("Closed");
     }
-    return QString();
+    return TypedText();
 }
 
 QList<QPair<qint64, qint64>> OverlaySource::available() const
@@ -240,7 +241,7 @@ void OverlaySource::sendOpen()
     QPointer<OverlaySource> self(this);
     m_plugin->sendToNode(m_nodeId, o, addrs, [self](bool ok) {
         if (self && !ok && self->m_state == Connecting && self->m_plugin)
-            self->fail(self->m_plugin->unreachableText(self->m_userId));
+            self->fail(self->m_plugin->unreachableTyped(self->m_userId));
     });
 }
 
@@ -248,7 +249,7 @@ void OverlaySource::open()
 {
     if (m_closed || !m_plugin) return;
     if (m_nodeId.isEmpty()) {
-        fail(tr("User is not online"));
+        fail(MX_TT("User is not online"));
         return;
     }
     m_error.clear();
@@ -260,11 +261,11 @@ void OverlaySource::open()
 void OverlaySource::request(qint64 offset, qint64 length)
 {
     if (!m_plugin || (m_state != Ready && m_state != Busy)) {
-        QTimer::singleShot(0, this, [this, offset, length] { Q_EMIT requestFinished(offset, length, false, tr("Not ready")); });
+        QTimer::singleShot(0, this, [this, offset, length] { Q_EMIT requestFinished(offset, length, false, MX_TR("Not ready")); });
         return;
     }
     if (offset < 0 || length <= 0 || offset + length > m_size || length > kMaxRequest) {
-        QTimer::singleShot(0, this, [this, offset, length] { Q_EMIT requestFinished(offset, length, false, tr("Bad range")); });
+        QTimer::singleShot(0, this, [this, offset, length] { Q_EMIT requestFinished(offset, length, false, MX_TR("Bad range")); });
         return;
     }
     if (m_partial && !haveContains(m_have, offset, length)) {   // [up-1] never ask for what it does not hold
@@ -368,17 +369,17 @@ void OverlaySource::onSlot(const QString &st, int pos, const QString &reason, co
         // the uploader dropped our slot (idle / cancelled): fail what is pending and queue again
         const auto reqs = m_reqs;
         m_reqs.clear();
-        for (const Req &r : reqs) Q_EMIT requestFinished(r.off, r.len, false, tr("Upload slot closed"));
+        for (const Req &r : reqs) Q_EMIT requestFinished(r.off, r.len, false, MX_TR("Upload slot closed"));
         if (reason == QLatin1String("cancelled")) {
-            fail(tr("Upload cancelled by user"));
+            fail(MX_TT("Upload cancelled by user"));
             return;
         }
         setState(Connecting);
         sendOpen();
     } else {
-        fail(st == QLatin1String("missing") ? (reason == QLatin1String("unavailable") ? tr("Not available") : tr("File not shared")) :
-             reason == QLatin1String("busy") ? tr("No upload slots") :
-             reason == QLatin1String("hotlist") ? tr("Denied: uploads only to users on their Hotlist") : tr("Denied by user"));
+        fail(st == QLatin1String("missing") ? (reason == QLatin1String("unavailable") ? MX_TT("Not available") : MX_TT("File not shared")) :
+             reason == QLatin1String("busy") ? MX_TT("No upload slots") :
+             reason == QLatin1String("hotlist") ? MX_TT("Denied: uploads only to users on their Hotlist") : MX_TT("Denied by user"));
     }
 }
 
@@ -409,7 +410,7 @@ void OverlaySource::onData(quint32 rq, qint64 off, const char *bytes, int len)
     if (off != r.off + r.got || r.got + len > r.len) {
         const Req bad = r;
         m_reqs.pop_front();
-        Q_EMIT requestFinished(bad.off, bad.len, false, tr("Out-of-order data"));
+        Q_EMIT requestFinished(bad.off, bad.len, false, MX_TR("Out-of-order data"));
         return;
     }
     r.got += len;
@@ -457,7 +458,7 @@ void OverlaySource::peerGone()
 {
     if (m_closed || m_state == Failed) return;
     if (m_state == Connecting) return;   // the dial in progress may still succeed
-    fail(tr("Disconnected"));
+    fail(MX_TT("Disconnected"));
 }
 
 void OverlaySource::linkMoved()
@@ -471,10 +472,10 @@ void OverlaySource::linkMoved()
     const auto reqs = m_reqs;
     if (reqs.empty()) return;
     cancelRequests();
-    for (const Req &r : reqs) Q_EMIT requestFinished(r.off, r.len, false, tr("Link changed"));
+    for (const Req &r : reqs) Q_EMIT requestFinished(r.off, r.len, false, MX_TR("Link changed"));
 }
 
-void OverlaySource::fail(const QString &why)
+void OverlaySource::fail(const TypedText &why)
 {
     if (m_closed) return;
     const auto reqs = m_reqs;
@@ -482,7 +483,7 @@ void OverlaySource::fail(const QString &why)
     m_error = why;
     m_timer.stop();
     setState(Failed);
-    for (const Req &r : reqs) Q_EMIT requestFinished(r.off, r.len, false, why);
+    for (const Req &r : reqs) Q_EMIT requestFinished(r.off, r.len, false, why.english());
 }
 
 void OverlaySource::check()
@@ -493,7 +494,7 @@ void OverlaySource::check()
     const bool frontWaiting = !m_reqs.empty() && !m_unsent.empty() &&
                               static_cast<quint32>(m_unsent.front().value(QStringLiteral("rq")).toDouble()) == m_reqs.front().rq;
     if (!m_reqs.empty() && !frontWaiting && now - m_reqs.front().lastMs > m_plugin->timings().requestTimeoutMs) {
-        fail(tr("Timed out"));
+        fail(MX_TT("Timed out"));
         return;
     }
     // keep our queue place alive / retry a lost open
@@ -872,22 +873,23 @@ void OverlayPlugin::onGetClose(const QString &nodeId, const QJsonObject &o, bool
     const QString code = jStr(o, "reason", 16);
     const QString why = cleanText(jStr(o, "why", 160), 160);
     TransferState st = TransferState::Completed;
-    QString text = tr("Finished");
+    TypedText text = MX_TT("Finished");
     if (code == QLatin1String("banned")) {
         st = TransferState::Error;
-        text = why.isEmpty() ? tr("Stopped by the other side: it refused our data") : tr("Stopped by the other side: %1").arg(why);
+        // the other OctoMX's reason: one of our texts (in English) when it is one
+        text = why.isEmpty() ? MX_TT("Stopped by the other side: it refused our data") : MX_TT("Stopped by the other side: %1").maybe(why);
     } else if (code == QLatin1String("paused")) {
         st = TransferState::Cancelled;
-        text = tr("Cancelled by remote (download paused)");
+        text = MX_TT("Cancelled by remote (download paused)");
     } else if (code == QLatin1String("cancelled")) {
         st = TransferState::Cancelled;
-        text = tr("Cancelled by remote (download cancelled)");
+        text = MX_TT("Cancelled by remote (download cancelled)");
     } else if (code == QLatin1String("quit")) {
         st = TransferState::Cancelled;
-        text = tr("Cancelled by remote (program closed)");
+        text = MX_TT("Cancelled by remote (program closed)");
     } else if (code == QLatin1String("dropped")) {
         st = TransferState::Cancelled;
-        text = tr("Cancelled by remote");
+        text = MX_TT("Cancelled by remote");
     }
     closeUpload(s, code.isEmpty() ? QStringLiteral("closed by peer") : QStringLiteral("closed by peer: ") + userText(code)
                        + (why.isEmpty() ? QString() : QStringLiteral(" (") + userText(why) + QLatin1Char(')')),
@@ -1058,11 +1060,11 @@ void OverlayPlugin::reportUpload(UploadSession *s, bool force)
     const qint64 now = nowMs();
     if (!force && now - s->lastReportMs < 1000) return;
     s->lastReportMs = now;
-    reportFinal(s, TransferState::Transferring, QString());
+    reportFinal(s, TransferState::Transferring, TypedText());
 }
 
 // endText empty: the running state (slot / queue); else the final state and text of a closed upload
-void OverlayPlugin::reportFinal(UploadSession *s, TransferState endState, const QString &endText)
+void OverlayPlugin::reportFinal(UploadSession *s, TransferState endState, const TypedText &endText)
 {
     TransferInfo t;
     t.id = s->uploadId;
@@ -1077,8 +1079,8 @@ void OverlayPlugin::reportFinal(UploadSession *s, TransferState endState, const 
     t.added = QDateTime::fromMSecsSinceEpoch(s->queuedMs);
     const int pos = m_uploadQueue.indexOf(s) + 1;
     t.state = s->active ? TransferState::Transferring : TransferState::Queued;
-    t.statusText = s->active ? (s->reqs.empty() ? tr("Waiting") : tr("Uploading")) : tr("Queued (%1)").arg(pos);
-    if (!endText.isEmpty()) {
+    t.statusText = s->active ? (s->reqs.empty() ? MX_TT("Waiting") : MX_TT("Uploading")) : MX_TT("Queued (%1)").num(pos);
+    if (!endText.isNull()) {
         t.state = endState;
         t.statusText = endText;
         t.rateUpBps = 0;
@@ -1100,7 +1102,7 @@ void OverlayPlugin::reportFinal(UploadSession *s, TransferState endState, const 
 }
 
 void OverlayPlugin::closeUpload(UploadSession *s, const QString &reason, bool notifyPeer, TransferState endState,
-                                const QString &endText)
+                                const TypedText &endText)
 {
     if (!s) return;
     m_uploads.remove(s->key);
@@ -1117,7 +1119,7 @@ void OverlayPlugin::closeUpload(UploadSession *s, const QString &reason, bool no
         s->rateBps = 0;
         s->rateWindowBytes = 0;
         m_uploadQueue.removeAll(s);
-        reportFinal(s, endState, endText.isEmpty() ? tr("Finished") : endText);
+        reportFinal(s, endState, endText.isNull() ? MX_TT("Finished") : endText);
     }
     const QString id = s->uploadId;
     delete s;
@@ -1131,7 +1133,7 @@ void OverlayPlugin::closeUpload(UploadSession *s, const QString &reason, bool no
 void OverlayPlugin::cancelUpload(const QString &uploadId)
 {
     for (UploadSession *s : m_uploads)
-        if (s->uploadId == uploadId) return closeUpload(s, QStringLiteral("cancelled"), true, TransferState::Cancelled, tr("Cancelled"));
+        if (s->uploadId == uploadId) return closeUpload(s, QStringLiteral("cancelled"), true, TransferState::Cancelled, MX_TT("Cancelled"));
 }
 
 // [glue-2] "Start Transfer" on a queued upload: give it a slot now (beyond the slot limit).
@@ -1174,7 +1176,7 @@ void OverlayPlugin::dropPeerUploads(const QString &nodeId)
 {
     const QList<UploadSession *> all = m_uploads.values();
     for (UploadSession *s : all)
-        if (s->nodeId == nodeId) closeUpload(s, QStringLiteral("disconnected"), false, TransferState::Error, tr("Disconnected"));
+        if (s->nodeId == nodeId) closeUpload(s, QStringLiteral("disconnected"), false, TransferState::Error, MX_TT("Disconnected"));
 }
 
 void OverlayPlugin::uploadsTick()

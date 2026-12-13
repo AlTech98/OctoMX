@@ -6,6 +6,7 @@
 
 #include "mx/log_text.h"
 #include "mx/settings_keys.h"
+#include "mx/ui_text.h"
 
 #include <QtCore/QCryptographicHash>
 #include <QtCore/QUrl>
@@ -494,37 +495,37 @@ mx::PluginDiagnostics GnutellaPlugin::diagnostics() const
     tcp.proto = QStringLiteral("TCP");
     tcp.port = m_port ? m_port : setting(QString(keys::gnutella::Port), 6346).toInt();
     tcp.ok = m_port != 0;
-    tcp.error = m_port ? QString() : (m_server ? m_server->errorString() : QStringLiteral("not listening"));
-    tcp.purpose = QStringLiteral("ultrapeers, uploads, push");
+    tcp.error = m_port ? mx::TypedText() : (m_server ? mx::TypedText::either(m_server->errorString()) : MX_TT("not listening"));
+    tcp.purpose = MX_TR("ultrapeers, uploads, push");
     d.bindings << tcp;
     mx::PortBinding udp;
     udp.proto = QStringLiteral("UDP");
     udp.port = tcp.port;
     udp.ok = m_udp && m_udp->state() == QAbstractSocket::BoundState;
-    udp.error = udp.ok ? QString() : (m_udp ? m_udp->errorString() : QStringLiteral("not bound"));
-    udp.purpose = QStringLiteral("host caches, UDP connect-back");
+    udp.error = udp.ok ? mx::TypedText() : (m_udp ? mx::TypedText::either(m_udp->errorString()) : MX_TT("not bound"));
+    udp.purpose = MX_TR("host caches, UDP connect-back");
     d.bindings << udp;
     const bool asked = m_cbAskedAt.isValid();
     const qint64 waited = asked ? m_cbAskedAt.elapsed() : 0;
     if (m_reachable) {
         d.tcpIn = mx::Reach::Yes;
-        d.tcpEvidence = QStringLiteral("incoming connection (%1)").arg(m_reachableHow);
+        d.tcpEvidence = MX_TT("incoming connection (%1)").maybe(m_reachableHow);
     } else if (asked && waited > 90000) {
         d.tcpIn = mx::Reach::No;
-        d.tcpEvidence = QStringLiteral("asked %1 for a TCP connect-back, none arrived").arg(countNoun(m_stats.tcpConnectBacksRequested, QStringLiteral("ultrapeer")));
+        d.tcpEvidence = MX_TT("asked %1 for a TCP connect-back, none arrived").arg(mx::typedNoun(m_stats.tcpConnectBacksRequested, MX_TR("ultrapeer")));
     } else if (asked) {
-        d.tcpEvidence = QStringLiteral("waiting for the connect-back");
+        d.tcpEvidence = MX_TT("waiting for the connect-back");
     }
     if (m_udpReachable) {
         d.udpIn = mx::Reach::Yes;
-        d.udpEvidence = QStringLiteral("UDP connect-back received");
+        d.udpEvidence = MX_TT("UDP connect-back received");
     } else if (asked && waited > 90000) {
         d.udpIn = mx::Reach::No;
-        d.udpEvidence = QStringLiteral("no UDP connect-back arrived");
+        d.udpEvidence = MX_TT("no UDP connect-back arrived");
     }
     if (m_externalIp) {
         d.externalAddress = ipToString(m_externalIp);
-        d.externalSeenBy = QStringLiteral("Gnutella ultrapeers");
+        d.externalSeenBy = MX_TT("Gnutella ultrapeers");
     }
     d.incomingConnections = m_stats.incomingHandshakes + m_stats.incomingHttp + m_stats.connectBacks;
     {   // [enc-1] encryption row
@@ -534,40 +535,40 @@ mx::PluginDiagnostics GnutellaPlugin::diagnostics() const
         const int tls = encryptedLinks();
         mx::DiagItem it;
         it.id = QStringLiteral("gnutella.encryption");
-        it.check = QStringLiteral("Encryption (TLS)");
+        it.check = MX_TT("Encryption (TLS)");
         if (mode == TlsMode::Off) {
             it.level = mx::DiagLevel::Off;
-            it.result = QStringLiteral("Off");
-            it.details = QStringLiteral("plain connections (Settings, Gnutella, Encryption)");
-            it.explain = QStringLiteral("Gnutella connections are not encrypted. Choose Prefer encryption to use TLS where the other side can.");
+            it.result = MX_TT("Off");
+            it.details = MX_TT("plain connections (Settings, Gnutella, Encryption)");
+            it.explain = MX_TT("Gnutella connections are not encrypted. Choose Prefer encryption to use TLS where the other side can.");
         } else if (!m_tls) {
             it.level = mx::DiagLevel::Broken;
-            it.result = QStringLiteral("Not available");
-            it.details = m_tlsError;
-            it.explain = QStringLiteral("TLS could not be set up, so Gnutella connections are plain%1.")
-                             .arg(mode == TlsMode::Require ? QStringLiteral(" (and, with Require encryption, refused)") : QString());
+            it.result = MX_TT("Not available");
+            it.details = mx::TypedText::either(m_tlsError);
+            it.explain = MX_TT("TLS could not be set up, so Gnutella connections are plain%1.")
+                             .arg(mode == TlsMode::Require ? MX_TT(" (and, with Require encryption, refused)") : mx::TypedText());
         } else {
-            it.result = ups.isEmpty() ? QStringLiteral("No ultrapeer links yet")
-                                      : QStringLiteral("TLS on %1 of %2").arg(tls).arg(countNoun(int(ups.size()), QStringLiteral("ultrapeer link")));
-            QStringList parts;
-            if (ts.outAttempts) parts << QStringLiteral("outgoing TLS %1 of %2 worked").arg(ts.outOk).arg(ts.outAttempts);
-            if (ts.outFallback) parts << QStringLiteral("%1 fell back to plain").arg(ts.outFallback);
-            if (ts.outFailed) parts << QStringLiteral("%1 refused (not encrypted)").arg(ts.outFailed);
-            if (ts.inOk) parts << QStringLiteral("%1 incoming TLS").arg(ts.inOk);
-            if (ts.inRefused) parts << QStringLiteral("%1 incoming plain refused").arg(ts.inRefused);
-            parts << QStringLiteral("%1 known hosts offer TLS").arg(m_hosts.tlsCount());
-            it.details = parts.join(QStringLiteral(", "));
+            it.result = ups.isEmpty() ? MX_TT("No ultrapeer links yet")
+                                      : MX_TT("TLS on %1 of %2").num(tls).arg(mx::typedNoun(int(ups.size()), MX_TR("ultrapeer link")));
+            QList<mx::TypedText> parts;
+            if (ts.outAttempts) parts << MX_TT("outgoing TLS %1 of %2 worked").num(ts.outOk).num(ts.outAttempts);
+            if (ts.outFallback) parts << MX_TT("%1 fell back to plain").num(ts.outFallback);
+            if (ts.outFailed) parts << MX_TT("%1 refused (not encrypted)").num(ts.outFailed);
+            if (ts.inOk) parts << MX_TT("%1 incoming TLS").num(ts.inOk);
+            if (ts.inRefused) parts << MX_TT("%1 incoming plain refused").num(ts.inRefused);
+            parts << MX_TT("%1 known hosts offer TLS").num(m_hosts.tlsCount());
+            it.details = mx::typedList(parts);
             // yellow only when TLS is required and nothing works; with "prefer" plain links are
             // the expected result where the other side has no TLS
             if (tls > 0 || ts.outOk > 0 || ts.inOk > 0) it.level = mx::DiagLevel::Ok;
             else if (mode == TlsMode::Require && (ts.outAttempts > 0 || m_uptime.elapsed() > 120000)) it.level = mx::DiagLevel::Limited;
             else it.level = ups.isEmpty() ? mx::DiagLevel::Unknown : mx::DiagLevel::Ok;
-            it.explain = QStringLiteral("TLS is %1. It hides the content of Gnutella connections from simple filtering by a provider. "
+            it.explain = MX_TT("TLS is %1. It hides the content of Gnutella connections from simple filtering by a provider. "
                                         "Peers do not check certificates (nobody on Gnutella has a verifiable identity), it does not "
                                         "hide your IP address and it is not anonymity. UDP (host caches, connect-back) stays plain.%2")
-                             .arg(tlsModeName(mode),
-                                  mode == TlsMode::Require ? QStringLiteral(" Require encryption finds fewer hosts and sources: most Gnutella peers do not offer TLS.")
-                                                           : QString());
+                             .ours(tlsModeName(mode))
+                             .arg(mode == TlsMode::Require ? MX_TT(" Require encryption finds fewer hosts and sources: most Gnutella peers do not offer TLS.")
+                                                           : mx::TypedText());
         }
         d.items << it;
     }

@@ -5,6 +5,7 @@
 
 #include "mx/log_text.h"
 #include "mx/settings_keys.h"
+#include "mx/ui_text.h"
 #include "mxhash/encoding.h"
 #include "mxhash/tiger_tree.h"
 
@@ -83,7 +84,7 @@ void GnutellaPlugin::beginSniff(QTcpSocket *s)
             const QByteArray b = m_sniff.take(s);
             if (b.trimmed().isEmpty() || b.startsWith("CONNECT BACK")) {
                 ++m_stats.connectBacks;
-                noteReachable(s->peerAddress().toIPv4Address(), QStringLiteral("TCP connect-back"));
+                noteReachable(s->peerAddress().toIPv4Address(), MX_TR("TCP connect-back"));
             }
             s->deleteLater();
         });
@@ -141,7 +142,7 @@ void GnutellaPlugin::onSniffReadyRead(QTcpSocket *s)
     if (!overTls && tlsMode() == TlsMode::Require &&
         (b.startsWith("GNUTELLA") || b.startsWith("GET ") || b.startsWith("HEAD ") || b.startsWith("GIV "))) {
         if (m_tls) ++m_tls->stats.inRefused;
-        noteReachable(peerIp, QStringLiteral("plain, refused"));
+        noteReachable(peerIp, MX_TR("plain, refused"));
         dropSock();                                    // [enc-1] Require encryption: no plain connections
         return;
     }
@@ -152,7 +153,7 @@ void GnutellaPlugin::onSniffReadyRead(QTcpSocket *s)
         if (!r.complete()) { if (b.size() >= 8192) dropSock(); return; }
         m_sniff.remove(s);
         s->disconnect(this);
-        noteReachable(peerIp, QStringLiteral("Gnutella handshake"));
+        noteReachable(peerIp, MX_TR("Gnutella handshake"));
         answerIncomingHandshake(s, r.block());
         return;
     }
@@ -176,7 +177,7 @@ void GnutellaPlugin::onSniffReadyRead(QTcpSocket *s)
     }
     if (b.startsWith("CONNECT BACK") || b.startsWith("\n") || b.startsWith("\r\n")) {
         ++m_stats.connectBacks;
-        noteReachable(peerIp, QStringLiteral("TCP connect-back"));
+        noteReachable(peerIp, MX_TR("TCP connect-back"));
         dropSock();
         return;
     }
@@ -598,7 +599,7 @@ void GnutellaPlugin::reportUploadQueue()
         t.id = e.uploadId;
         t.isUpload = true;
         t.state = mx::TransferState::Queued;
-        t.statusText = QStringLiteral("Queued (%1 of %2)").arg(i + 1).arg(n);
+        t.statusText = MX_TT("Queued (%1 of %2)").num(i + 1).num(n);
         t.queuePosition = i + 1;
         t.priority = e.priority;
         t.rateUpBps = 0;

@@ -34,6 +34,7 @@ public:
     SearchSource descriptor() const override { return m_desc; }
     State state() const override { return m_state; }
     QString stateText() const override { return m_stateText; }
+    TypedText stateTyped() const override { return m_stateTyped; }   // [lang-1] review 3
     QString clientName() const override { return m_server; }
     QList<QPair<qint64, qint64>> available() const override;
     qint64 preferredRequestSize() const override;
@@ -94,10 +95,10 @@ private:
     void pumpAll();
     void onReplyDone(Req *q);
     void completeReq(Req *q, qint64 reportedLength);
-    void retryReq(Req *q, const QString &why, bool countAttempt = true);
+    void retryReq(Req *q, const TypedText &why, bool countAttempt = true);
     void busyReq(Req *q, int retryAfterSec);
     void failReq(Req *q, const QString &why);       // one request fails, source stays usable
-    void failSource(const QString &why);
+    void failSource(const TypedText &why);
     void markNoRanges();
     void releaseReply(Req *q, bool graceful);
     void removeReq(Req *q);
@@ -118,7 +119,9 @@ private:
     Phase m_phase = PIdle;
     State m_state = Idle;
     QString m_stateText = QStringLiteral("Idle");
-    QString m_error, m_connectNote, m_server;
+    TypedText m_stateTyped = MX_TT("Idle");
+    TypedText m_error, m_connectNote;   // [lang-1] review 3: typed
+    QString m_server;
 
     // learned by the probe
     qint64 m_remoteSize = -1;

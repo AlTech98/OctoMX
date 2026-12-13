@@ -11,6 +11,7 @@
 #include <QtCore/QSaveFile>
 
 #include "mx/settings_keys.h"
+#include "mx/ui_text.h"
 
 namespace mx::ovl {
 
@@ -90,7 +91,7 @@ void OverlayPlugin::useShared(const QList<SharedFile> &files)
         if (!kept) gone << s;
     }
     for (UploadSession *s : std::as_const(gone))
-        closeUpload(s, QStringLiteral("unshared"), true, TransferState::Error, tr("Stopped: the file is no longer shared"));
+        closeUpload(s, QStringLiteral("unshared"), true, TransferState::Error, MX_TT("Stopped: the file is no longer shared"));
     if (m_running && before != m_shared.size() && nowMs() - m_lastPresenceMs > 5000) announcePresence();
 }
 

@@ -166,7 +166,7 @@ QString diagReportText(const DiagReport &r, bool hideAddresses)
         if (!g.explain.isEmpty()) lines << QStringLiteral("   %1").arg(m(g.explain));
         for (const DiagItem &it : g.items) {
             QString line = QStringLiteral("  [%1] %2: %3").arg(diagLevelName(it.level), -7).arg(m(it.check), m(it.result));
-            if (!it.details.isEmpty()) line += QStringLiteral(" (%1)").arg(m(it.details));
+            if (!it.details.isEmpty()) line += QStringLiteral(" (%1)").arg(m(QString(it.details).replace(QLatin1Char('\n'), QStringLiteral(", "))));   // [lang-1] a list, one per line
             lines << line;
             if (!it.explain.isEmpty() && it.level != DiagLevel::Ok && it.level != DiagLevel::Off)
                 lines << QStringLiteral("            %1").arg(m(it.explain));

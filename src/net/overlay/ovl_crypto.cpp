@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ovl_crypto.h"
+#include "mx/ui_text.h"
 
 #include <QtCore/QDir>
 #include <QtCore/QFile>
@@ -67,10 +68,10 @@ bool loadKey(const QString &path, int type, QByteArray *priv, QByteArray *pub, Q
     }
     QByteArray raw = randomBytes(32);
     Pkey k = raw.size() == 32 ? privKey(type, raw) : Pkey();
-    if (!k) { if (error) *error = QStringLiteral("key generation failed"); return false; }
+    if (!k) { if (error) *error = MX_TR("key generation failed"); return false; }
     QSaveFile out(path);
     if (!out.open(QIODevice::WriteOnly) || out.write(raw) != 32 || !out.commit()) {
-        if (error) *error = QStringLiteral("cannot write %1").arg(path);
+        if (error) *error = MX_TR("cannot write \"%1\"").arg(outsideText(path));
         return false;
     }
     QFile::setPermissions(path, QFileDevice::ReadOwner | QFileDevice::WriteOwner);

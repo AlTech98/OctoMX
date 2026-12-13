@@ -42,7 +42,7 @@ TransferInfo dl(const QString &id, TransferState st, const QString &status, qint
     t.id = id;
     t.name = id + QStringLiteral(".iso");
     t.state = st;
-    t.statusText = status;
+    t.statusText = mx::ShownText::untyped(status);
     t.done = done;
     t.size = size;
     return t;

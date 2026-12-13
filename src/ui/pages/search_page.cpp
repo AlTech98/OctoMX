@@ -48,9 +48,9 @@ namespace mx::ui {
 namespace {
 // file-type buttons: caption key (a UI-side setting, editable in Settings), type key, default caption
 const struct { const char *labelKey; const char *typeKey; const char *def; } kTypeButtons[] = {
-    {"search/typeButtonAudioLabel", "search/typeButtonAudio", QT_TR_NOOP("Audio")},
-    {"search/typeButtonVideoLabel", "search/typeButtonVideo", QT_TR_NOOP("Video")},
-    {"search/typeButtonPicturesLabel", "search/typeButtonPictures", QT_TR_NOOP("Pictures")},
+    {"search/typeButtonAudioLabel", "search/typeButtonAudio", QT_TRANSLATE_NOOP("QObject", "Audio")},
+    {"search/typeButtonVideoLabel", "search/typeButtonVideo", QT_TRANSLATE_NOOP("QObject", "Video")},
+    {"search/typeButtonPicturesLabel", "search/typeButtonPictures", QT_TRANSLATE_NOOP("QObject", "Pictures")},
 };
 
 // links that download directly (no hash to look up): http(s) URLs and .torrent files
@@ -604,7 +604,10 @@ void SearchTab::updateTypeButtons()
     const QList<PushButton *> btns = {m_audio, m_video, m_pictures};
     for (int i = 0; i < 3; ++i) {
         const QVariant v = st->value(QString::fromLatin1(kTypeButtons[i].labelKey));
-        const QString caption = v.isValid() && !v.toString().trimmed().isEmpty() ? v.toString() : tr(kTypeButtons[i].def);
+        // [lang-1] the default caption (also when it was stored unchanged) in the language of the interface
+        const QString def = QCoreApplication::translate("QObject", kTypeButtons[i].def);
+        const QString stored = v.toString().trimmed();
+        const QString caption = stored.isEmpty() || stored == QLatin1String(kTypeButtons[i].def) ? def : v.toString();
         btns[i]->setText(caption);
         btns[i]->setToolTip(filetypes::description(fileTypeCodeForText(st->s(QString::fromLatin1(kTypeButtons[i].typeKey)))));
     }
@@ -722,7 +725,7 @@ QString SearchTab::label() const
 {
     // a search by hash: the file's name (search_tabs_hash_expanded_group.png: "Artist with HASH ...")
     if (m_isHashSearch)
-        return QStringLiteral("\"%1 with HASH\"").arg(m_hashName);
+        return tr("\"%1 with HASH\"").arg(m_hashName);
     return QStringLiteral("\"%1\" \"%2\"").arg(m_t1, m_t2);
 }
 
@@ -769,13 +772,13 @@ QStringList SearchTab::statusFields() const
         out.prepend(tr("Waiting for results..."));
     else if (moreExist() && n > 0) {
         // [iss-2] the list is not all there is: say it, and what helps
-        const QString count = n == 1 ? tr("1 result") : tr("%1 results").arg(n);
+        const QString count = tr("%n result(s)", nullptr, n);
         out.prepend(!m_running && m_stopped ? tr("Search stopped - %1, more exist: add a word to see others").arg(count)
                                             : tr("%1, more exist: add a word to see others").arg(count));
     } else if (!m_running && m_stopped)
-        out.prepend(n == 1 ? tr("Search stopped - 1 result") : tr("Search stopped - %1 results").arg(n));   // [qa-1] the original WinMX: "164 results"
+        out.prepend(tr("Search stopped - %n result(s)", nullptr, n));   // [qa-1] the original WinMX: "164 results"
     else
-        out.prepend(n == 1 ? tr("1 result") : tr("%1 results").arg(n));
+        out.prepend(tr("%n result(s)", nullptr, n));
     // the selected row is a suspected fake: say why (also the rows' tooltip)
     const QModelIndex cur = m_list->selectionModel() ? m_list->currentIndex() : QModelIndex();
     if (cur.isValid()) {

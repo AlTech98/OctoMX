@@ -19,6 +19,7 @@
 #include "mx/log_text.h"
 #include "mx/net_policy.h"
 #include "mx/settings_keys.h"
+#include "mx/ui_text.h"
 #include "transforms.h"
 #include "web_search_plugin.h"
 
@@ -263,17 +264,19 @@ PluginDiagnostics WebSearchPlugin::diagnostics() const
         const BackendHealth &h = b->health();
         if (!h.lastAttempt.isValid()) continue;
         const bool ok = h.lastOk.isValid() && h.consecutiveFailures == 0;
-        d.items << DiagItem{QStringLiteral("web.index.") + b->id(), QStringLiteral("Index %1").arg(b->displayName()),
+        // [lang-1] review 3: typed; the index's own error (h.lastWhy) keeps its pieces
+        const TypedText why = h.lastError.size() <= 80 ? h.lastWhy : TypedText::outside(h.lastError.left(80));
+        d.items << DiagItem{QStringLiteral("web.index.") + b->id(), MX_TT("Index %1").user(b->displayName()),
                             ok ? DiagLevel::Ok : h.consecutiveFailures >= 3 ? DiagLevel::Limited : DiagLevel::Unknown,
-                            ok ? QStringLiteral("Answers (%1 ms)").arg(h.lastLatencyMs) : QStringLiteral("Fails"),
-                            ok ? (h.lastResultCount >= 0 ? QStringLiteral("%1 results last time").arg(h.lastResultCount) : QString())
-                               : QStringLiteral("%1 in a row: %2").arg(countNoun(h.consecutiveFailures, QStringLiteral("failure")),
-                                                                        h.lastError.contains(QLatin1String("429")) ? QStringLiteral("asks us to slow down (HTTP 429)")
-                                                                                                                   : h.lastError.left(80)),
-                            ok ? QString()
+                            ok ? MX_TT("Answers (%1 ms)").num(h.lastLatencyMs) : MX_TT("Fails"),
+                            ok ? (h.lastResultCount >= 0 ? MX_TT("%1 last time").arg(typedNoun(h.lastResultCount, MX_TR("result"))) : TypedText())
+                            : h.lastError.contains(QLatin1String("429"))
+                                ? MX_TT("%1 in a row: %2").arg(typedNoun(h.consecutiveFailures, MX_TR("failure"))).arg(MX_TT("asks us to slow down (HTTP 429)"))
+                                : MX_TT("%1 in a row: %2").arg(typedNoun(h.consecutiveFailures, MX_TR("failure"))).arg(why),
+                            ok ? TypedText()
                                : h.lastError.contains(QLatin1String("429"))
-                                     ? QStringLiteral("This torrent index asks for fewer requests: OctoMX waits a few minutes before asking it again. The other indexes still work.")
-                                     : QStringLiteral("This torrent index does not answer: it may be down or blocked by your provider. The other indexes still work.")};
+                                     ? MX_TT("This torrent index asks for fewer requests: OctoMX waits a few minutes before asking it again. The other indexes still work.")
+                                     : MX_TT("This torrent index does not answer: it may be down or blocked by your provider. The other indexes still work.")};
     }
     {   // [enc-1] which indexes are asked over HTTPS
         int https = 0, all = 0;
@@ -283,9 +286,9 @@ PluginDiagnostics WebSearchPlugin::diagnostics() const
             if (b->address().startsWith(QLatin1String("https://"), Qt::CaseInsensitive)) ++https;
         }
         if (all > 0)
-            d.items << DiagItem{QStringLiteral("web.encryption"), QStringLiteral("Encryption"), https == all ? DiagLevel::Ok : DiagLevel::Unknown,
-                                QStringLiteral("HTTPS for %1 of %2").arg(https).arg(countNoun(all, QStringLiteral("index"), QStringLiteral("indexes"))),
-                                m_env.verifyTls ? QStringLiteral("certificates are checked") : QStringLiteral("certificate checks are off (http/verifyTls)"), QString()};
+            d.items << DiagItem{QStringLiteral("web.encryption"), MX_TT("Encryption"), https == all ? DiagLevel::Ok : DiagLevel::Unknown,
+                                MX_TT("HTTPS for %1 of %2").num(https).arg(typedNoun(all, MX_TR("index"), MX_TR("indexes"))),
+                                m_env.verifyTls ? MX_TT("certificates are checked") : MX_TT("certificate checks are off (http/verifyTls)"), ShownText()};
     }
     return d;
 }
@@ -306,19 +309,19 @@ NetworkStatus WebSearchPlugin::status() const
     st.peers = ok;
     if (!m_running) {
         st.state = ConnState::Disconnected;
-        st.statusText = QStringLiteral("Offline (%1)").arg(countNoun(enabled, QStringLiteral("index"), QStringLiteral("indexes")));
+        st.statusText = MX_TT("Offline (%1)").arg(typedNoun(enabled, MX_TR("index"), MX_TR("indexes")));
     } else if (enabled == 0) {
         st.state = ConnState::Error;
-        st.statusText = QStringLiteral("No search indexes enabled");
+        st.statusText = MX_TT("No search indexes enabled");
     } else if (ok > 0) {
         st.state = ConnState::Connected;
-        st.statusText = QStringLiteral("%1 of %2 indexes responding").arg(ok).arg(enabled);
+        st.statusText = MX_TT("%1 of %2 indexes responding").num(ok).num(enabled);
     } else if (tried < enabled) {
         st.state = ConnState::Connecting;
-        st.statusText = QStringLiteral("Checking %1...").arg(countNoun(enabled, QStringLiteral("index"), QStringLiteral("indexes")));
+        st.statusText = MX_TT("Checking %1...").arg(typedNoun(enabled, MX_TR("index"), MX_TR("indexes")));
     } else {
         st.state = ConnState::Error;
-        st.statusText = QStringLiteral("0 of %1 indexes responding").arg(enabled);
+        st.statusText = MX_TT("0 of %1 indexes responding").num(enabled);
     }
     return st;
 }
@@ -332,18 +335,19 @@ QList<ServerEntry> WebSearchPlugin::servers() const
         e.id = b->id();
         e.name = b->displayName();
         e.address = b->address();
-        e.description = b->description();
+        TypedText desc = TypedText::outside(b->description());   // the index's host name
         e.isStatic = b->isUserDefined();
         const BackendHealth &h = b->health();
         e.pingMs = h.lastLatencyMs;
         // [core-5] the last answer's result count is no "files" figure of the index: description only
-        if (h.lastResultCount >= 0) e.description += QStringLiteral(", %1 last search").arg(countNoun(h.lastResultCount, QStringLiteral("result")));
+        if (h.lastResultCount >= 0) desc = MX_TT("%1, %2 last search").arg(desc).arg(typedNoun(h.lastResultCount, MX_TR("result")));   // [lang-1] review 3: one text
         if (!b->isEnabled()) e.state = ConnState::Disconnected;
         else if (!m_running) e.state = ConnState::Disconnected;
         else if (h.state == BackendState::Ok) e.state = ConnState::Connected;
         else if (h.state == BackendState::BackingOff || h.state == BackendState::Failing) e.state = ConnState::Error;
         else e.state = ConnState::Connecting;
-        if (e.state == ConnState::Error && !h.lastError.isEmpty()) e.description += QStringLiteral(" (%1)").arg(h.lastError);
+        if (e.state == ConnState::Error && !h.lastError.isEmpty()) desc = MX_TT("%1 (%2)").arg(desc).arg(h.lastWhy);
+        e.description = desc;
         out << e;
     }
     return out;
@@ -385,13 +389,13 @@ bool WebSearchPlugin::installProviderFile(const QByteArray &json, const QString 
     QStringList ids;
     for (const QJsonObject &o : objs) {
         const QString id = o.value(QLatin1String("id")).toString().trimmed();
-        if (id.isEmpty()) { if (error) *error = QStringLiteral("provider without id"); return false; }
+        if (id.isEmpty()) { if (error) *error = MX_TR("provider without id"); return false; }
         ProviderDef d;
         QString perr;
         if (!backend(id) && !parseProviderDef(o, &d, &perr)) { if (error) *error = perr; return false; }
         ids << id;
     }
-    if (providersDir().isEmpty()) { if (error) *error = QStringLiteral("no data directory"); return false; }
+    if (providersDir().isEmpty()) { if (error) *error = MX_TR("no data directory"); return false; }
     QDir().mkpath(providersDir());
     QString base = ids.size() == 1 ? ids.first() : QFileInfo(suggestedName).completeBaseName();
     base.replace(QRegularExpression(QStringLiteral("[^A-Za-z0-9._-]")), QStringLiteral("_"));
@@ -445,7 +449,7 @@ void WebSearchPlugin::addServer(const QString &addressIn, const QString &name)
     if (path.startsWith(QLatin1String("file:"))) path = QUrl(path).toLocalFile();
     QFile f(path);
     if (!f.exists() || f.size() > 1024 * 1024 || !f.open(QIODevice::ReadOnly)) {
-        report(false, path + QStringLiteral(": not a readable JSON file"));
+        report(false, MX_TR("%1: not a readable JSON file").arg(outsideText(path)));
         return;
     }
     QString err;

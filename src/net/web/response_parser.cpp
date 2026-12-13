@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "response_parser.h"
+#include "mx/ui_text.h"
 
 #include <QtCore/QJsonArray>
 #include <QtCore/QJsonDocument>
@@ -299,15 +300,23 @@ bool extractRecord(const ProviderDef &def, const ItemContext &ctx, TorrentRecord
     return true;
 }
 
-QVariant parseJsonVariant(const QByteArray &bodyIn, QString *error)
+QVariant parseJsonVariant(const QByteArray &body, QString *error)
 {
-    if (bodyIn.size() > kMaxBody) { if (error) *error = QStringLiteral("response too large"); return QVariant(); }
+    TypedText why;
+    const QVariant v = parseJsonVariant(body, &why);
+    if (error) *error = why.english();
+    return v;
+}
+
+QVariant parseJsonVariant(const QByteArray &bodyIn, TypedText *error)
+{
+    if (bodyIn.size() > kMaxBody) { if (error) *error = MX_TT("response too large"); return QVariant(); }
     QByteArray body = bodyIn;
     if (body.startsWith("\xEF\xBB\xBF")) body = body.mid(3);
     QJsonParseError pe;
     const QJsonDocument doc = QJsonDocument::fromJson(body, &pe);
     if (doc.isNull()) {
-        if (error) *error = QStringLiteral("invalid JSON (%1 at %2)").arg(pe.errorString()).arg(pe.offset);
+        if (error) *error = MX_TT("invalid JSON (%1 at %2)").user(pe.errorString()).num(pe.offset);   // Qt's words, untranslated
         return QVariant();
     }
     return doc.isArray() ? QVariant(doc.array().toVariantList()) : QVariant(doc.object().toVariantMap());
@@ -355,7 +364,7 @@ static void collectJsonItems(const QVariant &root, const QString &itemsPath, QLi
 }
 
 // ---------------------------------------------------------------- XML items
-static QList<ItemContext> collectXmlItems(const QByteArray &body, const QString &itemName, QString *error)
+static QList<ItemContext> collectXmlItems(const QByteArray &body, const QString &itemName, TypedText *error)
 {
     QList<ItemContext> out;
     QXmlStreamReader xml(body);
@@ -398,16 +407,16 @@ static QList<ItemContext> collectXmlItems(const QByteArray &body, const QString 
             }
         }
     }
-    if (xml.hasError() && out.isEmpty() && error) *error = QStringLiteral("XML error: %1").arg(xml.errorString());
+    if (xml.hasError() && out.isEmpty() && error) *error = MX_TT("XML error: %1").user(xml.errorString());
     return out;
 }
 
 // ---------------------------------------------------------------- regex items
-static QList<ItemContext> collectRegexItems(const QString &text, const QString &pattern, QString *error)
+static QList<ItemContext> collectRegexItems(const QString &text, const QString &pattern, TypedText *error)
 {
     QList<ItemContext> out;
     const QRegularExpression re(pattern, QRegularExpression::DotMatchesEverythingOption | QRegularExpression::CaseInsensitiveOption);
-    if (!re.isValid()) { if (error) *error = re.errorString(); return out; }
+    if (!re.isValid()) { if (error) *error = TypedText::outside(re.errorString()); return out; }
     const QStringList names = re.namedCaptureGroups();
     auto it = re.globalMatch(text);
     while (it.hasNext() && out.size() < kMaxItems) {
@@ -425,12 +434,13 @@ static QList<ItemContext> collectRegexItems(const QString &text, const QString &
 ParseResult parseResponse(const ProviderDef &def, const QByteArray &body)
 {
     ParseResult res;
-    if (body.size() > kMaxBody) { res.error = QStringLiteral("response too large"); return res; }
+    auto failed = [&res](const TypedText &why) { res.why = why; res.error = why.english(); return res; };
+    if (body.size() > kMaxBody) return failed(MX_TT("response too large"));
     QList<ItemContext> items;
     if (def.format == QLatin1String("json")) {
-        QString err;
+        TypedText err;
         const QVariant root = parseJsonVariant(body, &err);
-        if (!root.isValid()) { res.error = err; return res; }
+        if (!root.isValid()) return failed(err);
         QString path = def.items;
         if (path == QLatin1String("[]")) path.clear();
         collectJsonItems(root, path, &items);
@@ -449,20 +459,18 @@ ParseResult parseResponse(const ProviderDef &def, const QByteArray &body)
             }
         }
     } else if (def.format == QLatin1String("rss") || def.format == QLatin1String("xml")) {
-        QString err;
+        TypedText err;
         items = collectXmlItems(body, def.items, &err);
         if (items.isEmpty() && !err.isEmpty()) {
             // an empty RSS channel is fine; only a document that is not XML at all is an error
             const QByteArray head = body.left(512).trimmed().toLower();
-            if (!head.startsWith("<?xml") && !head.startsWith("<rss") && !head.startsWith("<feed")) {
-                res.error = err;
-                return res;
-            }
+            if (!head.startsWith("<?xml") && !head.startsWith("<rss") && !head.startsWith("<feed"))
+                return failed(err);
         }
     } else {
-        QString err;
+        TypedText err;
         items = collectRegexItems(QString::fromUtf8(body), def.items, &err);
-        if (!err.isEmpty()) { res.error = err; return res; }
+        if (!err.isEmpty()) return failed(err);
     }
     res.ok = true;
     res.rawItems = items.size();

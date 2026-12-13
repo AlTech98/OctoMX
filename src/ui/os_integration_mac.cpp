@@ -255,7 +255,7 @@ public:
         }
         // a .torrent file can also be given to OctoMX in Finder (the only way when the call is refused)
         if (!st.ours && a == Assoc::Torrent)
-            st.note = QStringLiteral("If it does not change: in Finder, Get Info on a .torrent file, Open with: OctoMX, Change All.");
+            st.note = QCoreApplication::translate("OsIntegration", "If it does not change: in Finder, Get Info on a .torrent file, Open with: OctoMX, Change All.");   // [lang-1] review 3: shown in Settings
         return st;
     }
 

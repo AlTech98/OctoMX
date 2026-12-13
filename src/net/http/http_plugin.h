@@ -75,7 +75,7 @@ class Settings;
 NetworkPlugin *createHttpPlugin(QObject *parent = nullptr);
 
 // Error text prefix of a request() refused because the server cannot serve byte ranges.
-inline constexpr char kHttpErrorNoRanges[] = "HTTP server does not support byte ranges";
+inline constexpr char kHttpErrorNoRanges[] = "HTTP server does not support byte ranges";   // [lang-1] shown as MX_TR("HTTP server does not support byte ranges") (http_source.cpp): the same English
 
 // Extra interface of every RangeSource returned by the HTTP plugin.
 class HttpSourceInfo {
@@ -91,7 +91,8 @@ public:
 // ---------------------------------------------------------------- URL probing / small fetches
 struct HttpProbeResult {
     bool       ok = false;
-    QString    error;              // human readable when !ok
+    QString    error;              // human readable when !ok (English: why.english())
+    TypedText  why;                // [lang-1] review 3: the same, typed
     int        httpStatus = 0;     // last HTTP status seen (0 = none)
     int        retryAfterSec = -1; // server busy (429/503): suggested wait
     QUrl       finalUrl;           // after redirects

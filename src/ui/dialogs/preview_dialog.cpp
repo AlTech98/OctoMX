@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "ui/kit/core_text.h"
 #include "ui/dialogs/preview_dialog.h"
 
 #include <QtCore/QDir>
@@ -168,13 +169,16 @@ PreviewFileDialog::PreviewFileDialog(const QString &bundleName, const QList<Prev
     int first = -1;
     for (int i = 0; i < files.size(); ++i) {
         const PreviewFile &f = files.at(i);
-        QString why = f.reason;   // "Preview: needs ..." -> "Needs ..." (the column says Preview)
-        if (why.startsWith(QLatin1String("Preview: ")))
-            why = why.mid(9, 1).toUpper() + why.mid(10);
+        // "Preview: needs ..." -> "Needs ..." (the column says Preview); [lang-1] translated whole, then the
+        // translation's own "Preview:" part is left out
+        QString why = coreText(f.reason);
+        const int colon = why.indexOf(QLatin1String(": "));
+        if (f.reason.startsWith(QLatin1String("Preview: ")) && colon > 0 && colon + 2 < why.size())
+            why = why.mid(colon + 2, 1).toUpper() + why.mid(colon + 3);
         auto *it = new QTreeWidgetItem(m_tree, {QFileInfo(f.name).fileName(), QStringLiteral("%1 %").arg(fmt::percentInt(f.done, f.size)),
                                                 f.ready ? tr("Ready") : why});
         it->setToolTip(0, f.name);
-        it->setToolTip(2, f.ready ? tr("Ready") : f.reason);
+        it->setToolTip(2, f.ready ? tr("Ready") : coreText(f.reason));
         it->setData(0, Qt::UserRole, f.index);
         if (!f.ready)
             it->setFlags(it->flags() & ~(Qt::ItemIsSelectable | Qt::ItemIsEnabled));
@@ -232,7 +236,7 @@ MenuEntry menuEntry(Core *core, const TransferInfo &t)
         if (f.ready)
             ++ready;
         else if (reason.isEmpty())
-            reason = f.reason;
+            reason = coreText(f.reason);
     }
     if (ready > 0) {
         e.enabled = e.ready = true;

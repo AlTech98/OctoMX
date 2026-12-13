@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "ui/kit/core_text.h"
 #include "ui/pages/shared_delete.h"
 
 #include <QtCore/QDir>
@@ -132,9 +133,9 @@ Plan plan(const QList<Item> &items, const Context &ctx)
             return p;
         }
         const struct { QString dir; const char *why; } guarded[] = {
-            {ctx.incomplete, QT_TR_NOOP("%1 is, holds or lies in the folder of unfinished downloads. OctoMX does not delete it.")},
-            {ctx.profile, QT_TR_NOOP("%1 is, holds or lies in OctoMX's profile folder (its settings and lists). OctoMX does not delete it.")},
-            {ctx.program, QT_TR_NOOP("%1 is, holds or lies in the folder of the OctoMX program. OctoMX does not delete it.")},
+            {ctx.incomplete, QT_TRANSLATE_NOOP("QObject", "%1 is, holds or lies in the folder of unfinished downloads. OctoMX does not delete it.")},
+            {ctx.profile, QT_TRANSLATE_NOOP("QObject", "%1 is, holds or lies in OctoMX's profile folder (its settings and lists). OctoMX does not delete it.")},
+            {ctx.program, QT_TRANSLATE_NOOP("QObject", "%1 is, holds or lies in the folder of the OctoMX program. OctoMX does not delete it.")},
         };
         for (const auto &g : guarded)
             if (!g.dir.isEmpty() && (underAny(g.dir, it.path) || underAny(it.path, g.dir))) {
@@ -195,12 +196,11 @@ DeleteTexts texts(const QList<Item> &items, const Plan &p)
 {
     DeleteTexts t;
     t.forGood = !p.trash;
-    const QString where = trash::placeName();
+    const QString where = coreText(trash::placeName());   // [lang-1]
     const QString effectTrash = QObject::tr("It leaves OctoMX's shared files and the disk: it is moved to the %1, where you can restore it.").arg(where);
     const QString effectGood = QObject::tr("It leaves OctoMX's shared files and the disk: it is deleted for good. It is on a drive without "
                                            "a %1 and cannot be restored.").arg(where);
-    const QString amount = p.files == 1 ? QObject::tr("1 file, %1").arg(fmt::size(p.bytes))
-                                        : QObject::tr("%1 files, %2").arg(p.files).arg(fmt::size(p.bytes));
+    const QString amount = QObject::tr("%n file(s), %1", nullptr, p.files).arg(fmt::size(p.bytes));
     if (p.paths.size() == 1) {
         const QString path = p.paths.first();
         const bool folder = QFileInfo(path).isDir() && !QFileInfo(path).isSymLink();
@@ -239,7 +239,7 @@ DeleteTexts texts(const QList<Item> &items, const Plan &p)
             lines << (fi.isDir() && !fi.isSymLink() ? QObject::tr("%1 (folder)").arg(shown(p.paths.at(i))) : shown(p.paths.at(i)));
         }
         if (p.paths.size() > 6)
-            lines << QObject::tr("and %1 more").arg(p.paths.size() - 6);
+            lines << QObject::tr("and %n more", nullptr, int(p.paths.size() - 6));
         t.target = lines.join(QLatin1Char('\n'));
         t.details = QObject::tr("%1 in all.").arg(amount);
         t.effect = p.trash ? QObject::tr("They leave OctoMX's shared files and the disk: they are moved to the %1, where you can restore them.").arg(where)
@@ -248,8 +248,7 @@ DeleteTexts texts(const QList<Item> &items, const Plan &p)
         if (!p.roots.isEmpty()) {
             t.boldTarget = true;
             t.warning = p.roots.size() == 1 ? QObject::tr("One of them is a shared folder: its share is removed and its content deleted.")
-                                            : QObject::tr("%1 of them are shared folders: their shares are removed and their content deleted.")
-                                                  .arg(p.roots.size());
+                                            : QObject::tr("%n of them are shared folders: their shares are removed and their content deleted.", nullptr, int(p.roots.size()));
             t.hint = QObject::tr("To stop sharing a folder without deleting anything, use Unshare Folder instead.");
         }
         t.button = QObject::tr("Delete %1 Items").arg(p.paths.size());

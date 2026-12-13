@@ -7,6 +7,7 @@
 #include "mx/log_text.h"
 #include "mx/services.h"
 #include "mx/settings_keys.h"
+#include "mx/ui_text.h"
 
 namespace mx {
 
@@ -21,7 +22,7 @@ HttpPlugin::HttpPlugin(QObject *parent) : NetworkPlugin(parent)
     qRegisterMetaType<mx::ProbeOutcome>();
     m_status.net = Net::Http;
     m_status.state = ConnState::Disconnected;
-    m_status.statusText = QStringLiteral("Offline");
+    m_status.statusText = MX_TT("Offline");
 }
 
 HttpPlugin::~HttpPlugin()
@@ -52,7 +53,7 @@ QNetworkAccessManager *HttpPlugin::nam()
     return m_nam;
 }
 
-void HttpPlugin::setStatus(ConnState st, const QString &text)
+void HttpPlugin::setStatus(ConnState st, const TypedText &text)
 {
     m_status.state = st;
     m_status.statusText = text;
@@ -62,12 +63,12 @@ void HttpPlugin::setStatus(ConnState st, const QString &text)
 void HttpPlugin::start()
 {
     nam();
-    setStatus(ConnState::Connected, QStringLiteral("Ready"));
+    setStatus(ConnState::Connected, MX_TT("Ready"));
 }
 
 void HttpPlugin::stop()
 {
-    setStatus(ConnState::Disconnected, QStringLiteral("Offline"));
+    setStatus(ConnState::Disconnected, MX_TT("Offline"));
 }
 
 RangeSource *HttpPlugin::openSource(const QString &downloadId, const FileHashes &h, qint64 size, const SearchSource &src)
@@ -123,7 +124,8 @@ void HttpPlugin::reportHints(const QString &downloadId, const QUrl &self, const 
         SearchSource s;
         s.net = Net::Http;
         s.uri = m;
-        s.connection = QStringLiteral("HTTP mirror");
+        s.connection = MX_TR("HTTP mirror");
+        s.ownConnection = true;   // [lang-1]
         s.extra.insert(QStringLiteral("mirrorOf"), selfStr);
         out << s;
     }

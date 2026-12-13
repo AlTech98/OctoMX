@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // [diag-1] Connection Test rules (see diag_rules.h). Every sentence is plain English with commas,
 // no em dashes, and names one cause plus what to do.
+#include "mx/value_formats.h"
 #include "core/diag/diag_rules.h"
+#include "mx/ui_text.h"
 
 #include <QtCore/QRegularExpression>
 #include <QtCore/QSet>
@@ -11,6 +13,7 @@ namespace mx::diag {
 namespace {
 QString kbs(int bps) { return QString::number(qMax(0, bps) / 1024.0, 'f', bps < 10240 ? 1 : 0); }
 }
+QString valueFormatKbs(qint64 bps) { return kbs(int(qBound(qint64(0), bps, qint64(2147483647)))); }   // mx/value_formats.h
 
 QString failureBucket(const QString &errorText)
 {
@@ -30,13 +33,20 @@ QString failureBucket(const QString &errorText)
     return QStringLiteral("other");
 }
 
+// the group titles (the networks' names), ", " between them
+static TypedText outsideList(const QStringList &names)
+{
+    QList<TypedText> l;
+    for (const QString &n : names) l << TypedText::outside(n);
+    return typedList(l);
+}
+
 static bool slotLimited(const DownloadFacts &f, const DownloadContext &c, Verdict *v)
 {
     if (f.active || f.finished || f.paused || f.error) return false;
     v->level = DiagLevel::Limited;
-    v->sentence = QStringLiteral("Waiting for a free download slot: %1 downloads are active and the limit is %2 "
-                                 "(Settings, File Transfers, Max total downloads).")
-                      .arg(c.activeDownloads).arg(c.maxDownloads);
+    v->sentence = MX_TT("Waiting for a free download slot: %1 downloads are active and the limit is %2 "
+                                 "(Settings, File Transfers, Max total downloads).").num(c.activeDownloads).num(c.maxDownloads);
     return true;
 }
 
@@ -47,9 +57,8 @@ Verdict torrentVerdict(const DownloadFacts &f, const TorrentDiag &t, const Downl
     if (slotLimited(f, c, &v)) return v;
     if (t.queued) {
         v.level = DiagLevel::Limited;
-        v.sentence = QStringLiteral("Queued by BitTorrent: %1 torrent downloads may run at once "
-                                    "(Settings, BitTorrent, Active torrent downloads). It starts when another one finishes or is paused.")
-                         .arg(c.btActiveLimit > 0 ? c.btActiveLimit : 5);
+        v.sentence = MX_TT("Queued by BitTorrent: %1 torrent downloads may run at once "
+                                    "(Settings, BitTorrent, Active torrent downloads). It starts when another one finishes or is paused.").num(c.btActiveLimit > 0 ? c.btActiveLimit : 5);
         return v;
     }
     const int trackers = int(t.trackers.size());
@@ -69,8 +78,8 @@ Verdict torrentVerdict(const DownloadFacts &f, const TorrentDiag &t, const Downl
     if (rateOk) {
         if (c.downLimitKBs > 0 && t.downBps >= c.downLimitKBs * 1024 * 85 / 100) {
             v.level = DiagLevel::Limited;
-            v.sentence = QStringLiteral("Your download limit of %1 KB/s is in force (Settings, Bandwidth); without it this download could be faster.")
-                             .arg(c.downLimitKBs);
+            v.sentence = MX_TT("Your download limit of %1 KB/s is in force (Settings, Bandwidth); without it this download could be faster.")
+                             .num(c.downLimitKBs);
             return v;
         }
         v.level = DiagLevel::Ok;
@@ -79,35 +88,29 @@ Verdict torrentVerdict(const DownloadFacts &f, const TorrentDiag &t, const Downl
     if (t.connectedNow == 0) {
         if (dhtDead && trackersWorking == 0) {
             v.level = DiagLevel::Broken;
-            v.sentence = QStringLiteral("DHT is not answering (0 nodes) and no tracker works: UDP seems blocked on this connection, so no peers can be found.");
+            v.sentence = MX_TT("DHT is not answering (0 nodes) and no tracker works: UDP seems blocked on this connection, so no peers can be found.");
             return v;
         }
         if (trackers > 0 && dnsFailed == trackers && t.dhtPeers == 0 && !young) {
             v.level = DiagLevel::Broken;
-            v.sentence = QStringLiteral("None of the %1 tracker host names resolve and %2: your provider's DNS may block trackers, try another DNS server (Settings, Internet Connection).")
-                             .arg(trackers)
-                             .arg(t.dhtEnabled ? QStringLiteral("the DHT found no peers") : QStringLiteral("the DHT is switched off"));
+            v.sentence = MX_TT("None of the %1 tracker host names resolve and %2: your provider's DNS may block trackers, try another DNS server (Settings, Internet Connection).").num(trackers).ours(t.dhtEnabled ? MX_TR("the DHT found no peers") : MX_TR("the DHT is switched off"));
             return v;
         }
         if (t.connectAttempts >= 10 && failed > 0) {
             const int to = t.failedTimeout, rf = t.failedRefused, hs = t.failedHandshake;
             if (to * 10 >= failed * 8) {
                 v.level = DiagLevel::Broken;
-                v.sentence = QStringLiteral("No peer answered: %1 addresses tried, %2. Outgoing connections may be blocked (firewall, VPN or security program).")
-                                 .arg(t.connectAttempts)
-                                 .arg(to == failed ? QStringLiteral("all timed out") : QStringLiteral("%1 timed out").arg(to));
+                v.sentence = MX_TT("No peer answered: %1 addresses tried, %2. Outgoing connections may be blocked (firewall, VPN or security program).").num(t.connectAttempts).ours(to == failed ? MX_TR("all timed out") : MX_TR("%1 timed out").arg(QString::number(to)));
                 return v;
             }
             if (hs * 2 >= failed) {
                 v.level = DiagLevel::Broken;
-                v.sentence = QStringLiteral("Peers close the connection during the handshake (%1 of %2 tried): check Settings, BitTorrent, Encryption (enabled works with everybody, forced does not).")
-                                 .arg(hs).arg(t.connectAttempts);
+                v.sentence = MX_TT("Peers close the connection during the handshake (%1 of %2 tried): check Settings, BitTorrent, Encryption (enabled works with everybody, forced does not).").num(hs).num(t.connectAttempts);
                 return v;
             }
             if (rf * 2 >= failed) {
                 v.level = DiagLevel::Limited;
-                v.sentence = QStringLiteral("%1 addresses tried, %2 refused the connection: most peers in the lists are gone, still looking for live ones.")
-                                 .arg(t.connectAttempts).arg(rf);
+                v.sentence = MX_TT("%1 addresses tried, %2 refused the connection: most peers in the lists are gone, still looking for live ones.").num(t.connectAttempts).num(rf);
                 return v;
             }
         }
@@ -117,75 +120,67 @@ Verdict torrentVerdict(const DownloadFacts &f, const TorrentDiag &t, const Downl
             const bool trackersAsked = trackers == 0 || trackersContacted > 0;
             if (f.indexSeeds > 0 && dhtAsked && trackersAsked && trackerPeers == 0 && t.dhtPeers == 0) {
                 v.level = DiagLevel::Limited;
-                v.sentence = QStringLiteral("%1 reports %2 but neither the trackers nor the DHT know this torrent: the index numbers are probably out of date.")
-                                 .arg(f.indexName.isEmpty() ? QStringLiteral("The index") : QStringLiteral("The index (%1)").arg(f.indexName),
-                                      countNoun(f.indexSeeds, QStringLiteral("seed")));
+                v.sentence = MX_TT("%1 reports %2 but neither the trackers nor the DHT know this torrent: the index numbers are probably out of date.").ours(f.indexName.isEmpty() ? MX_TR("The index") : MX_TR("The index (%1)").arg(outsideText(f.indexName))).arg(mx::typedNoun(f.indexSeeds, MX_TR("seed")));
                 return v;
             }
             if (dhtAsked && trackersAsked && trackersWorking + (t.dhtLookups > 0 ? 1 : 0) > 0) {
                 v.level = DiagLevel::Limited;
-                v.sentence = QStringLiteral("The trackers and the DHT answer, but nobody shares this torrent right now: still looking.");
+                v.sentence = MX_TT("The trackers and the DHT answer, but nobody shares this torrent right now: still looking.");
                 return v;
             }
             if (dhtDead) {
                 v.level = DiagLevel::Broken;
-                v.sentence = QStringLiteral("DHT is not answering (0 nodes): UDP seems blocked on this connection, and no tracker gave peers yet.");
+                v.sentence = MX_TT("DHT is not answering (0 nodes): UDP seems blocked on this connection, and no tracker gave peers yet.");
                 return v;
             }
             v.level = DiagLevel::Unknown;
-            v.sentence = t.hasMetadata ? QStringLiteral("Looking for peers: no tracker or DHT answer yet.")
-                                       : QStringLiteral("Looking for peers to get the torrent details from: no tracker or DHT answer yet.");
+            v.sentence = t.hasMetadata ? MX_TT("Looking for peers: no tracker or DHT answer yet.")
+                                       : MX_TT("Looking for peers to get the torrent details from: no tracker or DHT answer yet.");
             return v;
         }
         if (known > 0 && t.connectAttempts == 0 && !young) {
             v.level = DiagLevel::Limited;
-            v.sentence = QStringLiteral("%1 known but no connection attempt yet: the connection limits may be too low (Settings, BitTorrent, Max connections).")
-                             .arg(countNoun(known, QStringLiteral("peer")));
+            v.sentence = MX_TT("%1 known but no connection attempt yet: the connection limits may be too low (Settings, BitTorrent, Max connections).").arg(mx::typedNoun(known, MX_TR("peer")));
             return v;
         }
         if (young) return v;
         v.level = DiagLevel::Unknown;
-        v.sentence = QStringLiteral("%1 known, %2 tried, none connected yet.").arg(countNoun(known, QStringLiteral("peer"))).arg(t.connectAttempts);
+        v.sentence = MX_TT("%1 known, %2 tried, none connected yet.").arg(mx::typedNoun(known, MX_TR("peer"))).num(t.connectAttempts);
         return v;
     }
     // connected, but slow
     if (t.interesting > 0 && t.chokingUs >= t.interesting && t.downBps < 10 * 1024) {
         v.level = DiagLevel::Limited;
-        v.sentence = QStringLiteral("Connected to %1, but all of them keep us waiting (choked): they are busy uploading to others, it usually starts within a few minutes.")
-                         .arg(countNoun(t.connectedNow, QStringLiteral("peer")));
+        v.sentence = MX_TT("Connected to %1, but all of them keep us waiting (choked): they are busy uploading to others, it usually starts within a few minutes.").arg(mx::typedNoun(t.connectedNow, MX_TR("peer")));
         return v;
     }
     if (!t.hasMetadata && t.activeSec >= 60) {
         v.level = DiagLevel::Limited;
-        v.sentence = QStringLiteral("Connected to %1, still waiting for one of them to send the torrent details (metadata).")
-                         .arg(countNoun(t.connectedNow, QStringLiteral("peer")));
+        v.sentence = MX_TT("Connected to %1, still waiting for one of them to send the torrent details (metadata).").arg(mx::typedNoun(t.connectedNow, MX_TR("peer")));
         return v;
     }
     if (c.downLimitKBs > 0 && t.downBps >= c.downLimitKBs * 1024 * 85 / 100) {
         v.level = DiagLevel::Limited;
-        v.sentence = QStringLiteral("Your download limit of %1 KB/s is in force (Settings, Bandwidth).").arg(c.downLimitKBs);
+        v.sentence = MX_TT("Your download limit of %1 KB/s is in force (Settings, Bandwidth).").num(c.downLimitKBs);
         return v;
     }
     const int known = qMax(t.knownPeers, t.connectedNow);
     if (t.connectedNow <= 3 && known >= 20 && t.connectAttempts >= 20 && !young) {
         v.level = DiagLevel::Limited;
-        QString tail;
-        if (t.slowPeers >= t.connectedNow) tail = t.connectedNow == 1 ? QStringLiteral(", and it is slow") : t.connectedNow == 2 ? QStringLiteral(", both slow") : QStringLiteral(", all slow");
-        v.sentence = QStringLiteral("Only %1 of %2 peers accept connections%3. Being reachable from the internet (port forwarding) helps.")
-                         .arg(t.connectedNow).arg(known).arg(tail);
+        TypedText tail;
+        if (t.slowPeers >= t.connectedNow) tail = t.connectedNow == 1 ? MX_TT(", and it is slow") : t.connectedNow == 2 ? MX_TT(", both slow") : MX_TT(", all slow");
+        v.sentence = MX_TT("Only %1 of %2 peers accept connections%3. Being reachable from the internet (port forwarding) helps.").num(t.connectedNow).num(known).ours(tail);
         return v;
     }
     if (t.seedsConnected == 0 && t.connectedNow > 0 && t.downBps < 10 * 1024 && !young && t.interesting == 0) {
         v.level = DiagLevel::Limited;
-        v.sentence = QStringLiteral("Connected to %1, but none of them has the pieces we still need: waiting for a seed.")
-                         .arg(countNoun(t.connectedNow, QStringLiteral("peer")));
+        v.sentence = MX_TT("Connected to %1, but none of them has the pieces we still need: waiting for a seed.").arg(mx::typedNoun(t.connectedNow, MX_TR("peer")));
         return v;
     }
     if (t.downBps > 0) {
         v.level = DiagLevel::Ok;
         if (t.downBps < 20 * 1024 && !young)
-            v.sentence = QStringLiteral("Downloading slowly (%1 KB/s) from %2: the peers have little upload bandwidth.")
-                             .arg(kbs(t.downBps), countNoun(t.connectedNow, QStringLiteral("peer")));
+            v.sentence = MX_TT("Downloading slowly (%1 KB/s) from %2: the peers have little upload bandwidth.").num(kbs(t.downBps)).arg(mx::typedNoun(t.connectedNow, MX_TR("peer")));
     }
     return v;
 }
@@ -206,14 +201,12 @@ Verdict rangeVerdict(const DownloadFacts &f, const DownloadContext &c)
     if (f.sourcesKnown == 0) {
         if (f.activeSec < 60) return v;
         v.level = DiagLevel::Unknown;
-        v.sentence = QStringLiteral("No sources found yet, the networks are asked again every few minutes.");
+        v.sentence = MX_TT("No sources found yet, the networks are asked again every few minutes.");
         return v;
     }
     if (f.sourcesQueued > 0 && f.sourcesQueued * 2 >= f.sourcesKnown - f.sourcesBanned) {
         v.level = DiagLevel::Limited;
-        v.sentence = QStringLiteral("%1 of %2 have us in their upload queue%3: normal for eD2k, the transfer starts when a slot frees.")
-                         .arg(f.sourcesQueued).arg(countNoun(f.sourcesKnown, QStringLiteral("source")))
-                         .arg(f.bestQueueRank > 0 ? QStringLiteral(" (best place %1)").arg(f.bestQueueRank) : QString());
+        v.sentence = MX_TT("%1 of %2 have us in their upload queue%3: normal for eD2k, the transfer starts when a slot frees.").num(f.sourcesQueued).arg(mx::typedNoun(f.sourcesKnown, MX_TR("source"))).user(f.bestQueueRank > 0 ? MX_TR(" (best place %1)").arg(QString::number(f.bestQueueRank)) : QString());
         return v;
     }
     int timedOut = 0, refused = 0;
@@ -225,16 +218,17 @@ Verdict rangeVerdict(const DownloadFacts &f, const DownloadContext &c)
     const int failed = qMax(f.sourcesFailed, timedOut + refused);
     if (failed > 0 && failed * 2 >= f.sourcesKnown) {
         v.level = DiagLevel::Limited;
-        QString why = timedOut >= refused ? QStringLiteral("they did not answer") : QStringLiteral("they refused the connection");
-        if (c.weFirewalledEd2k)
-            why += QStringLiteral(", and many may be firewalled like you (two LowID users cannot connect to each other)");
-        v.sentence = QStringLiteral("%1 of %2 could not be reached: %3.")
-                         .arg(failed).arg(countNoun(f.sourcesKnown, QStringLiteral("source")), why);
+        // [lang-1] review 2: whole texts
+        const TypedText why = c.weFirewalledEd2k
+                                ? (timedOut >= refused ? MX_TT("they did not answer, and many may be firewalled like you (two LowID users cannot connect to each other)")
+                                                       : MX_TT("they refused the connection, and many may be firewalled like you (two LowID users cannot connect to each other)"))
+                                : (timedOut >= refused ? MX_TT("they did not answer") : MX_TT("they refused the connection"));
+        v.sentence = MX_TT("%1 of %2 could not be reached: %3.").num(failed).arg(mx::typedNoun(f.sourcesKnown, MX_TR("source"))).ours(why);
         return v;
     }
     if (f.activeSec >= 60) {
         v.level = DiagLevel::Unknown;
-        v.sentence = QStringLiteral("%1 known, connecting to them.").arg(countNoun(f.sourcesKnown, QStringLiteral("source")));
+        v.sentence = MX_TT("%1 known, connecting to them.").arg(mx::typedNoun(f.sourcesKnown, MX_TR("source")));
     }
     return v;
 }
@@ -253,8 +247,7 @@ Verdict downloadVerdict(const DownloadFacts &f, const TorrentDiag &t, const Down
         Verdict v;
         if (f.activeSec >= 60) {
             v.level = DiagLevel::Limited;
-            v.sentence = QStringLiteral("Still fetching the torrent file from %1: the site may be slow or blocked.")
-                             .arg(f.indexName.isEmpty() ? QStringLiteral("the index") : f.indexName);
+            v.sentence = MX_TT("Still fetching the torrent file from %1: the site may be slow or blocked.").user(f.indexName.isEmpty() ? MX_TR("the index") : f.indexName);
         }
         return v;
     }
@@ -292,27 +285,27 @@ Verdict reportSummary(const QList<DiagGroup> &groups)
     }
     if (!anyNet) {
         v.level = DiagLevel::Off;
-        v.sentence = QStringLiteral("No network is enabled: press Connect on the Networks page.");
+        v.sentence = MX_TT("No network is enabled: press Connect on the Networks page.");
         return v;
     }
     if (dhtDead) {
         v.level = DiagLevel::Broken;
-        v.sentence = QStringLiteral("BitTorrent cannot reach the DHT: UDP seems blocked, torrents from magnet links will not find peers.");
+        v.sentence = MX_TT("BitTorrent cannot reach the DHT: UDP seems blocked, torrents from magnet links will not find peers.");
         return v;
     }
     if (dnsBad) {
         v.level = DiagLevel::Broken;
-        v.sentence = QStringLiteral("Some server and tracker names do not resolve: your DNS may be blocking them.");
+        v.sentence = MX_TT("Some server and tracker names do not resolve: your DNS may be blocking them.");
         return v;
     }
     if (!broken.isEmpty()) {
         v.level = DiagLevel::Broken;
-        v.sentence = QStringLiteral("Problem with %1: see the red rows below.").arg(broken.join(QStringLiteral(", ")));
+        v.sentence = MX_TT("Problem with %1: see the red rows below.").arg(outsideList(broken));
         return v;
     }
     if (cgnat) {
         v.level = DiagLevel::Limited;
-        v.sentence = QStringLiteral("Works, but your provider uses carrier-grade NAT: you cannot be reached from the internet (slower, fewer sources), port forwarding cannot fix it.");
+        v.sentence = MX_TT("Works, but your provider uses carrier-grade NAT: you cannot be reached from the internet (slower, fewer sources), port forwarding cannot fix it.");
         return v;
     }
     if (general && general->level == DiagLevel::Broken) {
@@ -333,30 +326,30 @@ Verdict reportSummary(const QList<DiagGroup> &groups)
         for (const DiagItem &it : g.items)
             if (it.id.endsWith(QLatin1String(".blocked"))) blocked = true;
     if (!limitedReach.isEmpty()) {
-        QString why;
-        if (noRouter) why = QStringLiteral(": no router answered the port mapping requests, see General");
-        else if (wrongRouter) why = QStringLiteral(": the UPnP router that answered is not your internet router, see General");
-        else if (blocked) why = QStringLiteral(": the router forwards the ports, but something before it blocks them, see the yellow rows");
-        else if (mappingOff) why = QStringLiteral(": automatic port mapping is off");
+        TypedText why;
+        if (noRouter) why = MX_TT(": no router answered the port mapping requests, see General");
+        else if (wrongRouter) why = MX_TT(": the UPnP router that answered is not your internet router, see General");
+        else if (blocked) why = MX_TT(": the router forwards the ports, but something before it blocks them, see the yellow rows");
+        else if (mappingOff) why = MX_TT(": automatic port mapping is off");
         v.level = DiagLevel::Limited;
-        v.sentence = QStringLiteral("Works, but you cannot be reached from the internet on %1 (slower, fewer sources)%2.")
-                         .arg(limitedReach.join(QStringLiteral(", ")), why);
+        v.sentence = MX_TT("Works, but you cannot be reached from the internet on %1 (slower, fewer sources)%2.").arg(outsideList(limitedReach)).ours(why);
         return v;
     }
     if (!limitedOther.isEmpty() || (general && general->level == DiagLevel::Limited)) {
-        QStringList where = limitedOther;
-        if (general && general->level == DiagLevel::Limited) where.prepend(QStringLiteral("General"));
+        QList<TypedText> where;
+        if (general && general->level == DiagLevel::Limited) where << MX_TT("General");
+        for (const QString &t : limitedOther) where << TypedText::outside(t);
         v.level = DiagLevel::Limited;
-        v.sentence = QStringLiteral("Works, some checks need attention: %1 (yellow rows).").arg(where.join(QStringLiteral(", ")));
+        v.sentence = MX_TT("Works, some checks need attention: %1 (yellow rows).").arg(typedList(where));
         return v;
     }
     if (!anyReachKnown) {
         v.level = DiagLevel::Unknown;
-        v.sentence = QStringLiteral("Connected, reachability not known yet: press Test Now.");
+        v.sentence = MX_TT("Connected, reachability not known yet: press Test Now.");
         return v;
     }
     v.level = DiagLevel::Ok;
-    v.sentence = QStringLiteral("Everything works.");
+    v.sentence = MX_TT("Everything works.");
     return v;
 }
 
@@ -368,82 +361,80 @@ NatVerdict natVerdict(const QString &routerWan, const QStringList &seenExternal)
         if (classifyAddress(s) == AddressKind::Public) seen.insert(s);
     if (routerWan == QLatin1String("0.0.0.0")) {
         v.level = DiagLevel::Limited;
-        v.kind = QStringLiteral("router without internet address");
-        v.text = QStringLiteral("The router that answered reports no internet address (0.0.0.0): it is not the device connected to the internet, so its port mappings do not help. Forward the ports on the router that is.");
+        v.kind = MX_TT("router without internet address");
+        v.text = MX_TT("The router that answered reports no internet address (0.0.0.0): it is not the device connected to the internet, so its port mappings do not help. Forward the ports on the router that is.");
         return v;
     }
     const AddressKind wk = classifyAddress(routerWan);
     if (wk == AddressKind::CarrierNat) {
         v.level = DiagLevel::Limited;
-        v.kind = QStringLiteral("carrier-grade NAT");
-        v.text = QStringLiteral("Your router's internet address %1 is a carrier-grade NAT address (100.64.0.0/10): your provider shares one public address among many customers. Port forwarding cannot work there; downloads still work. Ask your provider for a public IPv4 address if you want to be reachable.")
-                     .arg(routerWan);
+        v.kind = MX_TT("carrier-grade NAT");
+        v.text = MX_TT("Your router's internet address %1 is a carrier-grade NAT address (100.64.0.0/10): your provider shares one public address among many customers. Port forwarding cannot work there; downloads still work. Ask your provider for a public IPv4 address if you want to be reachable.")
+                     .user(routerWan);
         return v;
     }
     if (wk == AddressKind::Private) {
         v.level = DiagLevel::Limited;
-        v.kind = QStringLiteral("double NAT");
-        v.text = QStringLiteral("Your router's internet address %1 is a private address: there is a second router (or your provider's NAT) in front of it. Forward the ports on both, or put the first one in bridge mode; otherwise you cannot be reached from the internet.")
-                     .arg(routerWan);
+        v.kind = MX_TT("double NAT");
+        v.text = MX_TT("Your router's internet address %1 is a private address: there is a second router (or your provider's NAT) in front of it. Forward the ports on both, or put the first one in bridge mode; otherwise you cannot be reached from the internet.")
+                     .user(routerWan);
         return v;
     }
     if (wk == AddressKind::Public) {
         if (!seen.isEmpty() && !seen.contains(routerWan)) {
             v.level = DiagLevel::Limited;
-            v.kind = QStringLiteral("address mismatch");
-            v.text = QStringLiteral("Other networks see you as %1, but your router says its address is %2: the traffic leaves through another router, a VPN or carrier-grade NAT. Port mappings on this router then do not help.")
-                         .arg(QStringList(seen.values()).join(QStringLiteral(", ")), routerWan);
+            v.kind = MX_TT("address mismatch");
+            v.text = MX_TT("Other networks see you as %1, but your router says its address is %2: the traffic leaves through another router, a VPN or carrier-grade NAT. Port mappings on this router then do not help.")
+                         .user(QStringList(seen.values()).join(QStringLiteral(", "))).user(routerWan);
             return v;
         }
         v.level = DiagLevel::Ok;
-        v.text = QStringLiteral("Your router has the public address %1, port forwarding can work.").arg(routerWan);
+        v.text = MX_TT("Your router has the public address %1, port forwarding can work.").user(routerWan);
         return v;
     }
     if (seen.size() > 1) {
         v.level = DiagLevel::Limited;
-        v.kind = QStringLiteral("address mismatch");
-        v.text = QStringLiteral("The networks see you under different addresses (%1): several connections or a VPN are in use.")
-                     .arg(QStringList(seen.values()).join(QStringLiteral(", ")));
+        v.kind = MX_TT("address mismatch");
+        v.text = MX_TT("The networks see you under different addresses (%1): several connections or a VPN are in use.")
+                     .user(QStringList(seen.values()).join(QStringLiteral(", ")));
         return v;
     }
-    v.text = QStringLiteral("No router answered, so its internet address is unknown.");
+    v.text = MX_TT("No router answered, so its internet address is unknown.");
     return v;
 }
 
-QString discoveryFailureText(const DiscoveryFacts &f)
+ShownText discoveryFailureText(const DiscoveryFacts &f)
 {
-    QStringList tried;
+    QList<TypedText> tried;   // [lang-1] review 3: typed
     if (f.upnpOn) {
         const QStringList ad = f.adapters;
-        tried << (f.searchSkipped ? QStringLiteral("did not search itself (test switch MX_UPNP_FORCE_WINDOWS)")
-                  : ad.isEmpty() ? QStringLiteral("searched for a UPnP router, but no adapter had an IPv4 address")
-                               : QStringLiteral("searched for a UPnP router on %1 (%2)").arg(countNoun(ad.size(), QStringLiteral("adapter")), ad.join(QStringLiteral(", "))));
-        if (f.unicastTried && !f.gateway.isEmpty()) tried << QStringLiteral("asked the gateway %1 directly").arg(f.gateway);
-        if (f.cacheTried) tried << QStringLiteral("tried the router address remembered from before");
-        if (f.notifyListening) tried << QStringLiteral("listened for router announcements");
-        if (f.winTried) tried << QStringLiteral("asked Windows (%1)").arg(f.winResult);
+        tried << (f.searchSkipped ? MX_TT("did not search itself (test switch MX_UPNP_FORCE_WINDOWS)")
+                  : ad.isEmpty() ? MX_TT("searched for a UPnP router, but no adapter had an IPv4 address")
+                               : MX_TT("searched for a UPnP router on %1 (%2)").arg(typedNoun(ad.size(), MX_TR("adapter"))).user(ad.join(QStringLiteral(", "))));
+        if (f.unicastTried && !f.gateway.isEmpty()) tried << MX_TT("asked the gateway %1 directly").user(f.gateway);
+        if (f.cacheTried) tried << MX_TT("tried the router address remembered from before");
+        if (f.notifyListening) tried << MX_TT("listened for router announcements");
+        if (f.winTried) tried << MX_TT("asked Windows (%1)").arg(f.winResult);
     }
-    if (f.natPmpOn) tried << QStringLiteral("asked NAT-PMP (%1)").arg(f.natPmpResult.isEmpty() ? QStringLiteral("no answer") : f.natPmpResult);
-    QString text = QStringLiteral("OctoMX %1. No router answered.").arg(tried.join(QStringLiteral(", ")));
+    if (f.natPmpOn) tried << (f.natPmpResult.isEmpty() ? MX_TT("asked NAT-PMP (%1)").arg(MX_TT("no answer")) : MX_TT("asked NAT-PMP (%1)").maybe(f.natPmpResult));
     int otherAnswers = 0;
     for (int a : f.answers) otherAnswers += a;
-    const QString gw = f.gateway.isEmpty() ? QStringLiteral("your router") : QStringLiteral("your router (%1)").arg(f.gateway);
-    QString reason;
+    const TypedText gw = f.gateway.isEmpty() ? MX_TT("your router") : MX_TT("your router (%1)").user(f.gateway);
+    TypedText reason;
     if (f.firewallChecked && f.firewallOn && f.firewallAllowRules == 0 && f.firewallProfiles.contains(QLatin1String("Public")))
-        reason = QStringLiteral("Windows treats this network as Public and OctoMX has no firewall rule, so the routers' answers are blocked: set the network to Private in Windows Settings, Network & internet, or allow OctoMX through the firewall.");
+        reason = MX_TT("Windows treats this network as Public and OctoMX has no firewall rule, so the routers' answers are blocked: set the network to Private in Windows Settings, Network & internet, or allow OctoMX through the firewall.");
     else if (f.firewallChecked && f.firewallOn && f.firewallAllowRules == 0)
-        reason = QStringLiteral("Windows Firewall has no rule for OctoMX, so the routers' answers may be blocked: allow OctoMX in Windows Security, Firewall & network protection, Allow an app through firewall.");
+        reason = MX_TT("Windows Firewall has no rule for OctoMX, so the routers' answers may be blocked: allow OctoMX in Windows Security, Firewall & network protection, Allow an app through firewall.");
     else if (otherAnswers > 0)
-        reason = QStringLiteral("Other devices answered, so the search itself works on this network, but no router offers port mapping: UPnP is probably switched off in %1.").arg(gw);
+        reason = MX_TT("Other devices answered, so the search itself works on this network, but no router offers port mapping: UPnP is probably switched off in %1.").arg(gw);
     else if (f.winTried && f.winFoundNone)
-        reason = QStringLiteral("Windows itself found no UPnP router either, so this is not an OctoMX problem: UPnP is probably switched off in %1, or the Wi-Fi access point does not pass these messages to the router.").arg(gw);
+        reason = MX_TT("Windows itself found no UPnP router either, so this is not an OctoMX problem: UPnP is probably switched off in %1, or the Wi-Fi access point does not pass these messages to the router.").arg(gw);
     else if (f.defaultIsVirtual)
-        reason = QStringLiteral("Your internet route goes through the virtual or VPN adapter %1: the router behind it cannot be asked.").arg(f.defaultAdapter);
+        reason = MX_TT("Your internet route goes through the virtual or VPN adapter %1: the router behind it cannot be asked.").user(f.defaultAdapter);
     else
-        reason = QStringLiteral("No device answered on any adapter: UPnP may be switched off in %1, the network (for example a Wi-Fi access point) does not pass these messages, or a firewall on this computer hides the router's answer.").arg(gw);
-    text += QStringLiteral(" Likely reason: ") + reason;
-    text += QStringLiteral(" What to do: enable UPnP in %1, or forward the ports by hand (see each network below).").arg(gw);
-    return text;
+        reason = MX_TT("No device answered on any adapter: UPnP may be switched off in %1, the network (for example a Wi-Fi access point) does not pass these messages, or a firewall on this computer hides the router's answer.").arg(gw);
+    return MX_TT("OctoMX %1. No router answered. Likely reason: %2 What to do: enable UPnP in %3, or forward the ports by hand (see each network below).")
+        .arg(typedList(tried)).arg(reason).arg(gw);
 }
 
 bool looksVirtualAdapter(const QString &name, const QString &humanName, QString *why)
@@ -470,7 +461,7 @@ bool looksVirtualAdapter(const QString &name, const QString &humanName, QString 
     }
     for (const char *k : virt) {
         if (n.contains(QLatin1String(k))) {
-            if (why) *why = QStringLiteral("virtual");
+            if (why) *why = MX_TR("virtual");
             return true;
         }
     }

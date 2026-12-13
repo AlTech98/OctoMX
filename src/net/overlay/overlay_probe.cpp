@@ -23,6 +23,7 @@
 
 #include "mx/log_text.h"
 #include "mx/net_policy.h"
+#include "mx/ui_text.h"
 
 #include <memory>
 
@@ -49,8 +50,8 @@ PluginDiagnostics OverlayPlugin::diagnostics() const
     d.valid = true;
     if (!m_running || !m_node) return d;
     if (hiddenMode()) {   // [i2p-1] no port, nothing to test or to forward
-        d.items << DiagItem{QStringLiteral("octomx.users"), QStringLiteral("OctoMX users connected"), m_peers.isEmpty() ? DiagLevel::Unknown : DiagLevel::Ok,
-                            QString::number(m_peers.size()), QStringLiteral("only over I2P"), QString()};
+        d.items << DiagItem{QStringLiteral("octomx.users"), MX_TT("OctoMX users connected"), m_peers.isEmpty() ? DiagLevel::Unknown : DiagLevel::Ok,
+                            TypedText::outside(QString::number(m_peers.size())), MX_TT("only over I2P"), ShownText()};
         return d;
     }
     const int port = m_node->listenPort();
@@ -60,10 +61,10 @@ PluginDiagnostics OverlayPlugin::diagnostics() const
         b.proto = QLatin1String(proto);
         b.port = port ? port : m_wantPort;
         b.ok = port != 0;
-        if (port && m_wantPort && port != m_wantPort) b.error = QStringLiteral("port %1 busy, using %2").arg(m_wantPort).arg(port);
+        if (port && m_wantPort && port != m_wantPort) b.error = MX_TT("port %1 busy, using %2").num(m_wantPort).num(port);
         // [iss-7] the DHT on the same UDP port: said there (it had no line of its own)
-        b.purpose = dht > 0 && dht == port && b.proto == QLatin1String("UDP") ? QStringLiteral("OctoMX peers and overlay DHT")
-                                                                             : QStringLiteral("OctoMX peers");
+        b.purpose = dht > 0 && dht == port && b.proto == QLatin1String("UDP") ? MX_TR("OctoMX peers and overlay DHT")
+                                                                             : MX_TR("OctoMX peers");
         d.bindings << b;
     }
     if (dht > 0 && dht != port) {
@@ -71,20 +72,20 @@ PluginDiagnostics OverlayPlugin::diagnostics() const
         b.proto = QStringLiteral("UDP");
         b.port = dht;
         b.ok = true;
-        b.purpose = QStringLiteral("overlay DHT, random port");
+        b.purpose = MX_TR("overlay DHT, random port");
         b.mapByCore = false;   // a new random port every start: nothing to forward
         d.bindings << b;
     }
     if (m_inboundTcp) {
         d.tcpIn = Reach::Yes;
-        d.tcpEvidence = QStringLiteral("other OctoMX users connected to us over TCP");
+        d.tcpEvidence = MX_TT("other OctoMX users connected to us over TCP");
     }
     if (m_inboundUdp) {
         d.udpIn = Reach::Yes;
-        d.udpEvidence = QStringLiteral("other OctoMX users connected to us over UDP");
+        d.udpEvidence = MX_TT("other OctoMX users connected to us over UDP");
     }
     d.externalAddress = m_status.externalAddress.section(QLatin1Char(':'), 0, 0);
-    if (!d.externalAddress.isEmpty()) d.externalSeenBy = QStringLiteral("OctoMX peers");
+    if (!d.externalAddress.isEmpty()) d.externalSeenBy = MX_TT("OctoMX peers");
     d.dhtNodes = dht > 0 ? m_node->dhtNodes() : -1;   // [iss-7] no DHT (discovery off): no DHT item
     int direct = 0, relayed = 0;
     for (auto it = m_peers.cbegin(); it != m_peers.cend(); ++it) {
@@ -92,15 +93,15 @@ PluginDiagnostics OverlayPlugin::diagnostics() const
         if (it->transport == QLatin1String("relay")) ++relayed;
         else ++direct;
     }
-    d.items << DiagItem{QStringLiteral("octomx.users"), QStringLiteral("OctoMX users connected"), direct + relayed > 0 ? DiagLevel::Ok : DiagLevel::Unknown,
-                        QString::number(direct + relayed), relayed ? QStringLiteral("%1 through a relay").arg(relayed) : QString(),
-                        direct > 0 ? QStringLiteral("They can test your ports from the outside: press Check Ports Online.")
-                                   : QStringLiteral("No other OctoMX user is connected right now, so they cannot test your ports.")};
+    d.items << DiagItem{QStringLiteral("octomx.users"), MX_TT("OctoMX users connected"), direct + relayed > 0 ? DiagLevel::Ok : DiagLevel::Unknown,
+                        TypedText::outside(QString::number(direct + relayed)), relayed ? MX_TT("%1 through a relay").num(relayed) : TypedText(),
+                        direct > 0 ? MX_TT("They can test your ports from the outside: press Check Ports Online.")
+                                   : MX_TT("No other OctoMX user is connected right now, so they cannot test your ports.")};
     // [enc-1] librats links always run the Noise protocol; private messages are end-to-end on top
-    d.items << DiagItem{QStringLiteral("octomx.encryption"), QStringLiteral("Encryption"), DiagLevel::Ok,
-                        QStringLiteral("Always on"),
-                        QStringLiteral("%1 encrypted (Noise), private messages end-to-end").arg(countNoun(direct + relayed, QStringLiteral("link"))),
-                        QStringLiteral("Every OctoMX network link is encrypted and cannot be switched off. Private messages are also "
+    d.items << DiagItem{QStringLiteral("octomx.encryption"), MX_TT("Encryption"), DiagLevel::Ok,
+                        MX_TT("Always on"),
+                        MX_TT("%1 encrypted (Noise), private messages end-to-end").arg(typedNoun(direct + relayed, MX_TR("link"))),
+                        MX_TT("Every OctoMX network link is encrypted and cannot be switched off. Private messages are also "
                                        "encrypted end to end (X25519, ChaCha20-Poly1305). The DHT that finds peers is plain UDP. "
                                        "It does not hide your IP address from the users you talk to.")};
     return d;
@@ -118,7 +119,7 @@ bool OverlayPlugin::probePorts(quint32 token, const QList<PortProbe> &ports)
     for (PortProbe &p : req.ports) {
         p.reach = Reach::Unknown;
         p.helper.clear();
-        p.error = QStringLiteral("no answer from the other OctoMX users");
+        p.error = MX_TR("no answer from the other OctoMX users");
     }
     req.nonce = QString::number(QRandomGenerator::global()->generate64(), 16);
     req.asked = int(helpers.size());
@@ -175,16 +176,16 @@ void OverlayPlugin::onProbeRequest(const QString &nodeId, const QJsonObject &o)
         sendRaw(nodeId, a);
     };
     if (rid.isEmpty() || uid.isEmpty()) return;
-    if (!setting(QString(keys::diag::AnswerProbes), true).toBool()) return reply({}, QStringLiteral("this user does not test ports"));
+    if (!setting(QString(keys::diag::AnswerProbes), true).toBool()) return reply({}, MX_TR("this user does not test ports"));
     const qint64 now = nowMs();
-    if (now - m_probeServedMs.value(uid, -120000) < 60000) return reply({}, QStringLiteral("asked too often, try again in a minute"));
+    if (now - m_probeServedMs.value(uid, -120000) < 60000) return reply({}, MX_TR("asked too often, try again in a minute"));
     while (!m_probeServedAll.empty() && now - m_probeServedAll.front() > 600000) m_probeServedAll.pop_front();
-    if (m_probeServedAll.size() >= 10) return reply({}, QStringLiteral("busy, try again later"));
+    if (m_probeServedAll.size() >= 10) return reply({}, MX_TR("busy, try again later"));
     const PeerState ps = m_peers.value(nodeId);
     if (ps.transport == QLatin1String("relay") || ps.address.isEmpty())
-        return reply({}, QStringLiteral("connected through a relay, cannot reach your address"));
+        return reply({}, MX_TR("connected through a relay, cannot reach your address"));
     const QHostAddress ip(hostOfAddress(ps.address));
-    if (ip.isNull()) return reply({}, QStringLiteral("unknown address"));
+    if (ip.isNull()) return reply({}, MX_TR("unknown address"));
     m_probeServedMs.insert(uid, now);
     m_probeServedAll.push_back(now);
 
@@ -203,7 +204,7 @@ void OverlayPlugin::onProbeRequest(const QString &nodeId, const QJsonObject &o)
         if ((proto != QLatin1String("TCP") && proto != QLatin1String("UDP")) || port <= 0 || port > 65535) continue;
         todo << x;
     }
-    if (todo.isEmpty()) return reply({}, QStringLiteral("no ports to test"));
+    if (todo.isEmpty()) return reply({}, MX_TR("no ports to test"));
     job->left = int(todo.size());
     qCInfo(lcOverlay).noquote() << QStringLiteral("port probe for %1: testing %2 ports at %3").arg(userText(userRefFor(uid).name), QString::number(todo.size()), userText(ip.toString()));
     auto done = [job, reply](const QString &proto, int port, const QString &r, const QString &e) {
@@ -231,7 +232,7 @@ void OverlayPlugin::onProbeRequest(const QString &nodeId, const QJsonObject &o)
             };
             connect(s, &QTcpSocket::connected, this, [finish] { finish(true, QString()); });
             connect(s, &QTcpSocket::errorOccurred, this, [s, finish](QAbstractSocket::SocketError) { finish(false, s->errorString()); });
-            QTimer::singleShot(kProbeTimeoutMs, s, [finish] { finish(false, QStringLiteral("no answer within 6 s")); });
+            QTimer::singleShot(kProbeTimeoutMs, s, [finish] { finish(false, MX_TR("no answer within 6 s")); });
             QString why;   // [net-2] from the chosen adapter only
             if (!mx::netpolicy::prepareTcp(s, m_ctx.settings, &why, ip.protocol() == QAbstractSocket::IPv6Protocol
                                                                         ? QAbstractSocket::IPv6Protocol : QAbstractSocket::IPv4Protocol)) {
@@ -248,7 +249,7 @@ void OverlayPlugin::onProbeRequest(const QString &nodeId, const QJsonObject &o)
                 done(QStringLiteral("UDP"), port, ok ? QStringLiteral("yes") : QStringLiteral("no"), err);
                 u->deleteLater();
             };
-            if (!bindProbeUdp(u, ip, m_ctx.settings)) { QTimer::singleShot(0, u, [finish] { finish(false, QStringLiteral("not on the chosen adapter")); }); continue; }
+            if (!bindProbeUdp(u, ip, m_ctx.settings)) { QTimer::singleShot(0, u, [finish] { finish(false, MX_TR("not on the chosen adapter")); }); continue; }
             connect(u, &QUdpSocket::readyRead, this, [u, finish] {
                 while (u->hasPendingDatagrams()) {
                     QByteArray d;
@@ -265,7 +266,7 @@ void OverlayPlugin::onProbeRequest(const QString &nodeId, const QJsonObject &o)
             const QByteArray ping = QByteArray("d1:ad2:id20:") + id + QByteArray("e1:q4:ping1:t2:mp1:y1:qe");
             u->writeDatagram(ping, ip, port);
             QTimer::singleShot(2000, u, [u, ping, ip, port] { u->writeDatagram(ping, ip, port); });
-            QTimer::singleShot(kProbeTimeoutMs, u, [finish] { finish(false, QStringLiteral("no DHT answer within 6 s")); });
+            QTimer::singleShot(kProbeTimeoutMs, u, [finish] { finish(false, MX_TR("no DHT answer within 6 s")); });
         } else if (kind == QLatin1String("datagram") && !nonce.isEmpty()) {
             auto *u = new QUdpSocket(this);
             if (!bindProbeUdp(u, ip, m_ctx.settings)) { u->deleteLater(); continue; }
@@ -277,7 +278,7 @@ void OverlayPlugin::onProbeRequest(const QString &nodeId, const QJsonObject &o)
                 u->deleteLater();
             });
         } else {
-            done(proto, port, QStringLiteral("untested"), QStringLiteral("not testable from the outside"));
+            done(proto, port, QStringLiteral("untested"), MX_TR("not testable from the outside"));
         }
     }
 }
@@ -288,7 +289,7 @@ void OverlayPlugin::onProbeAnswer(const QString &nodeId, const QJsonObject &o)
     const quint32 token = jStr(o, "rid", 24).toUInt(&okNum);
     if (!okNum || !m_probeReqs.contains(token)) return;
     ProbeReq &req = m_probeReqs[token];
-    const QString helper = QStringLiteral("OctoMX user %1").arg(jStr(o, "helper", 64).isEmpty() ? userRefFor(m_nodeUser.value(nodeId)).name : jStr(o, "helper", 64));
+    const QString helper = MX_TR("OctoMX user %1").arg(outsideText(jStr(o, "helper", 64).isEmpty() ? userRefFor(m_nodeUser.value(nodeId)).name : jStr(o, "helper", 64)));
     const QString err = jStr(o, "e", 120);
     const QJsonArray res = o.value(QStringLiteral("res")).toArray();
     if (res.isEmpty() && !err.isEmpty())
@@ -330,7 +331,7 @@ void OverlayPlugin::onProbeAnswer(const QString &nodeId, const QJsonObject &o)
                 p.error.clear();
             } else {
                 p.reach = Reach::No;
-                p.error = QStringLiteral("the test datagrams did not arrive");
+                p.error = MX_TR("the test datagrams did not arrive");
             }
         }
         if (it->answers >= it->asked) finishProbe(token);

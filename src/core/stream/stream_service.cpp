@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // [str-1] OctoMX core: the local streaming API (see stream_service.h and docs/API.md).
+#include "mx/value_formats.h"
 #include "core/stream/stream_service.h"
 
 #include "core/download_request.h"
@@ -10,6 +11,7 @@
 #include "mx/download_order.h"
 #include "mx/log_text.h"
 #include "mx/settings_keys.h"
+#include "mx/ui_text.h"
 
 #include <QtCore/QCryptographicHash>
 #include <QtCore/QDir>
@@ -119,9 +121,9 @@ bool privateAddress(const QHostAddress &a)
 
 QString humanBytes(qint64 n)
 {
-    if (n < 1024 * 1024) return QStringLiteral("%1 KB").arg(n / 1024);
-    if (n < (qint64(1) << 30)) return QStringLiteral("%1 MB").arg(double(n) / (1 << 20), 0, 'f', 1);
-    return QStringLiteral("%1 GB").arg(double(n) / (qint64(1) << 30), 0, 'f', 2);
+    if (n < 1024 * 1024) return MX_TR("%1 KB").arg(n / 1024);
+    if (n < (qint64(1) << 30)) return MX_TR("%1 MB").arg(double(n) / (1 << 20), 0, 'f', 1);
+    return MX_TR("%1 GB").arg(double(n) / (qint64(1) << 30), 0, 'f', 2);
 }
 
 // "bytes=a-b" / "bytes=a-" / "bytes=-n": [start, end) of size; 0 = no (usable) range, -1 = unsatisfiable
@@ -160,6 +162,7 @@ QString asciiName(const QString &n)
 }
 
 } // namespace
+QString valueFormatBytes(qint64 n) { return humanBytes(n); }   // mx/value_formats.h
 
 // ============================================================================ a player's read
 
@@ -416,7 +419,7 @@ void StreamService::listenNow()
     m_allowedHosts.clear();
     if (!m_http.listen(addrs, quint16(port), &err, &inUse)) {
         m_listening = false;
-        m_error = inUse ? QStringLiteral("Port %1 is in use by another program: the local API does not listen. "
+        m_error = inUse ? MX_TR("Port %1 is in use by another program: the local API does not listen. "
                                          "Choose another port.").arg(port)
                         : err;
         qCWarning(lcCore).noquote() << "streaming API:" << m_error;
@@ -582,22 +585,23 @@ void StreamService::housekeeping()
         else s->state = QStringLiteral("playing");
         auto left = [&] {
             const qint64 sec = qMax<qint64>(0, (s->dropAtMs - now) / 1000);
-            return sec >= 3600 ? QStringLiteral("%1 h %2 min").arg(sec / 3600).arg((sec % 3600) / 60)
-                               : sec >= 60 ? QStringLiteral("%1 min").arg(sec / 60) : QStringLiteral("%1 s").arg(sec);
+            return sec >= 3600 ? MX_TT("%1 h %2 min").num(sec / 3600).num((sec % 3600) / 60)
+                               : sec >= 60 ? MX_TT("%1 min").num(sec / 60) : MX_TT("%1 s").num(sec);
         };
-        QString note;
+        // [lang-1] review 3: typed (the sizes our formatter's, the rest ours)
+        TypedText note;
         if (!players) {
-            note = QStringLiteral("Streaming: idle, no player (the cache goes in %1)").arg(left());
+            note = MX_TT("Streaming: idle, no player (the cache goes in %1)").arg(left());
         } else if (tookNothing) {
-            note = QStringLiteral("Streaming: paused by the player, %1 buffered ahead (the cache goes in %2 if it stays paused)")
-                       .arg(humanBytes(qMax<qint64>(0, ahead)), left());
+            note = MX_TT("Streaming: paused by the player, %1 buffered ahead (the cache goes in %2 if it stays paused)")
+                       .num(humanBytes(qMax<qint64>(0, ahead))).arg(left());
         } else if (waiting) {
-            note = QStringLiteral("Streaming: a player waits for the bytes at %1").arg(humanBytes(waitAt));
+            note = MX_TT("Streaming: a player waits for the bytes at %1").num(humanBytes(waitAt));
         } else {
-            note = QStringLiteral("Streaming: %1, %2 buffered ahead").arg(countNoun(s->readers.size(), QStringLiteral("player")), humanBytes(qMax<qint64>(0, ahead)));
+            note = MX_TT("Streaming: %1, %2 buffered ahead").arg(typedNoun(s->readers.size(), MX_TR("player"))).num(humanBytes(qMax<qint64>(0, ahead)));
         }
-        if (s->overLimit) note += QStringLiteral(", over the cache limit");
-        if (d->streamTrustsReceived() && s->unverifiedServed > 0) note += QStringLiteral(", bytes served before their check");
+        if (s->overLimit) note = MX_TT("%1, over the cache limit").arg(note);
+        if (d->streamTrustsReceived() && s->unverifiedServed > 0) note = MX_TT("%1, bytes served before their check").arg(note);
         d->setStreamNote(note);
         if (!players && s->lastPlayerMs == 0) s->lastPlayerMs = s->createdMs;
         if ((s->dropAtMs >= 0 && now >= s->dropAtMs) || (!players && s->overLimit)) {
@@ -1293,7 +1297,7 @@ void StreamService::selectResult(const HttpRequest &req, HttpResponse &resp, con
     s->owned = d->streamRestricts();
     if (s->owned) s->cacheDir = QDir(m_engine->streamCacheRoot()).filePath(id);
     if (!d->streaming() && !d->isFinished()) d->setStream(true, false, file);   // joined a normal download: its order follows the player
-    d->setStreamNote(QStringLiteral("Streaming: waiting for a player"));
+    d->setStreamNote(MX_TT("Streaming: waiting for a player"));
     if (h.durationSec > 0 && !h.isBundle && size > 0) s->bitrate = size / h.durationSec;
     s->createdMs = s->lastPlayerMs = m_clock.elapsed();
     m_streams << s;

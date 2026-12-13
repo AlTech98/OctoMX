@@ -96,7 +96,7 @@ class TstSet1Colors : public QObject {
             t.id = id;
             t.name = id + QStringLiteral(".iso");
             t.state = s;
-            t.statusText = text;
+            t.statusText = mx::ShownText::untyped(text);
             t.size = 1000;
             return t;
         };
@@ -107,7 +107,7 @@ class TstSet1Colors : public QObject {
         TransferSource src;
         src.net = Net::BitTorrent;
         src.connection = QStringLiteral("BitTorrent");
-        src.statusText = QStringLiteral("Transferring");
+        src.statusText = mx::ShownText::untyped(QStringLiteral("Transferring"));
         src.rateBps = 1000;
         bt.sources << src;
         m_craftTransfers->addTransfer(bt);
@@ -124,7 +124,7 @@ class TstSet1Colors : public QObject {
         fake.key = QStringLiteral("k-fake");
         fake.fileName = QStringLiteral("Big Buck Bunny 1080p BluRay.avi.exe");
         fake.size = 1843200;
-        fake.suspect = QStringLiteral("executable named like a media file");
+        fake.suspect = mx::ShownText::untyped(QStringLiteral("executable named like a media file"));
         SearchSource fs;
         fs.net = Net::ED2K;
         fs.freeSlots = 0;

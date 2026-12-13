@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "ui/kit/core_text.h"
 #include "ui/dialogs/remove_dialogs.h"
 
 #include <QtCore/QDir>
@@ -31,7 +32,7 @@ QString native(const QString &p, bool bold = false)
 
 QString place()
 {
-    return trash::placeName();
+    return coreText(trash::placeName());   // [lang-1]
 }
 
 // one line of the multi-selection list
@@ -135,7 +136,7 @@ RemoveTexts removeTexts(const QList<RemoveItem> &items)
         for (const QString &k : d.kept)
             keptFiles << QFileInfo(k).fileName();
         if (!d.keptWhy.isEmpty())
-            keptWhy = d.keptWhy;
+            keptWhy = coreText(d.keptWhy);
     }
     r.bytes = bytes;
     r.canDelete = finished + partial > 0;
@@ -180,13 +181,13 @@ RemoveTexts removeTexts(const QList<RemoveItem> &items)
         for (int i = 0; i < n && i < 6; ++i)
             lines << itemLine(items.at(i));
         if (n > 6)
-            lines << QObject::tr("and %1 more").arg(n - 6);
+            lines << QObject::tr("and %n more", nullptr, int(n - 6));
         r.list = lines.join(QLatin1Char('\n'));
         QStringList parts;
         if (finished)
-            parts << (finished == 1 ? QObject::tr("1 finished file") : QObject::tr("%1 finished files").arg(finished));
+            parts << (QObject::tr("%n finished file(s)", nullptr, finished));
         if (partial)
-            parts << (partial == 1 ? QObject::tr("the partial data of 1 download") : QObject::tr("the partial data of %1 downloads").arg(partial));
+            parts << (QObject::tr("the partial data of %n download(s)", nullptr, partial));
         if (!r.canDelete)
             r.details = QObject::tr("Nothing of these downloads is on the disk yet, so there are no files to keep or delete.");
         else
@@ -206,7 +207,7 @@ RemoveTexts removeTexts(const QList<RemoveItem> &items)
     if (!keptFiles.isEmpty()) {
         QStringList shown = keptFiles.mid(0, 3);
         if (keptFiles.size() > 3)
-            shown << QObject::tr("and %1 more").arg(keptFiles.size() - 3);
+            shown << QObject::tr("and %n more", nullptr, int(keptFiles.size() - 3));
         r.keptNote = QObject::tr("Kept in any case, because %1: %2.").arg(keptWhy.isEmpty() ? QObject::tr("this download did not create it") : keptWhy,
                                                                          shown.join(QStringLiteral(", ")));
     }
@@ -241,8 +242,8 @@ RemoveDownloadDialog::RemoveDownloadDialog(const QList<RemoveItem> &items, QWidg
     m_delete = new PushButton(m_texts.deleteButton, this);
     m_delete->setObjectName(QStringLiteral("removeDelete"));
     m_delete->setToolTip(m_texts.forGood ? tr("The rows leave the list and their files are deleted; what cannot go to the %1 is deleted for good.")
-                                               .arg(trash::placeName())
-                                         : tr("The rows leave the list and their files are moved to the %1.").arg(trash::placeName()));
+                                               .arg(coreText(trash::placeName()))
+                                         : tr("The rows leave the list and their files are moved to the %1.").arg(coreText(trash::placeName())));
     m_delete->setEnabled(m_texts.canDelete);
     m_cancel = new PushButton(tr("Cancel"), this);
     m_cancel->setObjectName(QStringLiteral("removeCancel"));
@@ -303,7 +304,7 @@ DeleteFilesDialog::DeleteFilesDialog(const DeleteTexts &t, QWidget *parent) : QD
     m_delete = new PushButton(t.button, this);
     m_delete->setObjectName(QStringLiteral("deleteConfirm"));
     m_delete->setToolTip(t.forGood ? tr("Delete it from the disk for good and stop sharing it.")
-                                   : tr("Move it to the %1 and stop sharing it.").arg(trash::placeName()));
+                                   : tr("Move it to the %1 and stop sharing it.").arg(coreText(trash::placeName())));
     m_cancel = new PushButton(tr("Cancel"), this);
     m_cancel->setObjectName(QStringLiteral("deleteCancel"));
     m_cancel->setToolTip(tr("Delete nothing: the files stay on the disk and shared."));

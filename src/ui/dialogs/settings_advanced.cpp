@@ -14,6 +14,7 @@
 #include <climits>
 
 #include "mx/services.h"
+#include "ui/kit/core_text.h"
 #include "ui/dialogs/settings_pages.h"
 #include "ui/dialogs/settings_search.h"
 #include "ui/kit/colors.h"
@@ -26,7 +27,7 @@ namespace {
 // [qa-2] "%n value(s)" printed "(s)" literally (no translator is loaded)
 QString valuesStoredText(int n)
 {
-    return n == 1 ? QObject::tr("1 value stored") : QObject::tr("%1 values stored").arg(n);
+    return QObject::tr("%n value(s) stored", nullptr, n);
 }
 } // namespace
 
@@ -135,8 +136,10 @@ void buildAdvancedPage(SettingsDialog *d)
             continue;
         AdvancedList::Row r;
         r.key = def.key;
-        r.search = (def.key + QLatin1Char(' ') + def.label).toLower();
-        auto *desc = new StaticText(def.label.isEmpty() ? def.key : def.label + (def.restartRequired ? QStringLiteral(" *") : QString()), list);
+        // [lang-1] the label in the language shown; the filter finds the English one as well
+        const QString label = settingText(def.label);
+        r.search = (def.key + QLatin1Char(' ') + def.label + QLatin1Char(' ') + label).toLower();
+        auto *desc = new StaticText(def.label.isEmpty() ? def.key : label + (def.restartRequired ? QStringLiteral(" *") : QString()), list);
         desc->setGeometry(SR(4, 0, w - 8, 13));
         auto *key = new StaticText(def.key, list);
         key->setGeometry(SR(4, 0, w - 8, 13));
@@ -193,8 +196,7 @@ void buildAdvancedPage(SettingsDialog *d)
     }
     list->filter(QString());
     area->setWidget(list);
-    k.label((list->rows.size() == 1 ? QObject::tr("1 setting not on the other pages  (* = after a restart)")
-                              : QObject::tr("%1 settings not on the other pages  (* = after a restart)").arg(list->rows.size())),
+    k.label(QObject::tr("%n setting(s) not on the other pages  (* = after a restart)", nullptr, int(list->rows.size())),
             215, 328, 306);
     QObject::connect(find, &QLineEdit::textChanged, list, [list, area](const QString &t) {
         list->filter(t);

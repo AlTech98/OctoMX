@@ -23,6 +23,8 @@ public:
     explicit ScriptDriver(MainWindow *mw, QObject *parent = nullptr);
 
     bool loadFile(const QString &path, QString *error = nullptr);
+    // [lang-1] the language a script asks for with "language <code>" as its first command (empty = none)
+    static QString languageOf(const QString &path);
     void setLines(const QStringList &lines) { m_lines = lines; }
     void setBaseDir(const QString &dir) { m_baseDir = dir; }   // relative shot paths resolve here
     void start(int initialDelayMs = 300);

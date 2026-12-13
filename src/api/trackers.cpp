@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "mx/trackers.h"
+#include "mx/ui_text.h"
 
 #include <QtCore/QObject>
 #include <QtCore/QRegularExpression>
@@ -45,18 +46,18 @@ QString trackerKey(const QString &url)
 QString trackerError(const QString &url)
 {
     const QString s = url.trimmed();
-    if (s.isEmpty()) return QObject::tr("No address.");
-    if (s.size() > 2000) return QObject::tr("The address is too long.");
+    if (s.isEmpty()) return MX_TR("No address.");
+    if (s.size() > 2000) return MX_TR("The address is too long.");
     for (const QChar c : s)
-        if (c.isSpace() || c.unicode() < 32) return QObject::tr("An address has no blanks in it.");
+        if (c.isSpace() || c.unicode() < 32) return MX_TR("An address has no blanks in it.");
     const int colon = int(s.indexOf(QLatin1String("://")));
     const QString scheme = colon > 0 ? s.left(colon).toLower() : QString();
     if (scheme != QLatin1String("http") && scheme != QLatin1String("https") && scheme != QLatin1String("udp"))
-        return QObject::tr("A tracker address starts with http://, https:// or udp://.");
+        return MX_TR("A tracker address starts with http://, https:// or udp://.");
     const QUrl u(s, QUrl::StrictMode);
-    if (!u.isValid() || u.host().isEmpty()) return QObject::tr("The name of the server is missing or wrong.");
-    if (u.port() == 0) return QObject::tr("The port must be between 1 and 65535.");
-    if (scheme == QLatin1String("udp") && u.port() < 0) return QObject::tr("A udp:// address needs a port, for example udp://tracker.example.org:1337.");
+    if (!u.isValid() || u.host().isEmpty()) return MX_TR("The name of the server is missing or wrong.");
+    if (u.port() == 0) return MX_TR("The port must be between 1 and 65535.");
+    if (scheme == QLatin1String("udp") && u.port() < 0) return MX_TR("A udp:// address needs a port, for example udp://tracker.example.org:1337.");
     return QString();
 }
 
@@ -118,7 +119,7 @@ TrackerText trackersFromText(const QString &text)
         }
         const QString bad = trackerError(line);
         if (!bad.isEmpty()) {
-            r.errors << QObject::tr("Line %1: %2").arg(QString::number(no), bad);
+            r.errors << MX_TR("Line %1: %2").arg(QString::number(no), programText(bad));
             continue;
         }
         const QString url = usable(line);

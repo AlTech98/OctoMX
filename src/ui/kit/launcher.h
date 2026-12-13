@@ -28,6 +28,10 @@ namespace mx::ui::launcher {
 // file types OctoMX warns about (executables, scripts, archives that may hide them)
 bool isDangerousFile(const QString &name);
 
+// [lang-1] the title of a File Launching entry as a menu shows it: the four built-in titles (Open, Play,
+// Enqueue, View) in the interface's language, a title the user typed as it is
+QString entryTitle(const QVariantMap &entry);
+
 // action: "open" or "show"; return false = could not be done (the caller says why)
 using Hook = std::function<bool(const QString &action, const QString &path)>;
 void setHook(const Hook &h);

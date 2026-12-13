@@ -37,7 +37,7 @@ const TransferSource *row(const TransferInfo &t, const QString &userName)
 QString rowStatus(const TransferInfo &t, const QString &userName)
 {
     const TransferSource *s = row(t, userName);
-    return s ? s->statusText : QStringLiteral("<no row>");
+    return s ? QString(s->statusText) : QStringLiteral("<no row>");
 }
 
 QString dump(const TransferInfo &t)
@@ -273,20 +273,20 @@ void TstEngineSources::torrentTopPeersAndChannels()
         p.user.name = QStringLiteral("peer%1").arg(i);
         p.rateBps = i < 12 ? (i + 1) * 1000 : 0;
         p.bytes = 1000 * i;
-        p.statusText = p.rateBps ? QStringLiteral("Transferring") : QStringLiteral("Connected");
+        p.statusText = mx::ShownText::untyped(p.rateBps ? QStringLiteral("Transferring") : QStringLiteral("Connected"));
         t.peerRows << p;
     }
     TransferSource web;
     web.net = Net::Http;
     web.user.name = QStringLiteral("Web seed 5.0.0.1:80");
     web.rateBps = 500;
-    web.statusText = QStringLiteral("Transferring");
+    web.statusText = mx::ShownText::untyped(QStringLiteral("Transferring"));
     t.peerRows << web;
     TransferSource dht, tracker;
     dht.user.name = QStringLiteral("DHT");
-    dht.statusText = QStringLiteral("17 peers connected");
+    dht.statusText = mx::ShownText::untyped(QStringLiteral("17 peers connected"));
     tracker.user.name = QStringLiteral("tracker.example.org");
-    tracker.statusText = QStringLiteral("Working (12 seeds, 40 peers)");
+    tracker.statusText = mx::ShownText::untyped(QStringLiteral("Working (12 seeds, 40 peers)"));
     t.channels << dht << tracker;
     QTRY_VERIFY_WITH_TIMEOUT(row(env.info(id2), QStringLiteral("+ 22 more peers")), 4000);
     const TransferInfo ti = env.info(id2);
@@ -310,7 +310,7 @@ void TstEngineSources::torrentTopPeersAndChannels()
     // [core-5] nobody in the summary sends: one status in the original WinMX wording, never raw peer texts
     for (TransferSource &p : t.peerRows) if (p.net == Net::BitTorrent && p.rateBps > 0 && p.rateBps <= 4000) p.rateBps = 0;
     QTRY_COMPARE_WITH_TIMEOUT(row(env.info(id2), QStringLiteral("+ 22 more peers"))->statusText, QStringLiteral("Connected, Negotiating..."), 4000);
-    for (TransferSource &p : t.peerRows) if (p.net == Net::BitTorrent && p.rateBps == 0) p.statusText = QStringLiteral("Remotely Queued");
+    for (TransferSource &p : t.peerRows) if (p.net == Net::BitTorrent && p.rateBps == 0) p.statusText = mx::ShownText::untyped(QStringLiteral("Remotely Queued"));
     QTRY_COMPARE_WITH_TIMEOUT(row(env.info(id2), QStringLiteral("+ 22 more peers"))->statusText, QStringLiteral("Queued"), 4000);
     QVERIFY(ti.networks.contains(Net::BitTorrent));
 }

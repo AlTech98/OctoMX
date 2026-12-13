@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // [ui-g] Settings > Appearance > Load Language From File... loads a Qt translation (.qm) through
-// QTranslator; Reset Language To English removes it; a file that is no translation is refused.
+// QTranslator; a file that is no translation is refused. [lang-1] The file takes effect at the next start
+// (OctoMX offers the restart); choosing English in the language list removes it.
 // The .qm is written by the test itself (the format lrelease writes), so no Qt tool is needed.
 #include <QtCore/QDataStream>
 #include <QtCore/QFile>
@@ -18,6 +19,9 @@
 #include "ui/kit/colors.h"
 #include "ui/kit/translation.h"
 #include "ui/kit/widgets.h"
+#include "ui/restart.h"
+
+#include <QtWidgets/QComboBox>
 
 using namespace mx;
 using namespace mx::ui;
@@ -79,6 +83,7 @@ private:
     QString m_qm;
     QStringList m_messages;
     QString m_pick;
+    QStringList m_asked;
 
     QString aboutTitle()
     {
@@ -104,6 +109,7 @@ private slots:
         f.close();
         SettingsBinder::setMessageHook([this](QWidget *, const QString &, const QString &t) { m_messages << t; });
         PathField::setBrowseHook([this](const QString &, bool, QWidget *) { return m_pick; });
+        g_askRestartHook = [this](const QString &t) { m_asked << t; return false; };   // Later
         translation::follow(m_core->settings());   // what app/main.cpp does at start
     }
 
@@ -112,6 +118,7 @@ private slots:
         translation::apply(QString());
         PathField::setBrowseHook({});
         SettingsBinder::setMessageHook({});
+        g_askRestartHook = {};
         delete m_core;
         Colors::instance()->attach(nullptr);
     }
@@ -152,31 +159,42 @@ private slots:
         QVERIFY(m_messages.first().contains(QStringLiteral("not a Qt translation file")));
         QVERIFY(m_core->settings()->s(keys::misc::LanguageFile).isEmpty());
         QCOMPARE(aboutTitle(), QStringLiteral("About OctoMX"));
-        // the .qm is taken: stored, installed, and a window built now speaks the new language
+        // the .qm is taken: stored, the restart offered (Later); it shows from the next start on
         m_pick = m_qm;
+        m_asked.clear();
         field->button()->click();
         QCOMPARE(m_core->settings()->s(keys::misc::LanguageFile), m_qm);
-        QCOMPARE(translation::current(), m_qm);
-        QCOMPARE(aboutTitle(), QStringLiteral("OctoMX Test Language Title"));
-        // Reset Language To English removes it again
-        auto *english = d.findChild<QAbstractButton *>(QStringLiteral("appearanceEnglish"));
-        QVERIFY(english);
-        QVERIFY(!english->toolTip().isEmpty());
-        english->click();
-        QVERIFY(m_core->settings()->s(keys::misc::LanguageFile).isEmpty());
-        QVERIFY(translation::current().isEmpty());
+        QCOMPARE(m_asked.size(), 1);
+        QVERIFY(m_asked.first().contains(QStringLiteral("test_xx.qm")));
+        QVERIFY(!restartRequested());
         QCOMPARE(aboutTitle(), QStringLiteral("About OctoMX"));
+        // the language list says the file is in use; choosing English removes it again
+        auto *list = d.findChild<QComboBox *>(QStringLiteral("set_misc_language"));
+        QVERIFY(list);
+        QVERIFY(list->currentText().contains(QStringLiteral("test_xx.qm")));
+        const int en = list->findData(QStringLiteral("en"));
+        QVERIFY(en >= 0);
+        list->setCurrentIndex(en);
+        emit list->activated(en);
+        QVERIFY(m_core->settings()->s(keys::misc::LanguageFile).isEmpty());
+        QCOMPARE(m_core->settings()->s(keys::misc::Language), QStringLiteral("en"));
+        QCOMPARE(m_asked.size(), 2);   // the next start shows English instead of the file: asked again
+        QVERIFY(m_asked.last().contains(QStringLiteral("English")));
     }
 
     void storedLanguageAppliesAtStart()
     {
         // a profile that names the file: follow() (called by main() before any window) installs it
         m_core->settings()->setValue(keys::misc::LanguageFile, m_qm);
-        translation::apply(QString());
         QCOMPARE(aboutTitle(), QStringLiteral("About OctoMX"));
         translation::follow(m_core->settings());
+        QCOMPARE(translation::current(), m_qm);
         QCOMPARE(aboutTitle(), QStringLiteral("OctoMX Test Language Title"));
+        // [lang-1] a change of the setting waits for the next start
         m_core->settings()->setValue(keys::misc::LanguageFile, QVariant());
+        QCOMPARE(aboutTitle(), QStringLiteral("OctoMX Test Language Title"));
+        translation::follow(m_core->settings());
+        QVERIFY(translation::current().isEmpty());
         QCOMPARE(aboutTitle(), QStringLiteral("About OctoMX"));
     }
 };

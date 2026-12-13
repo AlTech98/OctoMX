@@ -188,7 +188,7 @@ QVariant SharedFilesModel::data(const QModelIndex &idx, int role) const
             if (col != Path)
                 return QVariant();
             // [qa-2] "%n file(s)" showed literally as "3 file(s)" (no translator loaded)
-            return (fo.files.size() == 1 ? tr("1 file, %1") : tr("%1 files, %2").arg(fmt::number(fo.files.size())))
+            return tr("%1 file(s), %2", nullptr, int(fo.files.size())).arg(fmt::number(fo.files.size()))
                 .arg(fmt::exactSizes() ? fmt::exactBytes(fo.bytes) : fmt::size(fo.bytes));
         case SortRole:
             if (col == Size)

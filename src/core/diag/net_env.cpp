@@ -2,6 +2,7 @@
 // [diag-1] local network environment (see net_env.h)
 #include "core/diag/net_env.h"
 #include "core/diag/diag_rules.h"
+#include "mx/ui_text.h"
 
 #include <QtCore/QFile>
 #include <QtCore/QHash>
@@ -175,10 +176,10 @@ QString typeText(QNetworkInterface::InterfaceType t)
     switch (t) {
     case QNetworkInterface::Wifi: return QStringLiteral("Wi-Fi");
     case QNetworkInterface::Ethernet: return QStringLiteral("Ethernet");
-    case QNetworkInterface::Virtual: return QStringLiteral("virtual");
-    case QNetworkInterface::Ppp: return QStringLiteral("PPP / VPN");
-    case QNetworkInterface::Ieee80216: return QStringLiteral("mobile broadband");
-    case QNetworkInterface::Ieee802154: case QNetworkInterface::SixLoWPAN: return QStringLiteral("low-power radio");
+    case QNetworkInterface::Virtual: return MX_TR("virtual");
+    case QNetworkInterface::Ppp: return MX_TR("PPP / VPN");
+    case QNetworkInterface::Ieee80216: return MX_TR("mobile broadband");
+    case QNetworkInterface::Ieee802154: case QNetworkInterface::SixLoWPAN: return MX_TR("low-power radio");
     default: return QString();
     }
 }
@@ -222,9 +223,9 @@ NetEnv probeNetEnv()
         QString why;
         a.virtualOrVpn = looksVirtualAdapter(a.name, a.humanName + QLatin1Char(' ') + a.description, &why)
                          || ni.type() == QNetworkInterface::Virtual || ni.type() == QNetworkInterface::Ppp;
-        if (a.virtualOrVpn) a.kindNote = why.isEmpty() ? (ni.type() == QNetworkInterface::Ppp ? QStringLiteral("VPN") : QStringLiteral("virtual")) : why;
+        if (a.virtualOrVpn) a.kindNote = why.isEmpty() ? (ni.type() == QNetworkInterface::Ppp ? QStringLiteral("VPN") : MX_TR("virtual")) : why;
         // not clearly virtual, but no way to the internet: say exactly that
-        if (!a.virtualOrVpn && !a.hasGateway && !a.ipv4.contains(src.toString())) a.kindNote = QStringLiteral("no internet route");
+        if (!a.virtualOrVpn && !a.hasGateway && !a.ipv4.contains(src.toString())) a.kindNote = MX_TR("no internet route");
         if (a.isDefault) {
             env.defaultAdapter = a.humanName;
             env.defaultIsVpn = a.virtualOrVpn && a.kindNote == QLatin1String("VPN");

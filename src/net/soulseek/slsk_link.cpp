@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "slsk_link.h"
+#include "mx/ui_text.h"
 
 #include <QtCore/QPointer>
 #include <QtNetwork/QHostAddress>
@@ -27,7 +28,7 @@ PeerLink::PeerLink(QTcpSocket *sock, bool out, bool obfuscated, QObject *parent)
     m_born.start();
     m_ip = m_sock->peerAddress().toIPv4Address();
     m_initTimer.setSingleShot(true);
-    connect(&m_initTimer, &QTimer::timeout, this, [this] { fail(QStringLiteral("timed out")); });
+    connect(&m_initTimer, &QTimer::timeout, this, [this] { fail(MX_TR("timed out")); });
     connect(m_sock, &QTcpSocket::readyRead, this, &PeerLink::onReadyRead);
     connect(m_sock, &QTcpSocket::bytesWritten, this, [this] {
         m_last.restart();   // somebody reads
@@ -40,7 +41,7 @@ PeerLink::PeerLink(QTcpSocket *sock, bool out, bool obfuscated, QObject *parent)
             while (self && !m_closed && m_sock && m_sock->bytesAvailable() > 0) onReadyRead();
             if (!self) return;
         }
-        fail(QStringLiteral("connection closed"));
+        fail(MX_TR("connection closed"));
     });
     connect(m_sock, &QTcpSocket::errorOccurred, this, [this](QAbstractSocket::SocketError e) {
         if (e != QAbstractSocket::RemoteHostClosedError) fail(m_sock ? m_sock->errorString() : QString());
@@ -204,7 +205,7 @@ void PeerLink::parse()
     if (m_waitInit) {
         QByteArray m;
         const FrameReader::Result r = m_frames.next(1, [](quint32) { return kInitLimit; }, &m);
-        if (r == FrameReader::Bad) return fail(QStringLiteral("not a Soulseek connection"));
+        if (r == FrameReader::Bad) return fail(MX_TR("not a Soulseek connection"));
         if (r == FrameReader::More) return;
         m_waitInit = false;
         m_initTimer.stop();
@@ -214,17 +215,17 @@ void PeerLink::parse()
             const QString user = rd.str(256);
             const QByteArray type = rd.bytes(4);
             if (!rd.ok() || user.isEmpty() || type.size() != 1 || !QByteArrayView("PFD").contains(type.at(0)))
-                return fail(QStringLiteral("bad init message"));
+                return fail(MX_TR("bad init message"));
             adopt(user, type.at(0));
             m_ready = true;
             emit initReceived(m_user, m_type);
         } else if (code == 0) {
             const quint32 token = rd.u32();
-            if (!rd.ok()) return fail(QStringLiteral("bad init message"));
+            if (!rd.ok()) return fail(MX_TR("bad init message"));
             m_ready = true;
             emit pierceReceived(token);   // adopt() is called meanwhile, or the link is closed
         } else {
-            return fail(QStringLiteral("bad init message"));
+            return fail(MX_TR("bad init message"));
         }
         if (!self || m_closed) return;
     }
@@ -238,7 +239,7 @@ void PeerLink::parse()
         QByteArray m;
         const FrameReader::Result r =
             m_frames.next(cb, [this](quint32 c) { return m_limit ? m_limit(c) : qint64(64 * 1024); }, &m);
-        if (r == FrameReader::Bad) return fail(QStringLiteral("message refused (length)"));
+        if (r == FrameReader::Bad) return fail(MX_TR("message refused (length)"));
         if (r == FrameReader::More) return;
         m_whole.restart();
         Reader rd(m);

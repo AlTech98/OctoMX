@@ -58,7 +58,7 @@ struct RouterInfo {
     QString gateway;
     QDateTime when;
     // every internet gateway device that answered (the chosen one first); "name at ip, WAN x"
-    QStringList others;
+    QList<TypedText> others;   // [lang-1] review 3: typed (diagnostics_manager.cpp shows them)
     // [diag-1 follow-up] what discovery tried (for the "nothing answered" diagnosis)
     QStringList adapters;              // "Wi-Fi 192.168.1.20" per adapter address searched ...
     QList<int>  adapterAnswers;        // ... and how many SSDP answers arrived on it
@@ -75,7 +75,7 @@ struct RouterInfo {
     QString notifyError;
     bool    winTried = false;          // the Windows UPnP NAT API (fallback)
     bool    winNat = false;            // ... found a router: mappings go through it
-    QString winResult;
+    ShownText winResult;   // [lang-1] review 3: typed
     bool isGateway() const { return !address.isEmpty() && address == gateway; }
     QString method() const
     {

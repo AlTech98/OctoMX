@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "ui/kit/core_text.h"
 #include "ui/dialogs/settings_search.h"
 
 #include <QtCore/QRegularExpression>
@@ -43,40 +44,40 @@ QString folded(QString t)
 // Other words a user may type -> the words the settings use. A language file may translate a line (and
 // put the words of its language there).
 const char *const kSynonyms[] = {
-    QT_TR_NOOP("speed: bandwidth throttle"),
-    QT_TR_NOOP("limit: maximum throttle"),
-    QT_TR_NOOP("max: limit"),
-    QT_TR_NOOP("seed: ratio"),
-    QT_TR_NOOP("torrent: bittorrent"),
-    QT_TR_NOOP("bt: bittorrent"),
-    QT_TR_NOOP("emule: ed2k"),
-    QT_TR_NOOP("edonkey: ed2k"),
-    QT_TR_NOOP("port: firewall"),
-    QT_TR_NOOP("router: port firewall"),
-    QT_TR_NOOP("upnp: router"),
-    QT_TR_NOOP("vpn: adapter proxy"),
-    QT_TR_NOOP("dark: theme scheme"),
-    QT_TR_NOOP("light: theme scheme"),
-    QT_TR_NOOP("theme: scheme colour"),
-    QT_TR_NOOP("skin: theme scheme"),
-    QT_TR_NOOP("color: colour"),
-    QT_TR_NOOP("colour: color"),
-    QT_TR_NOOP("zoom: scale interface"),
-    QT_TR_NOOP("dpi: scale interface"),
-    QT_TR_NOOP("translation: language"),
-    QT_TR_NOOP("nickname: screen"),
-    QT_TR_NOOP("username: screen login"),
-    QT_TR_NOOP("directory: folder"),
-    QT_TR_NOOP("path: folder"),
-    QT_TR_NOOP("autostart: start"),
-    QT_TR_NOOP("startup: start"),
-    QT_TR_NOOP("notification: balloon alert"),
-    QT_TR_NOOP("popup: balloon"),
-    QT_TR_NOOP("mute: sound"),
-    QT_TR_NOOP("player: program"),
-    QT_TR_NOOP("ban: ignore block"),
-    QT_TR_NOOP("block: ignore"),
-    QT_TR_NOOP("upgrade: update"),
+    QT_TRANSLATE_NOOP("QObject", "speed: bandwidth throttle"),
+    QT_TRANSLATE_NOOP("QObject", "limit: maximum throttle"),
+    QT_TRANSLATE_NOOP("QObject", "max: limit"),
+    QT_TRANSLATE_NOOP("QObject", "seed: ratio"),
+    QT_TRANSLATE_NOOP("QObject", "torrent: bittorrent"),
+    QT_TRANSLATE_NOOP("QObject", "bt: bittorrent"),
+    QT_TRANSLATE_NOOP("QObject", "emule: ed2k"),
+    QT_TRANSLATE_NOOP("QObject", "edonkey: ed2k"),
+    QT_TRANSLATE_NOOP("QObject", "port: firewall"),
+    QT_TRANSLATE_NOOP("QObject", "router: port firewall"),
+    QT_TRANSLATE_NOOP("QObject", "upnp: router"),
+    QT_TRANSLATE_NOOP("QObject", "vpn: adapter proxy"),
+    QT_TRANSLATE_NOOP("QObject", "dark: theme scheme"),
+    QT_TRANSLATE_NOOP("QObject", "light: theme scheme"),
+    QT_TRANSLATE_NOOP("QObject", "theme: scheme colour"),
+    QT_TRANSLATE_NOOP("QObject", "skin: theme scheme"),
+    QT_TRANSLATE_NOOP("QObject", "color: colour"),
+    QT_TRANSLATE_NOOP("QObject", "colour: color"),
+    QT_TRANSLATE_NOOP("QObject", "zoom: scale interface"),
+    QT_TRANSLATE_NOOP("QObject", "dpi: scale interface"),
+    QT_TRANSLATE_NOOP("QObject", "translation: language"),
+    QT_TRANSLATE_NOOP("QObject", "nickname: screen"),
+    QT_TRANSLATE_NOOP("QObject", "username: screen login"),
+    QT_TRANSLATE_NOOP("QObject", "directory: folder"),
+    QT_TRANSLATE_NOOP("QObject", "path: folder"),
+    QT_TRANSLATE_NOOP("QObject", "autostart: start"),
+    QT_TRANSLATE_NOOP("QObject", "startup: start"),
+    QT_TRANSLATE_NOOP("QObject", "notification: balloon alert"),
+    QT_TRANSLATE_NOOP("QObject", "popup: balloon"),
+    QT_TRANSLATE_NOOP("QObject", "mute: sound"),
+    QT_TRANSLATE_NOOP("QObject", "player: program"),
+    QT_TRANSLATE_NOOP("QObject", "ban: ignore block"),
+    QT_TRANSLATE_NOOP("QObject", "block: ignore"),
+    QT_TRANSLATE_NOOP("QObject", "upgrade: update"),
 };
 
 // one word of the query: any of these words will do
@@ -238,9 +239,10 @@ private:
                 for (const QString &k : keys.split(QLatin1Char(','), Qt::SkipEmptyParts)) {
                     m_byKey.insert(k, int(m_entries.size()));
                     if (const SettingDef *d = findSetting(k)) {
-                        texts << d->label;
+                        texts << settingText(d->label);
                         if (!radio)   // each radio button is one of the choices and says which
-                            texts << d->choiceLabels;
+                            for (const QString &c : d->choiceLabels)
+                                texts << settingText(c);   // [lang-1] as the control shows them
                     }
                 }
                 e.own = folded(texts.join(QLatin1Char('\n')));

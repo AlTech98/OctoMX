@@ -44,6 +44,7 @@ L :: tools/release/files/install-desktop-entry.sh :: ^OLD=\$DATA/applications/wi
 2 :: tests/core/tst_realcore.cpp :: ~/Downloads/WinMX :: the legacy download folder named in a comment
 2 :: tests/overlay/old_meets_new.sh :: [Ww]in[Mm][Xx] :: a profile written by version 4.5 opened by the current version from the legacy default place (folder names, winmx.db, logs/winmx.log, the 4.5 program)
 2 :: tests/ui/tst_update_bridge.cpp :: [Ww]in[Mm][Xx] :: the 5.x side of legacy starter files: their names, assets under the old package name never taken, a journal of an earlier version
+2 :: src/ui/kit/core_texts_gen.h :: winmx\.exe :: [lang-1] generated copy of the src/core texts for the translators: the firewall rule of the legacy program file winmx.exe named in the Connection Test
 2 :: tools/check-names.sh :: [Ww]in[Mm][Xx] :: this check itself
 2 :: tools/names-allowlist.txt :: [Ww]in[Mm][Xx] :: this list itself
 
@@ -57,6 +58,12 @@ L :: tools/release/files/install-desktop-entry.sh :: ^OLD=\$DATA/applications/wi
 3 :: NOTICE :: original WinMX|WinMX is named only :: the statement of independence
 3 :: CONTRIBUTING.md :: original WinMX :: no artwork of the original WinMX may be contributed
 3 :: CMakeLists.txt :: classic WinMX-style :: the look of mxui
+3 :: translations/octomx_*.ts :: [Ww]in[Mm][Xx] :: [lang-1] the translation files repeat, and translate, the program's own texts (the lines allowed above in src/*)
+3 :: src/ui/kit/fit_check.cpp :: \(OctoMX\|WinMX\| :: [lang-1] the fit detector's list of names that stay as they are in every language
+3 :: tools/lang/literals-allowlist.txt :: WinMX NG|WinMXNG\.torrent|\(OctoMX\|WinMX\||chat commands of the WinMX chat servers :: [lang-1] the literal checker's allowlist repeats the allowed lines of the source
+3 :: docs/TRANSLATING.md :: OctoMX, WinMX, :: [lang-1] the names translators keep as they are
+3 :: translations/glossary_*.md :: OctoMX, WinMX, :: [lang-1] the same in each language's glossary
+3 :: translations/same_*.txt :: WinMX servers :: [lang-1] the same-list says why the chat commands of the WinMX servers keep their names
 3 :: .gitignore :: original WinMX :: its screenshots are not published
 3 :: website/* :: original WinMX|classic WinMX-style|WinMX is named only :: octomx.com: the model of the interface and the statement of independence (the words of README.md)
 3 :: docs/UI_SPEC.md :: WinMX 3\.53 :: section 8.11 names the original's texts that were reworded

@@ -162,7 +162,7 @@ void TstEngineSafe::interruptedMoveFileArrived()
     // the record as it was right before the move finished: not complete yet, everything held
     DownloadRecord rec = storedRecord(env.db.get(), id);
     rec.state = int(TransferState::Verifying);
-    rec.statusText = QStringLiteral("Moving...");
+    rec.statusText = mx::ShownText::untyped(QStringLiteral("Moving..."));
     rec.savePath.clear();
     DownloadsDao(env.db.get()).upsert(rec);
     const QString part = env.root + QStringLiteral("/incomplete/") + id + QStringLiteral(".part");

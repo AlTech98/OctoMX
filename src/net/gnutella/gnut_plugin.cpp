@@ -14,6 +14,7 @@
 
 #include "mx/log_text.h"
 #include "mx/net_policy.h"
+#include "mx/ui_text.h"
 
 namespace mx {
 mx::NetworkPlugin *createGnutellaPlugin(QObject *parent) { return new mx::gnut::GnutellaPlugin(parent); }
@@ -263,7 +264,7 @@ bool GnutellaPlugin::ensureTls()
     t.start();
     m_tls = TlsEngine::create(tlsCertificatePath(), &m_tlsError);
     if (!m_tls) {
-        if (m_tlsError.isEmpty()) m_tlsError = QStringLiteral("TLS setup failed");
+        if (m_tlsError.isEmpty()) m_tlsError = MX_TR("TLS setup failed");
         log(QStringLiteral("TLS not available: %1").arg(m_tlsError));
         return false;
     }
@@ -340,7 +341,7 @@ void GnutellaPlugin::applyTlsMode()
             ++closed;
         }
     }
-    if (closed) log(QStringLiteral("closed %1 after the encryption change").arg(countNoun(closed, QStringLiteral("ultrapeer link"))));
+    if (closed) log(QStringLiteral("closed %1 after the encryption change").arg(countNoun(closed, MX_TR("ultrapeer link"))));
     QTimer::singleShot(0, this, &GnutellaPlugin::maintain);
 }
 
@@ -359,13 +360,13 @@ mx::NetworkStatus GnutellaPlugin::status() const
     const bool enabled = setting(QString(keys::gnutella::Enabled), true).toBool();
     if (!m_started) {
         st.state = enabled ? mx::ConnState::Disconnected : mx::ConnState::Disabled;
-        st.statusText = enabled ? QStringLiteral("Not connected") : QStringLiteral("Disabled");
+        st.statusText = enabled ? MX_TT("Not connected") : MX_TT("Disabled");
     } else if (n > 0) {
         st.state = mx::ConnState::Connected;
-        st.statusText = n == 1 ? QStringLiteral("Connected to 1 ultrapeer") : QStringLiteral("Connected to %1 ultrapeers").arg(n);
+        st.statusText = MX_TT("Connected to %1").arg(mx::typedNoun(n, MX_TR("ultrapeer")));
     } else {
         st.state = mx::ConnState::Connecting;
-        st.statusText = QStringLiteral("Connecting... (%1 known)").arg(mx::countNoun(m_hosts.size(), QStringLiteral("host")));
+        st.statusText = MX_TT("Connecting... (%1 known)").arg(mx::typedNoun(m_hosts.size(), MX_TR("host")));
     }
     st.peers = n;
     st.firewalled = m_started ? firewalled() : false;
@@ -397,11 +398,18 @@ QList<mx::ServerEntry> GnutellaPlugin::servers() const
         e.state = c->state() == UltrapeerConnection::Connected ? mx::ConnState::Connected : mx::ConnState::Connecting;
         e.pingMs = c->pingMs();
         if (c->state() == UltrapeerConnection::Connected)
-            e.description = QStringLiteral("Ultrapeer, connected %1 min%2%3%4").arg(QString::number(c->connectedMs() / 60000),
-                                     c->encrypted() ? QStringLiteral(", TLS") : QString(),   // [enc-1]
-                                     c->compressedIn() ? QStringLiteral(", deflate") : QString(),
-                                     c->qrpAcked ? QStringLiteral(", QRP sent") : QString());
-        else e.description = QStringLiteral("Connecting...");
+        {
+            // [enc-1] TLS; [lang-1] review 2: the features as one text of ours in a place of a whole sentence
+            QList<mx::TypedText> features;
+            if (c->encrypted()) features << MX_TT("TLS");
+            if (c->compressedIn()) features << MX_TT("deflate");
+            if (c->qrpAcked) features << MX_TT("QRP sent");
+            const qint64 minutes = c->connectedMs() / 60000;
+            e.description = features.isEmpty() ? MX_TT("Ultrapeer, connected %1 min").num(minutes)
+                                               : MX_TT("Ultrapeer, connected %1 min, %2").num(minutes).arg(mx::typedList(features));
+        }
+        else e.description = MX_TT("Connecting...");
+        e.ownDescription = true;
         const HostEntry *he = m_hosts.find(c->address());
         e.isStatic = he && he->isStatic;
         listed.insert(c->address().key());
@@ -422,9 +430,11 @@ QList<mx::ServerEntry> GnutellaPlugin::servers() const
         e.name = !h.hostName.isEmpty() ? h.hostName : (!h.vendor.isEmpty() ? h.vendor : e.id);
         e.state = mx::ConnState::Disconnected;
         e.isStatic = h.isStatic;
-        QString d = QStringLiteral("%1 ok / %2 failed").arg(h.successes).arg(h.totalFailures);
-        if (h.lastSuccess) d += QStringLiteral(", last connected %1").arg(QDateTime::fromSecsSinceEpoch(h.lastSuccess).toString(QStringLiteral("yyyy-MM-dd HH:mm")));
-        e.description = d;
+        e.description = h.lastSuccess ? MX_TT("%1 ok / %2 failed, last connected %3")
+                                            .num(h.successes).num(h.totalFailures)
+                                            .user(QDateTime::fromSecsSinceEpoch(h.lastSuccess).toString(QStringLiteral("yyyy-MM-dd HH:mm")))
+                                      : MX_TT("%1 ok / %2 failed").num(h.successes).num(h.totalFailures);
+        e.ownDescription = true;   // [lang-1]
         out << e;
     }
     return out;

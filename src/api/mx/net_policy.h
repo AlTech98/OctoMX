@@ -50,6 +50,7 @@ struct Proxy {
     bool remoteDns = true;    // SOCKS5: host names are resolved by the proxy
     bool active() const { return kind != None; }
     QString describe(bool forLog = false) const; // "SOCKS5 proxy 10.0.0.1:1080" ([iss-10] forLog: the address marked)
+    TypedText shown() const;                       // [lang-1] review 3: the same, typed
 };
 
 struct Adapter {
@@ -86,7 +87,7 @@ QHostAddress localAddressTowards(const QHostAddress &target);
 
 struct Verdict {
     bool allowed = true;
-    QString reason;      // user text when not allowed (shown)
+    ShownText reason;    // user text when not allowed (shown; [lang-1] typed, mx/typed_text.h)
     QString logReason;   // [iss-10] the same with the adapter's name marked, for the log (mx/log_text.h)
 };
 

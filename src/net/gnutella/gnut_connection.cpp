@@ -2,6 +2,7 @@
 #include "gnut_connection.h"
 
 #include "mx/plugin.h"
+#include "mx/ui_text.h"
 
 #include <QtNetwork/QHostAddress>
 #include <QtNetwork/QTcpSocket>
@@ -19,10 +20,10 @@ UltrapeerConnection::UltrapeerConnection(const HostPort &addr, const HandshakeCo
     m_timeout.setSingleShot(true);
     connect(&m_timeout, &QTimer::timeout, this, [this] {
         if (m_state == Connected) {
-            if (m_lastRx.isValid() && m_lastRx.elapsed() > kIdleTimeoutMs) fail(QStringLiteral("idle timeout"));
+            if (m_lastRx.isValid() && m_lastRx.elapsed() > kIdleTimeoutMs) fail(MX_TR("idle timeout"));
             else m_timeout.start(15000);
         } else {
-            fail(m_state == Connecting ? QStringLiteral("connect timeout") : QStringLiteral("handshake timeout"));
+            fail(m_state == Connecting ? MX_TR("connect timeout") : MX_TR("handshake timeout"));
         }
     });
     m_pingTimer.setInterval(kPingIntervalMs);
@@ -95,7 +96,7 @@ void UltrapeerConnection::onReadyRead()
         m_lastRx.start();
         if (m_state == Handshaking) {
             m_hdr.feed(data);
-            if (m_hdr.error()) { fail(QStringLiteral("bad handshake: ") + m_hdr.errorText()); return; }
+            if (m_hdr.error()) { fail(MX_TR("bad handshake: %1").arg(programText(m_hdr.errorText()))); return; }
             if (!m_hdr.complete()) continue;
             m_response = m_hdr.block();
             m_vendor = m_response.first(QStringLiteral("User-Agent")).left(80);
@@ -110,10 +111,10 @@ void UltrapeerConnection::onReadyRead()
             if (!isGnutella || m_response.code != 200 || !isUltra) {
                 int code = m_response.code;
                 QString reason = m_response.reason;
-                if (!isGnutella) { code = 0; reason = QStringLiteral("not a Gnutella 0.6 servent"); }
+                if (!isGnutella) { code = 0; reason = MX_TR("not a Gnutella 0.6 servent"); }
                 else if (code == 200 && !isUltra) {
                     code = 0;
-                    reason = QStringLiteral("peer is not an ultrapeer");
+                    reason = MX_TR("peer is not an ultrapeer");
                     m_sock->write("GNUTELLA/0.6 503 Ultrapeer needed\r\n\r\n");
                     m_sock->flush();
                 }
@@ -122,7 +123,7 @@ void UltrapeerConnection::onReadyRead()
                 m_timeout.stop();
                 emit handshakeFailed(code, reason, tryHosts, retry);
                 if (m_sock) m_sock->disconnectFromHost();
-                emit closed(QStringLiteral("handshake rejected: %1 %2").arg(code).arg(reason));
+                emit closed(MX_TR("handshake rejected: %1 %2").arg(QString::number(code), reason));
                 return;
             }
             // final step of the three-way handshake
@@ -157,7 +158,7 @@ void UltrapeerConnection::processStream(const QByteArray &data)
 {
     if (m_inflater) {
         QByteArray plain;
-        if (!m_inflater->feed(data, &plain, 4 * 1024 * 1024)) { fail(QStringLiteral("inflate error")); return; }
+        if (!m_inflater->feed(data, &plain, 4 * 1024 * 1024)) { fail(MX_TR("inflate error")); return; }
         m_framer.feed(plain);
     } else {
         m_framer.feed(data);
@@ -174,7 +175,7 @@ void UltrapeerConnection::processStream(const QByteArray &data)
         if (!self || m_state != Connected) return;
     }
     if (m_framer.error()) fail(m_framer.errorText());
-    else if (m_framer.buffered() > MaxPayload + HeaderSize + 16) fail(QStringLiteral("framing overflow"));
+    else if (m_framer.buffered() > MaxPayload + HeaderSize + 16) fail(MX_TR("framing overflow"));
 }
 
 void UltrapeerConnection::send(const Message &m, bool lowPriority)
@@ -197,7 +198,7 @@ void UltrapeerConnection::flush()
     m_out.clear();
     m_bytesOut += data.size(); meter(true, data.size());
     m_sock->write(data);
-    if (m_sock->bytesToWrite() > kMaxBacklog) fail(QStringLiteral("output backlog"));
+    if (m_sock->bytesToWrite() > kMaxBacklog) fail(MX_TR("output backlog"));
 }
 
 void UltrapeerConnection::sendPing()
@@ -246,7 +247,7 @@ void UltrapeerConnection::fail(const QString &reason)
 void UltrapeerConnection::onDisconnected()
 {
     if (m_state == Closed) return;
-    fail(m_state == Connected ? QStringLiteral("connection closed by peer") : QStringLiteral("closed during handshake"));
+    fail(m_state == Connected ? MX_TR("connection closed by peer") : MX_TR("closed during handshake"));
 }
 
 bool UltrapeerConnection::encrypted() const

@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "ui/kit/core_text.h"
 #include "ui/dialogs/setup_wizard.h"
 
 #include <QtCore/QPointer>
 #include <QtCore/QUrl>
 
 #include <QtCore/QDir>
+#include <QtCore/QFileInfo>
 #include <QtGui/QIntValidator>
 #include <QtGui/QPainter>
 #include <QtWidgets/QAbstractButton>
@@ -27,6 +29,7 @@
 #include "ui/kit/theme.h"
 #include "ui/kit/widgets.h"
 #include "ui/kit/scale.h"
+#include "ui/kit/translation.h"
 #include "ui/os_integration.h"
 
 namespace mx::ui {
@@ -175,12 +178,60 @@ QWizardPage *SetupWizard::makeWelcome()
     r2->setContentsMargins(S(19), 0, 0, 0);
     lay->addWidget(r2);
     lay->addStretch(1);
+    // [lang-1] the language, preselected from the system: on the first start the wizard shows itself again
+    // in the language chosen (no other window exists yet); later it takes effect after a restart
+    auto *langRow = new QHBoxLayout;
+    langRow->setContentsMargins(0, 0, 0, 0);
+    langRow->setSpacing(S(6));
+    auto *langLabel = new StaticText(tr("Language:"));
+    auto *scaleLabel = new StaticText(tr("Interface size:"));
+    const int labelW = qMax(langLabel->fontMetrics().horizontalAdvance(langLabel->text()),
+                            scaleLabel->fontMetrics().horizontalAdvance(scaleLabel->text())) + S(4);
+    langLabel->setFixedSize(labelW, S(21));
+    langRow->addWidget(langLabel);
+    m_language = new QComboBox;
+    m_language->setObjectName(QStringLiteral("wizLanguage"));
+    m_language->addItem(tr("System language (%1)").arg(translation::languageName(translation::systemLanguage())), QStringLiteral("system"));
+    for (const translation::Language &l : translation::shippedLanguages()) {
+        m_language->addItem(l.name, l.code);
+        if (const QString st = translation::statusOf(l.code); !st.isEmpty())
+            m_language->setItemData(m_language->count() - 1, QStringLiteral("%1: %2").arg(l.name, st), Qt::ToolTipRole);
+    }
+    {
+        const QString v = m_core->settings()->s(keys::misc::Language).trimmed();
+        const int i = m_language->findData(v.isEmpty() ? QStringLiteral("system") : v);
+        m_language->setCurrentIndex(qMax(0, i));
+    }
+    m_language->setFixedHeight(S(21));
+    m_language->setMinimumWidth(S(150));
+    m_language->setToolTip(tr("The language of OctoMX's windows. System language: the language of your system when OctoMX has it, else English."));
+    m_languageAtStart = translation::nextStartLanguage(m_core->settings());
+    connect(m_language, &QComboBox::activated, this, [this](int i) {
+        // the first start: stored at once and the wizard is built again in the new language (app/main.cpp);
+        // later runs store it with the other answers at Finish
+        if (!m_firstRun)
+            return;
+        m_core->settings()->setValue(keys::misc::Language, m_language->itemData(i).toString());
+        // a language file in force decides the texts: nothing to rebuild (the note below says so)
+        if (translation::current().isEmpty() && translation::wantedLanguage(m_core->settings()) != translation::currentLanguage())
+            done(LanguageChanged);
+    });
+    langRow->addWidget(m_language);
+    langRow->addStretch(1);
+    lay->addLayout(langRow);
+    if (const QString file = translation::current(); !file.isEmpty()) {
+        auto *note = wrapped(tr("The language file %1 is in use: its texts show instead. Settings, Appearance can remove it.")
+                                 .arg(QFileInfo(file).fileName()));
+        note->setObjectName(QStringLiteral("wizLanguageFileNote"));
+        note->setToolTip(QDir::toNativeSeparators(file));
+        note->setContentsMargins(labelW + S(6), 0, 0, 0);
+        lay->addWidget(note);
+    }
     // [ui-e] interface size: the main window opens at the chosen scale (Automatic = the display's setting)
     auto *row = new QHBoxLayout;
     row->setContentsMargins(0, 0, 0, 0);
     row->setSpacing(S(6));
-    auto *scaleLabel = new StaticText(tr("Interface size:"));
-    scaleLabel->setFixedSize(scaleLabel->fontMetrics().horizontalAdvance(scaleLabel->text()) + S(4), S(21));
+    scaleLabel->setFixedSize(labelW, S(21));
     row->addWidget(scaleLabel);
     m_scale = new QComboBox;
     m_scale->setObjectName(QStringLiteral("wizScale"));
@@ -228,7 +279,7 @@ QWizardPage *SetupWizard::makeConnection()
     // [qa-1] owner request: modern connection types with their Mbit ranges (6 + 7 rows)
     const QString cur = m_core->settings()->s(identity::Connection);
     for (int i = 0; i < connectionTypes().size(); ++i) {
-        auto *r = new QRadioButton(connectionTypeLabel(connectionTypes().at(i)));
+        auto *r = new QRadioButton(settingText(connectionTypeLabel(connectionTypes().at(i))));
         r->setObjectName(QStringLiteral("wizConn%1").arg(i));
         r->setProperty("mxValue", connectionTypes().at(i));
         r->setChecked(connectionTypes().at(i) == cur);
@@ -531,12 +582,71 @@ void SetupWizard::updateSummary()
                                                              : m_incoming->boundValue().toString())));
 }
 
+// [lang-1] every answer, in the order the wizard builds its controls (the same in every language)
+QVariantList SetupWizard::inputState() const
+{
+    QVariantList out;
+    out << QVariant() << QVariant(m_folders);
+    for (QWidget *w : findChildren<QWidget *>()) {
+        if (w == m_language)
+            continue;
+        if (auto *b = dynamic_cast<BoundWidget *>(w))
+            out << b->boundValue();
+        else if (auto *e = qobject_cast<QLineEdit *>(w))
+            out << e->text();
+        else if (auto *c = qobject_cast<QComboBox *>(w))
+            out << c->currentIndex();
+        else if (auto *cb = qobject_cast<QCheckBox *>(w))
+            out << int(cb->checkState());
+        else if (auto *r = qobject_cast<QAbstractButton *>(w); r && r->isCheckable())
+            out << r->isChecked();
+    }
+    return out;
+}
+
+void SetupWizard::restoreInputState(const QVariantList &state)
+{
+    if (state.size() < 2)
+        return;
+    m_folders = state.at(1).toStringList();
+    refreshFolders();
+    int i = 2;
+    for (QWidget *w : findChildren<QWidget *>()) {
+        if (w == m_language)
+            continue;
+        const bool takes = dynamic_cast<BoundWidget *>(w) || qobject_cast<QLineEdit *>(w) || qobject_cast<QComboBox *>(w) ||
+                           (qobject_cast<QAbstractButton *>(w) && qobject_cast<QAbstractButton *>(w)->isCheckable());
+        if (!takes)
+            continue;
+        if (i >= state.size())
+            return;
+        const QVariant v = state.at(i++);
+        if (auto *b = dynamic_cast<BoundWidget *>(w))
+            b->setBoundValue(v);
+        else if (auto *e = qobject_cast<QLineEdit *>(w))
+            e->setText(v.toString());
+        else if (auto *c = qobject_cast<QComboBox *>(w))
+            c->setCurrentIndex(v.toInt());
+        else if (auto *cb = qobject_cast<QCheckBox *>(w))
+            cb->setCheckState(Qt::CheckState(v.toInt()));
+        else if (auto *r = qobject_cast<QAbstractButton *>(w))
+            r->setChecked(v.toBool());
+    }
+    if (m_scale)
+        m_core->settings()->setValue(keys::ui::Scale, m_scale->currentData().toString());
+    // the language is chosen on the first page, which the rebuilt wizard shows
+}
+
 void SetupWizard::applySettings()
 {
     if (m_applied)
         return;
     m_applied = true;
     Settings *s = m_core->settings();
+    if (m_language)   // [lang-1]
+        s->setValue(keys::misc::Language, m_language->currentData().toString());
+    if (m_scale)
+        s->setValue(keys::ui::Scale, m_scale->currentData().toString());
     const bool rec = recommended();
     const QString name = m_name->text().trimmed();
     if (!name.isEmpty() && name != m_core->network()->screenName())

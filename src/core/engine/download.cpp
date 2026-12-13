@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "mx/value_formats.h"
 #include "core/engine/download.h"
 #include "core/engine/i2p_view.h"
 
@@ -10,6 +11,7 @@
 #include "mx/trash.h"
 #include "mx/log_text.h"
 #include "mx/file_names.h"   // [iss-12]
+#include "mx/ui_text.h"
 #include "mxhash/ed2k.h"
 #include "mxhash/encoding.h"
 #include "mxhash/links.h"
@@ -92,6 +94,12 @@ QString stateTextOf(RangeSource *rs)
     return t.left(80);
 }
 
+// [lang-1] review 3: the same with its values typed
+TypedText stateTypedOf(RangeSource *rs)
+{
+    return rs ? rs->stateTyped() : TypedText();
+}
+
 // [engine-4] eD2k server / Kad keyword results name a file but no peer: the network knows sources
 // and is asked for them (findSources); such an entry is nothing anyone can connect to.
 bool isPlaceholder(const SearchSource &s)
@@ -104,10 +112,10 @@ bool isPlaceholder(const SearchSource &s)
 // [merge-1] "12.3 MB" for status lines
 QString humanBytes(qint64 n)
 {
-    if (n < 1024) return QStringLiteral("%1 bytes").arg(n);
-    if (n < 1024 * 1024) return QStringLiteral("%1 KB").arg(n / 1024);
-    if (n < (qint64(1) << 30)) return QStringLiteral("%1 MB").arg(double(n) / (1 << 20), 0, 'f', 1);
-    return QStringLiteral("%1 GB").arg(double(n) / (qint64(1) << 30), 0, 'f', 2);
+    if (n < 1024) return MX_TR("%1 bytes").arg(QString::number(n));
+    if (n < 1024 * 1024) return MX_TR("%1 KB").arg(n / 1024);
+    if (n < (qint64(1) << 30)) return MX_TR("%1 MB").arg(double(n) / (1 << 20), 0, 'f', 1);
+    return MX_TR("%1 GB").arg(double(n) / (qint64(1) << 30), 0, 'f', 2);
 }
 
 // one peer reached through two networks of the same protocol family is one source
@@ -119,6 +127,7 @@ QString addressKey(const SearchSource &s)
 }
 
 } // namespace
+QString valueFormatBytes(qint64 n) { return humanBytes(n); }   // mx/value_formats.h
 
 // ============================================================================ construction
 
@@ -468,7 +477,7 @@ void Download::ensureStore()
     if (store() || (!m_pendingTorrentUrl.isEmpty() && !hidden())) return;
     if (hidden()) {   // [i2p-1] the torrent over I2P or nothing
         QString err;
-        if (!startTorrent(&err)) setError(err.isEmpty() ? QStringLiteral("Only over I2P needs a torrent") : err, false);
+        if (!startTorrent(&err)) setError(err.isEmpty() ? MX_TT("Only over I2P needs a torrent") : TypedText::either(err), false);
         return;
     }
     if (!m_repairPath.isEmpty()) {   // [ver-1] a finished file repaired in place: its own file is the part file
@@ -514,7 +523,7 @@ void Download::ensureStore()
         if (!err.isEmpty()) {
             qCWarning(lcEngine) << m_rec.id << "cannot add torrent:" << err;
             if (m_rec.hashes.ed2k.isEmpty() && m_rec.hashes.sha1.isEmpty() && m_slots.empty()) {
-                setError(err, false);
+                setError(TypedText::either(err), false);
                 return;
             }
         } else {
@@ -601,7 +610,7 @@ bool Download::startTorrent(QString *error)
                 markDirty(true);
                 return false;
             }
-            if (error) *error = err.isEmpty() ? QStringLiteral("cannot add torrent") : err;
+            if (error) *error = err.isEmpty() ? MX_TR("cannot add torrent") : err;
             return false;
         }
     }
@@ -732,16 +741,16 @@ bool Download::canPauseSharing(QString *why) const
         if (why) *why = t;
         return false;
     };
-    if (!isFinished() || TransferState(m_rec.state) == TransferState::Cancelled) return no(QStringLiteral("It is not finished."));
+    if (!isFinished() || TransferState(m_rec.state) == TransferState::Cancelled) return no(MX_TR("It is not finished."));
     if (!torrentData(m_torrent != nullptr, m_part != nullptr, m_partPath, m_torrentId))
-        return no(QStringLiteral("Its file is offered from Shared Files (eD2k, Gnutella, OctoMX and Soulseek share what is there); only the "
+        return no(MX_TR("Its file is offered from Shared Files (eD2k, Gnutella, OctoMX and Soulseek share what is there); only the "
                                  "seeding of a finished torrent is paused here."));
-    if (m_verify.running) return no(QStringLiteral("It is being verified now."));
-    if (m_verifyWanted) return no(QStringLiteral("It waits to be verified: a few files are checked at a time."));   // [iss-11]
+    if (m_verify.running) return no(MX_TR("It is being verified now."));
+    if (m_verifyWanted) return no(MX_TR("It waits to be verified: a few files are checked at a time."));   // [iss-11]
     TorrentBackend *be = m_host->backend();
     const TorrentSnapshot sn = be ? be->snapshot(m_torrentId) : TorrentSnapshot();
-    if (sn.id.isEmpty()) return no(QStringLiteral("The torrent is no longer in the BitTorrent session."));
-    if (!sn.notSeeding.isEmpty()) return no(QStringLiteral("It does not seed: %1.").arg(sn.notSeeding));
+    if (sn.id.isEmpty()) return no(MX_TR("The torrent is no longer in the BitTorrent session."));
+    if (!sn.notSeeding.isEmpty()) return no(MX_TR("It does not seed: %1.").arg(programText(sn.notSeeding)));
     return true;
 }
 
@@ -938,7 +947,7 @@ bool Download::foreignDataStops()
     noteOwnership(m_torrent->snap());
     if (!hidden() || m_preexisting.isEmpty() || isFinished()) return false;
     qCWarning(lcEngine) << m_rec.id << "only over I2P, and its files were on the disk before it: stopped";
-    setError(QStringLiteral("its files were in its folder already, and they did not come over I2P: started, it may take them up, and the "
+    setError(MX_TT("its files were in its folder already, and they did not come over I2P: started, it may take them up, and the "
                             "others in the torrent would see them at once. Move them away, or remove it and add it again into another folder"), true);
     return true;
 }
@@ -1038,8 +1047,8 @@ DownloadDiskInfo Download::diskInfo(QStringList *pruneDirs) const
             }
         }
         if (!kept.isEmpty())
-            di.keptWhy = m_ownKnown ? QStringLiteral("it was on the disk before this download started")
-                                    : QStringLiteral("OctoMX cannot tell whether this download created it");
+            di.keptWhy = m_ownKnown ? MX_TR("it was on the disk before this download started")
+                                    : MX_TR("OctoMX cannot tell whether this download created it");
     } else if (isFinished()) {
         const QString p = m_rec.savePath;
         if (!p.isEmpty() && onDisk(p)) {
@@ -1047,13 +1056,13 @@ DownloadDiskInfo Download::diskInfo(QStringList *pruneDirs) const
             const bool adopted = m_notOwned || m_rec.statusText.contains(QLatin1String("already in your library"));
             if (adopted) {
                 kept << p;
-                di.keptWhy = QStringLiteral("it was in your library before this download");
+                di.keptWhy = MX_TR("it was in your library before this download");
             } else if (QFileInfo(p).isFile() && (m_rec.size <= 0 || QFileInfo(p).size() == m_rec.size)) {
                 own << p;
                 di.bytes = QFileInfo(p).size();
             } else {
                 kept << p;
-                di.keptWhy = QStringLiteral("it is not the file this download finished (its size changed)");
+                di.keptWhy = MX_TR("it is not the file this download finished (its size changed)");
             }
         }
     } else {
@@ -1347,7 +1356,7 @@ void Download::checkClaimsAgainst(const FileHashes &verified)
     for (auto &sp : m_slots) {
         const FileHashes claim = sanitized(FileHashes::fromVariant(sp->desc.extra.value(QStringLiteral("hashes")).toMap()));
         if (!claim.isEmpty() && claim.conflicts(verified))
-            ban(sp.get(), QStringLiteral("claimed hashes the file does not have"));
+            ban(sp.get(), MX_TT("claimed hashes the file does not have"));
     }
 }
 
@@ -1397,7 +1406,7 @@ void Download::learnHashSet(const QString &kind, qint64 unit, const QList<QByteA
         m_awaitSetsUntil = 0;
         m_repairWhole = false;
         qCInfo(lcEngine) << m_rec.id << "block hashes arrived: the damaged parts are found and fetched again";
-        setVerifyNote(QStringLiteral("block hashes arrived: only the damaged parts are downloaded again"), false);
+        setVerifyNote(MX_TT("block hashes arrived: only the damaged parts are downloaded again"), false);
         emit needsSchedule();
     }
     persist(false);
@@ -1433,7 +1442,7 @@ bool Download::adoptEd2kSet(const QList<QByteArray> &data, const QString &provid
 void Download::banKey(const QString &key, const QString &why)
 {
     if (key.isEmpty()) return;
-    if (SourceSlot *s = slotFor(key)) { ban(s, why); return; }
+    if (SourceSlot *s = slotFor(key)) { ban(s, TypedText::either(why)); return; }
     if (m_banned.contains(key)) return;
     m_banned.insert(key);
     qCInfo(lcEngine) << m_rec.id << "banned source" << userText(key) << ":" << why;
@@ -1524,7 +1533,7 @@ void Download::onSourceHashSet(SourceSlot *s, const QString &kind, qint64 unit, 
         m_awaitSetsUntil = 0;
         m_repairWhole = false;
         qCInfo(lcEngine) << m_rec.id << "block hashes arrived from" << userText(s->key) << ": the damaged parts are found and fetched again";
-        setVerifyNote(QStringLiteral("block hashes arrived: only the damaged parts are downloaded again"), false);
+        setVerifyNote(MX_TT("block hashes arrived: only the damaged parts are downloaded again"), false);
     }
     persist(false);
     markDirty();
@@ -1581,7 +1590,7 @@ void Download::checkBlackBox(qint64 s, const QSet<QString> &struck)
             done.insert(be.key);
             if (badBytes > 0) {
                 qCInfo(lcEngine) << self->m_rec.id << "black box: unit" << s << ":" << userText(be.key) << "had sent" << badBytes << "bad bytes";
-                self->banKey(be.key, QStringLiteral("File Mismatch: proven to have sent corrupt data"));
+                self->banKey(be.key, MX_TR("File Mismatch: proven to have sent corrupt data"));
             } else if (src && struck.contains(be.key) && src->strikes > 0 && !src->banned) {
                 --src->strikes;   // its bytes were right: forgive
                 self->m_strikes.insert(src->key, src->strikes);
@@ -1948,7 +1957,7 @@ void Download::openSlot(SourceSlot *s)
     const qint64 now = nowMs();
     if (!rs) {
         ++s->failures;
-        s->lastError = QStringLiteral("File/User Unavailable (%1 cannot reach it)").arg(netName(s->desc.net));
+        s->lastError = MX_TT("File/User Unavailable (%1 cannot reach it)").user(netName(s->desc.net));
         s->retryAtMs = now + qMin<qint64>(30LL * 60 * 1000, qint64(m_host->tuning().sourceRetryBaseMs) << qMin(s->failures, 6));
         return;
     }
@@ -1978,13 +1987,13 @@ void Download::connectSource(SourceSlot *s)
     });
 }
 
-void Download::closeSlot(SourceSlot *s, bool failed, const QString &why)
+void Download::closeSlot(SourceSlot *s, bool failed, const TypedText &why)
 {
     if (s->rs) {
         RangeSource *rs = s->rs;
         QObject::disconnect(rs, nullptr, this, nullptr);
         s->rs = nullptr;
-        rs->setCloseReason(s->banned ? QStringLiteral("banned") : QStringLiteral("dropped"), why);   // [up-1] told to the uploader
+        rs->setCloseReason(s->banned ? QStringLiteral("banned") : QStringLiteral("dropped"), why.english());   // [up-1] told to the uploader
         rs->close();
         rs->deleteLater();
     }
@@ -1992,10 +2001,10 @@ void Download::closeSlot(SourceSlot *s, bool failed, const QString &why)
     for (auto it = m_unitOwner.begin(); it != m_unitOwner.end();) it = (it.value() == s) ? m_unitOwner.erase(it) : std::next(it);
     if (failed) {
         ++s->failures;
-        s->lastError = why.trimmed().isEmpty() ? QStringLiteral("File/User Unavailable") : why.left(80);
+        s->lastError = why.english().trimmed().isEmpty() ? MX_TT("File/User Unavailable") : why;
         s->retryAtMs = nowMs() + qMin<qint64>(30LL * 60 * 1000, qint64(m_host->tuning().sourceRetryBaseMs) << qMin(s->failures, 6));
         if (recordDao()) recordDao()->markSourceFailed(m_rec.id, s->desc.net, s->desc.uri, s->desc.user.id);   // [str-1]
-        qCDebug(lcEngine) << m_rec.id << "source" << userText(s->key) << "closed:" << why;
+        qCDebug(lcEngine) << m_rec.id << "source" << userText(s->key) << "closed:" << why.logged();
     }
     emit needsSchedule();
     QTimer::singleShot(0, this, [this] { openMoreSources(); });
@@ -2021,7 +2030,7 @@ void Download::onSourceState(SourceSlot *s)
     if (!rs) return;
     const RangeSource::State st = rs->state();
     if (st == RangeSource::Failed || st == RangeSource::Closed) {
-        closeSlot(s, true, stateTextOf(rs));
+        closeSlot(s, true, stateTypedOf(rs));
         markDirty();
         return;
     }
@@ -2046,7 +2055,7 @@ void Download::onSourceState(SourceSlot *s)
                 QString url = d.extra.value(QStringLiteral("finalUrl")).toString();
                 if (url.isEmpty()) url = d.uri;
                 qCInfo(lcEngine) << m_rec.id << "source is a .torrent file, handing" << userText(url) << "to BitTorrent";
-                closeSlot(s, false, QStringLiteral("torrent file"));
+                closeSlot(s, false, TypedText::outside(QStringLiteral("torrent file")));
                 s->banned = true;
                 if (m_host->backend() && m_part->heldBytes() == 0) {
                     m_part->removeFile();
@@ -2054,7 +2063,7 @@ void Download::onSourceState(SourceSlot *s)
                     m_rec.uri = url;
                     m_pendingTorrentUrl = url;
                     QString err;
-                    if (!startTorrent(&err) && !err.isEmpty()) setError(err, false);
+                    if (!startTorrent(&err) && !err.isEmpty()) setError(TypedText::either(err), false);
                     persist(true);
                 }
                 return;
@@ -2072,7 +2081,7 @@ void Download::onSourceState(SourceSlot *s)
                 persist(true);
             } else if (m_rec.size > 0 && total > 0 && total != m_rec.size && s->desc.net == Net::Http) {
                 qCWarning(lcEngine) << m_rec.id << "source" << userText(s->key) << "has size" << total << "expected" << m_rec.size;
-                ban(s, QStringLiteral("File Mismatch (size)"));
+                ban(s, MX_TT("File Mismatch (size)"));
                 return;
             }
             const QString fn = d.extra.value(QStringLiteral("fileName")).toString();
@@ -2102,22 +2111,22 @@ void Download::cancelSlotRequests(SourceSlot *s, const QString &why)
     emit needsSchedule();
 }
 
-void Download::strike(SourceSlot *s, const QString &why)
+void Download::strike(SourceSlot *s, const TypedText &why)
 {
     ++s->strikes;
     m_strikes.insert(s->key, s->strikes);
-    qCInfo(lcEngine) << m_rec.id << "strike" << s->strikes << "for" << userText(s->key) << ":" << why;
+    qCInfo(lcEngine) << m_rec.id << "strike" << s->strikes << "for" << userText(s->key) << ":" << why.logged();
     if (s->strikes >= m_host->tuning().strikesToBan) ban(s, why);
     m_dirtyBlob = true;
 }
 
-void Download::ban(SourceSlot *s, const QString &why)
+void Download::ban(SourceSlot *s, const TypedText &why)
 {
     if (s->banned) return;
     s->banned = true;
-    s->lastError = why.left(80);
+    s->lastError = why;
     m_banned.insert(s->key);
-    qCInfo(lcEngine) << m_rec.id << "banned source" << userText(s->key) << ":" << why;
+    qCInfo(lcEngine) << m_rec.id << "banned source" << userText(s->key) << ":" << why.logged();
     closeSlot(s, false, why);
     m_dirtyBlob = true;
 }
@@ -2128,7 +2137,7 @@ void Download::onSourceData(SourceSlot *s, qint64 fileOff, const QByteArray &byt
     if (!st || bytes.isEmpty()) return;
     const qint64 now = nowMs();
     if (fileOff < 0 || fileOff > (qint64(1) << 52)) {
-        strike(s, QStringLiteral("data at an invalid offset"));
+        strike(s, MX_TT("data at an invalid offset"));
         cancelSlotRequests(s, QStringLiteral("bad data"));
         return;
     }
@@ -2138,7 +2147,7 @@ void Download::onSourceData(SourceSlot *s, qint64 fileOff, const QByteArray &byt
         if (q.off + q.got == off && q.got < q.len) { r = &q; break; }
     if (!r) {
         if (now < s->cancelGraceUntilMs) return;     // late data after a cancel
-        strike(s, QStringLiteral("unrequested / out-of-order data"));
+        strike(s, MX_TT("unrequested / out-of-order data"));
         cancelSlotRequests(s, QStringLiteral("protocol violation"));
         return;
     }
@@ -2158,7 +2167,7 @@ void Download::onSourceData(SourceSlot *s, qint64 fileOff, const QByteArray &byt
         return;
     }
     if (m_part && !m_torrent && !copyAccepts(s)) {   // [slsk-1]
-        closeSlot(s, true, QStringLiteral("Not used: it is another copy"));
+        closeSlot(s, true, MX_TT("Not used: it is another copy"));
         return;
     }
     m_partFresh = false;
@@ -2170,7 +2179,7 @@ void Download::onSourceData(SourceSlot *s, qint64 fileOff, const QByteArray &byt
         if (s->wasCandidate && !s->trusted) m_candNets[netFamily(s->desc.net)].fetched += n;   // [merge-1]
     }
     m_dirtyBlob = true;
-    if (overlong) strike(s, QStringLiteral("more data than requested"));
+    if (overlong) strike(s, MX_TT("more data than requested"));
 }
 
 void Download::onSourceFinished(SourceSlot *s, qint64 fileOff, qint64 len, bool ok, const QString &err)
@@ -2210,7 +2219,7 @@ void Download::onSourceFinished(SourceSlot *s, qint64 fileOff, qint64 len, bool 
         ++s->failures;
         qCDebug(lcEngine) << m_rec.id << "request failed on" << userText(s->key) << ":" << err;
         if (s->failures >= 3) {
-            closeSlot(s, true, err);
+            closeSlot(s, true, TypedText::either(err));
             return;
         }
     }
@@ -2665,7 +2674,7 @@ bool Download::chooseCopy(QList<SourceSlot *> &ready)
     for (SourceSlot *s : std::as_const(ready)) {
         if (!m_copyKey.isEmpty() && s->key == m_copyKey) {
             if (!copyHeld() || s->path == m_copyPath) cur = s;
-            else closeSlot(s, false, QStringLiteral("not needed"));   // opened again with the path of the held part
+            else closeSlot(s, false, TypedText::outside(QStringLiteral("not needed")));   // opened again with the path of the held part
         }
         else if (s->desc.net == Net::Soulseek) { if (!first) first = s; }
         else other = true;
@@ -2699,7 +2708,7 @@ bool Download::chooseCopy(QList<SourceSlot *> &ready)
     QTimer::singleShot(0, this, [this, key = m_copyKey] {   // leave the queues of the others
         if (m_copyKey != key || !oneCopy()) return;
         for (auto &s : m_slots)
-            if (s->rs && s->key != key && s->desc.net == Net::Soulseek) closeSlot(s.get(), false, QStringLiteral("not needed"));
+            if (s->rs && s->key != key && s->desc.net == Net::Soulseek) closeSlot(s.get(), false, TypedText::outside(QStringLiteral("not needed")));
     });
     return !drop;
 }
@@ -2727,7 +2736,7 @@ void Download::checkTimeouts(qint64 now)
             if (now - r.lastDataMs > m_host->tuning().requestTimeoutMs) {
                 ++s->failures;
                 cancelSlotRequests(s, QStringLiteral("request timed out"));
-                if (s->failures >= 3) closeSlot(s, true, QStringLiteral("Timed Out"));
+                if (s->failures >= 3) closeSlot(s, true, MX_TT("Timed Out"));
                 break;
             }
         }
@@ -2880,12 +2889,12 @@ void Download::onUnitFailed(qint64 s, qint64 e)
     }
     if (!untrusted.isEmpty()) {
         // [merge-1] the judge said no: that source is banned; its network is dropped after a few
-        for (SourceSlot *c : untrusted) candidateFailed(c, QStringLiteral("Did not match: a block failed the check"));
+        for (SourceSlot *c : untrusted) candidateFailed(c, MX_TT("Did not match: a block failed the check"));
     } else if (contributors.size() == 1 && m_isolated.contains(s)) {
-        ban(contributors.first(), QStringLiteral("File Mismatch (002/004): isolated re-fetch failed again"));
+        ban(contributors.first(), MX_TT("File Mismatch (002/004): isolated re-fetch failed again"));
     } else {
         for (SourceSlot *c : contributors) {
-            strike(c, QStringLiteral("File Mismatch (002/004)"));
+            strike(c, MX_TT("File Mismatch (002/004)"));
             m_failedBy[s].insert(c->key);
         }
         m_isolated.insert(s);
@@ -2909,7 +2918,7 @@ void Download::onUnitAbandoned(qint64 s, qint64 e)
 void Download::onStoreError(const QString &text, bool diskFull)
 {
     qCWarning(lcEngine).noquote() << m_rec.id << "store error:" << valuesMarked(m_rec, m_partPath, text);
-    setError(diskFull ? QStringLiteral("Disk full") : text, true);
+    setError(diskFull ? MX_TT("Disk full") : TypedText::either(text), true);
 }
 
 // ============================================================================ discovery
@@ -3042,7 +3051,7 @@ void Download::finalizePart()
     m_completing = true;
     closeAllSources(QStringLiteral("done"));
     stopFindSources();
-    setState(TransferState::Verifying, transferStateText(TransferState::Verifying));
+    setState(TransferState::Verifying, transferStateTyped(TransferState::Verifying));
     const bool verify = !m_host->settings() || m_host->settings()->b(keys::transfers::VerifyCompleted);
     const bool fine = m_part->fullyVerified();
     if (fine && !verify) {
@@ -3055,7 +3064,7 @@ void Download::finalizePart()
         if (m_removing) return;   // [api-2] cancelled by a removal: the download is gone
         if (!r.ok) {
             m_completing = false;
-            setError(r.error.isEmpty() ? QStringLiteral("Cannot read the downloaded file") : r.error, true);
+            setError(r.error.isEmpty() ? MX_TT("Cannot read the downloaded file") : TypedText::either(r.error), true);
             return;
         }
         // every known hash kind is checked; [merge-1] a kind that only a confirmed name-and-size
@@ -3094,13 +3103,13 @@ void Download::finalizePart()
                 qCWarning(lcEngine) << m_rec.id << "all parts matched the provisional hash set but the file hashes differ:" << mismatch;
                 // [up-1] its own data matched its own set and makes another file: that is the data's fault
                 if (SourceSlot *p = slotFor(m_ed2kSetProvider); p && p->verifiedBytes > 0)
-                    ban(p, QStringLiteral("File Mismatch: the parts it sent and its part hash set describe another file"));
+                    ban(p, MX_TT("File Mismatch: the parts it sent and its part hash set describe another file"));
                 dropProvisionalSet(QStringLiteral("its part hash set does not describe the wanted file"));
                 wholeFileFailed(mismatch);
                 return;
             }
             if (fine) {
-                setError(QStringLiteral("File Mismatch (002/004)"), true);
+                setError(MX_TT("File Mismatch (002/004)"), true);
                 m_completing = false;
                 qCWarning(lcEngine) << m_rec.id << "all units verified but whole-file hashes differ:" << mismatch;
                 return;
@@ -3149,7 +3158,7 @@ void Download::wholeFileFailed(const QStringList &mismatch)
     QList<SourceSlot *> untrusted;
     for (SourceSlot *c : std::as_const(contributors)) if (!c->trusted) untrusted << c;
     if (!untrusted.isEmpty()) {
-        for (SourceSlot *c : std::as_const(untrusted)) candidateFailed(c, QStringLiteral("File Mismatch: the candidate has a different file"));
+        for (SourceSlot *c : std::as_const(untrusted)) candidateFailed(c, MX_TT("File Mismatch: the candidate has a different file"));
         if (!m_provisionalClaim.isEmpty()) {
             m_rejected << m_provisionalClaim;
             if (m_provisionalClaim.matches(m_hinted)) { m_rejected << m_hinted; m_hinted = FileHashes(); }
@@ -3171,9 +3180,9 @@ void Download::wholeFileFailed(const QStringList &mismatch)
                              || (!m_rec.hashes.tth.isEmpty() && m_tthLeaves.isEmpty());
     if (setPossible && m_wholeFileFailures == 1) {
         m_awaitHashSetUntil = nowMs() + 5 * 60 * 1000;
-        setState(TransferState::Verifying, QStringLiteral("Waiting for hash set..."));
+        setState(TransferState::Verifying, MX_TT("Waiting for hash set..."));
         findSources(true);
-        for (SourceSlot *c : contributors) strike(c, QStringLiteral("whole-file mismatch"));
+        for (SourceSlot *c : contributors) strike(c, MX_TT("whole-file mismatch"));
         markDirty(true);
         openMoreSources();
         return;
@@ -3181,13 +3190,13 @@ void Download::wholeFileFailed(const QStringList &mismatch)
     m_awaitHashSetUntil = 0;
     // 2) restart, one source at a time, so the next failure names the culprit
     for (SourceSlot *c : contributors) {
-        if (m_singleSource && contributors.size() <= 2) ban(c, QStringLiteral("whole-file mismatch in single-source mode"));
-        else strike(c, QStringLiteral("whole-file mismatch"));
+        if (m_singleSource && contributors.size() <= 2) ban(c, MX_TT("whole-file mismatch in single-source mode"));
+        else strike(c, MX_TT("whole-file mismatch"));
         c->contributed.clear();
     }
     m_singleSource = true;
     if (m_wholeFileFailures >= 5) {
-        setError(QStringLiteral("File Mismatch (002/004)"), true);
+        setError(MX_TT("File Mismatch (002/004)"), true);
         return;
     }
     m_part->discardUnverified();
@@ -3206,7 +3215,7 @@ void Download::finishPart(const FileHashes &all, const QList<QByteArray> &ed2kPa
     // open without delete sharing (Windows), the rename fails and we wait for it instead of copying
     const bool previewed = !m_previewPath.isEmpty() || m_moveRetries > 0;
     dropPreview();
-    if (!m_moveRetries) setState(TransferState::Verifying, QStringLiteral("Moving..."));
+    if (!m_moveRetries) setState(TransferState::Verifying, MX_TT("Moving..."));
     auto done = [this, all, haveAll, ed2kParts, aichParts, previewed](bool ok, const QString &path, const QString &err) {
         // [api-2] a removal waited for this outcome: it runs once the outcome is applied (moved: the
         // download is finished; not moved: it is removed as a partial one, the part file is its data)
@@ -3218,7 +3227,7 @@ void Download::finishPart(const FileHashes &all, const QList<QByteArray> &ed2kPa
         if (!ok && previewed && m_moveRetries < 17280 && !m_afterMove) {   // a day of 5 s retries
             m_finishPhase = Finishing::RetryWait;
             ++m_moveRetries;
-            setState(TransferState::Verifying, QStringLiteral("Complete, waiting for the preview player to close the file..."));
+            setState(TransferState::Verifying, MX_TT("Complete, waiting for the preview player to close the file..."));
             QTimer::singleShot(5000, this, [this, all, ed2kParts, aichParts, haveAll] { finishPart(all, ed2kParts, aichParts, haveAll); });
             return;
         }
@@ -3231,7 +3240,7 @@ void Download::finishPart(const FileHashes &all, const QList<QByteArray> &ed2kPa
                 removal();
                 return;
             }
-            setError(QStringLiteral("Cannot move to the incoming folder: %1").arg(err), true);
+            setError(MX_TT("Cannot move to the incoming folder: %1").maybe(err), true);
             return;
         }
         completeAt(path, all, ed2kParts, aichParts, haveAll);
@@ -3259,8 +3268,8 @@ void Download::completeAt(const QString &path, const FileHashes &all, const QLis
     m_rec.completed = QDateTime::currentDateTime();
     m_rec.errorText.clear();
     m_active = false;
-    setState(TransferState::Completed, m_completionNote.isEmpty() ? transferStateText(TransferState::Completed)
-                                                                  : QStringLiteral("%1, but %2").arg(transferStateText(TransferState::Completed), m_completionNote));
+    setState(TransferState::Completed, m_completionNote.isEmpty() ? transferStateTyped(TransferState::Completed)
+                                                                  : MX_TT("%1, but %2").arg(transferStateTyped(TransferState::Completed)).ours(m_completionNote));
     qCInfo(lcEngine) << m_rec.id << "complete:" << userText(path);
     logShares();
     if (haveAll) publishLinks(m_rec.hashes);
@@ -3346,7 +3355,7 @@ void Download::completeTorrentSynced()
     }
     m_rec.completed = QDateTime::currentDateTime();
     m_active = false;
-    setState(TransferState::Completed, transferStateText(TransferState::Completed));
+    setState(TransferState::Completed, transferStateTyped(TransferState::Completed));
     qCInfo(lcEngine) << m_rec.id << "torrent complete:" << userText(m_rec.savePath) << "injected" << m_torrent->injectedCount()
                      << "pieces /" << m_torrent->injectedBytes() << "bytes from other networks";
     logShares();
@@ -3412,7 +3421,7 @@ void Download::followSession()
         initI2pMode(be->torrentI2pMode(m_torrentId), true);
         QTimer::singleShot(0, this, [this] {   // not while the rest of the state is read
             persist(true);
-            m_host->notice(this, QStringLiteral("\"%1\" ran on the normal network, so it is no longer limited to I2P.").arg(m_rec.name));
+            m_host->notice(this, MX_TR("\"%1\" ran on the normal network, so it is no longer limited to I2P.").arg(outsideText(m_rec.name)));
         });
         return;
     }
@@ -3506,7 +3515,7 @@ void Download::onFileHashed(const SharedFile &f)
                 forgetKinds(kinds);
                 for (const QString &k : std::as_const(kinds)) m_confirmedFrom.remove(k);
                 if (isFinished())
-                    setState(TransferState(m_rec.state), QStringLiteral("%1, but %2").arg(transferStateText(TransferState::Completed), m_completionNote));
+                    setState(TransferState(m_rec.state), MX_TT("%1, but %2").arg(transferStateTyped(TransferState::Completed)).ours(m_completionNote));
             }
             if (!m_rec.hashes.conflicts(h)) m_rec.hashes.mergeFrom(h);
         }
@@ -3680,7 +3689,11 @@ void Download::tryPromote()
         qCInfo(lcEngine) << m_rec.id << "promotion rejected:" << why;
         FileHashes r;
         r.btih = hash::fromHex(m_promoteTorrent);
-        m_btNote = QStringLiteral("The file of %1 does not match (%2), dropped").arg(btLabel(r.btih), why);   // [eng-1]
+        // [eng-1]; [lang-1] review 2: whole texts, the torrent's name or number is the only value of someone else
+        const QString btName = m_btNames.value(r.btih);
+        m_btNoteShort.clear();
+        m_btNote = btName.isEmpty() ? MX_TT("The file of torrent %1 does not match (%2), dropped").user(hexId(r.btih).left(8)).ours(why)
+                                    : MX_TT("The file of \"%1\" does not match (%2), dropped").user(btName).ours(why);
         m_btCandidates.removeAll(r.btih);
         m_rejected << r;
         if (m_hinted.btih == r.btih) m_hinted.btih.clear();
@@ -3705,7 +3718,7 @@ void Download::tryPromote()
         && sn.files.at(m_rec.hashes.btFileIndex).size == m_rec.size)
         idx = m_rec.hashes.btFileIndex;
     if (idx < 0) {
-        reject(QStringLiteral("no file of size %1 in the torrent").arg(m_rec.size));
+        reject(MX_TR("no file of size %1 in the torrent").arg(QString::number(m_rec.size)));
         return;
     }
     const TorrentFile f = sn.files.at(idx);
@@ -3735,7 +3748,7 @@ void Download::tryPromote()
     auto doPromote = [this, be, sn, f, idx, roleSwap]() {
         const QString target = QDir(sn.savePath).filePath(f.path);
         for (auto &s : m_slots) cancelSlotRequests(s.get(), QStringLiteral("promotion"));
-        setState(TransferState::Verifying, QStringLiteral("Verifying..."));
+        setState(TransferState::Verifying, MX_TT("Verifying..."));
         m_part->moveExact(target, [this, be, idx, target, roleSwap](bool ok, const QString &err) {
             if (!ok) {
                 qCWarning(lcEngine) << m_rec.id << "promotion: move failed:" << err << "- staying a part-file download";
@@ -3813,7 +3826,7 @@ void Download::tryPromote()
     m_part->sha1Range(s, s + L, [this, expect, doPromote, reject, checkPiece](const QByteArray &got) {
         if (got.isEmpty() || expect.size() != 20 || got != expect) {
             m_promoting = false;
-            reject(QStringLiteral("piece %1 does not match our data").arg(checkPiece));
+            reject(MX_TR("piece %1 does not match our data").arg(checkPiece));
             return;
         }
         qCInfo(lcEngine) << m_rec.id << "promotion: piece" << checkPiece << "matches our data";
@@ -3926,7 +3939,7 @@ void Download::onTorrentError(const QString &text)
         return;
     }
     qCWarning(lcEngine).noquote() << m_rec.id << "torrent error:" << valuesMarked(m_rec, m_partPath, text);
-    m_rec.errorText = text.left(300);
+    m_rec.errorText = TypedText::outside(text.left(300));   // [lang-1] the torrent library's words
     markDirty(true);
 }
 
@@ -3951,7 +3964,7 @@ void Download::onTorrentRemoved()
     if (!m_torrent) return;
     qCWarning(lcEngine) << m_rec.id << "torrent removed from the backend behind our back";
     m_torrent.reset();
-    if (!isFinished()) setError(QStringLiteral("Torrent removed"), true);
+    if (!isFinished()) setError(MX_TT("Torrent removed"), true);
 }
 
 void Download::onUrlTorrentAdded(const QString &url, const QString &id)
@@ -3980,12 +3993,12 @@ void Download::onUrlTorrentAdded(const QString &url, const QString &id)
         qCWarning(lcEngine) << m_rec.id << ".torrent from" << userText(url) << "is a different torrent (" << id.left(8) << "), using the magnet";
         if (m_host->backend()) m_host->backend()->removeTorrent(id, false);
         QString err;
-        if (!startTorrent(&err) && !err.isEmpty()) setError(err, false);
+        if (!startTorrent(&err) && !err.isEmpty()) setError(TypedText::either(err), false);
         return;
     }
     m_torrentId = id;
     QString err;
-    if (!startTorrent(&err)) setError(err.isEmpty() ? QStringLiteral("cannot add torrent") : err, false);
+    if (!startTorrent(&err)) setError(err.isEmpty() ? MX_TT("cannot add torrent") : TypedText::either(err), false);
     if (m_active) {
         openMoreSources();
         emit needsSchedule();
@@ -4006,10 +4019,10 @@ void Download::onUrlTorrentFailed(const QString &url, const QString &error)
     if (url == m_torrentUrlHint && !m_rec.hashes.btih.isEmpty()) {
         qCInfo(lcEngine) << m_rec.id << ".torrent fetch failed (" << error << "), using the magnet";
         QString err;
-        if (!startTorrent(&err) && !err.isEmpty()) setError(err, false);
+        if (!startTorrent(&err) && !err.isEmpty()) setError(TypedText::either(err), false);
         return;
     }
-    setError(QStringLiteral("Cannot fetch .torrent: %1").arg(error), false);
+    setError(MX_TT("Cannot fetch .torrent: %1").maybe(error), false);
 }
 
 // ============================================================================ tick + status
@@ -4086,7 +4099,7 @@ void Download::tick(qint64 now)
     }
     if (m_verify.running && m_verify.torrent && m_torrent) pollTorrentVerify();   // [ver-1]
     if (m_repairWhole && m_awaitSetsUntil && now > m_awaitSetsUntil) {   // [ver-1] no block hashes came
-        giveUpRepair(QStringLiteral("no network gave block hashes to locate the damage"));
+        giveUpRepair(MX_TR("no network gave block hashes to locate the damage"));
         return;
     }
     if (m_verifyNoteUntilMs && now > m_verifyNoteUntilMs) {
@@ -4140,9 +4153,9 @@ void Download::tick(qint64 now)
     if (m_dirtyBlob && now - m_lastPersistMs >= m_host->tuning().persistIntervalMs) persist(false);
 }
 
-void Download::setState(TransferState st, const QString &text)
+void Download::setState(TransferState st, const TypedText &text)
 {
-    const bool changed = int(st) != m_rec.state || text != m_rec.statusText;
+    const bool changed = int(st) != m_rec.state || text.english() != m_rec.statusText;
     m_rec.state = int(st);
     m_rec.statusText = text;
     if (changed) {
@@ -4151,7 +4164,7 @@ void Download::setState(TransferState st, const QString &text)
     }
 }
 
-void Download::setError(const QString &text, bool pauseIt)
+void Download::setError(const TypedText &text, bool pauseIt)
 {
     m_rec.errorText = text;
     if (pauseIt) {
@@ -4178,30 +4191,34 @@ void Download::updateStatus()
 {
     if (isFinished() || m_completing) return;
     if (m_userPaused) {
-        QString why = m_rec.errorText.isEmpty() ? m_verifyNote : m_rec.errorText;   // [ver-1] the check's outcome
-        if (why.isEmpty() && m_repairWhole) why = QStringLiteral("damaged; block hashes are asked for when it runs");
-        setState(TransferState::Paused, why.isEmpty() ? transferStateText(TransferState::Paused) : QStringLiteral("Paused (%1)").arg(why));
+        TypedText why = m_rec.errorText.isEmpty() ? m_verifyNote : m_rec.errorText.toTyped();   // [ver-1] the check's outcome
+        if (why.isEmpty() && m_repairWhole) why = MX_TT("damaged; block hashes are asked for when it runs");
+        // [lang-1] review 2: the check's outcome is a text of ours, an error may come from elsewhere
+        if (m_rec.errorText.isEmpty() && !why.isEmpty())
+            setState(TransferState::Paused, MX_TT("Paused (%1)").ours(why));   // review 3: the classic wording
+        else
+            setState(TransferState::Paused, why.isEmpty() ? transferStateTyped(TransferState::Paused) : MX_TT("Paused (%1)").arg(why));
         return;
     }
     if (m_errorState) {
-        setState(TransferState::Error, m_rec.errorText.isEmpty() ? transferStateText(TransferState::Error) : m_rec.errorText);
+        setState(TransferState::Error, m_rec.errorText.isEmpty() ? transferStateTyped(TransferState::Error) : m_rec.errorText.toTyped());
         return;
     }
     if (!m_active) {
-        setState(TransferState::Queued, transferStateText(TransferState::Queued));
+        setState(TransferState::Queued, transferStateTyped(TransferState::Queued));
         return;
     }
     if (m_promoting) {
-        setState(TransferState::Verifying, transferStateText(TransferState::Verifying));
+        setState(TransferState::Verifying, transferStateTyped(TransferState::Verifying));
         return;
     }
     if (m_awaitHashSetUntil) return;
     if (m_repairWhole && m_awaitSetsUntil) {   // [ver-1]
-        setState(TransferState::Verifying, QStringLiteral("Damaged: asking the networks for block hashes to find the damaged parts..."));
+        setState(TransferState::Verifying, MX_TT("Damaged: asking the networks for block hashes to find the damaged parts..."));
         return;
     }
     if (!m_movingTo.isEmpty()) {   // [engine-3] torrent move_storage running
-        setState(TransferState(m_rec.state), QStringLiteral("Moving..."));
+        setState(TransferState(m_rec.state), MX_TT("Moving..."));
         return;
     }
     const qint64 now = nowMs();
@@ -4229,45 +4246,52 @@ void Download::updateStatus()
         if (!m_torrent->hasMetadata()) {
             // [engine-4] say what we wait for: peers to ask for the torrent's file list
             const int conn = sn.peers + sn.seeds;
-            QString what;
-            if (conn > 0) what = QStringLiteral("getting the file list from %1 peer%2").arg(conn).arg(conn == 1 ? "" : "s");
-            else what = QStringLiteral("looking for peers (DHT, trackers)");
+            TypedText what;
+            if (conn > 0) what = MX_TT("getting the file list from %1").arg(mx::typedNoun(conn, MX_TR("peer")));
+            else what = MX_TT("looking for peers (DHT, trackers)");
+            // [lang-1] review 3: the classic wording, typed: the notes of the index and the trackers follow the
+            // sentence as before (withSourceNotes)
             if (m_metaStalled && conn == 0)
-                setState(TransferState::FindingSources, QStringLiteral("No sources found yet, still looking%1%2").arg(indexNote(), trackerNote()));
+                setState(TransferState::FindingSources, withSourceNotes(MX_TT("No sources found yet, still looking"), true));
             else if (!m_indexName.isEmpty())   // [core-5] a hit from a torrent index: the original WinMX wording
                 setState(TransferState::FindingSources, fetchingFromIndexText());
             else
-                setState(TransferState::FindingSources, QStringLiteral("Finding sources... %1%2").arg(what, indexNote()));
+                setState(TransferState::FindingSources, withSourceNotes(MX_TT("Finding sources... %1").ours(what), false));
             return;
         }
         if (sn.state == TransferState::Verifying) {
-            setState(TransferState::Verifying, transferStateText(TransferState::Verifying));
+            setState(TransferState::Verifying, transferStateTyped(TransferState::Verifying));
             return;
         }
         if (sn.rateDownBps > 0 || transferring) {
-            setState(TransferState::Transferring, transferStateText(TransferState::Transferring));
+            setState(TransferState::Transferring, transferStateTyped(TransferState::Transferring));
             return;
         }
         if (sn.peers + sn.seeds > 0 || connecting) {
             // [engine-4] peers connected but nobody sends: say so (a swarm of stuck leechers looks
             // like "Connecting..." forever otherwise)
-            if (sn.seeds == 0 && sn.peers > 0 && !connecting && now - m_activatedMs > 60000)
-                setState(TransferState::Connecting, QStringLiteral("Connected to %1 peer%2, none has the missing parts yet%3%4")
-                                                        .arg(sn.peers).arg(sn.peers == 1 ? "" : "s").arg(indexNote(), trackerNote()));
+            if (sn.seeds == 0 && sn.peers > 0 && !connecting && now - m_activatedMs > 60000) {
+                setState(TransferState::Connecting,
+                         withSourceNotes(MX_TT("Connected to %1, none has the missing parts yet").arg(mx::typedNoun(sn.peers, MX_TR("peer"))), true));
+            }
             else
-                setState(TransferState::Connecting, transferStateText(TransferState::Connecting));
+                setState(TransferState::Connecting, transferStateTyped(TransferState::Connecting));
             return;
         }
         if (queued) {
-            setState(TransferState::RemotelyQueued, bestRank < INT_MAX ? QStringLiteral("Remotely Queued (%1)").arg(bestRank)
-                                                                       : transferStateText(TransferState::RemotelyQueued));
+            setState(TransferState::RemotelyQueued, bestRank < INT_MAX ? MX_TT("Remotely Queued (%1)").num(bestRank)
+                                                                       : transferStateTyped(TransferState::RemotelyQueued));
             return;
         }
         // [engine-4] metadata known, nobody connected
-        if (now - m_activatedMs > 180000)
-            setState(TransferState::FindingSources, QStringLiteral("No peers found yet%1%2, asking again every few minutes").arg(indexNote(), trackerNote()));
-        else
-            setState(TransferState::FindingSources, QStringLiteral("Finding sources... looking for peers (DHT, trackers)%1").arg(indexNote()));
+        if (now - m_activatedMs > 180000) {
+            const TypedText head = withSourceNotes(MX_TT("No peers found yet"), true);
+            setState(TransferState::FindingSources, head.english() == QLatin1String("No peers found yet")
+                                                        ? MX_TT("No peers found yet, asking again every few minutes")
+                                                        : MX_TT("%1, asking again every few minutes").arg(head));
+        } else {
+            setState(TransferState::FindingSources, withSourceNotes(MX_TT("Finding sources... looking for peers (DHT, trackers)"), false));
+        }
         return;
     }
     if (m_pendingTorrentUrl.size()) {
@@ -4275,27 +4299,28 @@ void Download::updateStatus()
         return;
     }
     if (transferring) {
-        setState(TransferState::Transferring, transferStateText(TransferState::Transferring));
+        setState(TransferState::Transferring, transferStateTyped(TransferState::Transferring));
     } else if (queued) {
-        setState(TransferState::RemotelyQueued, bestRank < INT_MAX ? QStringLiteral("Remotely Queued (%1)").arg(bestRank)
-                                                                   : transferStateText(TransferState::RemotelyQueued));
+        setState(TransferState::RemotelyQueued, bestRank < INT_MAX ? MX_TT("Remotely Queued (%1)").num(bestRank)
+                                                                   : transferStateTyped(TransferState::RemotelyQueued));
     } else if (connecting) {
-        setState(TransferState::Connecting, transferStateText(TransferState::Connecting));
+        setState(TransferState::Connecting, transferStateTyped(TransferState::Connecting));
     } else {
         const int timeout = m_host->settings() ? m_host->settings()->i(keys::transfers::PendingDownloadTimeoutSec) : 300;
         const int waiting = waitingUnverified();
         // [engine-4] what source discovery is doing right now, so a waiting download is not a mystery
-        const QString disc = discoveryText(now);
+        const TypedText disc = discoveryText(now);
         const bool btihOnly = !m_rec.hashes.btih.isEmpty() && m_rec.hashes.ed2k.isEmpty() && m_rec.hashes.sha1.isEmpty()
                               && m_rec.hashes.tth.isEmpty() && m_rec.hashes.sha256.isEmpty() && m_rec.hashes.md5.isEmpty();
+        // [lang-1] review 2: whole sentences, the discovery part a text of ours (discoveryText); the English is
+        // the classic one ("<state> - <what discovery does>", as discoveryText began with "- ")
         if (waiting > 0)
             setState(TransferState::FindingSources,
-                     QStringLiteral("Finding sources... (%1 unverified source%2 wait for %3) %4").arg(waiting).arg(waiting == 1 ? "" : "s")
-                         .arg(btihOnly ? QStringLiteral("the torrent's file list") : QStringLiteral("a part hash set"), disc).trimmed());
+                     MX_TT("Finding sources... (%1 wait for %2) - %3").arg(mx::typedNoun(waiting, MX_TR("unverified source"))).ours(btihOnly ? MX_TT("the torrent's file list") : MX_TT("a part hash set")).ours(disc));
         else if (now - qMax(m_lastDataMs, m_activatedMs) > qint64(timeout) * 1000 && openSources() == 0)
-            setState(TransferState::TimedOut, QStringLiteral("Timed Out (Waiting for Network Reply) %1").arg(disc).trimmed());
+            setState(TransferState::TimedOut, MX_TT("Timed Out (Waiting for Network Reply) - %1").ours(disc));
         else
-            setState(TransferState::FindingSources, QStringLiteral("%1 %2").arg(transferStateText(TransferState::FindingSources), disc).trimmed());
+            setState(TransferState::FindingSources, MX_TT("Finding sources... - %1").ours(disc));
     }
 }
 
@@ -4323,8 +4348,8 @@ bool Download::checkDeadEnd(qint64 now)
     m_deadEnd = true;            // new sources revive it
     m_deadEndBanned = allBanned;
     qCWarning(lcEngine) << m_rec.id << "giving up:" << banned << "sources banned," << dead << "failed repeatedly";
-    setError(allBanned ? QStringLiteral("File Mismatch: every source sent bad data or the wrong file")
-                       : QStringLiteral("File/User Unavailable: every source failed"), false);
+    setError(allBanned ? MX_TT("File Mismatch: every source sent bad data or the wrong file")
+                       : MX_TT("File/User Unavailable: every source failed"), false);
     return true;
 }
 
@@ -4356,7 +4381,7 @@ TransferInfo Download::info() const
     t.size = m_rec.size;
     t.done = m_rec.done;
     t.state = TransferState(m_rec.state);
-    t.statusText = m_rec.statusText.isEmpty() ? transferStateText(t.state) : m_rec.statusText;
+    t.statusText = m_rec.statusText.isEmpty() ? ShownText(transferStateTyped(t.state)) : m_rec.statusText;
     t.errorText = m_rec.errorText;
     t.hashes = m_rec.hashes;
     t.isBundle = m_rec.isBundle;
@@ -4415,7 +4440,7 @@ TransferInfo Download::info() const
             if (cur.isEmpty() && !m_promoteExpect.isEmpty() && !m_promoteUrl.isEmpty()) cur = m_promoteExpect;
             if (cur.isEmpty()) cur = !m_hinted.btih.isEmpty() ? m_hinted.btih : m_rec.hashes.btih;
             const QString n = m_btNames.value(cur);
-            r.user.name = cur.isEmpty() ? QStringLiteral("BitTorrent") : n.isEmpty() ? QStringLiteral("Torrent %1").arg(hexId(cur).left(8)) : QStringLiteral("Torrent \"%1\"").arg(n);
+            r.user.name = cur.isEmpty() ? QStringLiteral("BitTorrent") : n.isEmpty() ? MX_TR("Torrent #%1").arg(outsideText(hexId(cur).left(8))) : MX_TR("Torrent \"%1\"").arg(outsideText(n));
             // no connection text: the Network column says "BT", not "BT BitTorrent"
             r.statusText = btPartStatus(now);
             t.sources.prepend(r);
@@ -4472,14 +4497,14 @@ TransferInfo Download::info() const
     if (isFinished() && torrentData(m_torrent != nullptr, m_part != nullptr, m_partPath, m_torrentId)) {   // [iss-5] its seeding
         t.sharing = sharing();
         if (m_sharePaused) {
-            t.statusText = QStringLiteral("%1, paused").arg(transferStateText(TransferState::Completed));
+            t.statusText = MX_TT("%1, paused").arg(mx::transferStateTyped(TransferState::Completed));
         } else if (TorrentBackend *be = m_host->backend()) {
             const QString why = be->snapshot(m_torrentId).notSeeding;
-            if (!why.isEmpty()) t.statusText = QStringLiteral("%1, not seeding: %2").arg(transferStateText(TransferState::Completed), why);
+            if (!why.isEmpty()) t.statusText = MX_TT("%1, not seeding: %2").arg(mx::transferStateTyped(TransferState::Completed)).ours(why);
         }
     }
     if (!m_verify.running && !m_verifyNote.isEmpty() && m_verifyNoteUntilMs > now && !isFinished() && !m_userPaused)
-        t.statusText += QStringLiteral(" (verified: %1)").arg(m_verifyNote);   // [ver-1] the check's outcome, a moment
+        t.statusText = MX_TT("%1 (verified: %2)").arg(t.statusText.toTyped()).arg(m_verifyNote);   // [lang-1] review 5: the status with its pieces   // [ver-1] the check's outcome, a moment
     if (m_verify.running) {   // [ver-1] Verify File: the state of the row while it is checked
         t.state = TransferState::Verifying;
         t.statusText = verifyStatusText();
@@ -4487,15 +4512,16 @@ TransferInfo Download::info() const
         t.etaSec = -1;
     }
     if (m_verifyWanted && !m_verify.running) {   // [iss-11] Verify File waits for its turn
-        t.statusText = isFinished() ? QStringLiteral("%1, waiting to verify").arg(transferStateText(TransferState::Completed))
-                                    : QStringLiteral("Waiting to verify (%1)").arg(t.statusText);
+        t.statusText = isFinished() ? MX_TT("%1, waiting to verify").arg(transferStateTyped(TransferState::Completed))
+                                    : MX_TT("Waiting to verify (%1)").arg(t.statusText.toTyped());   // [lang-1] review 3: typed
     }
     if (m_checkFirst && !isFinished())   // [safe-1]
-        t.statusText = m_verify.running ? t.statusText + QStringLiteral(" (OctoMX was not closed properly)")
-                                        : (m_userPaused ? QStringLiteral("Paused, waiting to be checked (OctoMX was not closed properly)")
-                                                        : QStringLiteral("Waiting to be checked (OctoMX was not closed properly)"));
+        t.statusText = m_verify.running ? MX_TT("%1 (OctoMX was not closed properly)").arg(t.statusText.toTyped())
+                                        : (m_userPaused ? MX_TT("Paused, waiting to be checked (OctoMX was not closed properly)")
+                                                        : MX_TT("Waiting to be checked (OctoMX was not closed properly)"));
     if (m_streamOn && !m_streamNote.isEmpty() && !isFinished()) {   // [str-1] what the API does with it
-        t.statusText = m_streamRestrict ? m_streamNote : m_streamNote + QStringLiteral(" (") + t.statusText + QLatin1Char(')');
+        // [lang-1] review 2: one text of ours, the note and the state each a text of ours
+        t.statusText = m_streamRestrict ? m_streamNote : MX_TT("%1 (%2)").arg(m_streamNote).arg(t.statusText.toTyped());
         if (m_streamRestrict) t.etaSec = -1;
     }
     return t;
@@ -4714,8 +4740,8 @@ QVariantMap Download::debugInfo() const
     QStringList cands;
     for (const QByteArray &c : m_btCandidates) cands << hexId(c);
     m.insert(QStringLiteral("btCandidateList"), cands);
-    if (m_part) m.insert(QStringLiteral("btPartStatus"), btCandidateKnown() ? btPartStatus(nowMs()) : QString());
-    if (m_torrent) m.insert(QStringLiteral("btSwarmStatus"), btSwarmStatus());
+    if (m_part) m.insert(QStringLiteral("btPartStatus"), btCandidateKnown() ? btPartStatus(nowMs()).english() : QString());
+    if (m_torrent) m.insert(QStringLiteral("btSwarmStatus"), btSwarmStatus().english());
     // [dl-1] the block map in store coordinates ([[start, end], ...]: held bytes / complete pieces)
     m.insert(QStringLiteral("sequential"), m_seq);
     m.insert(QStringLiteral("firstLast"), m_firstLast);
@@ -4836,7 +4862,7 @@ bool Download::removeSource(const QString &key)
     s->removedByUser = true;
     m_userRemoved.insert(key);
     qCInfo(lcEngine) << m_rec.id << "source removed by the user:" << userText(key);
-    ban(s, QStringLiteral("removed by the user"));
+    ban(s, MX_TT("removed by the user"));
     m_dirtyBlob = true;
     markDirty(true);
     return true;
@@ -4871,7 +4897,7 @@ void Download::onTorrentStorageMoved(const QString &path, bool ok, const QString
         m_moveError.clear();
         qCInfo(lcEngine) << m_rec.id << "torrent storage moved to" << userText(m_rec.saveDir);
     } else {
-        m_moveError = error.isEmpty() ? QStringLiteral("move failed") : error;
+        m_moveError = error.isEmpty() ? MX_TR("move failed") : error;
         qCWarning(lcEngine) << m_rec.id << "moving the torrent to" << userText(wanted) << "failed:" << m_moveError;
     }
     persist(true);
@@ -4909,7 +4935,7 @@ bool Download::setTarget(const QString &dir, const QString &name)
         if (hidden()) unshareHidden();   // [i2p-1] also in the new place, before the library sees it there
         m_moveError.clear();
         qCInfo(lcEngine) << m_rec.id << "moving torrent storage to" << userText(d);
-        setState(TransferState(m_rec.state), QStringLiteral("Moving..."));
+        setState(TransferState(m_rec.state), MX_TT("Moving..."));
         markDirty(true);
         return true;
     }
@@ -4963,10 +4989,19 @@ void Download::logShares() const
     qCInfo(lcEngine).noquote() << m_rec.id << "bytes by network:" << (parts.isEmpty() ? QStringLiteral("(none this session)") : parts.join(QStringLiteral(", ")));
 }
 
-QString Download::trackerNote() const
+// [lang-1] review 3: the classic notes after a status sentence, typed: " (<index> reported 3 seeds, 5 peers)" and
+// ", 4 trackers report no seeds" / ", trackers report 12 seeds"
+TypedText Download::withSourceNotes(const TypedText &head, bool withTrackers) const
 {
+    TypedText out = head;
+    if (m_indexSeeds > 0 || m_indexPeers > 0)
+        out = MX_TT("%1 (%2 reported %3, %4)").arg(out)
+                  .arg(m_indexName.isEmpty() ? MX_TT("the index") : TypedText::outside(m_indexName))
+                  .arg(mx::typedNoun(qMax(0, m_indexSeeds), MX_TR("seed")))
+                  .arg(mx::typedNoun(qMax(0, m_indexPeers), MX_TR("peer")));
+    if (!withTrackers || !m_torrent)
+        return out;
     // what the trackers themselves report (an index's seed count may be years old)
-    if (!m_torrent) return QString();
     static const QRegularExpression re(QStringLiteral("^Working \\((\\d+) seeds"));
     int best = -1, working = 0;
     for (const TransferSource &c : m_torrent->snap().channels) {
@@ -4975,30 +5010,24 @@ QString Download::trackerNote() const
         ++working;
         best = qMax(best, m.captured(1).toInt());
     }
-    if (working == 0) return QString();
-    return best <= 0 ? QStringLiteral(", %1 tracker%2 report no seeds").arg(working).arg(working == 1 ? "" : "s")
-                     : QStringLiteral(", trackers report %1").arg(countNoun(best, QStringLiteral("seed")));
+    if (working == 0)
+        return out;
+    return best <= 0 ? MX_TT("%1, %2 report no seeds").arg(out).arg(mx::typedNoun(working, MX_TR("tracker")))
+                     : MX_TT("%1, trackers report %2").arg(out).arg(mx::typedNoun(best, MX_TR("seed")));
 }
 
 // [core-5] "Fetching torrent from LimeTorrents..." while the torrent's metadata (or its .torrent
 // file) is not there yet: the index that listed it, else the host the .torrent comes from
-QString Download::fetchingFromIndexText() const
+TypedText Download::fetchingFromIndexText() const
 {
     QString who = m_indexName;
     if (who.isEmpty() && !m_pendingTorrentUrl.isEmpty()) {
         who = QUrl(m_pendingTorrentUrl).host();
         if (who.isEmpty()) who = m_pendingTorrentUrl.left(40);
     }
-    if (who.isEmpty()) who = QStringLiteral("the index");
-    return QStringLiteral("Fetching torrent from %1...").arg(who);
-}
-
-QString Download::indexNote() const
-{
-    if (m_indexSeeds <= 0 && m_indexPeers <= 0) return QString();
-    const QString who = m_indexName.isEmpty() ? QStringLiteral("the index") : m_indexName;
-    return QStringLiteral(" (%1 reported %2, %3)").arg(who, countNoun(qMax(0, m_indexSeeds), QStringLiteral("seed")),
-                                                       countNoun(qMax(0, m_indexPeers), QStringLiteral("peer")));
+    // [lang-1] review 3: the index's name or host is someone else's; without one a whole text of ours
+    if (who.isEmpty()) return MX_TT("Fetching torrent from the index...");
+    return MX_TT("Fetching torrent from %1...").user(who);
 }
 
 SourceSlot *Download::slotByAddress(const SearchSource &src) const
@@ -5075,9 +5104,9 @@ void Download::enforceQueueLimit(SourceSlot *s)
         if (!better) return;
     }
     const int afs = effectiveAfs();
-    const QString why = aeq > 0 ? QStringLiteral("Remote queue too long (%1 > %2)").arg(rank).arg(aeq)
-                                : QStringLiteral("Not entering remote queues (Auto Enter Queue: Never)");
-    qCInfo(lcEngine) << m_rec.id << "leaving the remote queue of" << userText(s->key) << ":" << why;
+    const TypedText why = aeq > 0 ? MX_TT("Remote queue too long (%1 > %2)").num(rank).num(aeq)
+                                  : MX_TT("Not entering remote queues (Auto Enter Queue: Never)");
+    qCInfo(lcEngine) << m_rec.id << "leaving the remote queue of" << userText(s->key) << ":" << why.logged();
     closeSlot(s, false, why);
     s->aeqParked = true;
     s->lastError = why;
@@ -5111,7 +5140,7 @@ void Download::candidateConfirmed(SourceSlot *src)
     publishLinks(m_rec.hashes);
 }
 
-void Download::candidateFailed(SourceSlot *c, const QString &why)
+void Download::candidateFailed(SourceSlot *c, const TypedText &why)
 {
     const int fam = netFamily(c->desc.net);
     CandNet &cn = m_candNets[fam];
@@ -5131,7 +5160,7 @@ void Download::candidateFailed(SourceSlot *c, const QString &why)
     qCInfo(lcEngine) << m_rec.id << netName(Net(fam)) << "candidate" << userText(c->key) << "failed the check (" << cn.failed
                      << "of that network," << left << "left)";
     if (cn.failed >= qMax(1, m_host->tuning().candidateNetFailures) || left == 0)
-        dropNetwork(fam, QStringLiteral("%1 failed the check").arg(countNoun(cn.failed, QStringLiteral("source"))));
+        dropNetwork(fam, MX_TR("%1 failed the check").arg(countNoun(cn.failed, MX_TR("source"))));
 }
 
 void Download::dropNetwork(int fam, const QString &why)
@@ -5146,7 +5175,7 @@ void Download::dropNetwork(int fam, const QString &why)
         SourceSlot *s = sp.get();
         if (s->banned || s->trusted || !s->wasCandidate || netFamily(s->desc.net) != fam) continue;
         if (!s->claimed.isEmpty()) m_rejected << s->claimed;
-        ban(s, QStringLiteral("The %1 copy is a different file").arg(netName(Net(fam))));
+        ban(s, MX_TT("The %1 copy is a different file").user(netName(Net(fam))));
     }
     m_dirtyBlob = true;
     markDirty(true);
@@ -5185,21 +5214,21 @@ bool Download::candidateCapped(const SourceSlot *s, RangeSet *allowed) const
 
 QString Download::judgeText() const
 {
-    if (m_torrent && m_torrent->hasMetadata()) return QStringLiteral("BitTorrent piece hashes");
-    if (m_torrent) return QStringLiteral("BitTorrent piece hashes, once the torrent's file list is there");
+    if (m_torrent && m_torrent->hasMetadata()) return MX_TR("BitTorrent piece hashes");
+    if (m_torrent) return MX_TR("BitTorrent piece hashes, once the torrent's file list is there");
     if (m_part) {
         switch (m_part->scheme()) {
-        case PartStore::Ed2kParts: return m_ed2kProvisional ? QStringLiteral("eD2k part hashes (not confirmed yet)") : QStringLiteral("eD2k part hashes");
-        case PartStore::TthLeaves: return QStringLiteral("the TTH tree");
+        case PartStore::Ed2kParts: return m_ed2kProvisional ? MX_TR("eD2k part hashes (not confirmed yet)") : MX_TR("eD2k part hashes");
+        case PartStore::TthLeaves: return MX_TR("the TTH tree");
         default: break;
         }
     }
     const FileHashes &t = m_rec.hashes;
-    if (!t.ed2k.isEmpty() && !m_confirmedClaims.ed2k.size()) return QStringLiteral("the eD2k file hash (part hashes not there yet)");
-    if (!t.sha1.isEmpty() && !m_confirmedClaims.sha1.size()) return QStringLiteral("the whole-file SHA-1");
-    if (!t.btih.isEmpty()) return QStringLiteral("BitTorrent piece hashes, once the torrent's file list is there");
-    if (!t.sha256.isEmpty() || !t.md5.isEmpty() || !t.tth.isEmpty()) return QStringLiteral("the whole-file hash");
-    return QStringLiteral("nothing yet (no hash known)");
+    if (!t.ed2k.isEmpty() && !m_confirmedClaims.ed2k.size()) return MX_TR("the eD2k file hash (part hashes not there yet)");
+    if (!t.sha1.isEmpty() && !m_confirmedClaims.sha1.size()) return MX_TR("the whole-file SHA-1");
+    if (!t.btih.isEmpty()) return MX_TR("BitTorrent piece hashes, once the torrent's file list is there");
+    if (!t.sha256.isEmpty() || !t.md5.isEmpty() || !t.tth.isEmpty()) return MX_TR("the whole-file hash");
+    return MX_TR("nothing yet (no hash known)");
 }
 
 QString Download::disagreementNote(const QStringList &kinds) const
@@ -5210,12 +5239,12 @@ QString Download::disagreementNote(const QStringList &kinds) const
         const QString n = fam >= 0 ? netName(Net(fam))
                           : (k == QLatin1String("ed2k") || k == QLatin1String("aich")) ? netName(Net::ED2K)
                           : (k == QLatin1String("sha1") || k == QLatin1String("tth")) ? netName(Net::Gnutella)
-                          : QStringLiteral("other network's");
+                          : MX_TR("other network's");
         if (!nets.contains(n)) nets << n;
         names << (k == QLatin1String("ed2k") ? QStringLiteral("eD2k") : k.toUpper());
     }
-    return QStringLiteral("the %1 copy was not the same file (its %2 hash differs; this file is complete by %3)")
-        .arg(nets.join(QStringLiteral(" / ")), names.join(QStringLiteral(", ")), judgeText());
+    return MX_TR("the %1 copy was not the same file (its %2 hash differs; this file is complete by %3)")
+        .arg(maybeProgramText(nets.join(QStringLiteral(" / "))), outsideText(names.join(QStringLiteral(", "))), programText(judgeText()));
 }
 
 void Download::forgetKinds(const QStringList &kinds)
@@ -5234,7 +5263,7 @@ void Download::forgetKinds(const QStringList &kinds)
         const int fam = m_confirmedFrom.value(k, -1);
         if (fam >= 0) {
             CandNet &cn = m_candNets[fam];
-            cn.why = QStringLiteral("not the same file (whole-file hash)");
+            cn.why = MX_TR("not the same file (whole-file hash)");
         }
     }
 }
@@ -5261,7 +5290,7 @@ void Download::nextTorrentCandidate()
     }
     if (!m_btCandidates.isEmpty()) return;   // set aside for a while: watchPromotion() comes back to them
     // every torrent matched by name and size proved to be another file
-    if (m_rec.hashes.btih.isEmpty()) dropNetwork(int(Net::BitTorrent), QStringLiteral("its pieces do not match the data"));
+    if (m_rec.hashes.btih.isEmpty()) dropNetwork(int(Net::BitTorrent), MX_TR("its pieces do not match the data"));
 }
 
 // [eng-1] ---------------------------------------------------------------- candidate torrents
@@ -5316,7 +5345,7 @@ bool Download::btCandidateReady(qint64 now, QByteArray *best) const
 QString Download::btLabel(const QByteArray &btih) const
 {
     const QString n = m_btNames.value(btih);
-    return n.isEmpty() ? QStringLiteral("torrent %1").arg(hexId(btih).left(8)) : QStringLiteral("\"%1\"").arg(n);
+    return n.isEmpty() ? QStringLiteral("torrent %1").arg(hexId(btih).left(8)) : QStringLiteral("\"%1\"").arg(n);   // the log only
 }
 
 bool Download::btCandidateKnown() const
@@ -5345,7 +5374,12 @@ void Download::setAsideTorrent(qint64 now, const QString &why)
     m_promoteTorrent.clear();
     m_fallbackTorrent.clear();
     m_promoteFile = -1;
-    m_btNote = QStringLiteral("%1 %2, tried again in %3 min").arg(btLabel(bh), why).arg(mins);
+    // [lang-1] review 3: the classic wording (btLabel), typed: the torrent's name is a value, whatever it holds
+    const QString btName = m_btNames.value(bh);
+    m_btNoteShort = btName.isEmpty() ? MX_TT("torrent %1 %2").user(hexId(bh).left(8)).ours(why)
+                                     : MX_TT("\"%1\" %2").arg(TypedText::outside(btName)).ours(why);   // a typed value (collect.py: no o in a punctuation-only template)
+    m_btNote = btName.isEmpty() ? MX_TT("torrent %1 %2, tried again in %3 min").user(hexId(bh).left(8)).ours(why).num(mins)
+                                : MX_TT("\"%1\" %2, tried again in %3 min").user(btName).ours(why).num(mins);
     qCInfo(lcEngine) << m_rec.id << "promotion: torrent" << id.left(8) << why << "- set aside for" << mins << "min";
     m_dirtyBlob = true;
     markDirty(true);
@@ -5389,8 +5423,8 @@ void Download::watchPromotion(qint64 now)
     }
     if (ran >= promoteLimitMs(now) && !m_promoteTrusted && btCandidateReady(now)) {
         setAsideTorrent(now, m_promotePeersMax > 0
-                                 ? QStringLiteral("gave no file list in %1 s (%2 connected)").arg(ran / 1000).arg(countNoun(m_promotePeersMax, QStringLiteral("peer")))
-                                 : QStringLiteral("had no peers in %1 s").arg(ran / 1000));
+                                 ? MX_TR("gave no file list in %1 s (%2 connected)").arg(QString::number(ran / 1000)).arg(countNoun(m_promotePeersMax, MX_TR("peer")))
+                                 : MX_TR("had no peers in %1 s").arg(QString::number(ran / 1000)));
     }
 }
 
@@ -5608,13 +5642,13 @@ void Download::nameSearchStarted(qint64 now, const QList<Net> &nets)
             ++st.rounds;
             st.skipped.clear();
         } else if (!m_host->pluginUsable(p)) {
-            st.skipped = QStringLiteral("switched off");
+            st.skipped = MX_TR("switched off");
         } else if (p->status().state != ConnState::Connected) {
-            st.skipped = QStringLiteral("not connected");
+            st.skipped = MX_TR("not connected");
         } else if ((p->net() == Net::ED2K || p->net() == Net::Kad) && !m_rec.hashes.ed2k.isEmpty()) {
-            st.skipped = QStringLiteral("not needed, looked up by the eD2k hash");
+            st.skipped = MX_TR("not needed, looked up by the eD2k hash");
         } else if (p->net() == Net::Rats && haveTorrent) {
-            st.skipped = QStringLiteral("not needed, only torrents there");
+            st.skipped = MX_TR("not needed, only torrents there");
         }
     }
     qCInfo(lcEngine).noquote() << m_rec.id << "searching by size+name:" << userText(nameSearchQuery().text) << "size" << m_curSubject.size
@@ -5743,11 +5777,11 @@ void Download::nameSearchFinished()
     markDirty(true);
 }
 
-QString Download::nameSearchNote(int net, qint64 now) const
+TypedText Download::nameSearchNote(int net, qint64 now) const
 {
     Q_UNUSED(now)
     const NameNetStat st = m_nameStats.value(net);
-    if (st.rounds == 0) return st.skipped.isEmpty() ? QString() : QStringLiteral("Skipped: %1").arg(st.skipped);
+    if (st.rounds == 0) return st.skipped.isEmpty() ? TypedText() : MX_TT("Skipped: %1").ours(st.skipped);
     int found = 0, delivering = 0, confirmed = 0, failed = 0, waiting = 0;
     for (const auto &sp : m_slots) {
         const SourceSlot *s = sp.get();
@@ -5760,43 +5794,53 @@ QString Download::nameSearchNote(int net, qint64 now) const
     }
     if (net == int(Net::BitTorrent) && st.copies > 0 && found == 0) {
         const CandNet cn = m_candNets.value(int(Net::BitTorrent));
-        QString t = QStringLiteral("%1 with the same size and name").arg(countNoun(st.copies, QStringLiteral("torrent")));
-        if (cn.confirmed) t += QStringLiteral(", confirmed, its swarm delivers");
-        else if (cn.dropped) t += QStringLiteral(", did not match, dropped");
-        else if (!m_promoteTorrent.isEmpty()) t += QStringLiteral(", fetching its file list to check it");
-        return t;
+        // [lang-1] review 2: whole texts
+        const TypedText torrents = typedNoun(st.copies, MX_TR("torrent"));
+        if (cn.confirmed) return MX_TT("%1 with the same size and name, confirmed, its swarm delivers").ours(torrents);
+        if (cn.dropped) return MX_TT("%1 with the same size and name, did not match, dropped").ours(torrents);
+        if (!m_promoteTorrent.isEmpty()) return MX_TT("%1 with the same size and name, fetching its file list to check it").ours(torrents);
+        return MX_TT("%1 with the same size and name").ours(torrents);
     }
     if (st.copies == 0 && found == 0) {
-        QString t = QStringLiteral("none (%1)").arg(st.rounds == 1 ? QStringLiteral("searched once") : QStringLiteral("searched %1 times").arg(st.rounds));
-        if (st.otherSize > 0) t += QStringLiteral(", %1 with this name but another size").arg(st.otherSize);
-        return t;
+        if (st.rounds == 1)
+            return st.otherSize > 0 ? MX_TT("none (searched once), %1 with this name but another size").num(st.otherSize)
+                                    : MX_TT("none (searched once)");
+        return st.otherSize > 0 ? MX_TT("none (searched %1 times), %2 with this name but another size").num(st.rounds).num(st.otherSize)
+                                : MX_TT("none (searched %1 times)").num(st.rounds);
     }
-    QStringList parts;
-    parts << QStringLiteral("%1 with the same size and name").arg(countNoun(qMax(st.copies, found), QStringLiteral("copy"), QStringLiteral("copies")));
-    if (delivering) parts << QStringLiteral("%1 delivering").arg(delivering);
-    if (confirmed) parts << QStringLiteral("%1 confirmed").arg(confirmed);
-    if (waiting) parts << QStringLiteral("%1 waiting").arg(waiting);
-    if (failed) parts << QStringLiteral("%1 did not match, dropped").arg(failed);
-    if (found == 0 && st.copies > 0) parts << QStringLiteral("already known");
-    return parts.join(QStringLiteral(", "));
+    // [lang-1] review 2: the counts on lines of their own (each a whole text; the interface joins them with ", ")
+    QList<TypedText> parts;
+    parts << MX_TT("%1 with the same size and name").arg(typedNoun(qMax(st.copies, found), MX_TR("copy"), MX_TR("copies")));
+    if (delivering) parts << MX_TT("%1 delivering").num(delivering);
+    if (confirmed) parts << MX_TT("%1 confirmed").num(confirmed);
+    if (waiting) parts << MX_TT("%1 waiting").num(waiting);
+    if (failed) parts << MX_TT("%1 did not match, dropped").num(failed);
+    if (found == 0 && st.copies > 0) parts << MX_TT("already known");
+    return typedList(parts);   // [lang-1] review 3: typed, ", " between
 }
 
 // ---- reporting: every known source is a row
-QString Download::sourceStatus(const SourceSlot *s, qint64 now, int *rank) const
+TypedText Download::sourceStatus(const SourceSlot *s, qint64 now, int *rank) const
 {
     // [merge-1] a source matched only by name and size says so until a verified unit confirms it
     const bool copy = oneCopy() && s->desc.net == Net::Soulseek;   // [slsk-1]
-    const QString unv = copy ? QString()
-                        : s->trusted ? (s->wasCandidate ? QStringLiteral(" (confirmed)") : QString())
-                        : s->wasCandidate ? QStringLiteral(" (same name and size, checked while downloading)")
-                                          : QStringLiteral(" (unverified)");
-    auto retryIn = [now](qint64 at) {
+    // [lang-1] one text each, so the interface can translate them (the state is a text of ours: programText)
+    auto unv = [&](const TypedText &state) {
+        if (copy || (s->trusted && !s->wasCandidate))
+            return state;
+        return s->trusted ? MX_TT("%1 (confirmed)").ours(state)
+             : s->wasCandidate ? MX_TT("%1 (same name and size, checked while downloading)").ours(state)
+                               : MX_TT("%1 (unverified)").ours(state);
+    };
+    // the error may come from the other side: translated only when it is exactly one of ours
+    auto retryIn = [now](const TypedText &error, qint64 at) {
         const qint64 left = at - now;
-        return left >= 60000 ? QStringLiteral("retry in %1 min").arg((left + 59999) / 60000) : QStringLiteral("retry in %1 s").arg(qMax<qint64>(1, (left + 999) / 1000));
+        return left >= 60000 ? MX_TT("%1, retry in %2 min").arg(error).num((left + 59999) / 60000)
+                             : MX_TT("%1, retry in %2 s").arg(error).num(qMax<qint64>(1, (left + 999) / 1000));
     };
     if (s->banned) {
         *rank = 8;
-        return QStringLiteral("Banned (%1)").arg(s->lastError.isEmpty() ? QStringLiteral("File Mismatch") : s->lastError);
+        return MX_TT("Banned (%1)").arg(s->lastError.isEmpty() ? MX_TT("File Mismatch") : s->lastError.toTyped());
     }
     if (s->rs) {
         const RangeSource::State st = s->rs->state();
@@ -5804,75 +5848,76 @@ QString Download::sourceStatus(const SourceSlot *s, qint64 now, int *rank) const
             *rank = 0;
             // [ovl-2] an OctoMX source through a relayed circuit says so (another user carries the bytes)
             const bool relayed = stateTextOf(s->rs).contains(QLatin1String("relayed"));
-            return QStringLiteral("Transferring") + (relayed ? QStringLiteral(" (relayed)") : QString()) + unv;
+            return unv(relayed ? MX_TT("Transferring (relayed)") : MX_TT("Transferring"));
         }
         if (st == RangeSource::Queued) {
             *rank = 2;
-            if (s->queueRank > 0) return QStringLiteral("Remotely Queued %1").arg(s->queueRank) + unv;
-            const QString t = stateTextOf(s->rs);
-            return (t.startsWith(QLatin1String("Remotely Queued"), Qt::CaseInsensitive) ? t : QStringLiteral("Remotely Queued")) + unv;
+            if (s->queueRank > 0) return unv(MX_TT("Remotely Queued %1").num(s->queueRank));
+            const TypedText t = stateTypedOf(s->rs);
+            return unv(t.english().startsWith(QLatin1String("Remotely Queued"), Qt::CaseInsensitive) ? t : MX_TT("Remotely Queued"));
         }
         if (st == RangeSource::Ready || st == RangeSource::Busy) {
             *rank = 1;
-            if (!s->reqs.isEmpty()) return QStringLiteral("Connected, Negotiating...") + unv;
+            if (!s->reqs.isEmpty()) return unv(MX_TT("Connected, Negotiating..."));
             if (const Store *store = this->store()) {
                 if (!slotAvailability(s).intersected(store->fetchTarget()).isEmpty() || store->fetchTarget().isEmpty())
-                    return QStringLiteral("Connected") + unv;
-                return QStringLiteral("Connected, No Needed Parts") + unv;
+                    return unv(MX_TT("Connected"));
+                return unv(MX_TT("Connected, No Needed Parts"));
             }
-            return QStringLiteral("Connected") + unv;
+            return unv(MX_TT("Connected"));
         }
         *rank = 3;
-        const QString t = stateTextOf(s->rs);
-        return (t.isEmpty() ? QStringLiteral("Connecting to Remote User") : t) + unv;
+        const TypedText t = stateTypedOf(s->rs);
+        return unv(t.isEmpty() ? MX_TT("Connecting to Remote User") : t);
     }
     if (!m_active) {
         *rank = 4;
-        return m_userPaused ? QStringLiteral("Paused") : QStringLiteral("Not connected (download locally queued)");
+        return m_userPaused ? MX_TT("Paused") : MX_TT("Not connected (download locally queued)");
     }
     if (!m_host->pluginFor(s->desc.net)) {
         *rank = 7;
-        return QStringLiteral("Unavailable (%1 is offline)").arg(netName(s->desc.net));
+        return MX_TT("Unavailable (%1 is offline)").user(netName(s->desc.net));
     }
     if (m_torrent && s->fileIndex < 0) {
         *rank = 7;
-        return m_torrent->hasMetadata() ? QStringLiteral("Not used (no matching file in the torrent)")
-                                        : QStringLiteral("Waiting for the torrent's file list");
+        return m_torrent->hasMetadata() ? MX_TT("Not used (no matching file in the torrent)")
+                                        : MX_TT("Waiting for the torrent's file list");
     }
     if (spareSource(s)) {   // [slsk-1]
         *rank = 6;
-        return QStringLiteral("Not needed: the BitTorrent swarm has the file (used when it has nobody)");
+        return MX_TT("Not needed: the BitTorrent swarm has the file (used when it has nobody)");
     }
     if (copy && !copyUsable(s, now)) {   // [slsk-1]
         *rank = 6;
-        return QStringLiteral("Not used: the file comes from one user (no hash tells whether two copies are the same)");
+        return MX_TT("Not used: the file comes from one user (no hash tells whether two copies are the same)");
     }
     if (!copy && !s->trusted && m_part && m_part->scheme() == PartStore::NoUnits && !provisionalUsable(s)) {
         *rank = 6;
-        if (m_provisional) return QStringLiteral("Not used: claims a different file");
+        if (m_provisional) return MX_TT("Not used: claims a different file");
         if (!m_rec.hashes.btih.isEmpty() && m_rec.hashes.ed2k.isEmpty() && m_rec.hashes.sha1.isEmpty() && m_rec.hashes.tth.isEmpty()
             && m_rec.hashes.sha256.isEmpty() && m_rec.hashes.md5.isEmpty())
-            return QStringLiteral("Not used yet: unverified (waiting for the torrent's file list to check it)");
-        return QStringLiteral("Not used yet: unverified (needs a part hash set)");
+            return MX_TT("Not used yet: unverified (waiting for the torrent's file list to check it)");
+        return MX_TT("Not used yet: unverified (needs a part hash set)");
     }
     if (s->aeqParked && s->retryAtMs > now) {
         *rank = 5;
-        return QStringLiteral("%1, %2").arg(s->lastError, retryIn(s->retryAtMs));
+        return retryIn(s->lastError.toTyped(), s->retryAtMs);
     }
     if (s->failures > 0 && s->retryAtMs > now) {
         *rank = 5;
-        QString e = s->lastError;
-        if (!e.startsWith(QLatin1String("Timed Out"), Qt::CaseInsensitive) && !e.startsWith(QLatin1String("Busy"), Qt::CaseInsensitive)
-            && !e.startsWith(QLatin1String("File"), Qt::CaseInsensitive) && !e.startsWith(QLatin1String("Remote"), Qt::CaseInsensitive))
-            e = e.isEmpty() ? QStringLiteral("File/User Unavailable") : QStringLiteral("File/User Unavailable (%1)").arg(e);
-        return QStringLiteral("%1, %2").arg(e, retryIn(s->retryAtMs));
+        TypedText e = s->lastError.toTyped();
+        const QString en = s->lastError;
+        if (!en.startsWith(QLatin1String("Timed Out"), Qt::CaseInsensitive) && !en.startsWith(QLatin1String("Busy"), Qt::CaseInsensitive)
+            && !en.startsWith(QLatin1String("File"), Qt::CaseInsensitive) && !en.startsWith(QLatin1String("Remote"), Qt::CaseInsensitive))
+            e = en.isEmpty() ? MX_TT("File/User Unavailable") : MX_TT("File/User Unavailable (%1)").arg(e);
+        return retryIn(e, s->retryAtMs);
     }
     *rank = 4;
     int limit = m_host->tuning().maxOpenSourcesPerDownload;
     if (m_host->settings()) limit = qMin(limit, qMax(1, m_host->settings()->i(keys::transfers::MaxSourcesPerDownload)));
     if (m_singleSource) limit = 1;
-    if (openSources() >= limit) return QStringLiteral("Waiting (%1 source%2 already open)").arg(openSources()).arg(openSources() == 1 ? "" : "s");
-    return QStringLiteral("Waiting for Network Reply...") + unv;
+    if (openSources() >= limit) return MX_TT("Waiting (%1 already open)").arg(mx::typedNoun(openSources(), MX_TR("source")));
+    return unv(MX_TT("Waiting for Network Reply..."));
 }
 
 void Download::sourceRows(QList<TransferSource> &out, QSet<int> &nets, int *active, qint64 now) const
@@ -5895,6 +5940,7 @@ void Download::sourceRows(QList<TransferSource> &out, QSet<int> &nets, int *acti
         r.ts.bytes = s->bytes;
         r.ts.rateBps = s->rs ? s->rate.rate(now, 5) : 0;
         r.ts.connection = s->desc.connection.isEmpty() ? netName(s->desc.net) : s->desc.connection;
+        r.ts.ownConnection = s->desc.ownConnection;   // [lang-1]
         r.ts.client = s->rs ? s->rs->clientName() : QString();
         r.ts.id = s->key;
         r.ts.priority = s->priority;
@@ -5924,85 +5970,89 @@ void Download::sourceRows(QList<TransferSource> &out, QSet<int> &nets, int *acti
         }
         more.net = moreNets.size() == 1 ? Net(*moreNets.begin()) : Net::Unknown;
         more.user.net = more.net;
-        more.user.name = QStringLiteral("+ %1 more sources").arg(rows.size() - kMaxRows);
-        QStringList parts;
-        for (const char *k : {"connected", "queued", "waiting", "unavailable", "banned"})
-            if (byState.value(QLatin1String(k))) parts << QStringLiteral("%1 %2").arg(byState.value(QLatin1String(k))).arg(QLatin1String(k));
-        more.statusText = parts.join(QStringLiteral(", "));
+        more.user.name = MX_TR("+ %1 more sources").arg(QString::number(rows.size() - kMaxRows));
+        more.ownName = true;   // [lang-1]
+        // [lang-1] review 3: typed (these words were English in every language)
+        QList<TypedText> parts;
+        if (const int n = byState.value(QStringLiteral("connected"))) parts << MX_TT("%1 connected").num(n);
+        if (const int n = byState.value(QStringLiteral("queued"))) parts << MX_TT("%1 queued").num(n);
+        if (const int n = byState.value(QStringLiteral("waiting"))) parts << MX_TT("%1 waiting").num(n);
+        if (const int n = byState.value(QStringLiteral("unavailable"))) parts << MX_TT("%1 unavailable").num(n);
+        if (const int n = byState.value(QStringLiteral("banned"))) parts << MX_TT("%1 banned").num(n);
+        more.statusText = typedList(parts);
         more.connection = more.net == Net::Unknown ? QString() : netName(more.net);
         out << more;
     }
 }
 
 namespace {
-QString inTime(qint64 ms)
+TypedText inTime(qint64 ms)
 {
     const qint64 s = qMax<qint64>(1, (ms + 999) / 1000);
-    return s < 90 ? QStringLiteral("%1 s").arg(s) : QStringLiteral("%1 min").arg((s + 59) / 60);
+    return s < 90 ? MX_TT("%1 s").num(s) : MX_TT("%1 min").num((s + 59) / 60);
 }
-QString rateText(int bps)
+TypedText rateText(int bps)
 {
-    return bps >= 1024 * 1024 ? QStringLiteral("%1 MB/s").arg(bps / 1048576.0, 0, 'f', 1) : QStringLiteral("%1 KB/s").arg(bps / 1024);
+    return bps >= 1024 * 1024 ? MX_TT("%1 MB/s").num(QStringLiteral("%1").arg(bps / 1048576.0, 0, 'f', 1)) : MX_TT("%1 KB/s").num(bps / 1024);
 }
 } // namespace
+QString valueFormatRate(qint64 bps) { return rateText(int(qBound(qint64(0), bps, qint64(INT_MAX)))).english(); }   // mx/value_formats.h
 
 // [eng-1] the BitTorrent row of a torrent download: what the swarm does, in plain words
-QString Download::btSwarmStatus() const
+TypedText Download::btSwarmStatus() const
 {
     const TorrentSnapshot &sn = m_torrent->snap();
     const int connected = sn.peers + sn.seeds;
     const qint64 now = nowMs();
     if (!m_torrent->hasMetadata()) {
-        if (connected > 0) return QStringLiteral("Getting the torrent's file list (%1)...").arg(countNoun(connected, QStringLiteral("peer")));
-        if (!m_active) return QStringLiteral("Waiting for the torrent's file list");
+        if (connected > 0) return MX_TT("Getting the torrent's file list (%1)...").arg(mx::typedNoun(connected, MX_TR("peer")));
+        if (!m_active) return MX_TT("Waiting for the torrent's file list");
         QByteArray better;   // the same rule as tick(): a third of the timeout, then the better torrent
         if (!m_metaStalled && btCandidateReady(now, &better) && btRank(better, now) > btRank(m_rec.hashes.btih, now)) {
             const int sec = m_host->settings() && m_host->settings()->value(QString(keys::transfers::MetadataTimeoutSec)).isValid()
                                 ? m_host->settings()->i(keys::transfers::MetadataTimeoutSec) : 90;
-            return QStringLiteral("No peers for this torrent yet, trying another torrent in %1")
-                .arg(inTime(m_activatedMs + qint64(qMax(1, sec)) * 1000 / 3 - now));
+            return MX_TT("No peers for this torrent yet, trying another torrent in %1").arg(inTime(m_activatedMs + qint64(qMax(1, sec)) * 1000 / 3 - now));
         }
         const qint64 next =qMax(m_lastReannounceMs, m_activatedMs) + (now - m_activatedMs < 600000 ? 120000 : qint64(qMax(1, effectiveAfs() > 0 ? effectiveAfs() : 30)) * m_host->tuning().afsMinuteMs);
-        return QStringLiteral("No peers for this torrent yet, trying again in %1").arg(inTime(next - now));
+        return MX_TT("No peers for this torrent yet, trying again in %1").arg(inTime(next - now));
     }
     TorrentBackend *be = m_host->backend();
     const TorrentDiag dg = be ? be->torrentDiagnostics(m_torrentId) : TorrentDiag();
     const int known = qMax(qMax(dg.knownPeers, 0), qMax(0, sn.seedsTotal) + qMax(0, sn.peersTotal));
     if (connected == 0) {
-        if (!m_active || sn.paused) return QStringLiteral("Idle");
-        return known > 0 ? QStringLiteral("Connecting to the swarm (%1 known)...").arg(countNoun(known, QStringLiteral("peer")))
-                         : QStringLiteral("No peers for this torrent yet, asking DHT and trackers");
+        if (!m_active || sn.paused) return MX_TT("Idle");
+        return known > 0 ? MX_TT("Connecting to the swarm (%1 known)...").arg(mx::typedNoun(known, MX_TR("peer")))
+                         : MX_TT("No peers for this torrent yet, asking DHT and trackers");
     }
-    QString t = known > connected ? QStringLiteral("%1 of %2 connected").arg(connected).arg(countNoun(known, QStringLiteral("peer")))
-                                  : QStringLiteral("%1 connected").arg(countNoun(connected, QStringLiteral("peer")));
-    if (sn.rateDownBps > 0) t += QStringLiteral(", ") + rateText(sn.rateDownBps);
+    const TypedText t = known > connected ? MX_TT("%1 of %2 connected").num(connected).arg(mx::typedNoun(known, MX_TR("peer")))
+                                          : MX_TT("%1 connected").arg(mx::typedNoun(connected, MX_TR("peer")));
+    if (sn.rateDownBps > 0) return MX_TT("%1, %2").arg(t).arg(rateText(sn.rateDownBps));
     return t;
 }
 
 // [eng-1] the BitTorrent row while the download runs as a part file and a torrent that holds the
 // same file is being looked at (metadata, the piece check) or waits for its next turn
-QString Download::btPartStatus(qint64 now) const
+TypedText Download::btPartStatus(qint64 now) const
 {
     TorrentBackend *be = m_host->backend();
-    if (m_promoting) return QStringLiteral("Got the file list, checking that the torrent's file is this one...");
+    if (m_promoting) return MX_TT("Got the file list, checking that the torrent's file is this one...");
     if (!m_promoteUrl.isEmpty())
-        return QStringLiteral("Fetching the .torrent file from %1...").arg(QUrl(m_promoteUrl).host());
+        return MX_TT("Fetching the .torrent file from %1...").user(QUrl(m_promoteUrl).host());
     if (!m_promoteTorrent.isEmpty() && be) {
         const TorrentSnapshot sn = be->snapshot(m_promoteTorrent);
         const int connected = sn.peers + sn.seeds;
         if (sn.hasMetadata) {
             if (m_promoteFile >= 0)
-                return QStringLiteral("Got the file list; the torrent is compared with this file as soon as a whole piece is here (%1 held)")
-                    .arg(humanBytes(m_part ? m_part->heldBytes() : 0));
-            return QStringLiteral("Got the file list, looking for this file in it...");
+                return MX_TT("Got the file list; the torrent is compared with this file as soon as a whole piece is here (%1 held)").num(humanBytes(m_part ? m_part->heldBytes() : 0));
+            return MX_TT("Got the file list, looking for this file in it...");
         }
-        if (connected > 0) return QStringLiteral("Getting the torrent's file list (%1)...").arg(countNoun(connected, QStringLiteral("peer")));
+        if (connected > 0) return MX_TT("Getting the torrent's file list (%1)...").arg(mx::typedNoun(connected, MX_TR("peer")));
         const qint64 ran = now - (m_promoteSinceMs ? m_promoteSinceMs : now);
         if (!m_promoteTrusted && btCandidateReady(now))
-            return QStringLiteral("No peers for this torrent yet, trying another torrent in %1").arg(inTime(promoteLimitMs(now) - ran));
+            return MX_TT("No peers for this torrent yet, trying another torrent in %1").arg(inTime(promoteLimitMs(now) - ran));
         const qint64 am = m_host->tuning().afsMinuteMs;
         const qint64 every = ran < 10 * am ? 2 * am : qint64(effectiveAfs() > 0 ? effectiveAfs() : 30) * m_host->tuning().afsMinuteMs;
-        return QStringLiteral("No peers for this torrent yet, trying again in %1").arg(inTime(qMax(m_promoteAnnounceMs, m_promoteSinceMs) + every - now));
+        return MX_TT("No peers for this torrent yet, trying again in %1").arg(inTime(qMax(m_promoteAnnounceMs, m_promoteSinceMs) + every - now));
     }
     // between two tries: the earliest set-aside candidate
     qint64 next = 0;
@@ -6011,14 +6061,16 @@ QString Download::btPartStatus(qint64 now) const
         if (at > now && (!next || at < next)) next = at;
     }
     if (next) {
-        const QString again = QStringLiteral("next torrent tried in %1").arg(inTime(next - now));
-        return m_btNote.isEmpty() ? QStringLiteral("No torrent gave its file list yet, %1").arg(again) : m_btNote.section(QStringLiteral(", tried again"), 0, 0) + QStringLiteral("; ") + again;
+        const TypedText again = MX_TT("next torrent tried in %1").arg(inTime(next - now));
+        // [lang-1] review 2: two whole texts of ours in one template, never a cut note joined with "+"
+        return m_btNote.isEmpty() ? MX_TT("No torrent gave its file list yet, %1").ours(again)
+                                  : MX_TT("%1; %2").ours(m_btNoteShort.isEmpty() ? m_btNote : m_btNoteShort).ours(again);
     }
     if (!m_btNote.isEmpty()) return m_btNote;
     const QByteArray cur = !m_hinted.btih.isEmpty() ? m_hinted.btih : m_rec.hashes.btih;
     if (!cur.isEmpty() && cur == m_promoteBlocked)
-        return QStringLiteral("This torrent is another transfer already; it is not joined");
-    return QStringLiteral("Waiting to ask for the torrent's file list");
+        return MX_TT("This torrent is another transfer already; it is not joined");
+    return MX_TT("Waiting to ask for the torrent's file list");
 }
 
 void Download::torrentRows(QList<TransferSource> &out, QSet<int> &nets, int *active) const
@@ -6037,7 +6089,8 @@ void Download::torrentRows(QList<TransferSource> &out, QSet<int> &nets, int *act
     {
         TransferSource sw;
         sw.net = sw.user.net = Net::BitTorrent;
-        sw.user.name = QStringLiteral("BitTorrent swarm");
+        sw.user.name = MX_TR("BitTorrent swarm");
+        sw.ownName = true;   // [lang-1]
         // no connection text: the Network column says "BT"
         sw.statusText = btSwarmStatus();
         sw.rateBps = sn.rateDownBps;   // delivering: the list's colour for a sending source
@@ -6063,7 +6116,8 @@ void Download::torrentRows(QList<TransferSource> &out, QSet<int> &nets, int *act
             more.bytes += p.bytes;
             more.rateBps += p.rateBps;
         }
-        more.user.name = QStringLiteral("+ %1 more peers").arg(peers.size() - kTopPeers);
+        more.user.name = MX_TR("+ %1 more peers").arg(QString::number(peers.size() - kTopPeers));
+        more.ownName = true;   // [lang-1]
         more.connection = QStringLiteral("BitTorrent");
         // [core-5] one clean status (original WinMX wording) for the summary row: empty while some of them send (the
         // speed column shows it), "Queued" when most of them keep us choked, else negotiating
@@ -6072,16 +6126,16 @@ void Download::torrentRows(QList<TransferSource> &out, QSet<int> &nets, int *act
     }
 }
 
-QString Download::summaryPeerStatus(const QList<TransferSource> &rest)
+TypedText Download::summaryPeerStatus(const QList<TransferSource> &rest)
 {
     int sending = 0, queued = 0;
     for (const TransferSource &p : rest) {
         if (p.rateBps > 0) ++sending;
         else if (p.statusText.startsWith(QLatin1String("Remotely Queued")) || p.statusText == QLatin1String("Queued")) ++queued;
     }
-    if (sending > 0) return QString();
-    if (!rest.isEmpty() && queued * 2 >= rest.size()) return QStringLiteral("Queued");
-    return QStringLiteral("Connected, Negotiating...");
+    if (sending > 0) return TypedText();
+    if (!rest.isEmpty() && queued * 2 >= rest.size()) return MX_TT("Queued");
+    return MX_TT("Connected, Negotiating...");
 }
 
 void Download::discoveryRows(QList<TransferSource> &out) const
@@ -6095,28 +6149,29 @@ void Download::discoveryRows(QList<TransferSource> &out) const
     std::sort(sorted.begin(), sorted.end());
     const int afs = effectiveAfs();
     auto nextAsk = [&]() {
-        if (afs == 0) return QStringLiteral("Auto Find Sources is off");
-        if (afs < 0 || !m_lastFindMs) return QString();
+        if (afs == 0) return MX_TT("Auto Find Sources is off");
+        if (afs < 0 || !m_lastFindMs) return TypedText();
         const qint64 left = m_lastFindMs + qint64(afs) * m_host->tuning().afsMinuteMs - now;
-        return left > 60000 ? QStringLiteral("asking again in %1 min").arg((left + 59999) / 60000) : QStringLiteral("asking again in less than a minute");
+        return left > 60000 ? MX_TT("asking again in %1 min").num((left + 59999) / 60000) : MX_TT("asking again in less than a minute");
     };
     for (int n : std::as_const(sorted)) {
         if (listed.contains(n) || n == int(Net::BitTorrent) || n == int(Net::Http) || n == int(Net::Unknown)) continue;
         TransferSource r;
         r.net = r.user.net = Net(n);
-        r.user.name = QStringLiteral("%1 network").arg(netName(Net(n)));
+        r.user.name = MX_TR("%1 network").arg(netName(Net(n)));
+        r.ownName = true;   // [lang-1]
         r.connection = netName(Net(n));
         const int reported = m_reportedByNet.value(n);
         const qint64 ago = m_lastAskMs ? (now - m_lastAskMs) / 1000 : -1;
         const bool asking = m_lastAskMs && now - m_lastAskMs < qMin(60000, m_host->tuning().afsMinuteMs);
         // [merge-1] say what happened, never an endless "Waiting for Network Reply..."
         if (reported > 0)
-            r.statusText = QStringLiteral("Search hit (%1 source%2): asking for addresses").arg(reported).arg(reported == 1 ? "" : "s");
+            r.statusText = MX_TT("Search hit (%1): asking for addresses").arg(mx::typedNoun(reported, MX_TR("source")));
         else if (asking)
-            r.statusText = QStringLiteral("Asked %1 s ago, waiting for answers").arg(qMax<qint64>(0, ago));
+            r.statusText = MX_TT("Asked %1 s ago, waiting for answers").num(qMax<qint64>(0, ago));
         else {
-            const QString next = nextAsk();
-            r.statusText = QStringLiteral("Asked, nobody has this file yet%1").arg(next.isEmpty() ? QString() : QStringLiteral(" (%1)").arg(next));
+            const TypedText next = nextAsk();   // [lang-1] review 3: whole texts, no piece in a place at the end
+            r.statusText = next.isNull() ? MX_TT("Asked, nobody has this file yet") : MX_TT("Asked, nobody has this file yet (%1)").arg(next);
         }
         out << r;
     }
@@ -6128,54 +6183,59 @@ void Download::discoveryRows(QList<TransferSource> &out) const
         if (!cn.dropped && !cn.confirmed) continue;
         TransferSource r;
         r.net = r.user.net = Net(f);
-        r.user.name = QStringLiteral("%1 copy").arg(netName(Net(f)));
+        r.user.name = MX_TR("%1 copy").arg(netName(Net(f)));
+        r.ownName = true;   // [lang-1]
         r.connection = netName(Net(f));
         if (cn.dropped)
-            r.statusText = QStringLiteral("The %1 copy is a different file: dropped (%2, %3 fetched from it)")
-                               .arg(netName(Net(f)), cn.why, humanBytes(cn.fetched));
+            r.statusText = MX_TT("The %1 copy is a different file: dropped (%2, %3 fetched from it)").user(netName(Net(f))).ours(cn.why).num(humanBytes(cn.fetched));
         else
-            r.statusText = QStringLiteral("The %1 copy is the same file: confirmed by %2").arg(netName(Net(f)), judgeText());
+            r.statusText = MX_TT("The %1 copy is the same file: confirmed by %2").user(netName(Net(f))).ours(judgeText());
         out << r;
     }
     if (m_nameSearches > 0 || m_nameSearchRunning) {
         TransferSource r;
-        r.user.name = QStringLiteral("Search by name and size");
-        r.connection = QStringLiteral("Search");
+        r.user.name = MX_TR("Search by name and size");
+        r.ownName = true;   // [lang-1]
+        r.connection = MX_TR("Search");
+        r.ownConnection = true;   // [lang-1]
         QStringList ns;
         for (Net n : m_nameSearchNets) ns << netShortName(n);
-        const QString what = m_curSubject.file >= 0 ? QStringLiteral(" (%1)").arg(m_curSubject.name) : QString();
         if (m_nameSearchRunning) {
-            r.statusText = QStringLiteral("Searching %1 for the same size and name%2 now...").arg(ns.join(QStringLiteral(", ")), what);
+            // [lang-1] review 3: whole texts, the file's name in a place of its own
+            r.statusText = m_curSubject.file >= 0 ? MX_TT("Searching %1 for the same size and name (%2) now...").user(ns.join(QStringLiteral(", "))).user(m_curSubject.name)
+                                                  : MX_TT("Searching %1 for the same size and name now...").user(ns.join(QStringLiteral(", ")));
         } else {
-            QString when;
+            TypedText when;
             if (m_nextNameSearchMs == std::numeric_limits<qint64>::max() || m_nameSearches >= m_host->tuning().nameSearchMax)
-                when = QStringLiteral("not again in this session");
+                when = MX_TT("not again in this session");
             else if (m_nextNameSearchMs > now)
-                when = QStringLiteral("next in %1 min%2").arg((m_nextNameSearchMs - now + 59999) / 60000)
-                           .arg(lacksSources(now) ? QString() : QStringLiteral(" if the download is still slow"));
+                // [lang-1] review 2: whole texts (a place for a piece of a sentence swallows what follows)
+                when = (lacksSources(now) ? MX_TT("next in %1 min") : MX_TT("next in %1 min if the download is still slow"))
+                           .num((m_nextNameSearchMs - now + 59999) / 60000);
             else
-                when = lacksSources(now) ? QStringLiteral("again shortly") : QStringLiteral("again when the download slows down");
-            r.statusText = QStringLiteral("Searched %1, %2; blocks are checked by %3")
-                               .arg(m_nameSearches == 1 ? QStringLiteral("once") : QStringLiteral("%1 times").arg(m_nameSearches), when, judgeText());
+                when = lacksSources(now) ? MX_TT("again shortly") : MX_TT("again when the download slows down");
+            r.statusText = MX_TT("Searched %1, %2; blocks are checked by %3").arg(m_nameSearches == 1 ? MX_TT("once") : MX_TT("%1 times").num(m_nameSearches)).arg(when).ours(judgeText());
         }
         out << r;
         // one row per network: what it gave (or why it was skipped)
         QList<int> keys = m_nameStats.keys();
         std::sort(keys.begin(), keys.end());
         for (int n : std::as_const(keys)) {
-            const QString note = nameSearchNote(n, now);
+            const TypedText note = nameSearchNote(n, now);
             if (note.isEmpty()) continue;
             TransferSource x;
             x.net = x.user.net = Net(n);
-            x.user.name = QStringLiteral("By name and size: %1").arg(netName(Net(n)));
-            x.connection = QStringLiteral("Search");
+            x.user.name = MX_TR("By name and size: %1").arg(netName(Net(n)));
+            x.ownName = true;   // [lang-1]
+            x.connection = MX_TR("Search");
+            x.ownConnection = true;   // [lang-1]
             x.statusText = note;
             out << x;
         }
     }
 }
 
-QString Download::discoveryText(qint64 now) const
+TypedText Download::discoveryText(qint64 now) const
 {
     QMap<int, int> byNet;
     for (const auto &s : m_slots) if (!s->banned && !s->removedByUser) ++byNet[int(s->desc.net)];
@@ -6185,25 +6245,30 @@ QString Download::discoveryText(qint64 now) const
         known << QStringLiteral("%1 %2").arg(netShortName(Net(it.key()))).arg(it.value());
         total += it.value();
     }
-    QString out = total > 0 ? QStringLiteral("%1 known (%2)").arg(total).arg(known.join(QStringLiteral(", "))) : QStringLiteral("none known yet");
+    // [lang-1] review 2: whole texts of ours (the network names are names); the status adds "- " around it
+    const QString list = known.join(QStringLiteral(", "));   // network names and numbers: as they are
+    const TypedText none = MX_TT("none known yet");
     QStringList asked;
     QList<int> a = m_askedNets.values();
     std::sort(a.begin(), a.end());
     for (int n : std::as_const(a)) asked << netShortName(Net(n));
-    if (m_nameSearchRunning) {
-        out += QStringLiteral(", searching by name");
-    } else if (m_lastAskMs && now - m_lastAskMs < qMin(60000, m_host->tuning().afsMinuteMs) && !asked.isEmpty()) {
-        out += QStringLiteral(", asking %1").arg(asked.join(QStringLiteral(", ")));
-    } else {
-        const int afs = effectiveAfs();
-        if (afs > 0 && m_lastFindMs) {
-            const qint64 left = m_lastFindMs + qint64(afs) * m_host->tuning().afsMinuteMs - now;
-            out += left > 60000 ? QStringLiteral(", next search in %1 min").arg((left + 59999) / 60000) : QStringLiteral(", next search in <1 min");
-        } else if (afs == 0) {
-            out += QStringLiteral(", Auto Find Sources off");
-        }
+    const QString askedList = asked.join(QStringLiteral(", "));
+    if (m_nameSearchRunning)
+        return total > 0 ? MX_TT("%1 known (%2), searching by name").num(total).user(list) : MX_TT("none known yet, searching by name");
+    if (m_lastAskMs && now - m_lastAskMs < qMin(60000, m_host->tuning().afsMinuteMs) && !asked.isEmpty())
+        return total > 0 ? MX_TT("%1 known (%2), asking %3").num(total).user(list).user(askedList) : MX_TT("none known yet, asking %1").user(askedList);
+    const int afs = effectiveAfs();
+    if (afs > 0 && m_lastFindMs) {
+        const qint64 left = m_lastFindMs + qint64(afs) * m_host->tuning().afsMinuteMs - now;
+        const qint64 min = (left + 59999) / 60000;
+        if (left > 60000)
+            return total > 0 ? MX_TT("%1 known (%2), next search in %3 min").num(total).user(list).num(min)
+                             : MX_TT("none known yet, next search in %1 min").num(min);
+        return total > 0 ? MX_TT("%1 known (%2), next search in <1 min").num(total).user(list) : MX_TT("none known yet, next search in <1 min");
     }
-    return QStringLiteral("- ") + out;
+    if (afs == 0)
+        return total > 0 ? MX_TT("%1 known (%2), Auto Find Sources off").num(total).user(list) : MX_TT("none known yet, Auto Find Sources off");
+    return total > 0 ? MX_TT("%1 known (%2)").num(total).user(list) : none;
 }
 
 
@@ -6392,56 +6457,55 @@ bool Download::canVerify(QString *why) const
     };
     const TransferState st = TransferState(m_rec.state);
     if (streamRestricts())   // [str-1]
-        return no(QStringLiteral("It is a stream: its blocks are checked as they arrive, and its cache is deleted when the stream ends."));
-    if (m_verify.running) return no(QStringLiteral("It is being verified now."));
-    if (m_verifyWanted) return no(QStringLiteral("It waits to be verified: a few files are checked at a time."));   // [iss-11]
-    if (m_restartPending) return no(QStringLiteral("It is starting again from zero now."));
-    if (isRenaming()) return no(QStringLiteral("It is being renamed now; verify it in a moment."));   // [iss-12]
-    if (st == TransferState::Cancelled) return no(QStringLiteral("It was cancelled."));
-    if (m_completing) return no(QStringLiteral("It is being finished now; try again in a moment."));
-    if (m_promoting) return no(QStringLiteral("A torrent is taking it over now; try again in a moment."));
-    if (!m_movingTo.isEmpty()) return no(QStringLiteral("Its files are being moved now; try again in a moment."));
-    if (m_repairWhole && m_awaitSetsUntil) return no(QStringLiteral("It is damaged and waits for block hashes from the networks to find the damage."));
+        return no(MX_TR("It is a stream: its blocks are checked as they arrive, and its cache is deleted when the stream ends."));
+    if (m_verify.running) return no(MX_TR("It is being verified now."));
+    if (m_verifyWanted) return no(MX_TR("It waits to be verified: a few files are checked at a time."));   // [iss-11]
+    if (m_restartPending) return no(MX_TR("It is starting again from zero now."));
+    if (isRenaming()) return no(MX_TR("It is being renamed now; verify it in a moment."));   // [iss-12]
+    if (st == TransferState::Cancelled) return no(MX_TR("It was cancelled."));
+    if (m_completing) return no(MX_TR("It is being finished now; try again in a moment."));
+    if (m_promoting) return no(MX_TR("A torrent is taking it over now; try again in a moment."));
+    if (!m_movingTo.isEmpty()) return no(MX_TR("Its files are being moved now; try again in a moment."));
+    if (m_repairWhole && m_awaitSetsUntil) return no(MX_TR("It is damaged and waits for block hashes from the networks to find the damage."));
     if (torrentData(m_torrent != nullptr, m_part != nullptr, m_partPath, m_torrentId)) {
         TorrentBackend *be = m_host->backend();
         if (!be || !be->torrents().contains(m_torrentId)) {
             // [iss-5] the data is on disk: checked without the session, or with the torrent taken back paused
             if (be && isFinished()) {
                 if (wholeFileCheckable() || !keptTorrentFile().isEmpty()) return true;
-                return no(QStringLiteral("The torrent is no longer in the BitTorrent session, its .torrent file is not on this computer and no "
+                return no(MX_TR("The torrent is no longer in the BitTorrent session, its .torrent file is not on this computer and no "
                                          "checksum of the whole file is known; Restart Download fetches it again."));
             }
-            return no(QStringLiteral("The torrent is no longer in the BitTorrent session; Restart Download fetches it again."));
+            return no(MX_TR("The torrent is no longer in the BitTorrent session; Restart Download fetches it again."));
         }
         const TorrentSnapshot sn = m_torrent ? m_torrent->snap() : be->snapshot(m_torrentId);
-        if (!sn.hasMetadata) return no(QStringLiteral("Its file list (with the piece hashes) has not arrived yet."));
-        if (sn.state == TransferState::Verifying) return no(QStringLiteral("BitTorrent is checking it now."));
+        if (!sn.hasMetadata) return no(MX_TR("Its file list (with the piece hashes) has not arrived yet."));
+        if (sn.state == TransferState::Verifying) return no(MX_TR("BitTorrent is checking it now."));
         return true;
     }
     if (isFinished()) {
-        if (m_rec.savePath.isEmpty()) return no(QStringLiteral("Where its file is, is not known."));
+        if (m_rec.savePath.isEmpty()) return no(MX_TR("Where its file is, is not known."));
         return true;
     }
-    if (!m_pendingTorrentUrl.isEmpty()) return no(QStringLiteral("Nothing of it has been received yet."));
+    if (!m_pendingTorrentUrl.isEmpty()) return no(MX_TR("Nothing of it has been received yet."));
     const qint64 held = m_part ? m_part->heldBytes() : m_restoreHeld.total();
-    if (held <= 0) return no(QStringLiteral("Nothing of it has been received yet."));
+    if (held <= 0) return no(MX_TR("Nothing of it has been received yet."));
     return true;
 }
 
-void Download::setVerifyNote(const QString &text, bool sticky)
+void Download::setVerifyNote(const TypedText &text, bool sticky)
 {
     m_verifyNote = text;
     m_verifyNoteUntilMs = sticky ? 0 : nowMs() + 20000;
 }
 
-QString Download::verifyStatusText() const
+TypedText Download::verifyStatusText() const
 {
-    if (m_verify.total <= 0) return QStringLiteral("Verifying...");
+    if (m_verify.total <= 0) return MX_TT("Verifying...");
     const int pct = int(qBound<qint64>(0, m_verify.done * 100 / m_verify.total, qint64(100)));
-    QString t = QStringLiteral("Verifying %1%...").arg(pct);
-    if (m_verify.badUnits > 0)
-        t += QStringLiteral(" (%1 damaged so far)").arg(countNoun(m_verify.badUnits, m_verify.unitWord.isEmpty() ? QStringLiteral("part") : m_verify.unitWord));
-    return t;
+    if (m_verify.badUnits > 0)   // [lang-1] review 2: one text
+        return MX_TT("Verifying %1%... (%2 damaged so far)").num(pct).ours(m_verify.unitWord == MX_TR("block") ? countNoun(m_verify.badUnits, MX_TR("block")) : countNoun(m_verify.badUnits, MX_TR("part")));
+    return MX_TT("Verifying %1%...").num(pct);
 }
 
 bool Download::requestVerify()
@@ -6488,9 +6552,9 @@ bool Download::startVerify()
             markDirty(true);
             return true;
         }
-        if (isFinished() && !status.isEmpty()) setState(TransferState(m_rec.state), status);
+        if (isFinished() && !status.isEmpty()) setState(TransferState(m_rec.state), TypedText::untyped(status));
         else if (!isFinished()) {
-            setVerifyNote(status, m_userPaused);
+            setVerifyNote(TypedText::untyped(status), m_userPaused);
             updateStatus();
         }
         persist(true);
@@ -6509,17 +6573,17 @@ bool Download::startVerify()
         const QString path = m_rec.savePath;
         const QFileInfo fi(path);
         if (m_noChecksum || (!anyChecksum(m_rec.hashes) && m_ed2kParts.isEmpty() && m_tthLeaves.isEmpty()))
-            return answer(QStringLiteral("%1 cannot be verified: no checksum is known for this file.").arg(n),
-                          QStringLiteral("%1, cannot be verified: no checksum known").arg(transferStateText(TransferState::Completed)));
+            return answer(MX_TR("%1 cannot be verified: no checksum is known for this file.").arg(n),
+                          MX_TR("%1, cannot be verified: no checksum known").arg(transferStateText(TransferState::Completed)));
         if (!fi.exists() || !fi.isFile())
-            return answer(QStringLiteral("Cannot verify %1: the finished file is no longer at %2 (moved, renamed or deleted). Nothing was "
+            return answer(MX_TR("Cannot verify %1: the finished file is no longer at %2 (moved, renamed or deleted). Nothing was "
                                          "changed; Restart Download fetches it again.").arg(n, QDir::toNativeSeparators(path)),
-                          QStringLiteral("%1, but the file is gone: Restart Download fetches it again").arg(transferStateText(TransferState::Completed)));
+                          MX_TR("%1, but the file is gone: Restart Download fetches it again").arg(transferStateText(TransferState::Completed)));
         if (m_rec.size > 0 && fi.size() != m_rec.size)
-            return answer(QStringLiteral("Cannot verify %1: the file at %2 was changed (it has %3, the download %4). Nothing was changed; "
+            return answer(MX_TR("Cannot verify %1: the file at %2 was changed (it has %3, the download %4). Nothing was changed; "
                                          "Restart Download fetches it again.")
                               .arg(n, QDir::toNativeSeparators(path), humanBytes(fi.size()), humanBytes(m_rec.size)),
-                          QStringLiteral("%1, but the file was changed: Restart Download fetches it again").arg(transferStateText(TransferState::Completed)));
+                          MX_TR("%1, but the file was changed: Restart Download fetches it again").arg(transferStateText(TransferState::Completed)));
         m_verify.running = true;
         m_verify.finishedFile = true;
         qCInfo(lcEngine) << m_rec.id << "Verify File: the finished file" << userText(path);
@@ -6528,8 +6592,8 @@ bool Download::startVerify()
         return true;
     }
     if (!anyChecksum(m_rec.hashes) && m_ed2kParts.isEmpty() && m_tthLeaves.isEmpty())
-        return answer(QStringLiteral("%1 cannot be verified: no checksum is known for this file.").arg(n),
-                      QStringLiteral("cannot be verified: no checksum known"));
+        return answer(MX_TR("%1 cannot be verified: no checksum is known for this file.").arg(n),
+                      MX_TR("cannot be verified: no checksum known"));
     m_verify.running = true;
     m_verify.resumeAfter = m_active;
     qCInfo(lcEngine) << m_rec.id << "Verify File: the partial file" << (m_active ? "(running: stops fetching for the check)" : "");
@@ -6562,7 +6626,7 @@ QList<VerifyJob::Block> Download::verifyBlocks(QString *unitWord) const
                        && hash::TigerTree::rootFromLevel(m_tthLeaves) == m_rec.hashes.tth;
     const bool single = !m_rec.hashes.ed2k.isEmpty() && size < PartStore::Ed2kPart;
     if (tthOk && (!ed2kOk || m_tthUnit < PartStore::Ed2kPart)) {
-        *unitWord = QStringLiteral("block");
+        *unitWord = MX_TR("block");
         for (int i = 0; i < m_tthLeaves.size(); ++i) {
             VerifyJob::Block b;
             b.start = qint64(i) * m_tthUnit;
@@ -6572,7 +6636,7 @@ QList<VerifyJob::Block> Download::verifyBlocks(QString *unitWord) const
             out << b;
         }
     } else if (ed2kOk) {
-        *unitWord = QStringLiteral("part");
+        *unitWord = MX_TR("part");
         for (int i = 0; i < m_ed2kParts.size(); ++i) {
             VerifyJob::Block b;
             b.start = qint64(i) * PartStore::Ed2kPart;
@@ -6582,7 +6646,7 @@ QList<VerifyJob::Block> Download::verifyBlocks(QString *unitWord) const
             if (b.end > b.start) out << b;
         }
     } else if (single) {
-        *unitWord = QStringLiteral("part");
+        *unitWord = MX_TR("part");
         VerifyJob::Block b;
         b.start = 0;
         b.end = size;
@@ -6621,10 +6685,10 @@ void Download::beginPartCheck()
     if (!m_part) return;
     const QString n = quotedName(m_rec.name);
     if (m_part->scheme() == PartStore::NoUnits || (m_part->scheme() == PartStore::Ed2kParts && m_ed2kProvisional)) {
-        const QString what = m_part->scheme() == PartStore::NoUnits ? QStringLiteral("only a checksum of the whole file is known")
-                                                                    : QStringLiteral("only a block hash set nobody vouches for is known");
-        endVerify(QStringLiteral("%1 cannot be verified yet: %2, and the whole file is checked when it is complete.").arg(n, what),
-                  QStringLiteral("cannot be verified before it is complete"));
+        const QString what = m_part->scheme() == PartStore::NoUnits ? MX_TR("only a checksum of the whole file is known")
+                                                                    : MX_TR("only a block hash set nobody vouches for is known");
+        endVerify(MX_TR("%1 cannot be verified yet: %2, and the whole file is checked when it is complete.").arg(n, programText(what)),
+                  MX_TR("cannot be verified before it is complete"));
         return;
     }
     QList<VerifyJob::Block> blocks;
@@ -6645,11 +6709,11 @@ void Download::beginPartCheck()
         if (u.second <= u.first) break;
         if (held.intersects(u.first, u.second) && !held.contains(u.first, u.second)) ++m_verify.partialUnits;
     }
-    m_verify.unitWord = m_part->scheme() == PartStore::Ed2kParts ? QStringLiteral("part") : QStringLiteral("block");
+    m_verify.unitWord = m_part->scheme() == PartStore::Ed2kParts ? MX_TR("part") : MX_TR("block");
     if (blocks.isEmpty()) {
-        endVerify(QStringLiteral("Nothing of %1 can be checked yet: no %2 has arrived completely (a %2 is checked once all of it is there).")
-                      .arg(n, m_verify.unitWord),
-                  QStringLiteral("nothing complete to check yet"));
+        endVerify(MX_TR("Nothing of %1 can be checked yet: no %2 has arrived completely (a %2 is checked once all of it is there).")
+                      .arg(n, programText(m_verify.unitWord)),
+                  MX_TR("nothing complete to check yet"));
         return;
     }
     for (const VerifyJob::Block &b : std::as_const(blocks)) m_verify.total += b.end - b.start;
@@ -6678,9 +6742,11 @@ void Download::onVerifyBlock(qint64 s, qint64 e, bool ok, bool readable)
             m_verify.bad = m_verify.good = RangeSet();
             m_verify.badUnits = 0;
             if (m_verifyJob) m_verifyJob->stop();
-            endVerify(QStringLiteral("Cannot verify %1: the finished file is no longer at %2. Nothing was changed; Restart Download "
-                                     "fetches it again.").arg(quotedName(m_rec.name), QDir::toNativeSeparators(m_rec.savePath)),
-                      QStringLiteral("%1, but the file is gone: Restart Download fetches it again").arg(transferStateText(TransferState::Completed)));
+            // [lang-1] review 3: not the classic "...no longer at %2. Nothing...": as a string it would read the
+            // text above ("...at %2 (moved, renamed or deleted). Nothing...") with "(moved, renamed or deleted)" as a path
+            endVerify(MX_TR("Cannot verify %1: the finished file is no longer at %2, it went away during the check. Nothing was "
+                            "changed; Restart Download fetches it again.").arg(quotedName(m_rec.name), QDir::toNativeSeparators(m_rec.savePath)),
+                      MX_TR("%1, but the file is gone: Restart Download fetches it again").arg(transferStateText(TransferState::Completed)));
             return;
         }
         (good ? m_verify.good : m_verify.bad).add(s, e);
@@ -6703,30 +6769,31 @@ void Download::onVerifyFinished(bool stopped)
     Q_UNUSED(stopped)
     if (!m_verify.running || m_verify.whole || m_verify.torrent) return;
     const QString n = quotedName(m_rec.name);
-    const QString word = m_verify.unitWord.isEmpty() ? QStringLiteral("part") : m_verify.unitWord;
-    const QString damage = QStringLiteral("%1 of %2 (%3)").arg(countNoun(m_verify.badUnits, word), n, humanBytes(m_verify.badBytes));
+    // [lang-1] review 2: the counted word as a literal at each countNoun, so "3 blocks" is a counted noun of ours
+    const bool inBlocks = m_verify.unitWord == MX_TR("block");
+    const QString damage = MX_TR("%1 of %2 (%3)").arg((inBlocks ? countNoun(m_verify.badUnits, MX_TR("block")) : countNoun(m_verify.badUnits, MX_TR("part"))), n, humanBytes(m_verify.badBytes));
     const bool stop = m_verify.stopped;
     const qint64 checked = m_verify.done;
     if (m_verify.finishedFile) {
         if (m_verify.badUnits == 0) {
             if (stop) {
-                endVerify(QStringLiteral("Verification of %1 stopped: the %2 checked so far are intact; nothing was changed.").arg(n, humanBytes(checked)),
+                endVerify(MX_TR("Verification of %1 stopped: the %2 checked so far are intact; nothing was changed.").arg(n, humanBytes(checked)),
                           transferStateText(TransferState::Completed));
             } else {
                 m_damaged = false;
-                endVerify(QStringLiteral("Verified: %1 is intact.").arg(n),
-                          QStringLiteral("%1, verified intact").arg(transferStateText(TransferState::Completed)));
+                endVerify(MX_TR("Verified: %1 is intact.").arg(n),
+                          MX_TR("%1, verified intact").arg(transferStateText(TransferState::Completed)));
             }
             return;
         }
         const RangeSet bad = m_verify.bad, good = m_verify.good;
-        const QString found = QStringLiteral("%1 (%2)").arg(countNoun(m_verify.badUnits, word), humanBytes(m_verify.badBytes));
-        const QString text = stop ? QStringLiteral("Verification of %1 stopped: %2 %3 damaged; %4 downloaded again when you resume it.")
-                                        .arg(n, found, m_verify.badUnits == 1 ? QStringLiteral("is") : QStringLiteral("are"),
-                                             m_verify.badUnits == 1 ? QStringLiteral("it will be") : QStringLiteral("they will be"))
-                                  : QStringLiteral("Verified: %1 %2 damaged; %3 being downloaded again.")
-                                        .arg(damage, m_verify.badUnits == 1 ? QStringLiteral("is") : QStringLiteral("are"),
-                                             m_verify.badUnits == 1 ? QStringLiteral("it is") : QStringLiteral("they are"));
+        const QString found = MX_TR("%1 (%2)").arg((inBlocks ? countNoun(m_verify.badUnits, MX_TR("block")) : countNoun(m_verify.badUnits, MX_TR("part"))), humanBytes(m_verify.badBytes));
+        // [lang-1] one text for one and one for several (no English words put into places)
+        const bool one = m_verify.badUnits == 1;
+        const QString text = stop ? (one ? MX_TR("Verification of %1 stopped: %2 is damaged; it will be downloaded again when you resume it.").arg(n, programText(found))
+                                         : MX_TR("Verification of %1 stopped: %2 are damaged; they will be downloaded again when you resume it.").arg(n, programText(found)))
+                                  : one ? MX_TR("Verified: %1 is damaged; it is being downloaded again.").arg(programText(damage))
+                                        : MX_TR("Verified: %1 are damaged; they are being downloaded again.").arg(programText(damage));
         enterRepair(bad, good, stop, false);
         endVerify(text, QString());
         return;
@@ -6734,23 +6801,22 @@ void Download::onVerifyFinished(bool stopped)
     // a partial file
     if (m_verify.badUnits == 0) {
         QString text;
-        if (stop) text = QStringLiteral("Verification of %1 stopped: the %2 checked so far are intact.").arg(n, humanBytes(checked));
-        else if (m_part && m_part->fullyHeld()) text = QStringLiteral("Verified: %1 is intact.").arg(n);
-        else text = QStringLiteral("Verified: the %1 of %2 received so far are intact.").arg(humanBytes(checked), n);
+        if (stop) text = MX_TR("Verification of %1 stopped: the %2 checked so far are intact.").arg(n, humanBytes(checked));
+        else if (m_part && m_part->fullyHeld()) text = MX_TR("Verified: %1 is intact.").arg(n);
+        else text = MX_TR("Verified: the %1 of %2 received so far are intact.").arg(humanBytes(checked), n);
         if (m_verify.partialUnits > 0)
-            text += QStringLiteral(" %1 that %2 not arrived completely cannot be checked yet.")
-                        .arg(countNoun(m_verify.partialUnits, word), m_verify.partialUnits == 1 ? QStringLiteral("has") : QStringLiteral("have"));
-        endVerify(text, QStringLiteral("intact"));
+            text = MX_TR("%1 Not checked yet because not complete: %2.").arg(programText(text), (inBlocks ? countNoun(m_verify.partialUnits, MX_TR("block")) : countNoun(m_verify.partialUnits, MX_TR("part"))));
+        endVerify(text, MX_TR("intact"));
         return;
     }
     const bool paused = m_userPaused;
-    const QString verb = m_verify.badUnits == 1 ? QStringLiteral("was") : QStringLiteral("were");
-    const QString text = paused ? QStringLiteral("Verified: %1 %2 damaged; %3 downloaded again when you resume it.")
-                                      .arg(damage, verb, m_verify.badUnits == 1 ? QStringLiteral("it will be") : QStringLiteral("they will be"))
-                                : QStringLiteral("Verified: %1 %2 damaged; %3 being downloaded again.")
-                                      .arg(damage, verb, m_verify.badUnits == 1 ? QStringLiteral("it is") : QStringLiteral("they are"));
-    endVerify(text, paused ? QStringLiteral("%1 damaged, downloaded again on resume").arg(countNoun(m_verify.badUnits, word))
-                           : QStringLiteral("%1 damaged, downloading again").arg(countNoun(m_verify.badUnits, word)));
+    const bool one = m_verify.badUnits == 1;
+    const QString text = paused ? (one ? MX_TR("Verified: %1 was damaged; it will be downloaded again when you resume it.").arg(programText(damage))
+                                       : MX_TR("Verified: %1 were damaged; they will be downloaded again when you resume it.").arg(programText(damage)))
+                                : one ? MX_TR("Verified: %1 was damaged; it is being downloaded again.").arg(programText(damage))
+                                      : MX_TR("Verified: %1 were damaged; they are being downloaded again.").arg(programText(damage));
+    endVerify(text, paused ? MX_TR("%1 damaged, downloaded again on resume").arg((inBlocks ? countNoun(m_verify.badUnits, MX_TR("block")) : countNoun(m_verify.badUnits, MX_TR("part"))))
+                           : MX_TR("%1 damaged, downloading again").arg((inBlocks ? countNoun(m_verify.badUnits, MX_TR("block")) : countNoun(m_verify.badUnits, MX_TR("part")))));
 }
 
 void Download::onVerifyWhole(const VerifyJob::Whole &w)
@@ -6758,8 +6824,8 @@ void Download::onVerifyWhole(const VerifyJob::Whole &w)
     if (!m_verify.running || !m_verify.whole) return;
     const QString n = quotedName(m_rec.name);
     if (!w.readable) {
-        endVerify(QStringLiteral("Cannot verify %1: the file cannot be read (%2). Nothing was changed.").arg(n, w.error),
-                  QStringLiteral("%1, but its file cannot be read").arg(transferStateText(TransferState::Completed)));
+        endVerify(MX_TR("Cannot verify %1: the file cannot be read (%2). Nothing was changed.").arg(n, maybeProgramText(w.error)),
+                  MX_TR("%1, but its file cannot be read").arg(transferStateText(TransferState::Completed)));
         return;
     }
     if (w.mismatch.isEmpty()) {
@@ -6772,16 +6838,16 @@ void Download::onVerifyWhole(const VerifyJob::Whole &w)
             m_rec.hashes.mergeFrom(h);
         }
         m_damaged = false;
-        endVerify(QStringLiteral("Verified: %1 is intact.").arg(n), QStringLiteral("%1, verified intact").arg(transferStateText(TransferState::Completed)));
+        endVerify(MX_TR("Verified: %1 is intact.").arg(n), MX_TR("%1, verified intact").arg(transferStateText(TransferState::Completed)));
         return;
     }
     qCWarning(lcEngine) << m_rec.id << "Verify File: the whole file is damaged (" << w.mismatch << "), no block hashes: asking the networks";
     m_verify.badUnits = 1;
     enterRepair(RangeSet(), RangeSet(), false, true);
-    endVerify(QStringLiteral("Verified: %1 is damaged (its %2 checksum differs), and only checksums of the whole file are known, so the damage "
+    endVerify(MX_TR("Verified: %1 is damaged (its %2 checksum differs), and only checksums of the whole file are known, so the damage "
                              "cannot be located yet. OctoMX asks the networks for block hashes (an eD2k part hash set, a tiger tree) to "
                              "download only the damaged parts again; if none can be had, Restart Download fetches it again.")
-                  .arg(n, w.mismatch.join(QStringLiteral(", "))),
+                  .arg(n, outsideText(w.mismatch.join(QStringLiteral(", ")))),
               QString());
 }
 
@@ -6799,9 +6865,9 @@ void Download::endVerify(const QString &text, const QString &status)
         m_verifyJob.release()->deleteLater();   // may be inside one of its signals
     }
     if (isFinished()) {
-        if (!status.isEmpty()) setState(TransferState(m_rec.state), status);
+        if (!status.isEmpty()) setState(TransferState(m_rec.state), TypedText::untyped(status));
     } else {
-        if (!status.isEmpty()) setVerifyNote(status, m_userPaused);
+        if (!status.isEmpty()) setVerifyNote(TypedText::untyped(status), m_userPaused);
         updateStatus();
     }
     qCInfo(lcEngine).noquote() << m_rec.id << (firstRun ? "check after an unclean stop:" : "Verify File:") << valuesMarked(m_rec, m_partPath, text);   // [iss-10]
@@ -6838,7 +6904,7 @@ bool Download::startReaddedVerify()
     if (id != m_torrentId) {
         if (!id.isEmpty()) be->removeTorrent(id, false);   // another torrent: not ours to keep
         qCWarning(lcEngine) << m_rec.id << "Verify File: the .torrent file" << userText(file) << "did not give the torrent back:" << (id.isEmpty() ? err : id);
-        m_host->notice(this, QStringLiteral("Cannot verify %1: the torrent is no longer in the BitTorrent session and its .torrent file (%2) "
+        m_host->notice(this, MX_TR("Cannot verify %1: the torrent is no longer in the BitTorrent session and its .torrent file (%2) "
                                             "does not give it back. Nothing was changed.").arg(n, QDir::toNativeSeparators(file)));
         return true;
     }
@@ -6872,7 +6938,7 @@ bool Download::startReaddedVerify()
         }
         if (++*tries > 150) {   // 30 s
             dropReadded();
-            endVerify(QStringLiteral("Cannot verify %1: BitTorrent did not take it back. Nothing was changed.").arg(quotedName(m_rec.name)),
+            endVerify(MX_TR("Cannot verify %1: BitTorrent did not take it back. Nothing was changed.").arg(quotedName(m_rec.name)),
                       transferStateText(TransferState::Completed));
             return;
         }
@@ -6902,7 +6968,7 @@ void Download::stopVerify()
     m_verify.stopped = true;
     if (m_verify.readded && !m_verify.torrent) {   // [iss-5] still waiting for the torrent to come back
         dropReadded();
-        endVerify(QStringLiteral("Verification of %1 stopped; nothing was changed.").arg(quotedName(m_rec.name)), transferStateText(TransferState::Completed));
+        endVerify(MX_TR("Verification of %1 stopped; nothing was changed.").arg(quotedName(m_rec.name)), transferStateText(TransferState::Completed));
         return;
     }
     if (m_verify.torrent) {
@@ -6911,7 +6977,7 @@ void Download::stopVerify()
     }
     if (m_verifyJob) m_verifyJob->stop();
     if (m_verify.whole || !m_verifyJob) {
-        endVerify(QStringLiteral("Verification of %1 stopped; nothing was changed.").arg(quotedName(m_rec.name)),
+        endVerify(MX_TR("Verification of %1 stopped; nothing was changed.").arg(quotedName(m_rec.name)),
                   isFinished() ? transferStateText(TransferState::Completed) : QString());
         return;
     }
@@ -6974,10 +7040,9 @@ void Download::enterRepair(const RangeSet &bad, const RangeSet &good, bool pause
     m_awaitHashSetUntil = 0;
     m_lastFindMs = 0;
     m_rec.state = int(paused ? TransferState::Paused : TransferState::Queued);
-    m_rec.statusText = transferStateText(TransferState(m_rec.state));
+    m_rec.statusText = transferStateTyped(TransferState(m_rec.state));
     if (!awaitSets)
-        setVerifyNote(QStringLiteral("%1 damaged, %2").arg(countNoun(m_verify.badUnits, m_verify.unitWord.isEmpty() ? QStringLiteral("part") : m_verify.unitWord),
-                                                           paused ? QStringLiteral("downloaded again on resume") : QStringLiteral("downloading again")),
+        setVerifyNote(MX_TT("%1 damaged, %2").arg(mx::typedNoun(m_verify.badUnits, m_verify.unitWord.isEmpty() ? MX_TR("part") : m_verify.unitWord)).arg(paused ? MX_TT("downloaded again on resume") : MX_TT("downloading again")),
                       paused);
     qCInfo(lcEngine) << m_rec.id << "repair in place:" << userText(m_repairPath) << "missing" << bad.total() << "bytes," << (awaitSets ? "waiting for block hashes" : "");
     persist(true);
@@ -7003,10 +7068,10 @@ void Download::giveUpRepair(const QString &why)
     m_userPaused = false;
     m_rec.completed = QDateTime::currentDateTime();
     m_rec.done = m_rec.size;
-    setState(TransferState::Completed, QStringLiteral("%1, but damaged: Restart Download fetches it again").arg(transferStateText(TransferState::Completed)));
+    setState(TransferState::Completed, MX_TT("%1, but damaged: Restart Download fetches it again").arg(transferStateTyped(TransferState::Completed)));
     persist(true);
-    m_host->notice(this, QStringLiteral("%1 is damaged, and %2, so nothing can be repaired; the file is not shared. Restart Download fetches it again.")
-                             .arg(quotedName(m_rec.name), why));
+    m_host->notice(this, MX_TR("%1 is damaged, and %2, so nothing can be repaired; the file is not shared. Restart Download fetches it again.")
+                             .arg(outsideText(quotedName(m_rec.name)), programText(why)));
     m_host->sharingChanged();
     m_host->finished(this);
     markDirty(true);
@@ -7035,12 +7100,17 @@ bool Download::startTorrentVerify()
             else if (fi.size() != f.size) changed << QDir::toNativeSeparators(fi.filePath());
         }
         if (!gone.isEmpty() || !changed.isEmpty()) {
-            const QString what = !gone.isEmpty() ? QStringLiteral("%1 no longer there (%2)").arg(gone.size() == 1 ? QStringLiteral("its file is") : QStringLiteral("files of it are"), gone.first())
-                                                 : QStringLiteral("%1 changed (%2)").arg(changed.size() == 1 ? QStringLiteral("its file was") : QStringLiteral("files of it were"), changed.first());
-            setState(TransferState(m_rec.state), QStringLiteral("%1, but %2: Restart Download fetches it again").arg(transferStateText(TransferState::Completed),
-                                                                                                                       gone.isEmpty() ? QStringLiteral("a file was changed") : QStringLiteral("a file is gone")));
+            // [lang-1] review 2: whole texts, the path is the only value
+            const QString text = !gone.isEmpty()
+                ? (gone.size() == 1 ? MX_TR("Cannot verify %1: its file is no longer there (%2). Nothing was changed; Restart Download fetches it again.")
+                                    : MX_TR("Cannot verify %1: files of it are no longer there (%2). Nothing was changed; Restart Download fetches it again."))
+                      .arg(n, outsideText(gone.first()))
+                : (changed.size() == 1 ? MX_TR("Cannot verify %1: its file was changed (%2). Nothing was changed; Restart Download fetches it again.")
+                                       : MX_TR("Cannot verify %1: files of it were changed (%2). Nothing was changed; Restart Download fetches it again."))
+                      .arg(n, outsideText(changed.first()));
+            setState(TransferState(m_rec.state), MX_TT("%1, but %2: Restart Download fetches it again").arg(transferStateTyped(TransferState::Completed)).arg(gone.isEmpty() ? MX_TT("a file was changed") : MX_TT("a file is gone")));
             persist(true);
-            m_host->notice(this, QStringLiteral("Cannot verify %1: %2. Nothing was changed; Restart Download fetches it again.").arg(n, what));
+            m_host->notice(this, text);
             markDirty(true);
             return true;
         }
@@ -7048,7 +7118,7 @@ bool Download::startTorrentVerify()
     m_verify.running = true;
     m_verify.torrent = true;
     m_verify.finishedFile = isFinished();
-    m_verify.unitWord = QStringLiteral("piece");
+    m_verify.unitWord = MX_TR("piece");
     m_verify.haveBefore = sn.have;
     m_verify.checksBefore = sn.checksDone;
     m_verify.total = sn.totalSize;
@@ -7091,9 +7161,9 @@ void Download::finishTorrentVerify(bool stopped)
             m_userPaused = true;
         }
         m_verify.running = false;
-        endVerify(QStringLiteral("Verification of %1 stopped: BitTorrent checks the rest when you resume it (it does not keep the earlier result "
+        endVerify(MX_TR("Verification of %1 stopped: BitTorrent checks the rest when you resume it (it does not keep the earlier result "
                                  "of the pieces it has not read again yet).").arg(n),
-                  QStringLiteral("check goes on when resumed"));
+                  MX_TR("check goes on when resumed"));
         return;
     }
     const TorrentSnapshot &sn = m_torrent->snap();
@@ -7122,30 +7192,32 @@ void Download::finishTorrentVerify(bool stopped)
     if (lost == 0) {
         const bool all = sn.finished || m_verify.finishedFile;
         const bool readded = m_verify.readded;
-        endVerify(all ? QStringLiteral("Verified: %1 is intact.").arg(n)
-                      : QStringLiteral("Verified: the %1 of %2 received so far are intact.").arg(humanBytes(sn.totalDone), n),
-                  m_verify.finishedFile ? QStringLiteral("%1, verified intact").arg(transferStateText(TransferState::Completed)) : QStringLiteral("intact"));
+        endVerify(all ? MX_TR("Verified: %1 is intact.").arg(n)
+                      : MX_TR("Verified: the %1 of %2 received so far are intact.").arg(humanBytes(sn.totalDone), n),
+                  m_verify.finishedFile ? MX_TR("%1, verified intact").arg(transferStateText(TransferState::Completed)) : MX_TR("intact"));
         if (readded) dropReadded();   // [iss-5] intact: as it was, out of the session
         return;
     }
-    const QString damage = QStringLiteral("%1 of %2 (%3)").arg(countNoun(lost, QStringLiteral("piece")), n, humanBytes(lostBytes));
-    const QString verb = lost == 1 ? QStringLiteral("was") : QStringLiteral("were");
+    const QString damage = MX_TR("%1 of %2 (%3)").arg(countNoun(lost, MX_TR("piece")), n, humanBytes(lostBytes));
     if (m_verify.finishedFile) {
         // unfinished again: the swarm (and the other networks, through the engine) fetch the pieces
         m_rec.completed = QDateTime();
         m_rec.state = int(TransferState::Queued);
-        m_rec.statusText = transferStateText(TransferState::Queued);
+        m_rec.statusText = transferStateTyped(TransferState::Queued);
         m_userPaused = false;
         m_damaged = false;
-        setVerifyNote(QStringLiteral("%1 damaged, downloading again").arg(countNoun(lost, QStringLiteral("piece"))), false);
-        endVerify(QStringLiteral("Verified: %1 %2 damaged; %3 being downloaded again.").arg(damage, verb, lost == 1 ? QStringLiteral("it is") : QStringLiteral("they are")),
+        setVerifyNote(MX_TT("%1 damaged, downloading again").arg(mx::typedNoun(lost, MX_TR("piece"))), false);
+        endVerify(lost == 1 ? MX_TR("Verified: %1 was damaged; it is being downloaded again.").arg(programText(damage))
+                            : MX_TR("Verified: %1 were damaged; they are being downloaded again.").arg(programText(damage)),
                   QString());
         return;
     }
     const bool paused = m_userPaused;
-    endVerify(paused ? QStringLiteral("Verified: %1 %2 damaged; %3 downloaded again when you resume it.").arg(damage, verb, lost == 1 ? QStringLiteral("it will be") : QStringLiteral("they will be"))
-                     : QStringLiteral("Verified: %1 %2 damaged; %3 being downloaded again.").arg(damage, verb, lost == 1 ? QStringLiteral("it is") : QStringLiteral("they are")),
-              QStringLiteral("%1 damaged, %2").arg(countNoun(lost, QStringLiteral("piece")), paused ? QStringLiteral("downloaded again on resume") : QStringLiteral("downloading again")));
+    endVerify(paused ? (lost == 1 ? MX_TR("Verified: %1 was damaged; it will be downloaded again when you resume it.").arg(programText(damage))
+                                  : MX_TR("Verified: %1 were damaged; they will be downloaded again when you resume it.").arg(programText(damage)))
+                     : lost == 1 ? MX_TR("Verified: %1 was damaged; it is being downloaded again.").arg(programText(damage))
+                                 : MX_TR("Verified: %1 were damaged; they are being downloaded again.").arg(programText(damage)),
+              MX_TR("%1 damaged, %2").arg(countNoun(lost, MX_TR("piece")), paused ? MX_TR("downloaded again on resume") : MX_TR("downloading again")));
 }
 
 // ============================================================================ [ver-1] Restart Download
@@ -7157,12 +7229,12 @@ bool Download::canRestart(QString *why) const
         return false;
     };
     if (streamRestricts())   // [str-1]
-        return no(QStringLiteral("It is a stream: it fetches only what the player reads. Stop it and select the result again."));
-    if (m_restartPending) return no(QStringLiteral("It is starting again from zero now."));
-    if (isRenaming()) return no(QStringLiteral("It is being renamed now; restart it in a moment."));   // [iss-12]
-    if (TransferState(m_rec.state) == TransferState::Cancelled) return no(QStringLiteral("It was cancelled."));
-    if (m_completing) return no(QStringLiteral("It is being finished now; try again in a moment."));
-    if (!m_movingTo.isEmpty()) return no(QStringLiteral("Its files are being moved now; try again in a moment."));
+        return no(MX_TR("It is a stream: it fetches only what the player reads. Stop it and select the result again."));
+    if (m_restartPending) return no(MX_TR("It is starting again from zero now."));
+    if (isRenaming()) return no(MX_TR("It is being renamed now; restart it in a moment."));   // [iss-12]
+    if (TransferState(m_rec.state) == TransferState::Cancelled) return no(MX_TR("It was cancelled."));
+    if (m_completing) return no(MX_TR("It is being finished now; try again in a moment."));
+    if (!m_movingTo.isEmpty()) return no(MX_TR("Its files are being moved now; try again in a moment."));
     return true;
 }
 
@@ -7185,7 +7257,7 @@ DownloadRecord Download::restartRecord() const
     r.added = m_rec.added;
     r.sortOrder = m_rec.sortOrder;
     r.state = int(TransferState::Queued);
-    r.statusText = transferStateText(TransferState::Queued);
+    r.statusText = transferStateTyped(TransferState::Queued);
     // a torrent's place comes from its metadata again; a part file's when it completes
     if (torrentData(m_torrent != nullptr, m_part != nullptr, m_partPath, m_torrentId)) r.savePath = m_rec.savePath;
     return r;
@@ -7208,9 +7280,9 @@ bool Download::canEditTrackers(QString *why) const
     const TorrentBackend *be = m_host->backend();
     const QString id = trackerTorrent();
     const bool link = m_rec.uri.startsWith(QLatin1String("magnet:"), Qt::CaseInsensitive) || m_rec.uri.endsWith(QLatin1String(".torrent"), Qt::CaseInsensitive);
-    if (!be || (id.isEmpty() && !link && m_pendingTorrentUrl.isEmpty())) return no(QStringLiteral("It does not come from BitTorrent."));
-    if (m_restartPending) return no(QStringLiteral("It is starting again from zero now."));
-    if (isFinished() && !be->torrents().contains(id)) return no(QStringLiteral("Its torrent is not shared any more."));
+    if (!be || (id.isEmpty() && !link && m_pendingTorrentUrl.isEmpty())) return no(MX_TR("It does not come from BitTorrent."));
+    if (m_restartPending) return no(MX_TR("It is starting again from zero now."));
+    if (isFinished() && !be->torrents().contains(id)) return no(MX_TR("Its torrent is not shared any more."));
     return true;
 }
 

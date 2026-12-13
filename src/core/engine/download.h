@@ -149,7 +149,7 @@ public:
     // a removal registered in an earlier session (stored state): true with its mode
     bool pendingRemoval(FileRemoval *mode, bool *keepIfFinished) const;
     void clearPendingRemoval() { m_removeMode = -1; m_removeKeepIfFinished = false; }   // it is being done now
-    static QString removalStatusText() { return QStringLiteral("Moving... (it is removed when the move ends)"); }
+    static TypedText removalStatusText() { return MX_TT("Moving... (it is removed when the move ends)"); }
     void stopFinishing();                // RetryWait: the move is not tried again
     // [ui-j] a finished row that points to a file the download did not create (already in the library)
     void setNotOwned(bool on) { m_notOwned = on; }
@@ -371,7 +371,7 @@ public:
     bool streamTrustsReceived() const;
     // The stream ends: keep = it becomes a normal download (fetches the rest, completes into `dir`)
     void endStream(bool keep, const QString &dir);
-    void setStreamNote(const QString &text) { m_streamNote = text; }
+    void setStreamNote(const TypedText &text) { m_streamNote = text; }
     // no player for a while: every source is let go (a torrent pauses); a player that comes back
     // opens them again
     void setStreamIdle(bool idle);
@@ -404,7 +404,7 @@ private:
     QList<StreamRead> m_streamGiven;           // as the stream service gave them
     RangeSet m_streamWant;                    // union of [pos, end) of every read
     RangeSet m_streamUrgentWaiting;           // [pos, urgentEnd) of the reads whose player waits: endgame only there
-    QString m_streamNote;                     // "Streaming: ..." text the stream service sets
+    TypedText m_streamNote;                    // "Streaming: ..." text the stream service sets
     QBitArray m_streamGot;                    // torrent pieces finished (events, fresher than the snapshot)
     // A finished piece is not at once in its file (the backend verifies it in memory and writes it
     // later): a player gets the pieces the backend confirmed in the file (confirmPiecesOnDisk)
@@ -426,14 +426,14 @@ private:
     SourceSlot *slotFor(const QString &key) const;
     void openMoreSources();
     void openSlot(SourceSlot *s);
-    void closeSlot(SourceSlot *s, bool failed, const QString &why);
+    void closeSlot(SourceSlot *s, bool failed, const TypedText &why);
     void closeAllSources(const QString &code = QStringLiteral("dropped"));   // [up-1] code: RangeSource::setCloseReason
     void connectSource(SourceSlot *s);
     void onSourceState(SourceSlot *s);
     void onSourceData(SourceSlot *s, qint64 off, const QByteArray &bytes);
     void onSourceFinished(SourceSlot *s, qint64 off, qint64 len, bool ok, const QString &err);
-    void strike(SourceSlot *s, const QString &why);
-    void ban(SourceSlot *s, const QString &why);
+    void strike(SourceSlot *s, const TypedText &why);
+    void ban(SourceSlot *s, const TypedText &why);
     void cancelSlotRequests(SourceSlot *s, const QString &why);
     void mapSourcesToFiles();
     bool mapSlot(SourceSlot *s);
@@ -511,8 +511,8 @@ private:
     void finishTorrentVerify(bool stopped);
     void enterRepair(const RangeSet &bad, const RangeSet &good, bool paused, bool awaitSets);
     void giveUpRepair(const QString &why);
-    QString verifyStatusText() const;
-    void setVerifyNote(const QString &text, bool sticky);
+    TypedText verifyStatusText() const;
+    void setVerifyNote(const TypedText &text, bool sticky);
     void keepBlockHashes(qint64 tthUnit, const QList<QByteArray> &tthLevel, const QList<QByteArray> &ed2kParts, const FileHashes &file);
     void completeTorrent();
     void publishLinks(const FileHashes &all);
@@ -523,8 +523,8 @@ private:
     void tryPromote();
     // status
     void updateStatus();
-    void setState(TransferState st, const QString &text);
-    void setError(const QString &text, bool pauseIt);
+    void setState(TransferState st, const TypedText &text);   // [lang-1] review 3: typed
+    void setError(const TypedText &text, bool pauseIt);
     void markDirty(bool important = false);
     void setSharePaused(bool paused);   // [iss-5]
     void syncSharePause();              // [iss-5] the backend follows the user's choice (a restart without resume data ...)
@@ -561,7 +561,7 @@ private:
     // [ver-1]
     VerifyRun m_verify;
     std::unique_ptr<VerifyJob> m_verifyJob;
-    QString m_verifyNote;                      // the outcome of the last check, for the status text
+    TypedText m_verifyNote;                     // the outcome of the last check, for the status text
     qint64 m_verifyNoteUntilMs = 0;            // ... of a running download: shown this long
     QString m_repairPath;                      // a finished file being repaired in place (persisted)
     bool m_damaged = false;                    // finished, known damaged, could not be repaired (persisted): not shared
@@ -673,8 +673,8 @@ private:
     void sourceRows(QList<TransferSource> &out, QSet<int> &nets, int *active, qint64 now) const;
     void torrentRows(QList<TransferSource> &out, QSet<int> &nets, int *active) const;
     void discoveryRows(QList<TransferSource> &out) const;
-    QString sourceStatus(const SourceSlot *s, qint64 now, int *rank) const;
-    QString discoveryText(qint64 now) const;
+    TypedText sourceStatus(const SourceSlot *s, qint64 now, int *rank) const;
+    TypedText discoveryText(qint64 now) const;
     bool provisionalUsable(const SourceSlot *s) const;
     void considerProvisional(qint64 now);
     void enforceQueueLimit(SourceSlot *s);
@@ -696,10 +696,10 @@ private:
     int m_nameCandidates = 0;                  // candidate sources the name searches found
     qint64 m_lastAskMs = 0;                    // last findSources round (for "next search in")
     qint64 m_lastTrustedDataMs = 0;
-    QString fetchingFromIndexText() const;
-    static QString summaryPeerStatus(const QList<TransferSource> &rest);
-    QString indexNote() const;
-    QString trackerNote() const;               // ", 4 trackers report no seeds"
+    TypedText fetchingFromIndexText() const;
+    static TypedText summaryPeerStatus(const QList<TransferSource> &rest);
+    // [lang-1] review 3: the head, then " (<index> reported 3 seeds, 5 peers)" and ", 4 trackers report no seeds"
+    TypedText withSourceNotes(const TypedText &head, bool withTrackers) const;
     void logShares() const;                 // " (LimeTorrents reported 6 seeds, 4 peers)"
     int m_indexSeeds = -1, m_indexPeers = -1;  // swarm numbers a torrent index reported
     QString m_indexName;
@@ -745,7 +745,8 @@ private:
     qint64 m_promoteSinceMs = 0;              // the current metadata fetch started (or was adopted)
     qint64 m_promoteAnnounceMs = 0;           // last re-announce of it
     int m_promotePeersMax = 0;                // most peers it had connected
-    QString m_btNote;                         // the last thing that happened to a torrent, for the row
+    TypedText m_btNote;                        // the last thing that happened to a torrent, for the row
+    TypedText m_btNoteShort;                   // [lang-1] the same without "tried again in ...", one whole text of ours
     QString m_restorePromote;                 // promotion torrent of the last session (adopted on restore)
     bool m_restorePromoteTrusted = false;
     void addBtCandidate(const QByteArray &btih);
@@ -756,15 +757,15 @@ private:
     qint64 promoteLimitMs(qint64 now) const;  // how long the current fetch gets before the next candidate
     QString btLabel(const QByteArray &btih) const;
     bool btCandidateKnown() const;
-    QString btPartStatus(qint64 now) const;   // the BitTorrent row while the part file runs
-    QString btSwarmStatus() const;            // the BitTorrent summary row of a torrent download
+    TypedText btPartStatus(qint64 now) const;   // the BitTorrent row while the part file runs
+    TypedText btSwarmStatus() const;           // the BitTorrent summary row of a torrent download
     QByteArray m_promoteBlocked;              // a torrent promotion cannot take (exists already / cannot be added)
     QHash<QByteArray, QString> m_btTorrentUrls;   // .torrent URLs of candidate torrents (Internet Archive & co.)
     QString m_promoteUrl;                     // .torrent of a candidate torrent being fetched for promotion
     QByteArray m_promoteExpect;               // its info-hash
     FileHashes m_candidateHints;              // hint kinds that came from copies matched by name and size
     bool m_stalledSwap = false;               // the torrent gave no file list: the other copy's hashes judge
-    void candidateFailed(SourceSlot *c, const QString &why);
+    void candidateFailed(SourceSlot *c, const TypedText &why);
     void candidateConfirmed(SourceSlot *c);
     void dropNetwork(int fam, const QString &why);
     bool candidateCapped(const SourceSlot *s, RangeSet *allowed) const;
@@ -792,7 +793,7 @@ private:
     QHash<int, NameNetStat> m_nameStats;      // by Net
     QStringList m_wantFileLists;
     qint64 m_lastNameSearchMs = 0;
-    QString nameSearchNote(int net, qint64 now) const;
+    TypedText nameSearchNote(int net, qint64 now) const;
     bool lacksSources(qint64 now) const;
     // [iss-12] Rename... (download_rename.cpp)
     QString m_origName;                        // the name before the first rename (empty: never renamed), persisted

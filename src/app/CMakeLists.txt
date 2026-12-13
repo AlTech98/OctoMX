@@ -13,6 +13,11 @@ add_executable(octomx
 )
 target_link_libraries(octomx PRIVATE mxui mxmock mxapi Qt6::Widgets Qt6::Network)
 
+# [lang-1] the texts of the settings schema for tools/lang/collect.py (tools/lang-update.sh, tools/lang/check_all.sh:
+# the ctest lang_checks and tools/release.sh); not installed, built only when asked for
+add_executable(mx_langdump EXCLUDE_FROM_ALL ${CMAKE_SOURCE_DIR}/tools/lang/lang_dump.cpp)
+target_link_libraries(mx_langdump PRIVATE mxapi Qt6::Core)
+
 if(NOT MX_UI_ONLY AND TARGET mxcore)
     target_link_libraries(octomx PRIVATE mxcore)
     target_compile_definitions(octomx PRIVATE MX_HAVE_CORE)

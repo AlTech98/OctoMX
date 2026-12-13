@@ -12,6 +12,7 @@
 #include "mx/diagnostics.h"
 #include "mx/trackers.h"
 #include "mx/types.h"
+#include "mx/ui_text.h"
 
 namespace mx {
 
@@ -236,7 +237,7 @@ public:
     virtual QString preparePreview(const QString &id, int fileIndex, QString *error)
     {
         Q_UNUSED(id) Q_UNUSED(fileIndex)
-        if (error) *error = tr("Preview is not supported by this core.");
+        if (error) *error = MX_TR("Preview is not supported by this core.");
         return QString();
     }
 
@@ -268,7 +269,7 @@ public:
     virtual bool canVerifyDownload(const QString &id, QString *why = nullptr) const
     {
         Q_UNUSED(id)
-        if (why) *why = tr("This core cannot verify downloads.");
+        if (why) *why = MX_TR("This core cannot verify downloads.");
         return false;
     }
     virtual bool verifyDownload(const QString &id) { Q_UNUSED(id) return false; }
@@ -280,7 +281,7 @@ public:
     virtual bool canRestartDownload(const QString &id, QString *why = nullptr) const
     {
         Q_UNUSED(id)
-        if (why) *why = tr("This core cannot restart downloads.");
+        if (why) *why = MX_TR("This core cannot restart downloads.");
         return false;
     }
     virtual bool restartDownload(const QString &id) { Q_UNUSED(id) return false; }
@@ -294,7 +295,7 @@ public:
     virtual bool canEditTrackers(const QString &id, QString *why = nullptr) const
     {
         Q_UNUSED(id)
-        if (why) *why = tr("This core cannot change trackers.");
+        if (why) *why = MX_TR("This core cannot change trackers.");
         return false;
     }
     virtual void requestTrackers(const QString &id) { Q_UNUSED(id) }
@@ -317,13 +318,13 @@ public:
     virtual bool canRenameDownload(const QString &id, QString *why = nullptr) const
     {
         Q_UNUSED(id)
-        if (why) *why = tr("This core cannot rename downloads.");
+        if (why) *why = MX_TR("This core cannot rename downloads.");
         return false;
     }
     virtual bool renameDownload(const QString &id, const QString &newName, const QString &inner = QString(), QString *error = nullptr)
     {
         Q_UNUSED(id) Q_UNUSED(newName) Q_UNUSED(inner)
-        if (error) *error = tr("This core cannot rename downloads.");
+        if (error) *error = MX_TR("This core cannot rename downloads.");
         return false;
     }
 signals:

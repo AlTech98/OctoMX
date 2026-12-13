@@ -687,7 +687,9 @@ QList<SettingDef> buildSchema()
     B.b(misc::FlashTaskbar, true, "Flash the taskbar button on events");
     B.b(misc::AlwaysOnTop, false, "Always on top");
     B.b(misc::PreventSleep, false, "Prevent sleep while transferring"); B.hide();   // [ui-h] nothing reads it: off the UI
-    B.s(misc::Language, QStringLiteral("en"), "Language", true); B.hide();   // [ui-h] nothing reads it: off the UI
+    // [lang-1] the interface language: "system" (the system's when OctoMX ships it, else English), "en" or a
+    // shipped language ("it" ...); read at start by src/ui/kit/translation.cpp, chosen in Settings ▸ Appearance
+    B.s(misc::Language, QStringLiteral("system"), "Language", true);
     B.e(misc::LogLevel, QStringLiteral("info"), L({"warning", "info", "debug"}), "Log level");
     B.i(misc::LogMaxSizeMB, 5, 1, 1024, "Log file size limit (MB)");
     B.i(misc::LogKeepFiles, 5, 1, 100, "Old log files kept");

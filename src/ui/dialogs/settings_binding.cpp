@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "ui/kit/core_text.h"
 #include "ui/dialogs/settings_binding.h"
 
 #include <QtCore/QDir>
@@ -373,7 +374,7 @@ QWidget *SettingsBinder::bind(QWidget *c, const QString &key, SettingType fallba
     if (auto *cb = qobject_cast<QComboBox *>(c)) {
         if (cb->count() == 0 && def && t == SettingType::Enum) {
             for (int i = 0; i < def->choices.size(); ++i)
-                cb->addItem(def->choiceLabels.value(i, def->choices.at(i)), def->choices.at(i));
+                cb->addItem(settingText(def->choiceLabels.value(i, def->choices.at(i))), def->choices.at(i));
         }
         add({c}, {key}, [this, cb, key, t] {
             QSignalBlocker b(cb);
@@ -430,7 +431,7 @@ QWidget *SettingsBinder::bind(QWidget *c, const QString &key, SettingType fallba
             switch (t) {
             case SettingType::StringList: return listToText(v.toStringList());
             case SettingType::Map: return mapToText(v.toMap());
-            case SettingType::Bytes: return v.toByteArray().size() == 1 ? tr("(1 byte)") : tr("(%1 bytes)").arg(v.toByteArray().size());   // [qa-2]
+            case SettingType::Bytes: return tr("(%n byte(s))", nullptr, int(v.toByteArray().size()));   // [qa-2]
             default: return v.toString();
             }
         };

@@ -3,6 +3,7 @@
 #include "ed2k_io.h"
 #include "ed2k_opcodes.h"
 #include "ed2k_tags.h"
+#include "mx/ui_text.h"
 
 #include <QtCore/QRegularExpression>
 #include <zlib.h>
@@ -24,7 +25,7 @@ bool parseServerMet(const QByteArray &data, QList<ServerInfo> *out, QString *err
         return false;
     }
     const quint32 count = r.u32();
-    if (!r.ok() || count > 100000) { if (error) *error = QStringLiteral("bad server count"); return false; }
+    if (!r.ok() || count > 100000) { if (error) *error = MX_TR("bad server count"); return false; }
     QList<ServerInfo> list;
     for (quint32 i = 0; i < count && r.ok(); ++i) {
         ServerInfo s;
@@ -64,7 +65,7 @@ bool parseServerMet(const QByteArray &data, QList<ServerInfo> *out, QString *err
         if (s.port == 0 || (s.ip == 0 && s.dynHost.isEmpty())) continue;
         list.append(s);
     }
-    if (list.isEmpty() && count > 0) { if (error) *error = QStringLiteral("no valid server entries"); return false; }
+    if (list.isEmpty() && count > 0) { if (error) *error = MX_TR("no valid server entries"); return false; }
     if (out) *out = list;
     return true;
 }
@@ -128,7 +129,7 @@ bool parseServerMetDownload(const QByteArray &data, QList<ServerInfo> *out, QStr
 {
     if (data.size() >= 2 && quint8(data[0]) == 0x1F && quint8(data[1]) == 0x8B) {
         QByteArray plain;
-        if (!gunzip(data, &plain)) { if (error) *error = QStringLiteral("corrupt gzip"); return false; }
+        if (!gunzip(data, &plain)) { if (error) *error = MX_TR("corrupt gzip"); return false; }
         return parseServerMet(plain, out, error);
     }
     return parseServerMet(data, out, error);

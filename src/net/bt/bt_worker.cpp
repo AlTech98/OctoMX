@@ -7,6 +7,7 @@
 #include "mx/download_order.h"   // [dl-1]
 #include "mx/durable_file.h"     // [safe-1]
 #include "mx/log_text.h"
+#include "mx/ui_text.h"
 
 #include <QtCore/QDir>
 #include <climits>
@@ -123,8 +124,8 @@ TorrentSnapshot snapshotFromParams(const lt::add_torrent_params &atp, const Reco
     s.state = userPaused ? TransferState::Paused : TransferState::Queued;
     s.statusText = transferStateText(s.state);
     if (rec.startAfter > QDateTime::currentMSecsSinceEpoch())   // [i2p-1]
-        s.statusText = QStringLiteral("Starts at %1: a change to or from I2P waits, so that it is not seen")
-                           .arg(QDateTime::fromMSecsSinceEpoch(rec.startAfter + 59999).toString(QStringLiteral("HH:mm")));
+        s.statusText = MX_TR("Starts at %1: a change to or from I2P waits, so that it is not seen")
+                           .arg(outsideText(QDateTime::fromMSecsSinceEpoch(rec.startAfter + 59999).toString(QStringLiteral("HH:mm"))));
     if (ti && ti->is_valid()) {
         s.hasMetadata = true;
         s.pieceLength = ti->piece_length();
@@ -1237,7 +1238,7 @@ void Worker::mergeTrackers(const QString &id, const std::vector<std::string> &tr
     t->resumeDirty = true;
 }
 
-void Worker::endUploads(const QString &id, const QString &why)
+void Worker::endUploads(const QString &id, const TypedText &why)
 {
     QList<TransferInfo> changed;
     QStringList finished;
@@ -1319,7 +1320,7 @@ void Worker::checkSharing(Torrent &t)
         t.rec.notShared = true;
         dirty = true;
         qCInfo(lcBt) << "not seeding" << t.id << "any more:" << userText(QFileInfo(gone).fileName()) << "is no longer shared";
-        endUploads(t.id, QStringLiteral("Stopped: the file is no longer shared"));
+        endUploads(t.id, MX_TT("Stopped: the file is no longer shared"));
         t.h.unset_flags(lt::torrent_flags::auto_managed);
         t.h.pause();
         t.resumeDirty = true;
@@ -1511,7 +1512,7 @@ void Worker::setSeedingPaused(const QString &id, bool paused)
         t->pauseAfterCheck = false;
         t->h.unset_flags(lt::torrent_flags::auto_managed);
         t->h.pause();
-        endUploads(t->id, QStringLiteral("Stopped: seeding paused"));
+        endUploads(t->id, MX_TT("Stopped: seeding paused"));
     } else {
         t->h.clear_error();
         // the seeding limits and the shared-files rule decide as before: a torrent they stopped stays stopped
@@ -1633,12 +1634,12 @@ void Worker::moveStorage(const QString &id, const QString &dir)
         return;
     if (t && t->renaming) {   // [iss-12] refused while its files move (the facade refuses it too)
         post([sink = m_sink, id, dir] {
-            sink->wStorageMoved(id, dir, false, QStringLiteral("its files are being renamed now; move it in a moment"));
+            sink->wStorageMoved(id, dir, false, MX_TR("its files are being renamed now; move it in a moment"));
         });
         return;
     }
     if (!t || !t->inSession) {
-        post([sink = m_sink, id, dir] { sink->wStorageMoved(id, dir, false, QStringLiteral("unknown torrent")); });
+        post([sink = m_sink, id, dir] { sink->wStorageMoved(id, dir, false, MX_TR("unknown torrent")); });
         return;
     }
     t->h.move_storage(dir.toStdString(), lt::move_flags_t::fail_if_exist);
@@ -2757,10 +2758,10 @@ void Worker::handleAlert(lt::alert *a)
         auto *ma = static_cast<lt::storage_moved_failed_alert *>(a);
         if (Torrent *t = find(ma->handle); t && t->naming > 0) {   // [iss-12] a step of decideNames()
             if (!t->removing)
-                namingStep(*t, false, ma->error ? qs(ma->error.message()) : QStringLiteral("the folder is taken"));
+                namingStep(*t, false, ma->error ? qs(ma->error.message()) : MX_TR("the folder is taken"));
         } else if (t) {
             // fail_if_exist reports a collision with an empty error code ("Success")
-            QString msg = !ma->error ? QStringLiteral("a file of that name already exists at the target") : qs(ma->error.message());
+            QString msg = !ma->error ? MX_TR("a file of that name already exists at the target") : qs(ma->error.message());
             if (ma->file_path() && *ma->file_path()) msg += QStringLiteral(" (%1)").arg(QString::fromUtf8(ma->file_path()));
             post([sink = m_sink, id = t->id, msg] { sink->wStorageMoved(id, QString(), false, msg); });
         }
@@ -3071,22 +3072,25 @@ void Worker::refreshChannels(Torrent &t, qint64 nowMs, const std::vector<lt::pee
         if (pi.source & lt::peer_info::lsd) ++fromLsd;
         if (pi.connection_type == lt::peer_info::web_seed || pi.connection_type == lt::peer_info::http_seed) ++webConnected;
     }
-    auto row = [](const QString &name, const QString &conn, const QString &status, Net net = Net::BitTorrent) {
+    // [lang-1] review 2: a host name is the tracker's or the web seed's own, every other name a text of ours
+    auto row = [](const QString &name, const QString &conn, const TypedText &status, Net net = Net::BitTorrent, bool host = false) {
         TransferSource r;
         r.net = net;
         r.user.net = net;
         r.user.name = name;
+        r.ownName = !host;
         r.connection = conn;
+        r.ownConnection = true;
         r.statusText = status;
         return r;
     };
     const bool paused = (t.st.flags & lt::torrent_flags::paused) != lt::torrent_flags_t{};
     if (m_cfg.dht) {
-        QString st;
-        if (!m_online || paused) st = QStringLiteral("Idle");
-        else if (fromDht > 0) st = QStringLiteral("%1 peer%2 connected").arg(fromDht).arg(fromDht == 1 ? "" : "s");
-        else if (m_dhtNodes > 0) st = QStringLiteral("Waiting for Network Reply... (%1)").arg(countNoun(m_dhtNodes, QStringLiteral("node")));
-        else st = QStringLiteral("Connecting to the DHT...");
+        TypedText st;
+        if (!m_online || paused) st = MX_TT("Idle");
+        else if (fromDht > 0) st = MX_TT("%1 connected").arg(typedNoun(fromDht, MX_TR("peer")));
+        else if (m_dhtNodes > 0) st = MX_TT("Waiting for Network Reply... (%1)").arg(typedNoun(m_dhtNodes, MX_TR("node")));
+        else st = MX_TT("Connecting to the DHT...");
         t.channels << row(QStringLiteral("DHT"), QStringLiteral("DHT"), st);
     }
     // tracker states change slowly; asking libtorrent for them is a round trip to its thread
@@ -3117,18 +3121,18 @@ void Worker::refreshChannels(Torrent &t, qint64 nowMs, const std::vector<lt::pee
                 seeds = qMax(seeds, ih.scrape_complete);
                 leechers = qMax(leechers, ih.scrape_incomplete);
             }
-            QString st;
+            TypedText st;
             if (working) {
-                st = (seeds >= 0 || leechers >= 0) ? QStringLiteral("Working (%1, %2)").arg(countNoun(qMax(0, seeds), QStringLiteral("seed")), countNoun(qMax(0, leechers), QStringLiteral("peer")))
-                                                   : QStringLiteral("Working");
+                st = (seeds >= 0 || leechers >= 0) ? MX_TT("Working (%1, %2)").arg(typedNoun(qMax(0, seeds), MX_TR("seed"))).arg(typedNoun(qMax(0, leechers), MX_TR("peer")))
+                                                   : MX_TT("Working");
             } else if (updating) {
-                st = QStringLiteral("Waiting for Network Reply...");
+                st = MX_TT("Waiting for Network Reply...");
             } else if (!err.isEmpty()) {
-                st = QStringLiteral("Unavailable (%1)").arg(err.left(60));
+                st = MX_TT("Unavailable (%1)").user(err.left(60));   // the tracker's or libtorrent's words
             } else {
-                st = contacted ? QStringLiteral("Not working") : QStringLiteral("Not contacted yet");
+                st = contacted ? MX_TT("Not working") : MX_TT("Not contacted yet");
             }
-            t.trackerRows << row(host, QStringLiteral("Tracker"), st);
+            t.trackerRows << row(host, MX_TR("Tracker"), st, Net::BitTorrent, true);
             // [diag-1]
             TrackerDiag td = t.trk.value(url);
             td.host = host;
@@ -3149,17 +3153,17 @@ void Worker::refreshChannels(Torrent &t, qint64 nowMs, const std::vector<lt::pee
     }
     t.channels << t.trackerRows;
     if (fromTracker > 0 && !t.trackerRows.isEmpty())
-        t.channels.last().statusText += QStringLiteral(", %1 peer%2 via trackers").arg(fromTracker).arg(fromTracker == 1 ? "" : "s");
+        t.channels.last().statusText = MX_TT("%1, %2 via trackers").arg(t.channels.last().statusText.toTyped()).arg(typedNoun(fromTracker, MX_TR("peer")));   // [lang-1] review 2
     if (fromPex > 0)
-        t.channels << row(QStringLiteral("Peer exchange"), QStringLiteral("PEX"), QStringLiteral("%1 peer%2 connected").arg(fromPex).arg(fromPex == 1 ? "" : "s"));
+        t.channels << row(MX_TR("Peer exchange"), QStringLiteral("PEX"), MX_TT("%1 connected").arg(typedNoun(fromPex, MX_TR("peer"))));
     if (fromLsd > 0)
-        t.channels << row(QStringLiteral("Local peers"), QStringLiteral("LSD"), QStringLiteral("%1 peer%2 connected").arg(fromLsd).arg(fromLsd == 1 ? "" : "s"));
+        t.channels << row(MX_TR("Local peers"), QStringLiteral("LSD"), MX_TT("%1 connected").arg(typedNoun(fromLsd, MX_TR("peer"))));
     if (t.ti && webConnected == 0 && m_cfg.webSeeds) {
         int n = 0;
         for (const QString &url : std::as_const(t.webSeeds)) {
             if (++n > 6) break;
             const QString host = QUrl(url).host().isEmpty() ? url.left(40) : QUrl(url).host();
-            t.channels << row(host, QStringLiteral("Web seed"), paused ? QStringLiteral("Idle") : QStringLiteral("Not connected"), Net::Http);
+            t.channels << row(host, MX_TR("Web seed"), paused ? MX_TT("Idle") : MX_TT("Not connected"), Net::Http, true);
         }
     }
 }
@@ -3211,29 +3215,31 @@ void Worker::refreshPeers(Torrent &t, qint64 nowMs, QList<TransferInfo> &upChang
         if (pi.connection_type == lt::peer_info::web_seed || pi.connection_type == lt::peer_info::http_seed) {
             src.net = Net::Http;   // [engine-4] a web seed is an HTTP server, listed as such
             src.user.net = Net::Http;
-            src.user.name = QStringLiteral("Web seed %1").arg(addr);
+            src.user.name = MX_TR("Web seed %1").arg(outsideText(addr));
+            src.ownName = true;   // [lang-1]
         }
         src.bytes = pi.total_download;
         src.rateBps = pi.down_speed;
         QString conn = overI2p ? QStringLiteral("I2P") : (pi.flags & lt::peer_info::utp_socket) ? QStringLiteral("uTP") : QStringLiteral("TCP");
         if (pi.flags & (lt::peer_info::rc4_encrypted | lt::peer_info::plaintext_encrypted))
-            conn += QStringLiteral(" (encrypted)");
+            conn = MX_TR("%1 (encrypted)").arg(conn);   // [lang-1] review 2: one text
         src.connection = conn;
+        src.ownConnection = true;
         // [core-5] the original WinMX wording of the Transfers window (UI_SPEC 8.7), not libtorrent states
         if (pi.flags & lt::peer_info::connecting)
-            src.statusText = QStringLiteral("Connecting to Remote User");
+            src.statusText = MX_TT("Connecting to Remote User");
         else if (pi.flags & lt::peer_info::handshake)
-            src.statusText = QStringLiteral("Connected, Negotiating...");
+            src.statusText = MX_TT("Connected, Negotiating...");
         else if (pi.down_speed > 0)
-            src.statusText = QStringLiteral("Transferring");
+            src.statusText = MX_TT("Transferring");
         else if ((pi.flags & lt::peer_info::interesting) && (pi.flags & lt::peer_info::remote_choked))
-            src.statusText = QStringLiteral("Remotely Queued");
+            src.statusText = MX_TT("Remotely Queued");
         else if (pi.flags & lt::peer_info::interesting)
-            src.statusText = QStringLiteral("Waiting for Network Reply...");
+            src.statusText = MX_TT("Waiting for Network Reply...");
         else if (pi.flags & lt::peer_info::seed)
-            src.statusText = QStringLiteral("Connected (complete source)");
+            src.statusText = MX_TT("Connected (complete source)");
         else
-            src.statusText = QStringLiteral("Connected, Negotiating...");
+            src.statusText = MX_TT("Connected, Negotiating...");
         t.sources.append(src);
 
         // uploads: one row per peer currently receiving data from us
@@ -3289,10 +3295,10 @@ void Worker::refreshPeers(Torrent &t, qint64 nowMs, QList<TransferInfo> &upChang
         ti.rateUpBps = pi.payload_up_speed;
         if (pi.payload_up_speed <= 0 && wants && chokedByUs) {
             ti.state = TransferState::Queued;
-            ti.statusText = QStringLiteral("Queued");
+            ti.statusText = MX_TT("Queued");
         } else {
             ti.state = TransferState::Transferring;
-            ti.statusText = pi.payload_up_speed > 0 ? QStringLiteral("Uploading") : QStringLiteral("Uploading (waiting)");
+            ti.statusText = pi.payload_up_speed > 0 ? MX_TT("Uploading") : MX_TT("Uploading (waiting)");
         }
         ti.peer = src.user;
         TransferSource us = src;
@@ -3337,10 +3343,10 @@ void Worker::sweepUploads(qint64 nowMs, const QSet<QString> &refreshed, const QS
                 fin.sources.first().rateBps = 0;
             if ((fin.size > 0 && fin.done >= fin.size) || it->second.peerSeed || finishedAndLeft) {
                 fin.state = TransferState::Completed;
-                fin.statusText = transferStateText(TransferState::Completed);
+                fin.statusText = transferStateTyped(TransferState::Completed);
             } else {
                 fin.state = TransferState::Cancelled;
-                fin.statusText = gone ? QStringLiteral("Disconnected") : QStringLiteral("Stopped (Idle)");
+                fin.statusText = gone ? MX_TT("Disconnected") : MX_TT("Stopped (Idle)");
             }
             if (!fin.sources.isEmpty())
                 fin.sources.first().statusText = fin.statusText;
@@ -3456,9 +3462,9 @@ TorrentSnapshot Worker::makeSnapshot(Torrent &t, bool withFiles)
     // [iss-5] why a finished torrent does not seed (the user's pause first: it holds whatever else changes)
     s.seedPaused = s.finished && t.rec.seedPaused;
     if (s.finished && userPaused && !t.rec.seedPaused && t.rec.seededPath.isEmpty())
-        s.notSeeding = t.rec.notShared ? QStringLiteral("no longer shared")
-                       : t.rec.seedLimitReached ? QStringLiteral("the seed limit was reached (Settings, Torrent Seeding)")
-                       : !m_cfg.seedCompleted ? QStringLiteral("seeding of finished torrents is off (Settings, Torrent Seeding)")
+        s.notSeeding = t.rec.notShared ? MX_TR("no longer shared")
+                       : t.rec.seedLimitReached ? MX_TR("the seed limit was reached (Settings, Torrent Seeding)")
+                       : !m_cfg.seedCompleted ? MX_TR("seeding of finished torrents is off (Settings, Torrent Seeding)")
                                               : QString();
     // a paused torrent gets no further status updates: do not keep showing its last rate
     const bool moving = m_online && !(flags & lt::torrent_flags::paused);
@@ -3478,43 +3484,43 @@ TorrentSnapshot Worker::makeSnapshot(Torrent &t, bool withFiles)
     if (st.errc) {
         s.errorText = qs(st.errc.message());
         s.state = TransferState::Error;
-        s.statusText = QStringLiteral("Error: %1").arg(s.errorText);
+        s.statusText = MX_TR("Error: %1").arg(maybeProgramText(s.errorText));
         return s;
     }
     const int pct = s.totalSize > 0 ? int(s.totalDone * 100 / s.totalSize) : int(st.progress_ppm / 10000);
     if (isChecking(st.state)) {
         s.state = TransferState::Verifying;
-        s.statusText = QStringLiteral("Checking %1%").arg(int(st.progress_ppm / 10000));
+        s.statusText = MX_TR("Checking %1%").arg(int(st.progress_ppm / 10000));
     } else if (userPaused) {
         s.state = s.finished ? TransferState::Completed : TransferState::Paused;
-        s.statusText = s.finished ? (t.rec.seedPaused ? QStringLiteral("Completed, paused")
-                                     : !s.notSeeding.isEmpty() ? QStringLiteral("Completed, not seeding: %1").arg(s.notSeeding)
-                                                               : QStringLiteral("Completed"))
-                                  : QStringLiteral("Paused (%1%)").arg(pct);
+        s.statusText = s.finished ? (t.rec.seedPaused ? MX_TR("Completed, paused")
+                                     : !s.notSeeding.isEmpty() ? MX_TR("Completed, not seeding: %1").arg(programText(s.notSeeding))
+                                                               : MX_TR("Completed"))
+                                  : MX_TR("Paused (%1%)").arg(pct);
     } else if (queued) {
         s.state = s.finished ? TransferState::Completed : TransferState::Queued;
-        s.statusText = s.finished ? QStringLiteral("Completed (queued for seeding)") : QStringLiteral("Locally Queued");
+        s.statusText = s.finished ? MX_TR("Completed (queued for seeding)") : MX_TR("Locally Queued");
     } else if (!m_online) {
         s.state = s.finished ? TransferState::Completed : TransferState::Queued;
-        s.statusText = QStringLiteral("Offline");
+        s.statusText = MX_TR("Offline");
     } else if (s.finished) {
         s.state = TransferState::Seeding;
-        s.statusText = st.num_peers > 0 ? QStringLiteral("Seeding to %1").arg(countNoun(st.num_peers, QStringLiteral("peer"))) : QStringLiteral("Seeding");
+        s.statusText = st.num_peers > 0 ? MX_TR("Seeding to %1").arg(countNoun(st.num_peers, MX_TR("peer"))) : MX_TR("Seeding");
     } else if (st.state == lt::torrent_status::downloading_metadata) {
         s.state = TransferState::FindingSources;
-        s.statusText = QStringLiteral("Fetching metadata (%1)").arg(countNoun(st.num_peers, QStringLiteral("peer")));
+        s.statusText = MX_TR("Fetching metadata (%1)").arg(countNoun(st.num_peers, MX_TR("peer")));
     } else if (st.is_finished && !t.reserved.empty()) {
         s.state = TransferState::Transferring;
-        s.statusText = QStringLiteral("%1%, waiting for %2 from other networks").arg(pct).arg(countNoun(t.reserved.size(), QStringLiteral("piece")));
+        s.statusText = MX_TR("%1%, waiting for %2 from other networks").arg(pct).arg(countNoun(t.reserved.size(), MX_TR("piece")));
     } else if (st.download_payload_rate > 0) {
         s.state = TransferState::Transferring;
-        s.statusText = QStringLiteral("Downloading %1% from %2 (%3)").arg(pct).arg(countNoun(st.num_peers, QStringLiteral("peer")), countNoun(st.num_seeds, QStringLiteral("seed")));
+        s.statusText = MX_TR("Downloading %1% from %2 (%3)").arg(pct).arg(countNoun(st.num_peers, MX_TR("peer")), countNoun(st.num_seeds, MX_TR("seed")));
     } else if (st.num_peers > 0) {
         s.state = TransferState::Connecting;
-        s.statusText = QStringLiteral("%1%, connected to %2").arg(pct).arg(countNoun(st.num_peers, QStringLiteral("peer")));
+        s.statusText = MX_TR("%1%, connected to %2").arg(pct).arg(countNoun(st.num_peers, MX_TR("peer")));
     } else {
         s.state = TransferState::FindingSources;
-        s.statusText = QStringLiteral("%1%, looking for peers").arg(pct);
+        s.statusText = MX_TR("%1%, looking for peers").arg(pct);
     }
     return s;
 }
@@ -3535,19 +3541,19 @@ void Worker::updateStatus()
     active += int(m_libPendingIds.size());   // [iss-9] they are the user's torrents too, only not added yet
     if (!m_online) {
         ns.state = ConnState::Disconnected;
-        ns.statusText = QStringLiteral("Offline, %1").arg(countNoun(active, QStringLiteral("torrent")));
+        ns.statusText = MX_TT("Offline, %1").arg(typedNoun(active, MX_TR("torrent")));
     } else {
         const bool up = (!m_listen.isEmpty() && (!m_cfg.dht || m_dhtNodes > 0)) || anyPeer;
         ns.state = up ? ConnState::Connected : ConnState::Connecting;
         if (m_cfg.dht)
-            ns.statusText = QStringLiteral("DHT: %1, %2").arg(countNoun(m_dhtNodes, QStringLiteral("node")), countNoun(active, QStringLiteral("torrent")));
+            ns.statusText = MX_TT("DHT: %1, %2").arg(typedNoun(m_dhtNodes, MX_TR("node"))).arg(typedNoun(active, MX_TR("torrent")));
         else
-            ns.statusText = QStringLiteral("DHT off, %1").arg(countNoun(active, QStringLiteral("torrent")));
-        if (m_listen.isEmpty())
-            ns.statusText += QStringLiteral(", not listening");
+            ns.statusText = MX_TT("DHT off, %1").arg(typedNoun(active, MX_TR("torrent")));
+        if (m_listen.isEmpty())   // [lang-1] review 2: whole texts, the part before a text of ours
+            ns.statusText = MX_TT("%1, not listening").arg(ns.statusText.toTyped());
     }
     if (m_libTotal > 0)   // [iss-9] the shared files of the last session are being added
-        ns.statusText += QStringLiteral(", adding shared files (%1 of %2)").arg(m_libDone).arg(m_libTotal);
+        ns.statusText = MX_TT("%1, adding shared files (%2 of %3)").arg(ns.statusText.toTyped()).num(m_libDone).num(m_libTotal);
     ns.peers = m_dhtNodes;
     ns.firewalled = !m_incoming;
     ns.listenPort = m_listenPort;
@@ -3676,7 +3682,7 @@ void Worker::diagAlert(lt::alert *a)
                            || qs(e.message()).contains(QLatin1String("resolve"), Qt::CaseInsensitive)
                            || qs(e.message()).contains(QLatin1String("host not found"), Qt::CaseInsensitive);
             const QString reason = qs(ta->failure_reason());
-            td.error = (td.dnsFailed ? QStringLiteral("name does not resolve: ") : QString()) + (reason.isEmpty() ? qs(e.message()) : reason);
+            td.error = (td.dnsFailed ? MX_TR("name does not resolve: ") : QString()) + (reason.isEmpty() ? qs(e.message()) : reason);
         }
         break;
     }
@@ -3702,7 +3708,7 @@ void Worker::diagAlert(lt::alert *a)
         m.internalPort = m_listenPort;
         m.method = pa->map_transport == lt::portmap_transport::upnp ? QStringLiteral("UPnP") : QStringLiteral("NAT-PMP");
         m.result = PortMapping::Failed;
-        m.error = qs(pa->error.message());
+        m.error = mx::TypedText::either(qs(pa->error.message()));   // [lang-1] libtorrent's text: ours only when one of our texts whole
         m.when = QDateTime::currentDateTime();
         m_ownMaps.insert(QStringLiteral("err/%1/%2").arg(static_cast<int>(pa->mapping)).arg(m.method), m);
         break;
@@ -3753,10 +3759,10 @@ void Worker::postDiag()
         udp.proto = QStringLiteral("UDP");
         tcp.port = udp.port = port;
         tcp.purpose = QStringLiteral("peers");
-        udp.purpose = m_cfg.utp ? QStringLiteral("DHT and uTP peers") : QStringLiteral("DHT");
+        udp.purpose = m_cfg.utp ? MX_TR("DHT and uTP peers") : QStringLiteral("DHT");
         tcp.ok = udp.ok = !m_listen.isEmpty();
         if (m_listen.isEmpty()) {
-            tcp.error = udp.error = m_listenError.isEmpty() ? QStringLiteral("not listening yet") : m_listenError;
+            tcp.error = udp.error = m_listenError.isEmpty() ? MX_TT("not listening yet") : TypedText::either(m_listenError);   // libtorrent's words
             if (m_listenErrorPort > 0) tcp.port = udp.port = m_listenErrorPort;
         }
         tcp.mapByCore = udp.mapByCore = m_cfg.coreMapsPorts;
@@ -3768,42 +3774,43 @@ void Worker::postDiag()
     s.incomingConnections = in15 + int(m_incomingUtpMs.size());
     if (in15 > 0) {
         s.tcpIn = Reach::Yes;
-        s.tcpEvidence = QStringLiteral("%1 in the last 15 min").arg(countNoun(in15, QStringLiteral("incoming TCP peer connection")));
+        s.tcpEvidence = MX_TT("%1 in the last 15 min").arg(typedNoun(in15, MX_TR("incoming TCP peer connection")));
     } else if (m_online && anyActive && m_clock.elapsed() > 15 * 60 * 1000 && m_connectOk > 20) {
         s.tcpIn = Reach::No;
-        s.tcpEvidence = QStringLiteral("no incoming peer connection in 15 min while downloading");
+        s.tcpEvidence = MX_TT("no incoming peer connection in 15 min while downloading");
     }
     if (!m_incomingUtpMs.empty()) {
         s.udpIn = Reach::Yes;
-        s.udpEvidence = QStringLiteral("%1 in the last 15 min").arg(countNoun(qint64(m_incomingUtpMs.size()), QStringLiteral("incoming uTP connection")));
+        s.udpEvidence = MX_TT("%1 in the last 15 min").arg(typedNoun(qint64(m_incomingUtpMs.size()), MX_TR("incoming uTP connection")));
     } else if (m_cfg.dht && m_dhtNodes > 50 && m_dhtMsgIn > 0) {
-        s.udpEvidence = QStringLiteral("DHT answers arrive (outgoing UDP works); no incoming uTP connection yet");
+        s.udpEvidence = MX_TT("DHT answers arrive (outgoing UDP works); no incoming uTP connection yet");
     }
     s.externalAddress = m_externalIp;
-    s.externalSeenBy = QStringLiteral("BitTorrent peers and trackers");
+    s.externalSeenBy = MX_TT("BitTorrent peers and trackers");
     s.dhtNodes = m_cfg.dht && m_online ? m_dhtNodes : -1;
     s.dhtReplies = m_idxDhtMsgIn >= 0 ? int(qMin<qint64>(m_dhtMsgIn, INT_MAX)) : -1;
     s.connectAttempts = m_connectOk + m_connectFailed;
     s.connectOk = m_connectOk;
     if (m_cfg.announcePort > 0 && m_cfg.announcePort != m_listenPort)
-        s.items << DiagItem{QStringLiteral("bitTorrent.announce"), QStringLiteral("Announced port"), DiagLevel::Ok,
-                            QString::number(m_cfg.announcePort), QStringLiteral("the router's external port for %1").arg(m_listenPort), QString()};
+        s.items << DiagItem{QStringLiteral("bitTorrent.announce"), MX_TT("Announced port"), DiagLevel::Ok,
+                            TypedText::outside(QString::number(m_cfg.announcePort)), MX_TT("the router's external port for %1").num(m_listenPort), ShownText()};
     {   // [enc-1] protocol encryption (MSE / PE) of the connected peers
         DiagItem e;
         e.id = QStringLiteral("bitTorrent.encryption");
-        e.check = QStringLiteral("Encryption");
+        e.check = MX_TT("Encryption");
         const int all = encPeers + plainPeers;
-        const QString mode = m_cfg.encryption == QLatin1String("forced") ? QStringLiteral("required")
-                             : m_cfg.encryption == QLatin1String("disabled") ? QStringLiteral("disabled") : QStringLiteral("preferred");
+        const TypedText mode = m_cfg.encryption == QLatin1String("forced") ? MX_TT("required")
+                               : m_cfg.encryption == QLatin1String("disabled") ? MX_TT("disabled") : MX_TT("preferred");
         if (m_cfg.encryption == QLatin1String("disabled")) {
             e.level = DiagLevel::Off;
-            e.result = QStringLiteral("Off");
+            e.result = MX_TT("Off");
         } else {
             e.level = all > 0 ? DiagLevel::Ok : DiagLevel::Unknown;
-            e.result = all > 0 ? QStringLiteral("%1 of %2 encrypted").arg(encPeers).arg(countNoun(all, QStringLiteral("peer"))) : QStringLiteral("No peers connected");
+            e.result = all > 0 ? MX_TT("%1 of %2 encrypted").num(encPeers).arg(typedNoun(all, MX_TR("peer"))) : MX_TT("No peers connected");
         }
-        e.details = QStringLiteral("protocol encryption %1%2").arg(mode, all > 0 ? QStringLiteral(", %1 over uTP").arg(utpPeers) : QString());
-        e.explain = QStringLiteral("BitTorrent protocol encryption (MSE) hides the content of peer connections from simple filtering "
+        e.details = all > 0 ? MX_TT("protocol encryption %1, %2 over uTP").arg(mode).num(utpPeers)
+                            : MX_TT("protocol encryption %1").arg(mode);
+        e.explain = MX_TT("BitTorrent protocol encryption (MSE) hides the content of peer connections from simple filtering "
                                    "by a provider. It does not hide your IP address from the peers and it is not anonymity. "
                                    "Trackers and DHT are not encrypted.");
         s.items << e;

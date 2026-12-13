@@ -22,6 +22,7 @@
 #include "mx/log_text.h"
 #include "mx/durable_file.h"   // [safe-1]
 #include "mx/file_names.h"   // [iss-12]
+#include "mx/ui_text.h"
 #include "mxhash/encoding.h"
 #include "mxhash/links.h"
 
@@ -528,14 +529,19 @@ struct DownloadEngine::Private : public engine::EngineHost {
     }
     void restartNotice(Download *n, const Disposal &r)
     {
-        // [iss-10] shown as it is, logged with the name and the path marked
-        Sentence text = Sentence(QStringLiteral("'%1' starts again from zero")).user(n->record().name);
-        if (!r.trashed.isEmpty()) text += QStringLiteral(": its old data went to the %1").arg(trash::placeName());
-        else if (!r.deleted.isEmpty()) text += QStringLiteral(": its old data was deleted for good");
-        text += QStringLiteral(".");
-        if (!r.failed.isEmpty())
-            text += Sentence(QStringLiteral(" Could not be removed and stays on the disk: %1 (%2).")).user(QDir::toNativeSeparators(r.failed.first()))
-                        .both(r.errors.value(0), userValuesIn(r.errors.value(0), {QDir::toNativeSeparators(r.failed.first()), r.failed.first()}));
+        // [iss-10] shown as it is, logged with the name and the path marked; [lang-1] one MX_TR template each, so
+        // the window can translate it (mx/log_text.h: Sentence(MX_TR(...)))
+        const QString name = n->record().name;
+        Sentence text = !r.trashed.isEmpty() ? Sentence(MX_TR("'%1' starts again from zero: its old data went to the %2.")).user(name).arg(trash::placeName())
+                        : !r.deleted.isEmpty() ? Sentence(MX_TR("'%1' starts again from zero: its old data was deleted for good.")).user(name)
+                                               : Sentence(MX_TR("'%1' starts again from zero.")).user(name);
+        if (!r.failed.isEmpty()) {
+            const QString failed = QDir::toNativeSeparators(r.failed.first());
+            text = Sentence(MX_TR("%1 Could not be removed and stays on the disk: %2 (%3)."))
+                       .both(programText(text.shown()), text.logged())
+                       .user(failed)
+                       .both(maybeProgramText(r.errors.value(0)), userValuesIn(r.errors.value(0), {failed, r.failed.first()}));
+        }
         qCInfo(lcEngine).noquote() << n->id() << text.logged();
         notice(n, text.shown());
     }
@@ -549,7 +555,18 @@ struct DownloadEngine::Private : public engine::EngineHost {
         const quint64 sig = infoSignature(t);
         if (!force && lastSig.value(d->id()) == sig) return;   // [engine-4] nothing visible changed
         lastSig.insert(d->id(), sig);
-        shownText(t.statusText + QLatin1Char(' ') + t.errorText + QLatin1Char(' ') + t.name, "transfer row");   // [iss-10]
+        // [iss-10] [lang-1] each text of the row on its own (the screen test reads the program's texts by sink)
+        shownText(t.statusText, "transfer status");
+        shownText(t.errorText, "transfer error");
+        shownText(t.diagnosis, "transfer diagnosis");
+        shownText(t.name, "transfer row");
+        for (const TransferSource &src : t.sources) {
+            shownText(src.statusText, "source status");
+            if (src.ownName)
+                shownText(src.user.name, "source name");
+            if (src.ownConnection)
+                shownText(src.connection, "source connection");
+        }
         emit q->transferChanged(t);
     }
     // [engine-4] hits of searches downloads follow, and the background size+name searches
@@ -854,7 +871,7 @@ struct DownloadEngine::Private : public engine::EngineHost {
         if (byId.contains(r.id)) r.id = newDownloadId();
         const bool paused = (req && req->startPaused) || (ctx.settings && ctx.settings->b(keys::transfers::StartPaused));
         r.state = int(paused ? TransferState::Paused : TransferState::Queued);
-        r.statusText = transferStateText(TransferState(r.state));
+        r.statusText = transferStateTyped(TransferState(r.state));
         r.errorText.clear();
         r.sortOrder = list.isEmpty() ? 0 : list.last()->record().sortOrder + 1;
         Download *x = adopt(r);
@@ -997,7 +1014,7 @@ struct DownloadEngine::Private : public engine::EngineHost {
         if (!p.torrentId.isEmpty() && findByTorrent(p.torrentId)) {
             qCWarning(lcEngine) << "not deleting the data of" << p.id << ": the torrent is downloading again";
             emit q->downloadFilesDeleted(p.id, p.name, {}, {}, p.paths,
-                                         QStringList(p.paths.size(), QStringLiteral("it is used by a download again")));
+                                         QStringList(p.paths.size(), MX_TR("it is used by a download again")));
             return;
         }
         const trash::Result r = p.direct ? trash::removeAllForGood(p.paths) : trash::dispose(p.paths, p.forGood);
@@ -1069,9 +1086,9 @@ struct DownloadEngine::Private : public engine::EngineHost {
         for (Download *d : std::as_const(list)) {
             if (d->isActive() && d->partStore()) {
                 qCWarning(lcEngine) << d->id() << "low disk space:" << si.bytesAvailable() / (1 << 20) << "MB free";
-                d->record().errorText = QStringLiteral("Low disk space");
+                d->record().errorText = MX_TT("Low disk space");
                 d->setUserPaused(true);
-                d->record().errorText = QStringLiteral("Low disk space");
+                d->record().errorText = MX_TT("Low disk space");
                 d->persist(true);
                 changed(d, true);
             }
@@ -1590,7 +1607,7 @@ QString DownloadEngine::preparePreview(const QString &id, int fileIndex, QString
 {
     Download *x = d->byId.value(id);
     if (!x) {
-        if (error) *error = QStringLiteral("The download is gone.");
+        if (error) *error = MX_TR("The download is gone.");
         return QString();
     }
     return x->preparePreview(fileIndex, error);
@@ -1631,7 +1648,7 @@ bool DownloadEngine::canVerifyDownload(const QString &id, QString *why) const
 {
     Download *x = d->byId.value(id);
     if (!x) {
-        if (why) *why = QStringLiteral("The download is gone.");
+        if (why) *why = MX_TR("The download is gone.");
         return false;
     }
     return x->canVerify(why);
@@ -1652,7 +1669,7 @@ bool DownloadEngine::canRestartDownload(const QString &id, QString *why) const
 {
     Download *x = d->byId.value(id);
     if (!x) {
-        if (why) *why = QStringLiteral("The download is gone.");
+        if (why) *why = MX_TR("The download is gone.");
         return false;
     }
     return x->canRestart(why);
@@ -1671,7 +1688,7 @@ bool DownloadEngine::canEditTrackers(const QString &id, QString *why) const
 {
     const Download *x = d->byId.value(id);
     if (!x) {
-        if (why) *why = QStringLiteral("The download is gone.");
+        if (why) *why = MX_TR("The download is gone.");
         return false;
     }
     return x->canEditTrackers(why);
@@ -1719,7 +1736,7 @@ QString DownloadEngine::download(const DownloadRequest &reqIn)
         if (what.isEmpty()) what = req.uri.isEmpty() ? req.name : req.uri;
         QString why = err;
         if (err == QLatin1String("Nothing to download"))
-            why = QStringLiteral("Nothing to download: no link, hash or reachable source is known for \"%1\"").arg(req.name.isEmpty() ? what : req.name);
+            why = MX_TR("Nothing to download: no link, hash or reachable source is known for \"%1\"").arg(outsideText(req.name.isEmpty() ? what : req.name));
         emit downloadNotStarted(what, why);
         return QString();
     }
@@ -1735,7 +1752,7 @@ QString DownloadEngine::download(const DownloadRequest &reqIn)
         const FileHashes &h = req.hashes;
         const bool file = !torrentFile && !(h.ed2k + h.sha1 + h.tth + h.sha256 + h.md5 + h.aich).isEmpty();
         if (h.btih.isEmpty() && !file) {
-            emit downloadNotStarted(link, QStringLiteral("Torrents are only used over I2P, and this link may be one: fetching it would show your address. "
+            emit downloadNotStarted(link, MX_TR("Torrents are only used over I2P, and this link may be one: fetching it would show your address. "
                                                          "Use a magnet link or a .torrent file, or choose \"Normal\" in Add Link."));
             return QString();
         }
@@ -1743,14 +1760,14 @@ QString DownloadEngine::download(const DownloadRequest &reqIn)
     }
     const auto openAlready = [&](const QString &id, const QString &name) {
         if (i2p == I2pMode::Only && torrent)
-            emit downloadNotice(id, QStringLiteral("\"%1\" is here already and is not limited to I2P.").arg(name));
+            emit downloadNotice(id, MX_TR("\"%1\" is here already and is not limited to I2P.").arg(outsideText(name)));
     };
     // [ui-l] asked for with a folder of its own, but it is in the list already: an unfinished one is saved
     // there now (as "Change Destination" does); what cannot move says where it stays
     const auto place = [&req, this](Download *x) {
         if (req.saveDir.isEmpty() || (!x->isFinished() && x->setTarget(req.saveDir, QString()))) return;
-        emit downloadNotice(x->id(), x->isFinished() ? QStringLiteral("\"%1\" is here already: %2").arg(x->record().name, QDir::toNativeSeparators(x->record().savePath))
-                                                     : QStringLiteral("\"%1\" is in the list already and keeps its folder.").arg(x->record().name));
+        emit downloadNotice(x->id(), x->isFinished() ? MX_TR("\"%1\" is here already: %2").arg(outsideText(x->record().name), QDir::toNativeSeparators(x->record().savePath))
+                                                     : MX_TR("\"%1\" is in the list already and keeps its folder.").arg(outsideText(x->record().name)));
     };
     // join a download of the same file
     for (Download *x : std::as_const(d->list)) {
@@ -1791,7 +1808,7 @@ QString DownloadEngine::download(const DownloadRequest &reqIn)
             r.hashes = req.hashes;
             r.hashes.mergeFrom(f.hashes);
             r.state = int(TransferState::Completed);
-            r.statusText = QStringLiteral("Complete (already in your library)");
+            r.statusText = MX_TT("Complete (already in your library)");
             r.savePath = f.path;
             r.uri = req.uri;
             r.done = f.size;
@@ -1823,7 +1840,7 @@ QString DownloadEngine::download(const DownloadRequest &reqIn)
     if (stream) r.saveDir = streamDir;
     const bool paused = !stream && (req.startPaused || (d->ctx.settings && d->ctx.settings->b(keys::transfers::StartPaused)));
     r.state = int(paused ? TransferState::Paused : TransferState::Queued);
-    r.statusText = transferStateText(TransferState(r.state));
+    r.statusText = transferStateTyped(TransferState(r.state));
     Download *x = d->adopt(r);
     x->initI2pMode(i2p, torrent);
     if (stream) {
@@ -2115,7 +2132,7 @@ bool DownloadEngine::canRenameDownload(const QString &id, QString *why) const
 {
     Download *x = d->byId.value(id);
     if (!x) {
-        if (why) *why = QStringLiteral("There is no such download.");
+        if (why) *why = MX_TR("There is no such download.");
         return false;
     }
     return x->canRename(why);
@@ -2125,7 +2142,7 @@ bool DownloadEngine::renameDownload(const QString &id, const QString &newName, c
 {
     Download *x = d->byId.value(id);
     if (!x) {
-        if (error) *error = QStringLiteral("There is no such download.");
+        if (error) *error = MX_TR("There is no such download.");
         return false;
     }
     if (!x->rename(newName, inner, error)) return false;
@@ -2160,7 +2177,7 @@ QString DownloadEngine::resumeDownload(const DownloadRequest &reqIn, const QStri
     if (const int k = d->keptForPath(path); k >= 0) {
         if (!req.hashes.isEmpty() && d->kept.at(k).rec.hashes.conflicts(req.hashes)) {
             emit downloadNotStarted(req.name.isEmpty() ? existingFile : req.name,
-                                    QStringLiteral("The link is of another file than this partial download"));
+                                    MX_TR("The link is of another file than this partial download"));
             return QString();
         }
         return d->resurrect(k, &req)->id();
@@ -2220,7 +2237,7 @@ QString DownloadEngine::resumeDownload(const DownloadRequest &reqIn, const QStri
     r.added = QDateTime::currentDateTime();
     r.sortOrder = d->list.isEmpty() ? 0 : d->list.last()->record().sortOrder + 1;
     r.state = int(req.startPaused ? TransferState::Paused : TransferState::Queued);
-    r.statusText = transferStateText(TransferState(r.state));
+    r.statusText = transferStateTyped(TransferState(r.state));
     r.done = held;
     r.engineState = engine::Download::stateForExistingFile(path, held);
     Download *x = d->adopt(r);

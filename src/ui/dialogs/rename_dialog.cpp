@@ -21,6 +21,7 @@
 #include "mx/log_text.h"
 #include "mx/services.h"
 #include "ui/dialogs/settings_binding.h"
+#include "ui/kit/core_text.h"
 #include "ui/kit/plain_text.h"
 #include "ui/kit/scale.h"
 #include "ui/kit/selection_menu.h"
@@ -245,7 +246,7 @@ bool renameDownload(QWidget *parent, Core *core, const TransferInfo &t, const QS
         return false;
     QString why;
     if (!ts->canRenameDownload(t.id, &why)) {
-        message(parent, RenameDialog::tr("Rename"), RenameDialog::tr("\"%1\" cannot be renamed now. %2").arg(t.name, why));
+        message(parent, RenameDialog::tr("Rename"), RenameDialog::tr("\"%1\" cannot be renamed now. %2").arg(t.name, coreText(why)));
         return false;
     }
     QList<RenameDialog::Choice> choices;
@@ -303,12 +304,12 @@ bool renameDownload(QWidget *parent, Core *core, const TransferInfo &t, const QS
                 return;
             QObject::disconnect(*conn);
             if (!ok)
-                message(p, RenameDialog::tr("Rename"), text.isEmpty() ? RenameDialog::tr("\"%1\" could not be renamed. Nothing was changed.").arg(shown) : text);
+                message(p, RenameDialog::tr("Rename"), text.isEmpty() ? RenameDialog::tr("\"%1\" could not be renamed. Nothing was changed.").arg(shown) : coreText(text));   // [lang-1] the core's text, translated where it is shown
         });
         QString err;
         if (!ts->renameDownload(t.id, name, c.inner, &err)) {
             QObject::disconnect(*conn);
-            message(parent, RenameDialog::tr("Rename"), err.isEmpty() ? RenameDialog::tr("\"%1\" could not be renamed. Nothing was changed.").arg(c.current) : err);
+            message(parent, RenameDialog::tr("Rename"), err.isEmpty() ? RenameDialog::tr("\"%1\" could not be renamed. Nothing was changed.").arg(c.current) : coreText(err));
             return false;
         }
         return true;
@@ -326,7 +327,7 @@ QAction *addMenuEntry(QMenu *menu, QWidget *parent, Core *core, const QList<Tran
     a->setEnabled(can);
     a->setToolTip(can ? RenameDialog::tr("Give it another name, also on the disk (F2); a torrent keeps its info-hash, nothing is downloaded or "
                            "checked again")
-                      : RenameDialog::tr("Cannot be renamed now: %1").arg(why));
+                      : RenameDialog::tr("Cannot be renamed now: %1").arg(coreText(why)));
     a->setStatusTip(a->toolTip());
     QPointer<QWidget> p(parent);
     QObject::connect(a, &QAction::triggered, parent, [p, core, clicked] {
@@ -354,7 +355,7 @@ void addToFilesDialog(QDialog *dlg, Core *core, const QString &id)
         b->setEnabled(can);
         b->setToolTip(can || !tree->currentItem()
                           ? RenameDialog::tr("Give the selected file, or a folder it is in, another name (also on the disk); the torrent stays the same")
-                          : RenameDialog::tr("Cannot be renamed now: %1").arg(why));
+                          : RenameDialog::tr("Cannot be renamed now: %1").arg(coreText(why)));
     };
     QObject::connect(tree, &QTreeWidget::currentItemChanged, b, enable);
     enable();

@@ -5,6 +5,7 @@
 #include "ed2k_opcodes.h"
 #include "ed2k_tags.h"
 #include "mx/log_text.h"
+#include "mx/ui_text.h"
 
 #include <QtCore/QDateTime>
 #include <QtCore/QDir>
@@ -29,7 +30,7 @@ ServerConnection::ServerConnection(Ed2kCore *core, const ServerInfo &info, bool 
 {
     m_loginTimeout.setSingleShot(true);
     m_loginTimeout.setInterval(45000);
-    connect(&m_loginTimeout, &QTimer::timeout, this, [this] { close(QStringLiteral("login timeout")); });
+    connect(&m_loginTimeout, &QTimer::timeout, this, [this] { close(MX_TR("login timeout")); });
     m_keepAlive.setInterval(60000);
     connect(&m_keepAlive, &QTimer::timeout, this, [this] {
         // eMule-style keep-alive: an empty OP_OFFERFILES after 15 min of silence
@@ -118,7 +119,7 @@ void ServerConnection::onPacket(const Packet &p)
     }
     case OP_IDCHANGE: {
         const quint32 id = r.u32();
-        if (!r.ok()) { close(QStringLiteral("bad OP_IDCHANGE")); return; }
+        if (!r.ok()) { close(MX_TR("bad OP_IDCHANGE")); return; }
         if (r.remaining() >= 4) m_tcpFlags = r.u32();
         if (r.remaining() >= 12) {
             r.u32();   // aux port
@@ -128,7 +129,7 @@ void ServerConnection::onPacket(const Packet &p)
             if (obfPort && obfPort < 65536) m_info.obfuscationTcpPort = quint16(obfPort);
         }
         if (!isLowId(id)) m_reportedIp = id;
-        if (id == 0) { close(QStringLiteral("server refused the login (ID 0)")); return; }
+        if (id == 0) { close(MX_TR("server refused the login (ID 0)")); return; }
         m_clientId = id;
         const bool first = (m_state != Connected);
         m_state = Connected;
@@ -397,14 +398,18 @@ ServerConnection *ServerManager::current() const
 // [iss-11] #42: why a try failed, for the list row and the status line
 // [iss-11] #42 why a try failed: shown in the row (the server's message as it is), logged with that message marked
 // (iss-10: the text of others is marked only in the log). `lower`: starting with a small letter, inside a sentence
-mx::Sentence ServerManager::failureText(const ServerConnection *c, const QString &reason, bool lower) const
+// [lang-1] review 3: typed, a whole text for each place it goes (the start of the row, or inside a sentence); the
+// reason is a text of ours or the socket's (translated only when it is one of ours as a whole)
+mx::TypedText ServerManager::failureText(const ServerConnection *c, const QString &reason, bool lower) const
 {
     const QString msg = refusalMessage(c);
-    auto f = [lower](QString t) { if (lower && !t.isEmpty()) t[0] = t[0].toLower(); return t; };
-    if (reason == QLatin1String("login timeout")) return mx::Sentence(f(QStringLiteral("No answer to the login within 45 s")));
-    if (!msg.isEmpty()) return mx::Sentence(f(QStringLiteral("Refused the login: \"%1\""))).user(msg);
-    if (c->wasTcpConnected()) return mx::Sentence(f(QStringLiteral("Closed the connection before the login (%1)"))).arg(reason);
-    return mx::Sentence(f(QStringLiteral("Not reachable (%1)"))).arg(reason);
+    if (reason == QLatin1String("login timeout"))
+        return lower ? MX_TT("no answer to the login within 45 s") : MX_TT("No answer to the login within 45 s");
+    if (!msg.isEmpty())
+        return (lower ? MX_TT("refused the login: \"%1\"") : MX_TT("Refused the login: \"%1\"")).user(msg);
+    if (c->wasTcpConnected())
+        return (lower ? MX_TT("closed the connection before the login (%1)") : MX_TT("Closed the connection before the login (%1)")).maybe(reason);
+    return (lower ? MX_TT("not reachable (%1)") : MX_TT("Not reachable (%1)")).maybe(reason);
 }
 
 QString ServerManager::refusalMessage(const ServerConnection *c) const
@@ -426,19 +431,25 @@ qint64 ServerManager::fastDropBackoffMs(quint32 n)
     return qMin<qint64>(30LL * 60 * 1000, 60000LL << qMin<quint32>(n - 1, 5));
 }
 
-QString ServerManager::statusText() const
+mx::TypedText ServerManager::statusText() const
 {
-    const QString note = !m_manualNote.isEmpty() && m_clock.elapsed() < m_manualNoteUntilMs ? QStringLiteral("; ") + m_manualNote : QString();
+    // [lang-1] review 3: typed; the note on the user's choice is a typed text of ours, placed by the templates below
+    const mx::TypedText note = !m_manualNote.isEmpty() && m_clock.elapsed() < m_manualNoteUntilMs ? m_manualNote : mx::TypedText();
     if (ServerConnection *c = current()) {
-        return QStringLiteral("Connected to %1 (%2)").arg(c->info().name.isEmpty() ? c->id() : c->info().name,
-                                                         c->lowId() ? QStringLiteral("LowID") : QStringLiteral("HighID")) + note;
+        const QString name = c->info().name.isEmpty() ? c->id() : c->info().name;
+        if (note.isEmpty())
+            return (c->lowId() ? MX_TT("Connected to %1 (LowID)") : MX_TT("Connected to %1 (HighID)")).user(name);
+        return (c->lowId() ? MX_TT("Connected to %1 (LowID); %2") : MX_TT("Connected to %1 (HighID); %2")).user(name).arg(note);
     }
     if (!m_manualId.isEmpty()) {
         const int i = indexOf(m_manualId);
-        return QStringLiteral("Connecting to %1...").arg(i >= 0 && !m_servers[i].name.isEmpty() ? m_servers[i].name : m_manualId);
+        return MX_TT("Connecting to %1...").user(i >= 0 && !m_servers[i].name.isEmpty() ? m_servers[i].name : m_manualId);   // review 3: classic
     }
-    if (!m_attempts.isEmpty()) return QStringLiteral("Connecting to %1 server(s)...").arg(m_attempts.size()) + note;
-    return (m_running ? QStringLiteral("Not connected") : QStringLiteral("Offline")) + note;
+    if (!m_attempts.isEmpty())
+        return note.isEmpty() ? MX_TT("Connecting to %1...").arg(mx::typedNoun(m_attempts.size(), MX_TR("server")))
+                              : MX_TT("Connecting to %1...; %2").arg(mx::typedNoun(m_attempts.size(), MX_TR("server"))).arg(note);
+    if (note.isEmpty()) return m_running ? MX_TT("Not connected") : MX_TT("Offline");
+    return (m_running ? MX_TT("Not connected; %1") : MX_TT("Offline; %1")).arg(note);
 }
 
 int ServerManager::indexOf(const QString &id) const
@@ -469,11 +480,15 @@ QList<mx::ServerEntry> ServerManager::entries() const
         e.users = s.users ? qint64(s.users) : -1;
         e.files = s.files ? qint64(s.files) : -1;
         e.pingMs = s.ping ? int(s.ping) : -1;
-        e.description = s.description;
-        if (isKnownBadServer(s)) e.description = QStringLiteral("[suspected fake] ") + e.description;
+        e.description = mx::TypedText::outside(s.description);   // the server's own words
+        if (isKnownBadServer(s)) {   // [lang-1] the server's own description in a place of a text of ours
+            e.description = MX_TT("[suspected fake] %1").user(s.description);
+            e.ownDescription = true;
+        }
         if (e.state == mx::ConnState::Disconnected && !s.lastError.isEmpty()) {   // [iss-11] #42: the last try's outcome
             e.state = mx::ConnState::Error;
             e.description = s.lastError;
+            e.ownDescription = true;   // [lang-1] a text of ours (the server's message in its own place)
         }
         e.isStatic = s.isStatic;
         out.append(e);
@@ -594,8 +609,8 @@ void ServerManager::connectServer(const QString &id)
     if (i < 0) return;
     m_manualDisconnect = false;
     if (m_current && m_current->id() == id) return;
-    if (m_current) { ServerConnection *c = m_current; m_current = nullptr; c->disconnect(this); c->close(QStringLiteral("switching server")); c->deleteLater(); emit connectedChanged(); }
-    for (auto &a : m_attempts) if (a) { a->disconnect(this); a->close(QStringLiteral("switching server")); a->deleteLater(); }
+    if (m_current) { ServerConnection *c = m_current; m_current = nullptr; c->disconnect(this); c->close(MX_TR("switching server")); c->deleteLater(); emit connectedChanged(); }
+    for (auto &a : m_attempts) if (a) { a->disconnect(this); a->close(MX_TR("switching server")); a->deleteLater(); }
     m_attempts.clear();
     if (!m_running) { m_running = true; m_tick.start(); }
     m_attemptRank.clear();   // [iss-11] the user's choice stays
@@ -625,7 +640,7 @@ void ServerManager::disconnectServer(const QString &id)
         ServerConnection *c = m_current;
         m_current = nullptr;
         c->disconnect(this);
-        c->close(QStringLiteral("disconnected by user"));
+        c->close(MX_TR("disconnected by user"));
         c->deleteLater();
         any = true;
     }
@@ -742,7 +757,7 @@ void ServerManager::onLoggedIn(ServerConnection *c)
             if (!ranksBetter(rank)) {
                 m_attempts.removeAll(c);
                 c->disconnect(this);
-                c->close(QStringLiteral("already connected elsewhere"));
+                c->close(MX_TR("already connected elsewhere"));
                 c->deleteLater();
                 return;
             }
@@ -750,7 +765,7 @@ void ServerManager::onLoggedIn(ServerConnection *c)
             m_current = nullptr;
             if (m_tcpActive) finishTcpSearch(m_tcpActive);
             old->disconnect(this);
-            old->close(QStringLiteral("a server with more users accepted the login"));
+            old->close(MX_TR("a server with more users accepted the login"));
             old->deleteLater();
             emit log(QStringLiteral("leaving %1 for %2: more users search there").arg(userText(old->info().name.isEmpty() ? old->id() : old->info().name),
                                                                                      userText(c->info().name.isEmpty() ? c->id() : c->info().name)));
@@ -763,7 +778,7 @@ void ServerManager::onLoggedIn(ServerConnection *c)
     for (int i = int(m_attempts.size()) - 1; i >= 0; --i) {
         ServerConnection *a = m_attempts[i];
         if (a && ranksBetter(m_attemptRank.value(a->id(), -1))) continue;   // may still log in and replace this one
-        if (a) { a->disconnect(this); a->close(QStringLiteral("connected to another server")); a->deleteLater(); }
+        if (a) { a->disconnect(this); a->close(MX_TR("connected to another server")); a->deleteLater(); }
         m_attempts.removeAt(i);
     }
     if (c->id() == m_manualId) {   // [iss-11] the user's choice logged in
@@ -813,13 +828,11 @@ void ServerManager::onClosed(ServerConnection *c, const QString &reason)
             ServerInfo &s = m_servers[k];
             ++s.fastDrops;
             s.nextRetryMs = m_clock.elapsed() + fastDropBackoffMs(s.fastDrops);
-            // the row's text (shown, plain); the server's message in it is marked only in the log
-            mx::Sentence e(QStringLiteral("Closed the connection %1 s after the login%2"));
-            e.arg(qMax<qint64>(0, c->connectedForMs() / 1000));
+            // the row's text, typed: the server's message in it is a value of someone else
+            const qint64 secs = qMax<qint64>(0, c->connectedForMs() / 1000);
             if (const QString why = refusalMessage(c); !why.isEmpty())
-                e.both(QStringLiteral(" (\"%1\")").arg(why), QStringLiteral(" (\"%1\")").arg(userText(why)));
-            else e.arg(QString());
-            s.lastError = e.shown();
+                s.lastError = MX_TT("Closed the connection %1 s after the login (\"%2\")").num(secs).user(why);
+            else s.lastError = MX_TT("Closed the connection %1 s after the login").num(secs);
             m_dirty = true;
             emit log(QStringLiteral("%1 closed the connection %2 s after the login; trying other servers first")
                          .arg(userText(name), QString::number(c->connectedForMs() / 1000)));
@@ -828,7 +841,7 @@ void ServerManager::onClosed(ServerConnection *c, const QString &reason)
         emit connectedChanged();
     } else if (k >= 0 && !wasLoggedIn) {
         ServerInfo &s = m_servers[k];
-        s.lastError = failureText(c, reason, false).shown();
+        s.lastError = failureText(c, reason, false);
         if (c->id() == m_manualId) {   // [iss-11] #42: the user's choice
             if (c->obfuscated() && !m_core->cryptRequired()) {
                 s.obfFailed = true;
@@ -839,9 +852,8 @@ void ServerManager::onClosed(ServerConnection *c, const QString &reason)
                 return;
             }
             m_manualId.clear();
-            const mx::Sentence why = failureText(c, reason, true);
-            const mx::Sentence note = mx::Sentence(QStringLiteral("could not connect to %1: %2")).user(name).both(why.shown(), why.logged());
-            m_manualNote = note.shown();   // the status line: plain
+            const mx::TypedText note = MX_TT("could not connect to %1: %2").user(name).arg(failureText(c, reason, true));
+            m_manualNote = note;   // the status line
             m_manualNoteUntilMs = m_clock.elapsed() + 5 * 60 * 1000;
             emit log(QStringLiteral("%1; connecting to another server").arg(note.logged()));
         }

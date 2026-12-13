@@ -7,6 +7,7 @@
 #include "slsk_upload.h"
 
 #include "mx/settings_keys.h"
+#include "mx/ui_text.h"
 
 #include <QtCore/QRandomGenerator>
 #include <QtNetwork/QHostAddress>
@@ -364,8 +365,8 @@ void SoulseekPlugin::withPeer(const QString &user, char type, QObject *ctx, cons
     auto no = [this, who, cb](const QString &why) {
         QTimer::singleShot(0, this, [who, cb, why] { if (who) cb(nullptr, why); });
     };
-    if (m_login != LoggedIn) return no(QStringLiteral("not logged in to Soulseek"));
-    if (user.isEmpty() || user == m_user) return no(QStringLiteral("that is you"));
+    if (m_login != LoggedIn) return no(MX_TR("not logged in to Soulseek"));
+    if (user.isEmpty() || user == m_user) return no(MX_TR("that is you"));
     if (type == 'P') {
         if (PeerLink *l = existingPeer(user)) {
             l->touch();
@@ -381,7 +382,7 @@ void SoulseekPlugin::withPeer(const QString &user, char type, QObject *ctx, cons
         for (Wait *w : std::as_const(m_waits))
             if (w->user == user && w->type == 'P') { w->who << qMakePair(who, cb); return; }
     }
-    if (m_waits.size() >= kMaxWaits) return no(QStringLiteral("too many connections are being made"));
+    if (m_waits.size() >= kMaxWaits) return no(MX_TR("too many connections are being made"));
     auto *w = new Wait;
     w->user = user;
     w->type = type;
@@ -420,7 +421,7 @@ void SoulseekPlugin::onAddress(const QByteArray &d)
     const auto waits = m_waits.values();
     for (Wait *w : waits) {
         if (m_waits.key(w, 0) == 0 || w->user != user || w->dialled) continue;
-        if (a.ip == 0) finishWait(w, nullptr, QStringLiteral("the user is offline"));
+        if (a.ip == 0) finishWait(w, nullptr, MX_TR("the user is offline"));
         else dialDirect(w, a, a.obfPort != 0);
     }
 }
@@ -473,8 +474,8 @@ void SoulseekPlugin::onPierceFailed(quint32 token)
 
 void SoulseekPlugin::checkWait(Wait *w)
 {
-    if (w->directFailed && w->indirectFailed) finishWait(w, nullptr, QStringLiteral("the user cannot be reached"));
-    else if (m_clock.elapsed() - w->at > timing.peerTimeoutMs) finishWait(w, nullptr, QStringLiteral("the user did not answer"));
+    if (w->directFailed && w->indirectFailed) finishWait(w, nullptr, MX_TR("the user cannot be reached"));
+    else if (m_clock.elapsed() - w->at > timing.peerTimeoutMs) finishWait(w, nullptr, MX_TR("the user did not answer"));
 }
 
 void SoulseekPlugin::finishWait(Wait *w, PeerLink *l, const QString &why)

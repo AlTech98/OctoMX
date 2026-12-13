@@ -38,6 +38,7 @@
 #include "ui/dialogs/problem_report_dialog.h"
 #include "ui/hotlist_pane.h"
 #include "ui/kit/colors.h"
+#include "ui/kit/fit_layout.h"
 #include "ui/kit/format.h"
 #include "ui/kit/icons.h"
 #include "ui/kit/list_view.h"
@@ -547,19 +548,19 @@ QString MainWindow::stateText() const
         if (!m_onlineSince.isValid())
             m_onlineSince.start();
         if (m_core->settings()->b(keys::identity::PrimaryConnection))
-            state = QStringLiteral("Online P=%1 S=%2 spm=%3").arg(sum.primary).arg(sum.secondary).arg(sum.searchesPerMinute);   // [ui-e] S = secondary connections
+            state = tr("Online P=%1 S=%2 spm=%3").arg(sum.primary).arg(sum.secondary).arg(sum.searchesPerMinute);   // [ui-e] S = secondary connections
         else
-            state = QStringLiteral("Online %1").arg(fmt::duration(int(m_onlineSince.elapsed() / 1000)));
+            state = tr("Online %1").arg(fmt::duration(int(m_onlineSince.elapsed() / 1000)));
     } else {
         m_onlineSince.invalidate();
-        state = sum.state == ConnState::Connecting ? QStringLiteral("Connecting") : QStringLiteral("Offline");
+        state = sum.state == ConnState::Connecting ? tr("Connecting") : tr("Offline");
     }
     if (sum.networksEnabled > 1 && sum.state != ConnState::Disabled) {
-        QString nets = QStringLiteral("Networks: %1 nets online, %2 pending").arg(sum.networksOnline).arg(sum.networksEnabled - sum.networksOnline);
+        QString nets = tr("Networks: %1 nets online, %2 pending").arg(sum.networksOnline).arg(sum.networksEnabled - sum.networksOnline);
         if (sum.usersOnline > 0)
-            nets += QStringLiteral(" %1 users").arg(sum.usersOnline);
+            nets += QLatin1Char(' ') + tr("%n user(s)", nullptr, sum.usersOnline);
         if (sum.filesOnline > 0)
-            nets += QStringLiteral(" %1 files").arg(sum.filesOnline);
+            nets += QLatin1Char(' ') + tr("%n file(s)", nullptr, sum.filesOnline);
         state += QStringLiteral(">  <") + nets;
     }
     return state;
@@ -644,7 +645,7 @@ void MainWindow::updateNews()
     QString text;
     switch (net->overallState()) {
     case ConnState::Connected:
-        text = online == 1 ? tr("Ready - 1 network online") : tr("Ready - %1 networks online").arg(online);
+        text = tr("Ready - %n network(s) online", nullptr, online);
         break;
     case ConnState::Connecting:
         text = tr("Connecting...");
@@ -718,7 +719,14 @@ void MainWindow::relayout()
         m_pageBtnList[i]->setGeometry(S(2) + pitch * i, S(kRowBY), pitch - gap, S(kRowH));
     const int bandEnd = S(2) + pitch * n - gap;   // right edge of the last page button
     const int y = S(kRowAY), rh = S(kRowH);
-    const int help = S(62), btn = S(61);
+    int help = S(62), btn = S(61);
+    if (fit::autoFit()) {   // [lang-1] a translation longer than the English one widens the three buttons
+        const auto need = [](const ThinButton *b) {   // the text beside the icon has 40 of the 61 px
+            return b->fontMetrics().horizontalAdvance(b->text()) + S(61) - S(40) + S(2);
+        };
+        btn = qMax(btn, qMax(need(m_ignoredBtn), need(m_settingsBtn)));
+        help = qMax(help, need(m_helpBtn));
+    }
     const int helpX = bandEnd - help;
     const int settingsX = helpX - S(4) - btn;
     const int ignoredX = settingsX - S(4) - btn;
@@ -947,7 +955,7 @@ void MainWindow::addLinks(const QStringList &uris, const QString &saveDir, int i
     if (!skipped.isEmpty())
         showNotice(tr("Not a link or .torrent file OctoMX can download: %1").arg(skipped.join(QStringLiteral(", "))));
     else if (ids.size() > 1)
-        showNotice(tr("%1 downloads started.").arg(ids.size()));
+        showNotice(tr("%n download(s) started.", nullptr, int(ids.size())));
 }
 
 void MainWindow::dragEnterEvent(QDragEnterEvent *e)

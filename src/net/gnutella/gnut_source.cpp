@@ -2,6 +2,7 @@
 #include "gnut_source.h"
 #include "gnut_huge.h"
 #include "gnut_tls.h"
+#include "mx/ui_text.h"
 
 #include "mx/log_text.h"
 #include "mxhash/encoding.h"
@@ -87,10 +88,10 @@ GnutSource::GnutSource(SourceHost *host, const QString &downloadId, const mx::Fi
     m_timeout.setSingleShot(true);
     connect(&m_timeout, &QTimer::timeout, this, [this] {
         switch (m_phase) {
-        case PConnecting: onSocketGone(QStringLiteral("connect timeout")); break;
-        case PWaitPush: fail(QStringLiteral("push timeout (no GIV)")); break;
-        case PHeaders: case PBody: fail(QStringLiteral("timeout")); break;
-        case PThexHeaders: case PThexBody: onSocketGone(QStringLiteral("THEX timeout")); break;
+        case PConnecting: onSocketGone(MX_TR("connect timeout")); break;
+        case PWaitPush: fail(MX_TT("push timeout (no GIV)")); break;
+        case PHeaders: case PBody: fail(mx::TypedText::outside(QStringLiteral("timeout"))); break;
+        case PThexHeaders: case PThexBody: onSocketGone(MX_TR("THEX timeout")); break;
         default: break;
         }
     });
@@ -106,11 +107,13 @@ GnutSource::~GnutSource()
     if (m_sock) { m_sock->disconnect(this); m_sock->abort(); }
 }
 
-void GnutSource::setState(State s, const QString &text)
+void GnutSource::setState(State s, const mx::TypedText &text)
 {
-    if (m_state == s && m_stateText == text) return;
+    const QString english = text.english();
+    if (m_state == s && m_stateText == english) return;
     m_state = s;
-    m_stateText = text;
+    m_stateText = english;
+    m_stateTyped = text;
     emit stateChanged();
 }
 
@@ -125,11 +128,11 @@ void GnutSource::open()
         if (m_host->requestPush(this, m_desc)) {
             m_phase = PWaitPush;
             m_timeout.start(40000);
-            setState(Connecting, QStringLiteral("Waiting for push connection..."));
+            setState(Connecting, MX_TT("Waiting for push connection..."));
         } else if (canDirect) connectDirect();
-        else fail(QStringLiteral("Cannot push (no route)"));
+        else fail(MX_TT("Cannot push (no route)"));
     } else {
-        fail(m_desc.firewalled ? QStringLiteral("Firewalled source (we are firewalled too)") : QStringLiteral("No address"));
+        fail(m_desc.firewalled ? MX_TT("Firewalled source (we are firewalled too)") : MX_TT("No address"));
     }
 }
 
@@ -147,10 +150,10 @@ void GnutSource::connectDirect()
     connect(s, &QTcpSocket::errorOccurred, this, [this, s](QAbstractSocket::SocketError) {
         if (s == m_sock) onSocketGone(s->errorString());
     });
-    connect(s, &QTcpSocket::disconnected, this, [this, s] { if (s == m_sock) onSocketGone(QStringLiteral("closed by peer")); });
+    connect(s, &QTcpSocket::disconnected, this, [this, s] { if (s == m_sock) onSocketGone(MX_TR("closed by peer")); });
     connect(s, &QTcpSocket::readyRead, this, [this, s] { if (s == m_sock) onReadyRead(); });
     m_timeout.start(m_host->connectTimeoutMs());
-    if (m_state != Busy) setState(Connecting, QStringLiteral("Connecting..."));
+    if (m_state != Busy) setState(Connecting, MX_TT("Connecting..."));
     s->connectToHost(QHostAddress(m_desc.addr.ip), m_desc.addr.port);
 }
 
@@ -163,7 +166,7 @@ void GnutSource::acceptPushedSocket(QTcpSocket *sock)
     connect(sock, &QTcpSocket::errorOccurred, this, [this, sock](QAbstractSocket::SocketError) {
         if (sock == m_sock) onSocketGone(sock->errorString());
     });
-    connect(sock, &QTcpSocket::disconnected, this, [this, sock] { if (sock == m_sock) onSocketGone(QStringLiteral("closed by peer")); });
+    connect(sock, &QTcpSocket::disconnected, this, [this, sock] { if (sock == m_sock) onSocketGone(MX_TR("closed by peer")); });
     connect(sock, &QTcpSocket::readyRead, this, [this, sock] { if (sock == m_sock) onReadyRead(); });
     m_host->sourceLog(QStringLiteral("push connection from %1 for %2").arg(userText(sock->peerAddress().toString()), userText(m_desc.name)));
     attachSocket(sock);
@@ -186,14 +189,14 @@ void GnutSource::attachSocket(QTcpSocket *s)
     m_keepAlive = true;
     if (m_hasReq) { sendRequest(); return; }
     if (m_poll.property("pending").toBool()) { m_poll.setProperty("pending", false); sendRequest(); return; }
-    if (m_state != Queued) setState(Ready, QStringLiteral("Connected"));
+    if (m_state != Queued) setState(Ready, MX_TT("Connected"));
 }
 
 void GnutSource::request(qint64 offset, qint64 length)
 {
     if (m_closed || length <= 0) return;
     if (m_hasReq) {
-        emit requestFinished(offset, length, false, QStringLiteral("request already pending"));
+        emit requestFinished(offset, length, false, MX_TR("request already pending"));
         return;
     }
     m_hasReq = true;
@@ -206,7 +209,7 @@ void GnutSource::request(qint64 offset, qint64 length)
         const QByteArray d = m_prefetch.mid(int(offset - m_prefetchOff), int(length));
         m_prefetch.clear();
         m_prefetchOff = -1;
-        setState(Busy, QStringLiteral("Transferring"));
+        setState(Busy, MX_TT("Transferring"));
         QPointer<GnutSource> self(this);
         QTimer::singleShot(0, this, [this, self, d, offset] {
             if (!self || m_closed || !m_hasReq || m_reqOff != offset) return;
@@ -218,7 +221,7 @@ void GnutSource::request(qint64 offset, qint64 length)
         return;
     }
     if (m_phase != PBody) { m_prefetch.clear(); m_prefetchOff = -1; }
-    setState(Busy, QStringLiteral("Requesting"));
+    setState(Busy, MX_TT("Requesting"));
     if (m_phase == PThexHeaders || m_phase == PThexBody) { m_pendingAfterThex = true; return; }
     if (m_phase == PBody) return;                       // prefetch/discard body still arriving; sent afterwards
     if (m_sock && m_phase == PIdle) { sendRequest(); return; }
@@ -288,7 +291,7 @@ void GnutSource::onReadyRead()
             const QByteArray head = m_sock->read(4096);
             if (m_host->limiter()) m_host->limiter()->accountTraffic(mx::RateLimiter::Down, mx::Net::Gnutella, head.size(), 0);
             m_hdr.feed(head);
-            if (m_hdr.error()) { fail(QStringLiteral("bad HTTP response: ") + m_hdr.errorText()); return; }
+            if (m_hdr.error()) { fail(MX_TT("bad HTTP response: %1").ours(m_hdr.errorText())); return; }
             if (!m_hdr.complete()) continue;
             const HeaderBlock h = m_hdr.block();
             if (m_phase == PHeaders) handleResponse(h);
@@ -341,7 +344,7 @@ void GnutSource::handleResponse(const HeaderBlock &h)
     if (!urnHdr.isEmpty() && m_hashes.sha1.size() == 20) {
         FileHashes uh;
         if (parseUrn(urnHdr.section(QLatin1Char(','), 0, 0), &uh) && !uh.sha1.isEmpty() && uh.sha1 != m_hashes.sha1) {
-            fail(QStringLiteral("Wrong file (URN mismatch)"));
+            fail(MX_TT("Wrong file (URN mismatch)"));
             return;
         }
     }
@@ -364,14 +367,14 @@ void GnutSource::handleResponse(const HeaderBlock &h)
         qint64 bodyLen = 0;
         m_closeAfterBody = !m_keepAlive;
         if (!cr.isEmpty()) {
-            if (!parseContentRange(cr, &first, &last, &total)) { fail(QStringLiteral("bad Content-Range")); return; }
-            if (total >= 0 && total != m_size) { fail(QStringLiteral("size mismatch (%1 != %2)").arg(total).arg(m_size)); return; }
-            if (first != off || last >= off + len) { fail(QStringLiteral("Content-Range %1 does not match the request").arg(cr)); return; }
+            if (!parseContentRange(cr, &first, &last, &total)) { fail(MX_TT("bad Content-Range")); return; }
+            if (total >= 0 && total != m_size) { fail(MX_TT("size mismatch (%1 != %2)").num(total).num(m_size)); return; }
+            if (first != off || last >= off + len) { fail(mx::TypedText::outside(QStringLiteral("Content-Range %1 does not match the request").arg(cr))); return; }
             bodyLen = last - first + 1;
-            if (clOk && contentLength != bodyLen) { fail(QStringLiteral("Content-Length does not match Content-Range")); return; }
+            if (clOk && contentLength != bodyLen) { fail(mx::TypedText::outside(QStringLiteral("Content-Length does not match Content-Range"))); return; }
         } else {
-            if (!clOk || contentLength != m_size) { fail(QStringLiteral("server ignored Range / unexpected length")); return; }
-            if (off != 0) { fail(QStringLiteral("server ignored Range")); return; }
+            if (!clOk || contentLength != m_size) { fail(MX_TT("server ignored Range / unexpected length")); return; }
+            if (off != 0) { fail(MX_TT("server ignored Range")); return; }
             bodyLen = qMin(len, m_size);
             if (bodyLen < contentLength) m_closeAfterBody = true;   // read the prefix, then drop the rest
         }
@@ -394,12 +397,12 @@ void GnutSource::handleResponse(const HeaderBlock &h)
         m_bodyGot = 0;
         m_bodyIsPrefetch = !m_hasReq;
         if (m_bodyIsPrefetch) {
-            if (bodyLen > 1024 * 1024) { dropSocket(); setState(Ready, QStringLiteral("Upload slot granted")); return; }
+            if (bodyLen > 1024 * 1024) { dropSocket(); setState(Ready, MX_TT("Upload slot granted")); return; }
             m_prefetch.clear();
             m_prefetchOff = m_bodyOff;
         }
         m_phase = PBody;
-        setState(Busy, QStringLiteral("Transferring"));
+        setState(Busy, MX_TT("Transferring"));
         const QByteArray rest = m_hdr.takeRemainder();
         if (!rest.isEmpty()) {
             // header reader over-read a little: process it as body before the socket data
@@ -422,25 +425,25 @@ void GnutSource::handleResponse(const HeaderBlock &h)
         parseXQueued(h.first(QStringLiteral("X-Queued")), &q);
         const int retry = parseRetryAfter(h.first(QStringLiteral("Retry-After")));
         int interval;
-        QString text;
+        mx::TypedText text;
         if (q.present) {
             if (q.id.isEmpty()) q.id = m_queue.id;
             m_queue = q;
             interval = q.pollMin > 0 ? q.pollMin : (retry > 0 ? retry : 45);
             if (q.lifetime > 0) interval = qMin(interval, qMax(5, q.lifetime * 4 / 5));
             if (q.pollMax > 0) interval = qMin(interval, q.pollMax);
-            text = q.position > 0 ? (q.length > 0 ? QStringLiteral("Remotely Queued (%1 of %2)").arg(q.position).arg(q.length)
-                                                  : QStringLiteral("Remotely Queued (%1)").arg(q.position))
-                                  : QStringLiteral("Remotely Queued");
+            text = q.position > 0 ? (q.length > 0 ? MX_TT("Remotely Queued (%1 of %2)").num(q.position).num(q.length)
+                                                  : MX_TT("Remotely Queued (%1)").num(q.position))
+                                  : MX_TT("Remotely Queued");
         } else {
             ++m_busyCount;
             interval = retry > 0 ? retry : qMin(60 * m_busyCount, 600);
-            text = QStringLiteral("Remote busy, retry in %1 s").arg(interval);
+            text = MX_TT("Remote busy, retry in %1 s").num(interval);
         }
         interval = qBound(5, interval, 900);
         skipBody(m_keepAlive);
         QPointer<GnutSource> self(this);
-        finishCurrent(false, q.present ? QStringLiteral("Remotely queued") : QStringLiteral("Busy"));
+        finishCurrent(false, q.present ? MX_TR("Remotely queued") : MX_TR("Busy"));
         if (!self) return;
         setState(Queued, text);
         m_poll.start(interval * 1000);
@@ -449,9 +452,9 @@ void GnutSource::handleResponse(const HeaderBlock &h)
     if (code == 416) {
         skipBody(m_keepAlive);
         QPointer<GnutSource> self(this);
-        finishCurrent(false, QStringLiteral("Range not available"));
+        finishCurrent(false, MX_TR("Range not available"));
         if (!self) return;
-        setState(Ready, QStringLiteral("Connected"));
+        setState(Ready, MX_TT("Connected"));
         return;
     }
     if ((code == 400 || code == 501) && !m_useGetIndex && m_desc.index > 0 && !m_desc.name.isEmpty()) {
@@ -461,8 +464,8 @@ void GnutSource::handleResponse(const HeaderBlock &h)
         else dropSocket();
         return;
     }
-    if (code == 404 || code == 410) { fail(QStringLiteral("File not found")); return; }
-    fail(QStringLiteral("HTTP %1 %2").arg(code).arg(h.reason.left(60)));
+    if (code == 404 || code == 410) { fail(MX_TT("File not found")); return; }
+    fail(MX_TT("HTTP %1 %2").num(code).user(h.reason.left(60)));
 }
 
 void GnutSource::handleThexResponse(const HeaderBlock &h)
@@ -537,7 +540,7 @@ void GnutSource::deliverBody()
             if (m_sock) sendRequest();
             else { m_hasReq = false; request(m_reqOff, m_reqLen); }
         } else if (m_state == Busy && !m_hasReq) {
-            setState(Ready, QStringLiteral("Connected"));
+            setState(Ready, MX_TT("Connected"));
         }
         return;
     }
@@ -589,7 +592,7 @@ void GnutSource::deliverBody()
             m_hasReq = false;
             request(o, l);
         } else {
-            setState(Ready, QStringLiteral("Upload slot granted"));
+            setState(Ready, MX_TT("Upload slot granted"));
         }
         return;
     }
@@ -600,8 +603,8 @@ void GnutSource::deliverBody()
     if (doThex) sendThexRequest();
     const qint64 o = m_reqOff, l = m_reqLen;
     m_hasReq = false;
-    setState(Ready, QStringLiteral("Connected"));
-    emit requestFinished(o, l, fullLen, fullLen ? QString() : QStringLiteral("short response (%1 of %2 bytes)").arg(m_bodyGot).arg(l));
+    setState(Ready, MX_TT("Connected"));
+    emit requestFinished(o, l, fullLen, fullLen ? QString() : MX_TR("short response (%1 of %2 bytes)").arg(QString::number(m_bodyGot), QString::number(l)));
 }
 
 void GnutSource::finishCurrent(bool ok, const QString &err)
@@ -635,11 +638,11 @@ void GnutSource::onSocketGone(const QString &why)
             if (m_host->requestPush(this, m_desc)) {
                 m_phase = PWaitPush;
                 m_timeout.start(40000);
-                setState(m_state == Busy ? Busy : Connecting, QStringLiteral("Direct connect failed, waiting for push..."));
+                setState(m_state == Busy ? Busy : Connecting, MX_TT("Direct connect failed, waiting for push..."));
                 return;
             }
         }
-        fail(QStringLiteral("Connect failed: %1").arg(why));
+        fail(MX_TT("Connect failed: %1").maybe(why));
         return;
     case PIdle:
     case PNone:
@@ -654,15 +657,15 @@ void GnutSource::onSocketGone(const QString &why)
                 return;
             }
         }
-        fail(QStringLiteral("Connection lost: %1").arg(why));
+        fail(MX_TT("Connection lost: %1").maybe(why));
         return;
     case PBody: {
         QPointer<GnutSource> self(this);
-        if (++m_reconnects > 5) { fail(QStringLiteral("Connection lost: %1").arg(why)); return; }
+        if (++m_reconnects > 5) { fail(MX_TT("Connection lost: %1").maybe(why)); return; }
         if (m_bodyIsPrefetch || m_bodyDiscard) { m_bodyIsPrefetch = m_bodyDiscard = false; m_prefetch.clear(); m_prefetchOff = -1; return; }
-        finishCurrent(false, QStringLiteral("connection lost: %1").arg(why));
+        finishCurrent(false, MX_TR("connection lost: %1").arg(maybeProgramText(why)));
         if (!self) return;
-        setState(Ready, QStringLiteral("Disconnected"));
+        setState(Ready, MX_TT("Disconnected"));
         return;
     }
     case PThexHeaders:
@@ -689,9 +692,10 @@ void GnutSource::pollQueue()
     }
 }
 
-void GnutSource::fail(const QString &why)
+void GnutSource::fail(const mx::TypedText &whyTyped)
 {
     if (m_closed) return;
+    const QString why = whyTyped.english();
     m_host->cancelPush(this);
     m_host->sourceLog(QStringLiteral("source %1 failed: %2").arg(userText(m_desc.addr.toString()), userValuesIn(why, {m_desc.addr.toString()}))   // [iss-10] the program's reason
 );
@@ -701,7 +705,7 @@ void GnutSource::fail(const QString &why)
     QPointer<GnutSource> self(this);
     finishCurrent(false, why);
     if (!self) return;
-    setState(Failed, why);
+    setState(Failed, whyTyped);
 }
 
 void GnutSource::cancelRequests()
@@ -709,7 +713,7 @@ void GnutSource::cancelRequests()
     if (!m_hasReq) return;
     m_hasReq = false;
     if (m_phase == PHeaders || m_phase == PBody) dropSocket();   // HTTP cannot abort a response otherwise
-    if (m_state == Busy) setState(Ready, QStringLiteral("Connected"));
+    if (m_state == Busy) setState(Ready, MX_TT("Connected"));
 }
 
 void GnutSource::close()
@@ -721,7 +725,7 @@ void GnutSource::close()
     m_poll.stop();
     m_timeout.stop();
     m_pumpTimer.stop();
-    setState(Closed, QStringLiteral("Closed"));
+    setState(Closed, MX_TT("Closed"));
 }
 
 } // namespace mx::gnut

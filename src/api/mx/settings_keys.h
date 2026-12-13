@@ -560,12 +560,12 @@ inline constexpr K TrayBalloons{"misc/trayBalloons"};
 inline constexpr K FlashTaskbar{"misc/flashTaskbar"};
 inline constexpr K AlwaysOnTop{"misc/alwaysOnTop"};
 inline constexpr K PreventSleep{"misc/preventSleep"};
-inline constexpr K Language{"misc/language"};
+inline constexpr K Language{"misc/language"};          // [lang-1] "system" | "en" | a shipped language ("it" ...)
 inline constexpr K LogLevel{"misc/logLevel"};              // Enum: warning | info | debug
 inline constexpr K LogMaxSizeMB{"misc/logMaxSizeMB"};
 inline constexpr K LogKeepFiles{"misc/logKeepFiles"};
 inline constexpr K MainThreadPriority{"misc/mainThreadPriority"}; // Enum: low | normal | high
-inline constexpr K LanguageFile{"misc/languageFile"};      // empty = English
+inline constexpr K LanguageFile{"misc/languageFile"};      // a user's .qm, wins over misc/language; empty = none
 }
 
 namespace ui {

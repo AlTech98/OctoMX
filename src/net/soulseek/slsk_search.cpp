@@ -5,6 +5,7 @@
 #include "slsk_upload.h"
 
 #include "mx/settings_keys.h"
+#include "mx/ui_text.h"
 
 #include <QtCore/QCoreApplication>
 #include <QtCore/QRandomGenerator>
@@ -264,7 +265,7 @@ void SoulseekPlugin::browse(quint32 requestId, const mx::UserRef &u)
         if (at < 0) return;
         if (l) return l->send(peer::SharesRequest, QByteArray());
         m_browses.removeAt(at);
-        emit browseFailed(requestId, u, QStringLiteral("%1 cannot be browsed: %2").arg(u.id, why));
+        emit browseFailed(requestId, u, MX_TR("%1 cannot be browsed: %2").arg(outsideText(u.id), programText(why)));
     });
 }
 
@@ -292,7 +293,7 @@ void SoulseekPlugin::onSharesResponse(const QString &user, const QByteArray &d)
             for (const Browse &b : who) {
                 // in one piece: the window builds its list again for every part
                 if (ok) emit browseResults(b.id, b.user, *list, true);
-                else emit browseFailed(b.id, b.user, QStringLiteral("The list of %1 cannot be read").arg(b.user.id));
+                else emit browseFailed(b.id, b.user, MX_TR("The list of %1 cannot be read").arg(outsideText(b.user.id)));
             }
         };
     });
@@ -304,7 +305,7 @@ void SoulseekPlugin::whois(const mx::UserRef &u)
     if (m_login != LoggedIn) {
         emit whoisResult(u, {{QStringLiteral("name"), u.name.isEmpty() ? u.id : u.name},
                              {QStringLiteral("network"), mx::netName(net())},
-                             {QStringLiteral("error"), QStringLiteral("Not logged in to Soulseek")}});
+                             {QStringLiteral("error"), MX_TR("Not logged in to Soulseek")}});
         return;
     }
     Whois w;
@@ -317,7 +318,7 @@ void SoulseekPlugin::whois(const mx::UserRef &u)
     withPeer(u.id, 'P', this, [this, id = u.id](PeerLink *l, const QString &why) {
         if (!m_whois.contains(id)) return;
         if (l) return l->send(peer::UserInfoRequest, QByteArray());
-        finishWhois(id, m_whois.value(id).stats && !why.contains(QLatin1String("offline")) ? QString() : QStringLiteral("The user cannot be reached: %1").arg(why));
+        finishWhois(id, m_whois.value(id).stats && !why.contains(QLatin1String("offline")) ? QString() : MX_TR("The user cannot be reached: %1").arg(programText(why)));
     });
 }
 

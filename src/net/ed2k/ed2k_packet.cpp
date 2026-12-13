@@ -2,6 +2,7 @@
 #include "ed2k_packet.h"
 #include "ed2k_io.h"
 #include "ed2k_opcodes.h"
+#include "mx/ui_text.h"
 
 #include <QtCore/QtEndian>
 #include <zlib.h>
@@ -80,7 +81,7 @@ bool PacketParser::next(Packet *out)
         if (avail >= 1) {
             const quint8 p = quint8(m_buf[m_off]);
             if (p != PROT_EDONKEY && p != PROT_EMULE && p != PROT_PACKED) {
-                m_error = QStringLiteral("bad protocol byte 0x%1").arg(p, 2, 16, QLatin1Char('0'));
+                m_error = MX_TR("bad protocol byte 0x%1").arg(p, 2, 16, QLatin1Char('0'));
                 return false;
             }
         }
@@ -89,12 +90,12 @@ bool PacketParser::next(Packet *out)
     const char *h = m_buf.constData() + m_off;
     const quint8 proto = quint8(h[0]);
     if (proto != PROT_EDONKEY && proto != PROT_EMULE && proto != PROT_PACKED) {
-        m_error = QStringLiteral("bad protocol byte 0x%1").arg(proto, 2, 16, QLatin1Char('0'));
+        m_error = MX_TR("bad protocol byte 0x%1").arg(proto, 2, 16, QLatin1Char('0'));
         return false;
     }
     const quint32 len = qFromLittleEndian<quint32>(h + 1);
     if (len < 1 || len > m_max) {
-        m_error = QStringLiteral("bad packet length %1").arg(len);
+        m_error = MX_TR("bad packet length %1").arg(len);
         return false;
     }
     if (avail < qsizetype(5) + qsizetype(len)) return false;
@@ -107,7 +108,7 @@ bool PacketParser::next(Packet *out)
     if (proto == PROT_PACKED) {
         QByteArray un;
         if (!zlibUncompress(p.payload, m_maxUnpacked, &un)) {
-            m_error = QStringLiteral("corrupt packed packet (opcode 0x%1)").arg(p.opcode, 2, 16, QLatin1Char('0'));
+            m_error = MX_TR("corrupt packed packet (opcode 0x%1)").arg(p.opcode, 2, 16, QLatin1Char('0'));
             return false;
         }
         p.payload = std::move(un);
