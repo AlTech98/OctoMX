@@ -2361,7 +2361,12 @@ Fidelity checks must treat these as intentional (the classic forms stay reachabl
   entry; macOS: Launch Services); unticking gives a type back only when OctoMX has it. A button
   `Default apps...` (Windows, macOS has none) opens the system page (ms-settings:defaultapps, on
   Windows 11 with ?registeredAppUser=OctoMX) and is the default button when only the user can
-  change a type. A note says that Firefox keeps its own choice for links (Settings, Applications).
+  change a type. [links-1] (6.01) On Windows a click on the box of such a type registers OctoMX for it
+  and opens that page at once, and the line under the box says what to click there (`Opened Windows
+  Settings: click MAGNET under OctoMX and choose OctoMX.`); before the click it says `Windows lets only
+  you change this: check the box to open Windows Settings and choose OctoMX there.` The lines are read
+  again whenever the dialog or the program is activated, so a box is ticked after the user chose
+  OctoMX in Windows Settings. A note says that Firefox keeps its own choice for links (Settings, Applications).
   Below: `Check these associations at every start` (misc/checkAssociations). Every control has a tool
   tip. The Setup Wizard's association box says which program has the types now. At start the log
   has one line per type: "OS integration: magnet opens with ...".

@@ -50,7 +50,7 @@ responsibility; the authors are not responsible for the content exchanged with i
 start the program asks you to accept these terms before it connects to any network. See
 [Legal](#legal).
 
-Version 6.00 for Windows 10/11 (64-bit), Linux (x86_64) and macOS 14.4 or newer. Website:
+Version 6.01 for Windows 10/11 (64-bit), Linux (x86_64) and macOS 14.4 or newer. Website:
 https://octomx.com (downloads, also as torrent, magnet and eD2k links). Project page:
 https://github.com/robtacconelli/OctoMX
 
@@ -98,9 +98,9 @@ table says it; everything else that is missing or untested is under [Known limit
 | Resume | Unfinished downloads go on after a restart; after a crash or a power cut they are checked first. |
 | Preview | Plays what is on the disk of a file that is still downloading, with your preview player; sequential order on request. |
 | Rename | Downloads, finished files and torrents, also while they seed; a torrent keeps its info-hash. |
-| Links and torrents | magnet:, ed2k:// and http(s):// links and .torrent files; Add Torrent... and Add Link... buttons; Select Files and Edit Trackers for torrents. |
+| Links and torrents | magnet:, ed2k:// and http(s):// links and .torrent files; Add Torrent... and Add Link... buttons; Select Files and Edit Trackers for torrents; Other Files Of This Torrent... takes more files of a torrent into the download of one of its files. |
 | Downloads at once | 40 by default (1 to 500); torrents: 5 active by default (1 to 100). |
-| Upload slots | 3 by default for the OctoMX network, eD2k, Gnutella and Soulseek together; BitTorrent has its own. |
+| Upload slots | 3 by default for the OctoMX network, eD2k, Gnutella and Soulseek together; BitTorrent has its own, 40 by default. |
 | Bandwidth limits | One download and one upload limit for the whole program, and a weekly schedule with other limits; no limit per network. |
 
 **Sharing**
@@ -109,6 +109,7 @@ table says it; everything else that is missing or untested is under [Known limit
 |---|---|
 | What is shared | Nothing until you add shared folders, except completed downloads (shared by default, can be turned off). |
 | Where | The OctoMX network, eD2k, Kad, Gnutella and Soulseek. BitTorrent seeds your torrents. |
+| Torrents seeding at once | 50 of your finished torrents by default (0 to 500); shared files offered as torrents are not counted and seed for as long as they are shared. |
 | Who may browse your files | Everyone (default), your hotlist, or nobody. On Gnutella the hotlist choice means nobody. |
 | Without an open port | Searching and downloading work. On eD2k and Kad only users with an open port can download from you; Kad publishes your files only once a buddy is found. |
 
@@ -211,9 +212,9 @@ built-in demo data:
 
 | | |
 |---|---|
-| **Windows** | Unzip `OctoMX-6.00-win64.zip` anywhere and double-click `octomx.exe`. Nothing is installed. Windows Firewall may ask whether OctoMX may accept connections. |
-| **Linux** | `tar xf OctoMX-6.00-linux-x86_64.tar.xz` and run `OctoMX-6.0-linux-x86_64/octomx` (the folder inside is named with 6.0, so that older copies can update to it by themselves). Qt does not need to be installed. Run `./install-desktop-entry.sh` once for a menu entry and icon. |
-| **macOS** | Unzip `OctoMX-6.00-macos-universal.zip` (one app for Apple Silicon and Intel Macs, macOS 14.4 or newer) and drag `OctoMX.app` into Applications. The first time, right-click `OctoMX.app` and choose **Open**, then **Open** again (on macOS 15: System Settings > Privacy & Security > **Open Anyway**): the app has no Apple Developer ID signature. `README-mac.txt` in the archive has the details. |
+| **Windows** | Unzip `OctoMX-6.01-win64.zip` anywhere and double-click `octomx.exe`. Nothing is installed. Windows Firewall may ask whether OctoMX may accept connections. |
+| **Linux** | `tar xf OctoMX-6.01-linux-x86_64.tar.xz` and run `OctoMX-6.1-linux-x86_64/octomx` (the folder inside is named with 6.1, so that older copies can update to it by themselves). Qt does not need to be installed. Run `./install-desktop-entry.sh` once for a menu entry and icon. |
+| **macOS** | Unzip `OctoMX-6.01-macos-universal.zip` (one app for Apple Silicon and Intel Macs, macOS 14.4 or newer) and drag `OctoMX.app` into Applications. The first time, right-click `OctoMX.app` and choose **Open**, then **Open** again (on macOS 15: System Settings > Privacy & Security > **Open Anyway**): the app has no Apple Developer ID signature. `README-mac.txt` in the archive has the details. |
 
 `SHA256SUMS` next to the archives has their checksums.
 
@@ -223,12 +224,14 @@ From 6.00 on, each release also has `octomx_<version>_amd64.deb`, for Ubuntu 24.
 Debian 13 or newer (x86_64). It holds the same program as the Linux archive, installed in
 `/opt/octomx`, with `octomx` on the PATH, a menu entry, icons and the magnet:, ed2k:// and
 .torrent types offered to every user, and OctoMX theme files (.octotheme) opened by OctoMX. Either way below works; the second one gets updates
-without downloading anything by hand.
+without downloading anything by hand. The package passes Debian's own package check (lintian), and both ways
+were tested on Ubuntu 24.04 and on Debian 13; on Debian 12 apt refuses the package, because its system
+libraries are too old, and changes nothing.
 
 1. Download the `.deb` of the release and, in its folder:
 
    ```sh
-   sudo apt install ./octomx_6.00_amd64.deb
+   sudo apt install ./octomx_6.01_amd64.deb
    ```
 
    The package also adds the OctoMX APT repository (`/etc/apt/sources.list.d/octomx.sources`,
@@ -283,7 +286,9 @@ On the first start a Setup Wizard opens before any network is contacted.
   click **Finish**. All networks are switched on, ports are mapped on your router with UPnP /
   NAT-PMP, and magnet:, ed2k:// links and .torrent files open in OctoMX. Settings, Miscellaneous,
   Links and Files shows which program opens each of them now; on Windows 10 and 11 and on macOS
-  only you can take a type from another program, and that page says where and has a button for it.
+  only you can take a type from another program, and that page says where. On Windows, checking
+  the box of such a type opens Windows Settings at the right page and says what to click there; the
+  box is ticked by itself when you come back to OctoMX.
 * **Step by step:** click **Next** to set your screen name, connection type, the incoming TCP
   and UDP ports (each with a "test" button that checks whether this computer can listen on it),
   the incoming folder and shared folders, and which networks to use.
@@ -346,6 +351,13 @@ Each network can be switched on and off on the Networks page and in the settings
   overwritten. The networks keep the original: a torrent keeps its info-hash, its magnet link keeps
   the torrent's own name, and searches for more sources use the old name. Not possible while a
   download is finishing, being verified, moved or streamed.
+* **Torrents of several files:** when a file in Search or Transfers is part of a torrent of several
+  files, its tool tip names the torrent (`Part of the torrent: <name>, <n> files, <size>`), in Search its
+  Network column says `BT (in torrent)`, and `Other Files Of This Torrent...` (Search and Transfers)
+  opens `Select Files` with the torrent's files. When a file of the torrent is already in the
+  download list, the files you tick, or the whole torrent asked for later, join that download: one
+  row for the torrent, and what it has stays and is not downloaded again. In `Select Files`, OK
+  stays disabled while no file is ticked.
 * **Verify File** checks a few files at a time: at most 2 at once and one per disk, the others
   say `Completed, waiting to verify`. A verification that was waiting when OctoMX closed runs after
   the next start.
@@ -364,7 +376,8 @@ OctoMX asks whether to restart now or later. The tool tip of the language list t
 each translation (for example a machine translation that waits for a review by a person).
 
 `octomx --language <code>` (for example `--language it`) shows one run in a language without
-changing the setting. Numbers, dates and times follow your system's regional format. The log, the
+changing the setting. Numbers, dates and times follow your system's regional format, and a
+sentence with a number takes the plural forms of the language (Russian has three). The log, the
 problem report and the local API stay in English, so that every report can be read; names of
 networks and of files are never translated.
 
@@ -584,6 +597,11 @@ Plainly, from the status reports of the people who built it:
 * **Web index sites** change domains and block clients from time to time; a broken site needs a
   `providers.json` update.
 * **Downloads:** a torrent whose metadata never arrives does not fall back to the other networks.
+* **Torrents of several files:** when a file you chose shares its last piece with a file you did
+  not choose, and only BitTorrent has that other file, your file stays a few KB short until a
+  BitTorrent peer is there (no other network can give those bytes). A file you unticked in
+  `Select Files` is removed from the disk only when it was made in the same session and holds no
+  byte yet; one made before a restart stays on the disk.
 * **A torrent and files already on the disk:** a file in the folder with the name of a torrent's
   file and exactly the same size is taken as that file's data, checked and rewritten where it
   differs, as BitTorrent programs do, also when OctoMX knows it as another torrent's complete file
