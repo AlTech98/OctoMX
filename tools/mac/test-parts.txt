@@ -40,7 +40,7 @@ part	2	jobs=2
 part	3	jobs=2 new
 part	4	jobs=2 run=offscreen,cocoa,live base=1130
 
-# ---- part 1: about 26 min
+# ---- part 1: about 21 min
 stream_stream_play	1	199
 soulseek_review	1	158	pin
 i2p_privacy	1	151
@@ -259,7 +259,7 @@ ui_langfit_de_150	3	25
 ui_langfit_pt_BR_150	3	25
 ui_langfit_ru_150	3	25
 
-# ---- part 4: about 21 min, offscreen+cocoa+live
+# ---- part 4: about 28 min, offscreen+cocoa+live
 ui_tst_lang	3	3
 ui_tst_lang_values	3	2
 lang_checks	3	3
@@ -291,7 +291,8 @@ ui_tst_iss15	4	1
 ui_tst_log_privacy	4	0
 mxversion_matches_cmake	4	0
 site_check_versions	4	0
-# [rel-601] the tests new in 6.01: seconds measured on Linux (no Mac run yet), placed as the planner places a new test
-engine_engine_widen	1	548
+# [rel-601] the tests new in 6.01: seconds measured on Linux (no Mac run yet). engine_engine_widen is in part 4, the
+# shortest: with it part 1 was the longest, and its arm64 job ended "the hosted runner lost communication" after 55 min
+engine_engine_widen	4	548
 ui_tst_bundle1	4	4
 ui_tst_plural	4	0
