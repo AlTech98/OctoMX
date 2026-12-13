@@ -24,6 +24,7 @@
 #include "ui/kit/theme_manager.h"
 #include "ui/kit/draw.h"
 #include "ui/kit/format.h"
+#include "ui/kit/fit_layout.h"
 #include "ui/kit/piece_bar.h"
 #include "ui/kit/plain_text.h"
 #include "ui/kit/scale.h"
@@ -474,7 +475,14 @@ int MxListView::availableWidth() const
 int MxListView::minimumColumnWidth(int column) const
 {
     const int d = m_defaultWidths.value(column, 0);
-    const int base = d > 0 ? qMin(S(kMinColumn), d) : S(kMinColumn);
+    int base = d > 0 ? qMin(S(kMinColumn), d) : S(kMinColumn);
+    if (fit::autoFit() && model()) {
+        // [lang-2b] a translation: a list narrower than its default widths keeps a column's title readable
+        // (the other columns give more); never wider than the column's default
+        const QString t = model()->headerData(column, Qt::Horizontal, Qt::DisplayRole).toString();
+        if (!t.isEmpty())
+            base = qMax(base, qMin(defaultWidth(column), QFontMetrics(header()->font()).horizontalAdvance(t) + S(6)));
+    }
     const auto it = m_minTexts.constFind(column);
     if (it == m_minTexts.constEnd())
         return base;
@@ -534,7 +542,15 @@ QList<int> MxListView::visibleColumns() const
 int MxListView::defaultWidth(int column) const
 {
     const int d = m_defaultWidths.value(column, 0);
-    return d > 0 ? d : S(80);
+    const int w = d > 0 ? d : S(80);
+    // [lang-2b] a translation: a column is at least as wide as its title (the fill columns give the room, as
+    // for a wider list); English keeps the designed widths
+    if (fit::autoFit() && model()) {
+        const QString t = model()->headerData(column, Qt::Horizontal, Qt::DisplayRole).toString();
+        if (!t.isEmpty())
+            return qMax(w, QFontMetrics(header()->font()).horizontalAdvance(t) + S(6));
+    }
+    return w;
 }
 
 bool MxListView::columnsFillViewport() const

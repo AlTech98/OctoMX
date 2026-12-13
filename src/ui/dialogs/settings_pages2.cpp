@@ -3,6 +3,8 @@
 // Search, File Transfers (+ Queuing), Bandwidth Throttle, File Launching, Miscellaneous.
 #include "ui/dialogs/settings_pages.h"
 #include "ui/kit/core_text.h"
+#include "ui/kit/fit_layout.h"
+#include "ui/kit/fit_need.h"
 #include "ui/kit/translation.h"
 #include "ui/kit/session.h"
 #include "ui/kit/sound.h"
@@ -263,6 +265,12 @@ public:
         m_list->setGeometry(0, 0, width(), height() - S(28));
         m_add->setGeometry(0, height() - S(23), S(100), S(23));
         m_remove->setGeometry(S(106), height() - S(23), S(100), S(23));
+        const int addW = buttonNeed(m_add);
+        const int removeW = buttonNeed(m_remove);
+        if (fit::autoFit() && qMax(addW, removeW) > S(100)) {   // [lang-2a] a translation: as wide as the texts
+            m_add->resize(qMax(S(100), addW), S(23));
+            m_remove->setGeometry(m_add->geometry().right() + 1 + S(6), m_remove->y(), qMax(S(100), removeW), S(23));
+        }
     }
 
 private:

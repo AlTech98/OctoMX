@@ -1249,7 +1249,7 @@ public:
         }
         if (t->state == TransferState::Error || t->state == TransferState::TimedOut) {
             t->state = TransferState::RemotelyQueued;
-            t->statusText = MX_TT("Remotely Queued 3");
+            t->statusText = MX_TT("Remotely Queued %1").num(3);   // [lang-1] the real template, no text of its own
         }
         emit transferChanged(*t);
     }

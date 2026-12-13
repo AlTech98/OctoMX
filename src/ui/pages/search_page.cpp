@@ -33,6 +33,8 @@
 #include "ui/kit/tips.h"
 #include "ui/kit/colors.h"
 #include "ui/kit/file_types.h"
+#include "ui/kit/fit_layout.h"
+#include "ui/kit/fit_need.h"
 #include "ui/kit/list_view.h"
 #include "ui/kit/session.h"
 #include "ui/kit/widgets.h"
@@ -694,6 +696,31 @@ void SearchTab::resizeEvent(QResizeEvent *)
         m_moreTypes[i]->setGeometry(SR(x, r3, moreW[i], 21));
         x += moreW[i];
     }
+    if (fit::autoFit()) {   // [lang-2a] a translation: the band of type buttons shared out by what each text needs
+        QList<PushButton *> row{m_all, m_audio, m_video, m_pictures};
+        for (PushButton *t : std::as_const(m_moreTypes))
+            if (m_wideForm)
+                row << t;
+        QList<int> need;
+        int total = 0, needSum = 0;
+        bool tight = false;
+        for (PushButton *b : std::as_const(row)) {
+            need << buttonNeed(b);
+            tight = tight || need.last() > b->width();
+            total += b->width();
+            needSum += need.last();
+        }
+        if (tight && needSum <= total) {   // only when a text does not fit: the spare room goes by designed width
+            const int spare = total - needSum;
+            int bx = row.first()->x(), given = 0;
+            for (int i = 0; i < row.size(); ++i) {
+                const int add = i == row.size() - 1 ? spare - given : spare * row.at(i)->width() / total;
+                given += add;
+                row.at(i)->setGeometry(bx, row.at(i)->y(), need.at(i) + add, row.at(i)->height());
+                bx += need.at(i) + add;
+            }
+        }
+    }
     m_fileType->setGeometry(SR(165 + E, r3, 169, 21));
     updateFileTypeButton();
     m_newWindow->setGeometry(SR(L, r3, 123, 21));
@@ -709,8 +736,21 @@ void SearchTab::resizeEvent(QResizeEvent *)
     m_legend[0]->setGeometry(SR(4, ly, 210, 16));
     m_legend[1]->setGeometry(SR(223, ly, 290, 16));
     m_legend[2]->setGeometry(SR(522, ly, 200, 16));
+    int legendRight = S(722);
+    bool legendTight = false;
+    for (LegendItem *li : std::as_const(m_legend))
+        legendTight = legendTight || li->sizeHint().width() > li->width();
+    if (fit::autoFit() && legendTight) {   // [lang-2a] a translation: each item as wide as its text, one after the other
+        int lx = S(4);
+        for (LegendItem *li : std::as_const(m_legend)) {
+            const QRect r = li->geometry();
+            li->setGeometry(lx, r.y(), qMax(r.width(), li->sizeHint().width()), r.height());
+            lx += li->width() + S(9);
+        }
+        legendRight = lx - S(9);
+    }
     // [ui-g] "Filter results:" directly above the list: beside the legend when it fits, else its own row
-    const int fx = S(736);
+    const int fx = qMax(S(736), legendRight + S(14));
     int listTop = S(146);
     if (width() - fx - S(4) >= m_filterRow->preferredWidth()) {
         m_filterRow->setGeometry(fx, S(ly - 3), m_filterRow->preferredWidth(), S(21));

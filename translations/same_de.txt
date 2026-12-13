@@ -1,0 +1,167 @@
+# [lang-1] Source texts whose German translation is the English text itself (tools/lang/check_ts.py).
+# One source text per line, without its leading and trailing spaces; lines starting with # are comments.
+# A translation identical to the English fails the check unless its source is here; an entry whose
+# translation is no longer identical, or whose source is gone, fails too. Each line is a name, a unit, a
+# technical word German uses as it is, or a word that is the same in German.
+
+# names of networks, protocols, programs and their states
+OctoMX
+BitTorrent
+BitTorrent (DHT)
+Kad
+Gnutella
+Soulseek
+I2P
+I2P: %1
+DHT %1
+DHT: %1
+DHT: %1, %2
+Hash %1
+HTTP
+HTTP %1
+HTTP %1 %2
+UDP
+SOCKS 5
+NAT
+Router (UPnP)
+Router (NAT-PMP)
+Router (UPnP / NAT-PMP)
+PPP / VPN
+Adapter %1
+TLS
+deflate
+HTTP %1 (%2)
+Index %1
+
+# the connection types of the setup wizard and Settings (technology names and speeds)
+DSL
+VDSL
+VDSL (25-100 Mbit)
+FTTC
+FTTC (30-300 Mbit)
+FTTB
+FTTB (100-1000 Mbit)
+FTTH
+FTTH / Gbit (300-1000 Mbit)
+4G
+4G / LTE (5-150 Mbit)
+5G
+5 Gbit
+5 Gbit (5000 Mbit)
+10 Gbit+
+
+# units and short time words (glossary: the units stay as in English)
+B
+KB
+MB
+GB
+TB
+KB/s
+K/s
+ms
+min
+%1 KB
+%1 MB
+%1 GB
+%1 KiB
+%1 MiB
+%1 GiB
+%1 KB/s
+%1 MB/s
+%1 kbps
+%1 ms
+%1 s
+%1 min
+%1 min %2 s
+%1 h %2 min
+Bitrate
+Bitrate 112-159
+Bitrate 112-159 kbps
+%1 - %2 %3 kbps
+%1 / %2 SPPM
+DL %1, UL %2
+0 = global
+
+# words of file sharing German uses as they are (glossary: Download, Upload, Torrent, Tracker, Peer, Seed, Slot,
+# Buddy, Hotlist, Whois are not translated)
+Download
+Download: %1
+Downloads
+Upload
+Uploads
+Uploads:
+Torrent
+Torrents
+Torrents:
+Tracker
+Peers
+Seeds
+Slot
+Buddy
+Hotlist
+Whois
+Whois %1:
+Whois: %1
+[Seq]
+Limit %1
+Alternative Limits
+Tracker %1
+
+# network words German uses as they are
+Firewall
+Proxy
+Server
+Port
+Port:
+Host:
+Client:
+Ping
+Chat
+Online
+Online:
+Online %1
+Online P=%1 S=%2
+Online P=%1 S=%2 spm=%3
+Offline
+Offline (%1)
+Offline, %1
+Updates
+Offline; %1
+
+# chat room commands of the WinMX servers and the words German chat rooms use (kick, ban, admin)
+/whois <user>, /ignore <user>, /unignore <user>
+Kick
+Ban
+Kick/Ban
+Admins (@)
+
+# the search words of Settings (a word and what it also finds: both are typed as they are)
+autostart: start
+torrent: bittorrent
+bt: bittorrent
+emule: ed2k
+edonkey: ed2k
+upnp: router
+
+# the same word in German
+OK
+Audio
+Video
+Name
+Name:
+Status
+Status:
+Filter
+Filter:
+Details
+Text
+Links
+Normal
+NORMAL
+Rate
+In %1: %2.
+Version %1
+
+
+# theme file keys and sections, written as they are in theme.ini
+[sounds] %1 (%2): %3

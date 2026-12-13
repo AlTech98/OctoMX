@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ui/kit/core_text.h"
 #include "ui/pages/chat_page.h"
+#include "ui/kit/fit_layout.h"
+#include "ui/kit/fit_need.h"
 
 #include <QtCore/QDir>
 #include <QtCore/QFile>
@@ -834,6 +836,15 @@ void ChatRoomView::resizeEvent(QResizeEvent *)
     m_input->setGeometry(0, rowY, qMax(S(40), w - S(151)), rowH);
     m_commands->setGeometry(w - S(147), rowY, S(73), rowH);
     m_exit->setGeometry(w - S(73), rowY, S(72), rowH);
+    const int exitNeed = buttonNeed(m_exit);
+    const int commandsNeed = buttonNeed(m_commands);
+    if (fit::autoFit() && (exitNeed > S(72) || commandsNeed > S(73))) {
+        // [lang-2a] a translation: both buttons as wide as their texts, the input line gives way
+        const int ew = qMax(S(72), exitNeed), cw = qMax(S(73), commandsNeed);
+        m_exit->setGeometry(w - S(1) - ew, rowY, ew, rowH);
+        m_commands->setGeometry(m_exit->x() - S(1) - cw, rowY, cw, rowH);
+        m_input->setGeometry(0, rowY, qMax(S(40), m_commands->x() - S(4)), rowH);
+    }
 }
 
 // ======================================================================================= ChatPage

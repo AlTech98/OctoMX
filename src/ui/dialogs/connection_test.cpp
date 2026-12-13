@@ -24,6 +24,8 @@
 #include "mx/settings_keys.h"
 #include "ui/kit/colors.h"
 #include "ui/kit/draw.h"
+#include "ui/kit/fit_layout.h"
+#include "ui/kit/fit_need.h"
 #include "ui/kit/icons.h"
 #include "ui/kit/launcher.h"
 #include "ui/kit/list_view.h"
@@ -450,8 +452,10 @@ void ConnectionTestDialog::resizeEvent(QResizeEvent *e)
     const B bs[] = {{m_test, 84}, {m_online, 118}, {m_copy, 88}, {m_save, 96}, {m_logs, 104}, {m_close, 75}};
     int x = w - m;
     for (int i = int(std::size(bs)) - 1; i >= 0; --i) {
-        x -= S(bs[i].w);
-        bs[i].b->setGeometry(x, buttonsY, S(bs[i].w), S(23));
+        // [lang-2a] a translation: a button at least as wide as its text (the row has room on its left)
+        const int bw = fit::autoFit() ? qMax(S(bs[i].w), buttonNeed(bs[i].b)) : S(bs[i].w);
+        x -= bw;
+        bs[i].b->setGeometry(x, buttonsY, bw, S(23));
         x -= S(6);
     }
     if (m_restored && isVisible())

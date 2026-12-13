@@ -104,6 +104,13 @@ ui_tst_iss1_scale	1	0
 core_database	1	0
 core_mac_core	1	0
 core_chat	1	0
+# [lang-2a] the five other languages
+ui_langfit_es_100	1	25
+ui_langfit_fr_100	1	25
+ui_langfit_de_100	1	25
+ui_langfit_pt_BR_100	1	25
+ui_langfit_ru_100	1	25
+
 # ---- part 2: about 18 min
 # [iss-14] ed2k_publish: 610 s measured on Linux at -j2 (no Mac run yet); the planner moves it after a run
 ed2k_publish	2	610
@@ -169,6 +176,13 @@ ui_tst_mac_release	2	0
 core_legacy_names	2	0
 ui_tst_update_bridge	2	0
 core_upload_rows	2	0
+# [lang-2a] the five other languages
+ui_langfit_es_125	2	25
+ui_langfit_fr_125	2	25
+ui_langfit_de_125	2	25
+ui_langfit_pt_BR_125	2	25
+ui_langfit_ru_125	2	25
+
 # ---- part 3: about 18 min
 # [iss-14] ed2k_netguard: Linux only (LD_PRELOAD), a note on the Mac
 ed2k_netguard	3	0
@@ -237,6 +251,14 @@ ui_tst_transfer_model	3	0
 ui_tst_search_model	3	0
 bt_pacing	3	0
 core_network	3	0
+# [lang-2a] the five other languages
+ui_tst_lang2	3	20
+ui_langfit_es_150	3	25
+ui_langfit_fr_150	3	25
+ui_langfit_de_150	3	25
+ui_langfit_pt_BR_150	3	25
+ui_langfit_ru_150	3	25
+
 # ---- part 4: about 19 min, offscreen+cocoa+live
 ui_tst_lang	3	3
 ui_tst_lang_values	3	2

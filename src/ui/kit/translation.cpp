@@ -164,16 +164,41 @@ QString languageName(const QString &code)
     const QLocale l(code);
     if (l.language() == QLocale::C)
         return code;
-    QString n = capitalized(l.nativeLanguageName());
+    QString n = l.nativeLanguageName();
+    // [lang-2a] a language shipped for every country is named without one: Qt names "es" after its first
+    // country ("español de España"); the plainest name Qt has for the language is the shortest one among its
+    // countries ("español", "français", "Deutsch")
+    if (!code.contains(QLatin1Char('_'))) {
+        for (const QLocale &m : QLocale::matchingLocales(l.language(), QLocale::AnyScript, QLocale::AnyTerritory)) {
+            const QString x = m.nativeLanguageName();
+            if (!x.isEmpty() && x.size() < n.size())
+                n = x;
+        }
+    }
+    n = capitalized(n);
     // a language shipped for one country names it: "Português (Brasil)"
     if (code.contains(QLatin1Char('_')))
         n += QStringLiteral(" (%1)").arg(l.nativeTerritoryName());
     return n;
 }
 
+namespace {
+QStringList g_systemLanguagesForTests;   // [lang-2b] setSystemLanguagesForTests()
+} // namespace
+
+void setSystemLanguagesForTests(const QStringList &uiLanguages)
+{
+    g_systemLanguagesForTests = uiLanguages;
+}
+
 QString systemLanguage()
 {
-    for (QString ui : QLocale::system().uiLanguages()) {
+    return languageFor(g_systemLanguagesForTests.isEmpty() ? QLocale::system().uiLanguages() : g_systemLanguagesForTests);
+}
+
+QString languageFor(const QStringList &uiLanguages)
+{
+    for (QString ui : uiLanguages) {
         ui.replace(QLatin1Char('-'), QLatin1Char('_'));
         const QString lang = ui.section(QLatin1Char('_'), 0, 0);
         const QString region = ui.section(QLatin1Char('_'), -1);

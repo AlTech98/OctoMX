@@ -18,6 +18,8 @@
 #include "ui/dialogs/settings_pages.h"
 #include "ui/dialogs/settings_search.h"
 #include "ui/kit/colors.h"
+#include "ui/kit/fit_layout.h"
+#include "ui/kit/fit_need.h"
 #include "ui/kit/widgets.h"
 #include "ui/kit/scale.h"
 
@@ -114,8 +116,15 @@ void buildAdvancedPage(SettingsDialog *d)
     // what the other pages bind (computed before this page exists)
     const QStringList bound = d->pageKeys();
     PageKit k(d, d->addPage(QStringLiteral("advanced"), QObject::tr("Advanced")));
-    k.label(QObject::tr("Find:"), 215, 13, 30);
+    StaticText *findLabel = k.label(QObject::tr("Find:"), 215, 13, 30);
     auto *find = k.place(new QLineEdit, 246, 9, 274, 20);
+    if (fit::autoFit()) {   // [lang-2a] a translation: a longer label takes room from the field after it
+        const int extra = findLabel->fontMetrics().horizontalAdvance(findLabel->text()) - findLabel->width();
+        if (extra > 0) {
+            findLabel->resize(findLabel->width() + extra, findLabel->height());
+            find->setGeometry(find->geometry().adjusted(extra, 0, 0, 0));
+        }
+    }
     find->setObjectName(QStringLiteral("advancedFind"));
     find->setToolTip(QObject::tr("Shows only the settings whose name or key contains this text."));
     find->setClearButtonEnabled(true);
@@ -151,6 +160,11 @@ void buildAdvancedPage(SettingsDialog *d)
         auto *reset = new PushButton(QObject::tr("Reset"), list);
         reset->setObjectName(QStringLiteral("reset_") + PageKit::nameFor(def.key));
         reset->setGeometry(SR(w - 52, 0, 48, 20));
+        // [lang-2a] a longer word for Reset ("Zurücksetzen") takes the width it needs from the field beside it;
+        // English keeps the designed width
+        const int extra = fit::autoFit() ? qMax(0, buttonNeed(reset) - reset->width()) : 0;
+        if (extra > 0)
+            reset->setGeometry(reset->geometry().adjusted(-extra, 0, 0, 0));
         reset->setToolTip(def.key.endsWith(QLatin1String("/*"))
                               ? QObject::tr("Forget every stored value of this group, so the program uses its defaults again.")
                               : QObject::tr("Put this setting back to its default value."));
@@ -158,7 +172,7 @@ void buildAdvancedPage(SettingsDialog *d)
             // a family of keys (column widths, splitters ...): show how many are stored, reset them all
             const QString prefix = def.key.left(def.key.size() - 1);
             auto *info = new StaticText(QString(), list);
-            info->setGeometry(SR(4, 0, w - 64, 20));
+            info->setGeometry(SR(4, 0, w - 64, 20).adjusted(0, 0, -extra, 0));
             info->setObjectName(PageKit::nameFor(def.key));
             info->setProperty(kAdvancedProp, true);
             Settings *s = d->core()->settings();
@@ -182,6 +196,8 @@ void buildAdvancedPage(SettingsDialog *d)
             else
                 ed->setToolTip(settingTip(def.key) + QLatin1Char(' ') + QObject::tr("Key: %1").arg(def.key));
             ed->setGeometry(SR(4, 0, def.type == SettingType::Bool ? 60 : (def.type == SettingType::Int || def.type == SettingType::Double) ? 90 : w - 64, 20));
+            if (ed->geometry().right() >= reset->x() - S(4))   // [lang-2a] the room a longer Reset took
+                ed->setGeometry(ed->geometry().adjusted(0, 0, -extra, 0));
             if (def.type == SettingType::Color)
                 ed->setGeometry(SR(4, 0, 120, 18));
             const QString keyName = def.key;

@@ -7,6 +7,7 @@
 
 #include "ui/kit/colors.h"
 #include "ui/kit/draw.h"
+#include "ui/kit/fit_layout.h"
 #include "ui/kit/scale.h"
 #include "ui/kit/theme.h"
 #include "ui/kit/tips.h"
@@ -14,6 +15,18 @@
 namespace mx::ui {
 
 using namespace chrome;
+
+namespace {
+// [lang-2a] a translation of Float / Dock longer than the tab: the tab grows to the left (English: 38 px)
+void fitTab(FloatTab *tab)
+{
+    if (!fit::autoFit())
+        return;
+    const int right = tab->geometry().right();
+    tab->setFixedSize(qMax(S(38), QFontMetrics(normalFont()).horizontalAdvance(tab->text()) + S(12)), S(12));
+    tab->move(right + 1 - tab->width(), tab->y());
+}
+} // namespace
 
 FloatTab::FloatTab(QWidget *parent) : QWidget(parent), m_text(tr("Float"))
 {
@@ -23,11 +36,13 @@ FloatTab::FloatTab(QWidget *parent) : QWidget(parent), m_text(tr("Float"))
                   "Dock (or closing the window) puts it back."));
     setFixedSize(SS(38, 12));
     setCursor(Qt::ArrowCursor);
+    fitTab(this);
 }
 
 void FloatTab::setText(const QString &t)
 {
     m_text = t;
+    fitTab(this);
     update();
 }
 

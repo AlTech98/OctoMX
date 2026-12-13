@@ -1,0 +1,58 @@
+# [lang-1] Source texts whose Russian translation is the English text itself (tools/lang/check_ts.py).
+# One source text per line, without its leading and trailing spaces; lines starting with # are comments.
+# A translation identical to the English fails the check unless its source is here; an entry whose
+# translation is no longer identical, or whose source is gone, fails too. Each line is a name of a
+# network, protocol or program, a technical code, or a chat command; Russian writes them in Latin letters.
+
+# names of networks, protocols, programs and their states
+OctoMX
+BitTorrent
+BitTorrent (DHT)
+Kad
+Gnutella
+Soulseek
+I2P
+I2P: %1
+Rats Search
+DHT: %1
+DHT: %1, %2
+HTTP
+HTTP %1
+HTTP %1 %2
+HTTP %1 (%2)
+TLS
+deflate
+UDP
+SOCKS 5
+NAT
+PPP / VPN
+
+# technology names of the connection types (setup wizard, Settings)
+DSL
+VDSL
+FTTC
+FTTB
+FTTH
+4G
+5G
+
+# protocol terms written as they are: the HTTP header name, the tracker request, a status code of the
+# OctoMX network, the Whois service
+User agent
+scrape %1, %2
+%1, scrape %2, %3
+%1 / %2 SPPM
+Whois
+Whois %1:
+Whois: %1
+
+# a section name of a theme's theme.ini with its places (the theme author's file keeps English keys)
+[sounds] %1 (%2): %3
+
+# chat commands (they stay as the server wants them)
+/whois <user>, /ignore <user>, /unignore <user>
+
+# the search words of Settings that stay Latin (a network name a user types: bt, emule, edonkey)
+bt: bittorrent
+emule: ed2k
+edonkey: ed2k

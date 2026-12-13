@@ -18,6 +18,7 @@
 #include "mx/services.h"
 #include "mx/settings_keys.h"
 #include "ui/kit/format.h"
+#include "ui/kit/fit_layout.h"
 #include "ui/kit/launcher.h"
 #include "ui/kit/scale.h"
 #include "ui/kit/widgets.h"
@@ -164,6 +165,13 @@ PreviewFileDialog::PreviewFileDialog(const QString &bundleName, const QList<Prev
     m_tree->header()->setStretchLastSection(true);
     m_tree->setColumnWidth(0, S(196));
     m_tree->setColumnWidth(1, S(58));
+    if (fit::autoFit()) {   // [lang-2b] a translation: Progress as wide as its title, the room from File
+        const int extra = m_tree->header()->fontMetrics().horizontalAdvance(m_tree->headerItem()->text(1)) + S(6) - S(58);
+        if (extra > 0) {
+            m_tree->setColumnWidth(0, S(196) - extra);
+            m_tree->setColumnWidth(1, S(58) + extra);
+        }
+    }
     m_tree->setToolTip(tr("The audio and video files of this download with how much of each is on disk. Grey files cannot be "
                           "played yet."));
     int first = -1;

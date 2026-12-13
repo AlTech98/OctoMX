@@ -778,7 +778,7 @@ QList<TransferInfo> downloads()
         s.net = Net::Overlay;
         s.user = user(Net::Overlay, QStringLiteral("PLONKS791_56002"));
         s.connection = QStringLiteral("Unknown");
-        s.statusText = MX_TT("Remotely Queued 12");
+        s.statusText = MX_TT("Remotely Queued %1").num(12);   // [lang-1] the real template, no text of its own
         t.sources << s;
         t.sourcesTotal = 1;
         l << t;

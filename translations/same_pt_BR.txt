@@ -1,0 +1,161 @@
+# [lang-1] Source texts whose Brazilian Portuguese translation is the English text itself (tools/lang/check_ts.py).
+# One source text per line, without its leading and trailing spaces; lines starting with # are comments.
+# A translation identical to the English fails the check unless its source is here; an entry whose
+# translation is no longer identical, or whose source is gone, fails too. Each line is a name, a unit,
+# a technical word Brazilian Portuguese uses as it is, or a word that is the same in Portuguese.
+
+# names of networks, protocols, programs and their states
+OctoMX
+BitTorrent
+BitTorrent (DHT)
+Kad
+Gnutella
+Soulseek
+I2P
+I2P: %1
+DHT %1
+DHT: %1
+DHT: %1, %2
+Hash %1
+HTTP
+HTTP %1
+HTTP %1 %2
+HTTP %1 (%2)
+TLS
+deflate
+UDP
+SOCKS 5
+NAT
+PPP / VPN
+ultrapeers, uploads, push
+
+# the connection types of the setup wizard and Settings (technology names and speeds)
+DSL
+VDSL
+VDSL (25-100 Mbit)
+FTTC
+FTTC (30-300 Mbit)
+FTTB
+FTTB (100-1000 Mbit)
+FTTH
+FTTH / Gbit (300-1000 Mbit)
+4G
+4G / LTE (5-150 Mbit)
+5G
+5 Gbit
+5 Gbit (5000 Mbit)
+10 Gbit+
+
+# units and short time words (glossary: the units stay as in English)
+%1 x %2
+B
+KB
+MB
+GB
+TB
+KB/s
+K/s
+ms
+min
+1 byte
+%1 bytes
+%1 KB
+%1 MB
+%1 GB
+%1 KiB
+%1 MiB
+%1 GiB
+%1 KB/s
+%1 MB/s
+%1 kbps
+%1 ms
+%1 s
+%1 min
+%1 min %2 s
+%1 h %2 min
+%1 d %2 h
+Bytes
+Bitrate
+Bitrate 112-159
+Bitrate 112-159 kbps
+%1 - %2 %3 kbps
+, bitrate %1 %2 kbps
+Freq
+0 = global
+
+# words of file sharing Brazilian Portuguese uses as they are (glossary: download, upload, torrent, link,
+# slot, buddy, Hotlist, Whois, player, stream are not translated)
+Download
+Download: %1
+Upload
+Uploads
+Uploads:
+Downloads
+DL %1, UL %2
+- %1 UL @ %2 B/s
+- %1 UL @ %2
+Torrent
+Torrents
+Torrents:
+Torrent "%1"
+scrape %1, %2
+%1, scrape %2, %3
+torrent %1 %2
+Links
+Slot
+Buddy
+Hotlist
+Whois
+Whois %1:
+Whois: %1
+[Seq]
+%1 / %2 SPPM
+
+# network words Brazilian Portuguese uses as they are
+Firewall
+Proxy
+Host:
+gateway %1
+Ping
+User agent
+Chat
+Online
+Online:
+Online %1
+Online P=%1 S=%2
+Online P=%1 S=%2 spm=%3
+Offline
+Offline, %1
+Offline; %1
+Offline (%1)
+Admins (@)
+
+# chat room commands: the command names stay
+/whois <user>, /ignore <user>, /unignore <user>
+
+# the search words of Settings (a word and what it also finds: both are typed as they are)
+torrent: bittorrent
+bt: bittorrent
+emule: ed2k
+edonkey: ed2k
+
+# theme.ini section and key names: written in the file as they are (lang-2)
+[sounds] %1 (%2): %3
+
+# the same word in Portuguese
+OK
+Normal
+NORMAL
+Interface
+virtual
+
+# counted words whose plural is the English plural (a plural text: its English plural form; tst_lang reads
+# these for the counted nouns, check_ts.py for every plural text)
+%n hosts
+%n links
+%n players
+%n streams
+%n torrents
+%n ultrapeers
+%n uploads
+(%n bytes)

@@ -1,0 +1,127 @@
+# [lang-1] Source texts whose French translation is the English text itself (tools/lang/check_ts.py).
+# One source text per line, without its leading and trailing spaces; lines starting with # are comments.
+# A translation identical to the English fails the check unless its source is here; an entry whose
+# translation is no longer identical, or whose source is gone, fails too. Each line is a name, a unit, a
+# technical word French uses as it is, or a word that is the same in French (glossary_fr.md).
+
+# names of networks, protocols, programs and their states
+OctoMX
+BitTorrent
+BitTorrent (DHT)
+Kad
+Gnutella
+Soulseek
+I2P
+DHT %1
+Hash %1
+HTTP
+HTTP %1
+HTTP %1 %2
+UDP
+SOCKS 5
+NAT
+double NAT
+PPP / VPN
+HTTP %1 (%2)
+TLS
+deflate
+Index %1
+Tracker %1
+torrent %1 %2
+%1, scrape %2, %3
+Kad v%1, type %2, TCP %3
+%1 x %2
+
+# the connection types of the setup wizard and Settings (technology names and speeds)
+DSL
+VDSL
+VDSL (25-100 Mbit)
+FTTC
+FTTC (30-300 Mbit)
+FTTB
+FTTB (100-1000 Mbit)
+FTTH
+FTTH / Gbit (300-1000 Mbit)
+4G
+4G / LTE (5-150 Mbit)
+5G
+5G mobile (50-1000 Mbit)
+5 Gbit
+5 Gbit (5000 Mbit)
+10 Gbit+
+Satellite
+Satellite (25-250 Mbit)
+
+# units and short time words that French writes as English does (s, min, h, ms; Mbit and Gbit)
+ms
+min
+minutes
+%1 ms
+%1 s
+%1 min
+%1 min %2 s
+%1 h %2 min
+%1 / %2 SPPM
+
+# words of file sharing French uses as they are (glossary: torrent, tracker, seed, web seed, slot, buddy,
+# Hotlist, Whois, ping, ratio, proxy, scrape and obfuscation are not translated)
+Torrent
+Torrents
+Torrent "%1"
+Tracker
+trackers %1
+1 tracker
+%1 trackers
+scrape %1, %2
+Seeds
+Web seed
+Web seed %1
+Slot
+Buddy
+Hotlist
+Whois
+Ping
+Ratio
+Proxy
+Obfuscation
+Port
+
+# chat words and the chat room commands of the WinMX servers: the command names stay (glossary); "action" is
+# a French word too
+Chat
+Message
+Action
+Actions (/me)
+/me <text>, /action <text>, /emote <text>  - action
+/whois <user>, /ignore <user>, /unignore <user>
+
+# the same word in French
+OK
+Options...
+Interface
+Notifications
+Audio
+Documents
+Archives
+Europe
+Public
+intact
+0 = global
+Version %1
+# the kinds of file of a search result (lower case, as the English)
+archive
+audio
+document
+image
+
+# counted words whose plural is the English plural (a plural text: its English plural form; tst_lang reads
+# these for the counted nouns, check_ts.py for every plural text)
+%n contacts
+%n copies
+%n messages
+%n minutes
+%n seeds
+%n sources
+%n torrents
+%n trackers
+%n ultrapeers

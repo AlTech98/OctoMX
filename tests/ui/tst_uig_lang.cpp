@@ -94,6 +94,10 @@ private:
 private slots:
     void initTestCase()
     {
+        // [lang-2b] these checks expect an English system (the "System language" entry, English after a reset,
+        // "2.00 KB"): say so instead of assuming it, so the test passes on a Russian or Italian machine too
+        translation::setSystemLanguagesForTests({QStringLiteral("en-US")});
+        qputenv("MX_DIGIT_GROUPING", "comma");
         QVERIFY(m_dir.isValid());
         MockOptions o;
         o.frozen = true;

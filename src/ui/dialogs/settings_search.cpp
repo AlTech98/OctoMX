@@ -22,6 +22,7 @@
 #include "ui/dialogs/settings_dialog.h"
 #include "ui/kit/colors.h"
 #include "ui/kit/scale.h"
+#include "ui/kit/translation.h"
 #include "ui/kit/widgets.h"
 
 #include <algorithm>
@@ -41,42 +42,97 @@ QString folded(QString t)
     return QLatin1Char(' ') + t.replace(gaps, QStringLiteral(" ")).trimmed().toCaseFolded() + QLatin1Char(' ');
 }
 
+// [lang-2a] a text as shown and, under a translation, its English source: in every language a setting is
+// found by its English words too (translation::sourceOf() knows the source of every text translated in this run)
+QString withEnglish(const QString &shown)
+{
+    if (shown.isEmpty() || translation::currentLanguage() == QLatin1String("en"))
+        return shown;
+    const QString en = translation::sourceOf(shown);
+    return en.isEmpty() || en == shown ? shown : shown + QLatin1Char('\n') + en;
+}
+
 // Other words a user may type -> the words the settings use. A language file may translate a line (and
 // put the words of its language there).
+// [lang-2a] The rule for every language (docs/TRANSLATING.md, "Settings search words"): under a translation a
+// setting is found by its translated words AND by its English ones, and these English lines stay in force
+// too, so a translated line holds words of its own language only (names such as bittorrent, ed2k, upnp, vpn
+// as the language writes them). Left of ":" the words a user may type, each a whole word in lower case
+// (a typed word must be one of them; several words are alternatives). Right of ":" what the settings of the
+// language say, each the beginning that all the forms of a word share (a stem: Russian "порт" finds "порта",
+// "портов"; French "couleur" finds "couleurs"), at least three letters, and each must find a setting; a term
+// of several words is written with "_" between them ("nombre_de_usuario") and is found only as a whole.
 const char *const kSynonyms[] = {
+    //: Settings search words. "words a user types: words the settings use". Rule: docs/TRANSLATING.md, "Settings
+    //: search words": left whole words of your language in lower case, right the shared beginnings (stems) of words
+    //: the translated settings use, a term of several words joined with _ (nombre_de_usuario); the English line
+    //: works in every language, do not repeat English words.
     QT_TRANSLATE_NOOP("QObject", "speed: bandwidth throttle"),
+    //: Settings search words, as the first line (docs/TRANSLATING.md, "Settings search words")
     QT_TRANSLATE_NOOP("QObject", "limit: maximum throttle"),
+    //: Settings search words, as the first line (docs/TRANSLATING.md, "Settings search words")
     QT_TRANSLATE_NOOP("QObject", "max: limit"),
+    //: Settings search words, as the first line (docs/TRANSLATING.md, "Settings search words")
     QT_TRANSLATE_NOOP("QObject", "seed: ratio"),
+    //: Settings search words, as the first line (docs/TRANSLATING.md, "Settings search words")
     QT_TRANSLATE_NOOP("QObject", "torrent: bittorrent"),
+    //: Settings search words, as the first line (docs/TRANSLATING.md, "Settings search words")
     QT_TRANSLATE_NOOP("QObject", "bt: bittorrent"),
+    //: Settings search words, as the first line (docs/TRANSLATING.md, "Settings search words")
     QT_TRANSLATE_NOOP("QObject", "emule: ed2k"),
+    //: Settings search words, as the first line (docs/TRANSLATING.md, "Settings search words")
     QT_TRANSLATE_NOOP("QObject", "edonkey: ed2k"),
+    //: Settings search words, as the first line (docs/TRANSLATING.md, "Settings search words")
     QT_TRANSLATE_NOOP("QObject", "port: firewall"),
+    //: Settings search words, as the first line (docs/TRANSLATING.md, "Settings search words")
     QT_TRANSLATE_NOOP("QObject", "router: port firewall"),
+    //: Settings search words, as the first line (docs/TRANSLATING.md, "Settings search words")
     QT_TRANSLATE_NOOP("QObject", "upnp: router"),
+    //: Settings search words, as the first line (docs/TRANSLATING.md, "Settings search words")
     QT_TRANSLATE_NOOP("QObject", "vpn: adapter proxy"),
+    //: Settings search words, as the first line (docs/TRANSLATING.md, "Settings search words")
     QT_TRANSLATE_NOOP("QObject", "dark: theme scheme"),
+    //: Settings search words, as the first line (docs/TRANSLATING.md, "Settings search words")
     QT_TRANSLATE_NOOP("QObject", "light: theme scheme"),
+    //: Settings search words, as the first line (docs/TRANSLATING.md, "Settings search words")
     QT_TRANSLATE_NOOP("QObject", "theme: scheme colour"),
+    //: Settings search words, as the first line (docs/TRANSLATING.md, "Settings search words")
     QT_TRANSLATE_NOOP("QObject", "skin: theme scheme"),
+    //: Settings search words, as the first line (docs/TRANSLATING.md, "Settings search words")
     QT_TRANSLATE_NOOP("QObject", "color: colour"),
+    //: Settings search words, as the first line (docs/TRANSLATING.md, "Settings search words")
     QT_TRANSLATE_NOOP("QObject", "colour: color"),
+    //: Settings search words, as the first line (docs/TRANSLATING.md, "Settings search words")
     QT_TRANSLATE_NOOP("QObject", "zoom: scale interface"),
+    //: Settings search words, as the first line (docs/TRANSLATING.md, "Settings search words")
     QT_TRANSLATE_NOOP("QObject", "dpi: scale interface"),
+    //: Settings search words, as the first line (docs/TRANSLATING.md, "Settings search words")
     QT_TRANSLATE_NOOP("QObject", "translation: language"),
+    //: Settings search words, as the first line (docs/TRANSLATING.md, "Settings search words")
     QT_TRANSLATE_NOOP("QObject", "nickname: screen"),
+    //: Settings search words, as the first line (docs/TRANSLATING.md, "Settings search words")
     QT_TRANSLATE_NOOP("QObject", "username: screen login"),
+    //: Settings search words, as the first line (docs/TRANSLATING.md, "Settings search words")
     QT_TRANSLATE_NOOP("QObject", "directory: folder"),
+    //: Settings search words, as the first line (docs/TRANSLATING.md, "Settings search words")
     QT_TRANSLATE_NOOP("QObject", "path: folder"),
+    //: Settings search words, as the first line (docs/TRANSLATING.md, "Settings search words")
     QT_TRANSLATE_NOOP("QObject", "autostart: start"),
+    //: Settings search words, as the first line (docs/TRANSLATING.md, "Settings search words")
     QT_TRANSLATE_NOOP("QObject", "startup: start"),
+    //: Settings search words, as the first line (docs/TRANSLATING.md, "Settings search words")
     QT_TRANSLATE_NOOP("QObject", "notification: balloon alert"),
+    //: Settings search words, as the first line (docs/TRANSLATING.md, "Settings search words")
     QT_TRANSLATE_NOOP("QObject", "popup: balloon"),
+    //: Settings search words, as the first line (docs/TRANSLATING.md, "Settings search words")
     QT_TRANSLATE_NOOP("QObject", "mute: sound"),
+    //: Settings search words, as the first line (docs/TRANSLATING.md, "Settings search words")
     QT_TRANSLATE_NOOP("QObject", "player: program"),
+    //: Settings search words, as the first line (docs/TRANSLATING.md, "Settings search words")
     QT_TRANSLATE_NOOP("QObject", "ban: ignore block"),
+    //: Settings search words, as the first line (docs/TRANSLATING.md, "Settings search words")
     QT_TRANSLATE_NOOP("QObject", "block: ignore"),
+    //: Settings search words, as the first line (docs/TRANSLATING.md, "Settings search words")
     QT_TRANSLATE_NOOP("QObject", "upgrade: update"),
 };
 
@@ -245,15 +301,21 @@ private:
                                 texts << settingText(c);   // [lang-1] as the control shows them
                     }
                 }
+                for (QString &t : texts)
+                    t = withEnglish(t);
+                if (translation::currentLanguage() != QLatin1String("en"))   // the schema's English label as it is
+                    for (const QString &k : keys.split(QLatin1Char(','), Qt::SkipEmptyParts))
+                        if (const SettingDef *d = findSetting(k))
+                            texts << d->label;
                 e.own = folded(texts.join(QLatin1Char('\n')));
                 m_entries << e;
             } else if (auto *g = qobject_cast<QGroupBox *>(w)) {
-                e.own = folded(g->title() + QLatin1Char('\n') + g->toolTip());
+                e.own = folded(withEnglish(g->title()) + QLatin1Char('\n') + withEnglish(g->toolTip()));
                 m_groups << e;
                 m_entries << e;
                 visit(w);
             } else if (isLabel(w)) {
-                e.own = folded(labelText(w) + QLatin1Char('\n') + w->toolTip());
+                e.own = folded(withEnglish(labelText(w)) + QLatin1Char('\n') + withEnglish(w->toolTip()));
                 if (qobject_cast<WrapLabel *>(w))
                     m_entries << e;   // an explanation: stands for itself
                 else
@@ -377,12 +439,23 @@ void SearchMark::paintEvent(QPaintEvent *)
 QList<QPair<QString, QStringList>> SettingsSearch::synonymTable()
 {
     QList<QPair<QString, QStringList>> out;
-    for (const char *line : kSynonyms) {
-        const QString t = QObject::tr(line);
-        const QStringList to = folded(t.section(QLatin1Char(':'), 1)).split(QLatin1Char(' '), Qt::SkipEmptyParts);
+    auto add = [&out](const QString &t) {
+        // [lang-2a] right of ":" a term may be several words that must stand together, joined with "_"
+        // ("nombre_de_usuario"), or a word with a hyphen ("pare-feu"): the pages are folded the same way
+        QStringList to;
+        for (const QString &term : t.section(QLatin1Char(':'), 1).split(QLatin1Char(' '), Qt::SkipEmptyParts))
+            if (const QString f = folded(QString(term).replace(QLatin1Char('_'), QLatin1Char(' '))).trimmed(); !f.isEmpty())
+                to << f;
         for (const QString &from : folded(t.section(QLatin1Char(':'), 0, 0)).split(QLatin1Char(' '), Qt::SkipEmptyParts))
-            out.append({from, to});
-    }
+            if (!out.contains({from, to}))
+                out.append({from, to});
+    };
+    for (const char *line : kSynonyms)
+        add(QObject::tr(line));
+    // [lang-2a] the English lines in every language: the pages carry their English texts too (withEnglish())
+    if (translation::currentLanguage() != QLatin1String("en"))
+        for (const char *line : kSynonyms)
+            add(QString::fromUtf8(line));
     return out;
 }
 
@@ -422,9 +495,9 @@ void SettingsSearch::search(const QString &text)
     for (QTreeWidgetItemIterator it(m_dlg->tree()); *it; ++it) {
         Page p;
         p.id = (*it)->data(0, Qt::UserRole).toString();
-        p.own = folded((*it)->text(0));
+        p.own = folded(withEnglish((*it)->text(0)));
         for (QTreeWidgetItem *up = (*it)->parent(); up; up = up->parent())
-            p.context += folded(up->text(0));
+            p.context += folded(withEnglish(up->text(0)));
         if (QWidget *w = m_dlg->pageWidget(p.id))
             p.entries = PageReader(w).entries();
         all << p;

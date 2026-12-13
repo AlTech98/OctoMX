@@ -18,6 +18,8 @@
 #include "ui/kit/selection_menu.h"
 #include "ui/kit/colors.h"
 #include "ui/kit/draw.h"
+#include "ui/kit/fit_layout.h"
+#include "ui/kit/fit_need.h"
 #include "ui/kit/format.h"
 #include "ui/kit/icons.h"
 #include "ui/kit/list_view.h"
@@ -216,6 +218,27 @@ void WhoisWindow::request()
     m_requestId = m_core->users()->requestWhois(m_user);
 }
 
+namespace {
+// [lang-2a] a translation: buttons placed from the right edge leftwards, each at least as wide as its text
+bool rowFromRight(const QList<QPair<QPushButton *, int>> &row, int right, int y, int h, int gap, int *left = nullptr)
+{
+    bool needed = false;
+    for (const auto &[b, design] : row)
+        needed = needed || buttonNeed(b) > design;
+    if (!needed)
+        return false;
+    for (const auto &[b, design] : row) {
+        const int bw = qMax(design, buttonNeed(b));
+        right -= bw;
+        b->setGeometry(right, y, bw, h);
+        right -= gap;
+    }
+    if (left)
+        *left = right + gap;
+    return true;
+}
+} // namespace
+
 void WhoisWindow::resizeEvent(QResizeEvent *)
 {
     const int w = width(), h = height();
@@ -224,6 +247,8 @@ void WhoisWindow::resizeEvent(QResizeEvent *)
     m_close->setGeometry(w - S(79), y, S(75), bh);
     m_message->setGeometry(w - S(79 + 95), y, S(92), bh);
     m_browse->setGeometry(w - S(79 + 95 + 78), y, S(75), bh);
+    if (fit::autoFit())
+        rowFromRight({{m_close, S(75)}, {m_message, S(92)}, {m_browse, S(75)}}, w - S(4), y, bh, S(3));
 }
 
 void WhoisWindow::closeEvent(QCloseEvent *e)
@@ -354,6 +379,11 @@ void PrivateMessageWindow::resizeEvent(QResizeEvent *)
     m_whois->setGeometry(w - S(89 + 61), rowY, S(60), rh);
     m_browse->setGeometry(w - S(89 + 61 + 61), rowY, S(60), rh);
     m_input->setGeometry(0, rowY, qMax(S(40), w - S(89 + 61 + 61 + 4)), rh);
+    if (fit::autoFit()) {
+        int left = 0;
+        if (rowFromRight({{m_hotlist, S(88)}, {m_whois, S(60)}, {m_browse, S(60)}}, w - S(1), rowY, rh, S(1), &left))
+            m_input->setGeometry(0, rowY, qMax(S(40), left - S(4)), rh);
+    }
     m_status->setGeometry(0, h - sh, w, sh);
 }
 

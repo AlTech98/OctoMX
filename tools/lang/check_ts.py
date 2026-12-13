@@ -17,7 +17,9 @@ Checks every translations/octomx_<lang>.ts (octomx_en.ts: only its plural forms)
     or a menu) are unique, the translation's are unique too
   - a translation identical to its English source (the "&" left out) fails unless the source is listed in
     translations/same_<lang>.txt (names, units, words the language shares); texts without a word (only
-    places and punctuation) need no entry; an entry no longer used fails, so the list stays short
+    places and punctuation) need no entry; an entry no longer used fails, so the list stays short; a plural
+    text whose plural form is the English plural ("%n torrents" for "%n torrent(s)") fails unless that English
+    plural is listed (the line tst_lang reads for a counted noun)
   - languages that write decimals with a comma (it, es, fr, de, pt, pt_BR, ru): a number such as "2.5" in a
     translation fails unless the same token is in the source as a version, an address or a name
     ("Gnutella 0.6", "172.16", "OctoMX-5.15") or the source is listed in translations/same_<lang>.txt
@@ -220,7 +222,13 @@ def check_file(path, lang, fill_english, problems, same=None):
             listed = src.strip() in same
             if listed:
                 same_seen.add(src.strip())
-            for t in forms:
+            # [lang-1] a counted text whose plural reads as the English plural ("2 torrents" in Spanish): the same
+            # list names that plural ("%n torrents"), the line tst_lang looks for; the singular is not asked
+            ef = english_forms(src) if numerus else None
+            en_many = ef[-1].strip() if ef else None
+            if en_many and en_many in same:
+                same_seen.add(en_many)
+            for fi, t in enumerate(forms):
                 sp = sorted(p for p in PLACE.findall(src) if not (numerus and p == "%n"))
                 tp = sorted(p for p in PLACE.findall(t) if not (numerus and p == "%n"))
                 if sp != tp:
@@ -245,6 +253,12 @@ def check_file(path, lang, fill_english, problems, same=None):
                     problems.append("%s: %d accelerator(s) '&', translation has %d: %s" % (lang, len(sa), len(ta), where))
                 for b in bad_amps(t, src):
                     problems.append("%s: '&' not before a letter or digit (\"%s\"): %s" % (lang, b, where))
+                if en_many and fi > 0 and plain(t).strip() == plain(en_many) and has_words(en_many):
+                    if en_many in same:
+                        same_used.add(en_many)
+                    else:
+                        problems.append("%s: plural the same as the English \"%s\" (translate it, or list \"%s\" in "
+                                        "translations/same_%s.txt): %s" % (lang, en_many, en_many, lang, where))
                 if plain(t) == plain(src) and has_words(src):
                     if listed:
                         same_used.add(src.strip())
@@ -308,10 +322,13 @@ SELF_TEST_TS = """<?xml version="1.0" encoding="utf-8"?>
     <message><source>not a Gnutella 0.6 servent</source><translation>non un servent Gnutella 0.6</translation></message>
     <message><source>(10.x, 172.16 to 31.x)</source><translation>(10.x, da 172.16 a 31.x)</translation></message>
     <message><source>Address 127.0.0.1:7656</source><translation>Indirizzo 127.0.0.1:7656</translation></message>
+    <message numerus="yes"><source>%n torrent(s)</source><translation><numerusform>%n torrent</numerusform><numerusform>%n torrents</numerusform></translation></message>
+    <message numerus="yes"><source>%n tracker(s)</source><translation><numerusform>%n tracker</numerusform><numerusform>%n trackers</numerusform></translation></message>
+    <message numerus="yes"><source>%n peer(s)</source><translation><numerusform>%n peer</numerusform><numerusform>%n peer</numerusform></translation></message>
 </context>
 </TS>
 """
-SELF_TEST_SAME = "# test\nDownload\nNot In The File\n"
+SELF_TEST_SAME = "# test\nDownload\nNot In The File\n%n torrents\n%n peers\n%n hosts\n"
 SELF_TEST_WANT = [
     "places %1 %2 %3, translation has %1 %1 %2: T: %1 of %2 %3",
     "placeholders <text> <user>, translation has <text> <utente> (keep them as they are): T: Usage: /msg",
@@ -322,8 +339,11 @@ SELF_TEST_WANT = [
     "decimal \"2.5\" with a dot (it writes a comma): T: 2.5 Gbit",
     "decimal \"4.19\" with a dot (it writes a comma): T: Sizes instead of 4.19 MB",
     "same_it.txt line 3: no such source text (remove it): Not In The File",
+    "plural the same as the English \"%n trackers\" (translate it, or list \"%n trackers\" in translations/same_it.txt): T: %n tracker(s)",
+    "same_it.txt line 5: translated now, not needed (remove it): %n peers",
+    "same_it.txt line 6: no such source text (remove it): %n hosts",
 ]
-SELF_TEST_NOT = ["T: %1 of %2\n", "T: Usage: /join", "T: &Close", "T: Download", "T: %1: %2", "Type for example",
+SELF_TEST_NOT = ["T: %n torrent(s)", "%n torrents\n", "T: %n peer(s)", "T: %1 of %2\n", "T: Usage: /join", "T: &Close", "T: Download", "T: %1: %2", "Type for example",
                  "Gnutella", "172.16", "127.0.0.1"]
 
 

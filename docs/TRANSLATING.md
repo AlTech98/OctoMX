@@ -41,7 +41,8 @@ Rules the check enforces:
   has it, in any order your sentence needs. `%n` is a number of things (plural forms, below).
 - **Accelerators**: `&` before a letter makes it the Alt shortcut ("&File"). Keep one `&` where the English
   has one, put it before a letter or digit of your word, and give every entry of the same menu or window a
-  different letter. `&&` is a plain "&".
+  different letter. `&&` is a plain "&". In a language with its own alphabet (Russian) the letter is one of
+  your word, Cyrillic ("&Файл"), as Windows and Qt's own Russian texts do; no Latin letter in brackets.
 - **Plural forms**: a text with `%n` has one form per plural form of your language (Italian, Spanish,
   French, German, Portuguese: 2; Russian: 3; Japanese, Chinese: 1). Write all of them.
 - **Tags and links**: HTML tags (`<b>`, `<a href=...>`) stay as they are; only the words between them change.
@@ -74,6 +75,28 @@ line that holds such a message may stay partly or wholly English when the progra
 from the message's: this is accepted for 6.00. The windows, menus, Settings, the Setup Wizard, the dialogs
 and the program's own status words and counts are always in your language. The context `Settings` holds the names of the settings (the Advanced
 page, the restart notice). The context `Format` holds units and short time words.
+
+### Settings search words
+
+The search field of Settings finds a page by the words shown on it, in your language and in English: a
+user who knows the English name of a setting finds it in every language. Extra search words are the
+texts of the form "words: what they find" in the context `QObject` (comment "Settings search words").
+The rule for those lines:
+
+- **Left of the colon**: whole words a user may type, in your language, lower case, separated by spaces
+  ("oscuro oscura: ..."). The program drops a final "s" of a typed word, so plurals need no second word.
+- **Right of the colon**: words or word stems that stand on the page in your translation, so the search
+  lands where the user sees them: "bloquear: ignor" finds "Ignorar", "ignorados", "ignorar". A stem has
+  at least three letters and begins a word of the page. Join the words of a phrase with "_"
+  ("apodo: nombre_de_usuario"), so they are matched together.
+- **English**: do not repeat the English lines; the English words keep finding the page in your language.
+  Translate a line only into words your language uses; a line whose words are the same as the English
+  (German "autostart: start") goes into `same_<lang>.txt`.
+- **Not too wide**: a word that finds half of the pages or more is no help; pick the stem of the page's own
+  word instead.
+
+`tests/ui/tst_lang2.cpp` checks every line of every language: each word must find a page, no line finds
+half of them, and each stem must begin a word of a page in your translation.
 
 ## Check
 

@@ -123,7 +123,9 @@ void UltrapeerConnection::onReadyRead()
                 m_timeout.stop();
                 emit handshakeFailed(code, reason, tryHosts, retry);
                 if (m_sock) m_sock->disconnectFromHost();
-                emit closed(MX_TR("handshake rejected: %1 %2").arg(QString::number(code), reason));
+                // [lang-1] the status code as the other side sent it (a protocol code, never a quantity: no local
+                // digits), then its reason: both someone else's
+                emit closed(MX_TR("handshake rejected: %1 %2").arg(outsideText(QString::number(code)), outsideText(reason)));
                 return;
             }
             // final step of the three-way handshake

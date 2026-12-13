@@ -24,6 +24,8 @@
 #include "mx/services.h"
 #include "mx/settings_keys.h"
 #include "ui/dialogs/settings_binding.h"
+#include "ui/kit/fit_layout.h"
+#include "ui/kit/fit_need.h"
 #include "ui/kit/icons.h"
 #include "ui/kit/plain_text.h"
 #include "ui/kit/theme.h"
@@ -426,6 +428,10 @@ QWizardPage *SetupWizard::makeFolders()
     rem->setObjectName(QStringLiteral("wizShareRemove"));
     add->setFixedSize(SS(100, 23));
     rem->setFixedSize(SS(100, 23));
+    if (fit::autoFit()) {   // [lang-2a] a translation: each button as wide as its text
+        add->setFixedWidth(qMax(add->width(), buttonNeed(add)));
+        rem->setFixedWidth(qMax(rem->width(), buttonNeed(rem)));
+    }
     add->setToolTip(tr("Pick a folder whose files other users may download. Its sub folders are shared too."));
     rem->setToolTip(tr("Stop sharing the folder selected in the list. The files stay on your disk."));
     brow->addWidget(add);

@@ -25,6 +25,8 @@
 #include "ui/dialogs/simple_dialogs.h"
 #include "ui/kit/selection_menu.h"
 #include "ui/kit/tips.h"
+#include "ui/kit/fit_layout.h"
+#include "ui/kit/fit_need.h"
 #include "ui/kit/colors.h"
 #include "ui/kit/list_view.h"
 #include "ui/kit/theme.h"
@@ -334,6 +336,11 @@ void NetworksPage::layoutWpn()
     m_identityBox->setGeometry(SR(1, 142, bw, 61).translated(x, 0));
     m_nameLabel->setGeometry(SR(39, 25, 72, 14));
     m_name->setGeometry(SR(112, 25, 200, 14));
+    if (fit::autoFit()) {   // [lang-2a] a translation: a longer label grows to the left, the name stays put
+        const int lw = m_nameLabel->fontMetrics().horizontalAdvance(m_nameLabel->text()) + S(4);
+        if (lw > S(72))
+            m_nameLabel->setGeometry(qMax(S(8), S(111) - lw), S(25), lw, S(14));
+    }
     m_change->setGeometry(SR(332, 23, 122, 22));
 
     m_typeBox->setGeometry(SR(1, 214, bw, 224).translated(x, 0));
@@ -347,15 +354,27 @@ void NetworksPage::layoutOther()
 {
     int x = 2;
     const int widths[] = {72, 72, 90, 60, 60, 60, 80, 80, 80};
+    // [lang-2a] a translation: a button at least as wide as its text, the next one after it (English: the
+    // designed widths, unchanged)
+    bool grow = false;
+    if (fit::autoFit())
+        for (int i = 0; i < m_otherButtons.size(); ++i)
+            grow = grow || buttonNeed(m_otherButtons[i]) > S(widths[i]);
+    int px = S(x);
     for (int i = 0; i < m_otherButtons.size(); ++i) {
-        if (i == 6)
+        if (i == 6) {
             x += 12;
-        m_otherButtons[i]->setGeometry(SR(x, 4, widths[i], 21));
+            px += S(12);
+        }
+        const QRect r = SR(x, 4, widths[i], 21);
+        const int w = grow ? qMax(r.width(), buttonNeed(m_otherButtons[i])) : r.width();
+        m_otherButtons[i]->setGeometry(grow ? px : r.x(), r.y(), w, r.height());
         x += widths[i];
+        px = m_otherButtons[i]->geometry().right() + 1;
     }
     // [diag-1] at the end of the row; right-aligned when the page is wider
-    const int ctW = S(112);
-    const int ctX = qMax(S(x + 12), m_other->width() - ctW - S(2));
+    const int ctW = fit::autoFit() ? qMax(S(112), buttonNeed(m_connTest2)) : S(112);
+    const int ctX = qMax(grow ? px + S(12) : S(x + 12), m_other->width() - ctW - S(2));
     m_connTest2->setGeometry(ctX, S(4), ctW, S(21));
     m_list->setGeometry(0, S(29), m_other->width(), m_other->height() - S(29));
 }

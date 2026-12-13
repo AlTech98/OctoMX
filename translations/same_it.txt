@@ -105,7 +105,6 @@ Whois
 Whois %1:
 Whois: %1
 [Seq]
-stream
 %1 / %2 SPPM
 
 # network words Italian uses as they are

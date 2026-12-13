@@ -22,6 +22,8 @@
 #include "ui/dialogs/settings_pages.h"
 #include "ui/kit/colors.h"
 #include "ui/kit/draw.h"
+#include "ui/kit/fit_layout.h"
+#include "ui/kit/fit_need.h"
 #include "ui/kit/launcher.h"
 #include "ui/kit/plain_text.h"
 #include "ui/kit/scale.h"
@@ -337,6 +339,17 @@ void buildThemesPage(SettingsDialog *d)
     exportBtn->setObjectName(QStringLiteral("themeExport"));
     exportBtn->setToolTip(QObject::tr("Save the look you see now (the theme with your own colours and fonts) as a theme file "
                                       "to keep or to give to someone else."));
+    if (fit::autoFit()) {
+        // [lang-2b] a translation: a longer Export takes what Open Themes Folder does not need (the fitter only
+        // widens a control into free room, and the two buttons touch); English keeps the designed widths
+        const int short_ = buttonNeed(exportBtn) - exportBtn->width();
+        const int spare = folder->width() - buttonNeed(folder);
+        if (short_ > 0 && spare > 0) {
+            const int move = qMin(short_, spare);
+            folder->resize(folder->width() - move, folder->height());
+            exportBtn->setGeometry(exportBtn->geometry().adjusted(-move, 0, 0, 0));
+        }
+    }
     auto *custom = k.wrap(QString(), 215, 293, 193, 26);
     custom->setObjectName(QStringLiteral("themeCustomised"));
     PushButton *reset = k.button(QObject::tr("Reset To Theme"), 412, 293, 110);

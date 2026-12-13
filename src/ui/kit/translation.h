@@ -40,6 +40,13 @@ bool isShipped(const QString &code);
 QString languageName(const QString &code);
 // the shipped language the system asks for (QLocale::system().uiLanguages()), else "en"
 QString systemLanguage();
+// [lang-2a] the same for a list of languages in the order of preference ("pt-PT", "pt"): the first one that
+// OctoMX ships, by language and country, by language, or by language alone for a language shipped for one
+// country only (pt_PT -> pt_BR); English or a list without any shipped language -> "en"
+QString languageFor(const QStringList &uiLanguages);
+// [lang-2b] tests: the system's languages in order of preference instead of QLocale::system()'s (an empty list:
+// the system's again), so a test that expects an English system says so instead of assuming it
+void setSystemLanguagesForTests(const QStringList &uiLanguages);
 // a misc/language value -> the language that shows: "system" / "" -> systemLanguage(); an unknown code -> "en"
 QString resolve(const QString &setting);
 

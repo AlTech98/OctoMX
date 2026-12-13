@@ -2419,14 +2419,6 @@
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Remotely Queued 12</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Remotely Queued 3</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>Remotely queued</source>
         <translation type="unfinished"></translation>
     </message>
@@ -10414,138 +10406,172 @@ OctoMX never replaces its own files here.</source>
     </message>
     <message>
         <source>speed: bandwidth throttle</source>
+        <extracomment>Settings search words. &quot;words a user types: words the settings use&quot;. Rule: docs/TRANSLATING.md, &quot;Settings search words&quot;: left whole words of your language in lower case, right the shared beginnings (stems) of words the translated settings use, a term of several words joined with _ (nombre_de_usuario); the English line works in every language, do not repeat English words.</extracomment>
         <translation type="unfinished"></translation>
     </message>
     <message>
         <source>limit: maximum throttle</source>
+        <extracomment>Settings search words, as the first line (docs/TRANSLATING.md, &quot;Settings search words&quot;)</extracomment>
         <translation type="unfinished"></translation>
     </message>
     <message>
         <source>max: limit</source>
+        <extracomment>Settings search words, as the first line (docs/TRANSLATING.md, &quot;Settings search words&quot;)</extracomment>
         <translation type="unfinished"></translation>
     </message>
     <message>
         <source>seed: ratio</source>
+        <extracomment>Settings search words, as the first line (docs/TRANSLATING.md, &quot;Settings search words&quot;)</extracomment>
         <translation type="unfinished"></translation>
     </message>
     <message>
         <source>torrent: bittorrent</source>
+        <extracomment>Settings search words, as the first line (docs/TRANSLATING.md, &quot;Settings search words&quot;)</extracomment>
         <translation type="unfinished"></translation>
     </message>
     <message>
         <source>bt: bittorrent</source>
+        <extracomment>Settings search words, as the first line (docs/TRANSLATING.md, &quot;Settings search words&quot;)</extracomment>
         <translation type="unfinished"></translation>
     </message>
     <message>
         <source>emule: ed2k</source>
+        <extracomment>Settings search words, as the first line (docs/TRANSLATING.md, &quot;Settings search words&quot;)</extracomment>
         <translation type="unfinished"></translation>
     </message>
     <message>
         <source>edonkey: ed2k</source>
+        <extracomment>Settings search words, as the first line (docs/TRANSLATING.md, &quot;Settings search words&quot;)</extracomment>
         <translation type="unfinished"></translation>
     </message>
     <message>
         <source>port: firewall</source>
+        <extracomment>Settings search words, as the first line (docs/TRANSLATING.md, &quot;Settings search words&quot;)</extracomment>
         <translation type="unfinished"></translation>
     </message>
     <message>
         <source>router: port firewall</source>
+        <extracomment>Settings search words, as the first line (docs/TRANSLATING.md, &quot;Settings search words&quot;)</extracomment>
         <translation type="unfinished"></translation>
     </message>
     <message>
         <source>upnp: router</source>
+        <extracomment>Settings search words, as the first line (docs/TRANSLATING.md, &quot;Settings search words&quot;)</extracomment>
         <translation type="unfinished"></translation>
     </message>
     <message>
         <source>vpn: adapter proxy</source>
+        <extracomment>Settings search words, as the first line (docs/TRANSLATING.md, &quot;Settings search words&quot;)</extracomment>
         <translation type="unfinished"></translation>
     </message>
     <message>
         <source>dark: theme scheme</source>
+        <extracomment>Settings search words, as the first line (docs/TRANSLATING.md, &quot;Settings search words&quot;)</extracomment>
         <translation type="unfinished"></translation>
     </message>
     <message>
         <source>light: theme scheme</source>
+        <extracomment>Settings search words, as the first line (docs/TRANSLATING.md, &quot;Settings search words&quot;)</extracomment>
         <translation type="unfinished"></translation>
     </message>
     <message>
         <source>theme: scheme colour</source>
+        <extracomment>Settings search words, as the first line (docs/TRANSLATING.md, &quot;Settings search words&quot;)</extracomment>
         <translation type="unfinished"></translation>
     </message>
     <message>
         <source>skin: theme scheme</source>
+        <extracomment>Settings search words, as the first line (docs/TRANSLATING.md, &quot;Settings search words&quot;)</extracomment>
         <translation type="unfinished"></translation>
     </message>
     <message>
         <source>color: colour</source>
+        <extracomment>Settings search words, as the first line (docs/TRANSLATING.md, &quot;Settings search words&quot;)</extracomment>
         <translation type="unfinished"></translation>
     </message>
     <message>
         <source>colour: color</source>
+        <extracomment>Settings search words, as the first line (docs/TRANSLATING.md, &quot;Settings search words&quot;)</extracomment>
         <translation type="unfinished"></translation>
     </message>
     <message>
         <source>zoom: scale interface</source>
+        <extracomment>Settings search words, as the first line (docs/TRANSLATING.md, &quot;Settings search words&quot;)</extracomment>
         <translation type="unfinished"></translation>
     </message>
     <message>
         <source>dpi: scale interface</source>
+        <extracomment>Settings search words, as the first line (docs/TRANSLATING.md, &quot;Settings search words&quot;)</extracomment>
         <translation type="unfinished"></translation>
     </message>
     <message>
         <source>translation: language</source>
+        <extracomment>Settings search words, as the first line (docs/TRANSLATING.md, &quot;Settings search words&quot;)</extracomment>
         <translation type="unfinished"></translation>
     </message>
     <message>
         <source>nickname: screen</source>
+        <extracomment>Settings search words, as the first line (docs/TRANSLATING.md, &quot;Settings search words&quot;)</extracomment>
         <translation type="unfinished"></translation>
     </message>
     <message>
         <source>username: screen login</source>
+        <extracomment>Settings search words, as the first line (docs/TRANSLATING.md, &quot;Settings search words&quot;)</extracomment>
         <translation type="unfinished"></translation>
     </message>
     <message>
         <source>directory: folder</source>
+        <extracomment>Settings search words, as the first line (docs/TRANSLATING.md, &quot;Settings search words&quot;)</extracomment>
         <translation type="unfinished"></translation>
     </message>
     <message>
         <source>path: folder</source>
+        <extracomment>Settings search words, as the first line (docs/TRANSLATING.md, &quot;Settings search words&quot;)</extracomment>
         <translation type="unfinished"></translation>
     </message>
     <message>
         <source>autostart: start</source>
+        <extracomment>Settings search words, as the first line (docs/TRANSLATING.md, &quot;Settings search words&quot;)</extracomment>
         <translation type="unfinished"></translation>
     </message>
     <message>
         <source>startup: start</source>
+        <extracomment>Settings search words, as the first line (docs/TRANSLATING.md, &quot;Settings search words&quot;)</extracomment>
         <translation type="unfinished"></translation>
     </message>
     <message>
         <source>notification: balloon alert</source>
+        <extracomment>Settings search words, as the first line (docs/TRANSLATING.md, &quot;Settings search words&quot;)</extracomment>
         <translation type="unfinished"></translation>
     </message>
     <message>
         <source>popup: balloon</source>
+        <extracomment>Settings search words, as the first line (docs/TRANSLATING.md, &quot;Settings search words&quot;)</extracomment>
         <translation type="unfinished"></translation>
     </message>
     <message>
         <source>mute: sound</source>
+        <extracomment>Settings search words, as the first line (docs/TRANSLATING.md, &quot;Settings search words&quot;)</extracomment>
         <translation type="unfinished"></translation>
     </message>
     <message>
         <source>player: program</source>
+        <extracomment>Settings search words, as the first line (docs/TRANSLATING.md, &quot;Settings search words&quot;)</extracomment>
         <translation type="unfinished"></translation>
     </message>
     <message>
         <source>ban: ignore block</source>
+        <extracomment>Settings search words, as the first line (docs/TRANSLATING.md, &quot;Settings search words&quot;)</extracomment>
         <translation type="unfinished"></translation>
     </message>
     <message>
         <source>block: ignore</source>
+        <extracomment>Settings search words, as the first line (docs/TRANSLATING.md, &quot;Settings search words&quot;)</extracomment>
         <translation type="unfinished"></translation>
     </message>
     <message>
         <source>upgrade: update</source>
+        <extracomment>Settings search words, as the first line (docs/TRANSLATING.md, &quot;Settings search words&quot;)</extracomment>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -10568,13 +10594,19 @@ OctoMX never replaces its own files here.</source>
         <source> %1 open, %2 reading.</source>
         <translation type="unfinished"></translation>
     </message>
-    <message>
-        <source>stream</source>
-        <translation type="unfinished"></translation>
+    <message numerus="yes">
+        <source>%n stream(s)</source>
+        <translation>
+            <numerusform>%n stream</numerusform>
+            <numerusform>%n streams</numerusform>
+        </translation>
     </message>
-    <message>
-        <source>player</source>
-        <translation type="unfinished"></translation>
+    <message numerus="yes">
+        <source>%n player(s)</source>
+        <translation>
+            <numerusform>%n player</numerusform>
+            <numerusform>%n players</numerusform>
+        </translation>
     </message>
     <message>
         <source>Local API</source>

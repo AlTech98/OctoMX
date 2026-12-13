@@ -26,6 +26,7 @@
 #include "ui/kit/selection_menu.h"
 #include "ui/kit/plain_text.h"
 #include "ui/kit/tips.h"
+#include "ui/kit/fit_layout.h"
 #include "ui/kit/format.h"
 #include "ui/kit/list_view.h"
 #include "ui/kit/widgets.h"
@@ -584,6 +585,21 @@ void SharedPage::placeButtons()
     for (int i = 0; i < m_buttons.size(); ++i)
         m_buttons[i]->setGeometry(six ? SR(2 + i * 114, 5, 110, 21) : SR(xs[i], 5, ws[i], 21));
     m_pause->setGeometry(six ? SR(572, 5, 112, 21) : SR(689, 5, 110, 21));
+    // [lang-2a] a translation on the full band: a button at least as wide as its text, the next one after it
+    // its icon, the text and the frame (ThinButton paints them; kit/fit_check.cpp measures them so)
+    const auto need = [](ThinButton *b) {
+        return S(2) + (b->hasIcon() ? S(19) : 0) + QFontMetrics(b->font()).horizontalAdvance(b->text()) + uiLine() + S(4); };
+    bool tight = false;
+    for (ThinButton *b : std::as_const(m_buttons))
+        tight = tight || need(b) > b->width();
+    if (fit::autoFit() && !six && tight) {
+        int x = S(2);
+        for (ThinButton *b : std::as_const(m_buttons)) {
+            b->setGeometry(x, b->y(), qMax(b->width(), need(b)), b->height());
+            x = b->geometry().right() + 1 + S(4);
+        }
+        m_pause->move(qMax(m_pause->x(), x), m_pause->y());
+    }
 }
 
 } // namespace mx::ui
