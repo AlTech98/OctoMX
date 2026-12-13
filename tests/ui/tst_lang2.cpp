@@ -553,6 +553,11 @@ private slots:
     {
         if (m_probe)
             QSKIP("probe run");
+#ifdef Q_OS_MACOS
+        // [mac-1] macOS has no Alt mnemonics: Qt gives QKeySequence::mnemonic() an empty sequence there for every
+        // script, Latin too; the Cyrillic accelerators are a Windows and Linux matter
+        QSKIP("macOS has no Alt accelerators (QKeySequence::mnemonic is empty on macOS)");
+#endif
         QMainWindow w;
         QMenu *file = w.menuBar()->addMenu(QStringLiteral("&Файл"));
         file->addAction(QStringLiteral("&Выход"));

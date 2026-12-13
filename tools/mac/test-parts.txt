@@ -253,6 +253,7 @@ bt_pacing	3	0
 core_network	3	0
 # [lang-2a] the five other languages
 ui_tst_lang2	3	20
+ui_tst_second_app	3	1
 ui_langfit_es_150	3	25
 ui_langfit_fr_150	3	25
 ui_langfit_de_150	3	25

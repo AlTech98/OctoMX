@@ -36,6 +36,7 @@ public:
     QTranslator *english = nullptr;   // [lang-1] :/i18n/octomx_en.qm under everything: the English plural forms
                                       // of a text no other file has ("2 copies", not "2 copys"), always loaded
 
+    ~Hub() override;
     bool isEmpty() const override { return !user && !app && !qt && !catalog; }
     QString translate(const char *context, const char *source, const char *disambiguation, int n) const override
     {
@@ -94,6 +95,19 @@ Hub *hub()
 }
 
 std::atomic<int> g_generation{0};
+
+// [mac-1] the hub is a child of the application object and dies with it: nothing may point to it after (a program
+// that makes a second application, tests/ui/tst_iss13.cpp, used the freed one: a crash on arm64 macOS). The next
+// application starts as a program does: English (installEnglishPlurals makes a new hub), no user's file
+Hub::~Hub()
+{
+    if (g_hub != this)
+        return;
+    g_hub = nullptr;
+    g_current.clear();   // the user's file was loaded into this hub
+    g_language = QStringLiteral("en");
+    ++g_generation;
+}
 
 // installed only while it has something to say (English asks no translator at all)
 void reinstall()

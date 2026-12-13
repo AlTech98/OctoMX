@@ -53,6 +53,15 @@ UserRef userOf(Net n, const QString &name)
 }
 
 const Expect kAll{true, true, true}, kBrowseOnly{true, false, false}, kNone{false, false, false};
+
+// [mac-1] every menu is read right after it was popped up, before the event loop runs (as tst_uib_windows reads the
+// Hotlist menu): on macOS the window activation that follows a closed popup comes later and closed the next popup during
+// a wait (ui_tst_iss15 hotlistMenu on Cocoa: no menu after 20 ms). The previous one is gone first.
+void closeAll()
+{
+    uib::closeMenus();
+    QTRY_VERIFY(!QApplication::activePopupWidget());
+}
 } // namespace
 
 class TstIss15 : public QObject {
@@ -63,13 +72,12 @@ class TstIss15 : public QObject {
 
     QMenu *rightClick(MxListView *l, const QModelIndex &v)
     {
-        uib::closeMenus();
+        closeAll();
         l->scrollTo(v);
         const QPoint p = l->visualRect(v.sibling(v.row(), 0)).center() + QPoint(20, 0);
         QTest::mouseClick(l->viewport(), Qt::LeftButton, Qt::NoModifier, p);
         QContextMenuEvent ce(QContextMenuEvent::Mouse, p, l->viewport()->mapToGlobal(p));
         QApplication::sendEvent(l->viewport(), &ce);
-        QTest::qWait(20);
         return uib::openMenu();
     }
 
@@ -197,8 +205,8 @@ private slots:
             if (!h.key.startsWith(QLatin1String("iss15:"))) continue;
             list->setCurrentIndex(vi);
             list->selectionModel()->select(vi, QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
+            closeAll();
             tab->showContextMenu(vi, list->viewport()->mapToGlobal(list->visualRect(vi).center()));
-            QTest::qWait(20);
             checkMenu(uib::openMenu(), cases[h.key.section(QLatin1Char(':'), 1).toInt()].second,
                       QStringLiteral("search result ") + netName(h.sources.first().net), true);
             uib::closeMenus();
@@ -220,8 +228,8 @@ private slots:
             const UserRef u = hm->user(r);
             if (!u.isValid()) continue;
             const Expect e = u.net == Net::Overlay ? kAll : u.net == Net::Gnutella ? kBrowseOnly : kNone;
+            closeAll();
             hp->showContextMenu(r, hp->mapToGlobal(QPoint(10, 40)));
-            QTest::qWait(20);
             checkMenu(uib::openMenu(), e, QStringLiteral("hotlist ") + u.name, true);
             uib::closeMenus();
             nets.insert(int(u.net));

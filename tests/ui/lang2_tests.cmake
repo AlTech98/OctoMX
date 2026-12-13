@@ -3,6 +3,8 @@
 # first start, Russian plural forms, Cyrillic font, accelerators and sorting, the settings search words.
 mx_ui_test(tst_lang2)
 target_compile_definitions(tst_lang2 PRIVATE MX_LANG_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+# [mac-1] a second application object after the first: the translation module starts again (no freed hub)
+mx_ui_test(tst_second_app)
 
 # the fit detector (lang1_tests.cmake) on the five languages at three interface scales: no text cut, overlapping
 # or with an accelerator twice (--strict); the findings that are accepted are on langfit-known.txt
