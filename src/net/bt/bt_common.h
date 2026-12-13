@@ -41,8 +41,8 @@ struct Config {
     int announcePort = 0;           // [diag-1] external port the router gave us (0 = the listen port)
     QString encryption = QStringLiteral("enabled");   // enabled | forced | disabled
     int maxConnections = 300, maxConnectionsPerTorrent = 80;
-    int maxUploads = 16, maxUploadsPerTorrent = 4;
-    int maxActiveDownloads = 5, maxActiveSeeds = 10;
+    int maxUploads = 40, maxUploadsPerTorrent = 4;      // [bt-defaults] the schema's defaults (16 and 10 up to 6.00)
+    int maxActiveDownloads = 5, maxActiveSeeds = 50;
     double seedRatioLimit = 2.0;    // 0 = unlimited
     int seedTimeLimitMin = 0;       // 0 = unlimited
     QString seedLimitAction = QStringLiteral("pause");

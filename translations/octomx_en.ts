@@ -11223,7 +11223,7 @@ OctoMX never replaces its own files here.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>How many complete torrents are seeded at the same time; the others pause.</source>
+        <source>How many complete torrents are seeded at the same time; the others wait in the queue. A seed that uploads almost nothing does not count. Shared files offered as torrents are not counted: they seed for as long as they are shared.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>

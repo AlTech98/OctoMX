@@ -1171,9 +1171,11 @@ void BtPlugin::onSeedHashed(const QString &path, const QByteArray &torrent, cons
         if (ec) {
             err = QString::fromStdString(ec.message());
         } else {
-            atp->flags = (lt::torrent_flags::default_flags | lt::torrent_flags::auto_managed | lt::torrent_flags::seed_mode
+            // [bt-defaults] not auto-managed: a shared file seeds for as long as it is shared, outside libtorrent's
+            // queue (see Worker::runAgain)
+            atp->flags = (lt::torrent_flags::default_flags | lt::torrent_flags::seed_mode
                           | lt::torrent_flags::upload_mode)   // [lt-1] never written to
-                         & ~lt::torrent_flags::paused;
+                         & ~(lt::torrent_flags::paused | lt::torrent_flags::auto_managed);
             Record rec;
             rec.savePath = QFileInfo(path).absolutePath();
             rec.seededPath = path;

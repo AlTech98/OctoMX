@@ -481,6 +481,11 @@ bool Worker::restoreRecord(Record rec, bool haveRecord, QList<TorrentSnapshot> *
     }
     if (!rec.seededPath.isEmpty())   // [lt-1] a library file is never written to (seeds of earlier versions)
         atp.flags |= lt::torrent_flags::upload_mode;
+    // [bt-defaults] a library seed runs outside libtorrent's queue (see runAgain()): also one that 6.00 added
+    // auto-managed or that waited in the queue then. Paused and not auto-managed is a pause that stays (the
+    // user's, or the file is no longer shared)
+    if (!rec.seededPath.isEmpty() && (!(atp.flags & lt::torrent_flags::paused) || (atp.flags & lt::torrent_flags::auto_managed)))
+        atp.flags &= ~(lt::torrent_flags::paused | lt::torrent_flags::auto_managed);
     if (atp.save_path.empty())
         atp.save_path = rec.savePath.toStdString();
     // reservations are never persisted: piece priorities are re-derived from file priorities
@@ -1329,8 +1334,7 @@ void Worker::checkSharing(Torrent &t)
         dirty = true;
         if (m_cfg.seedCompleted && !t.rec.seedLimitReached && !t.rec.seedPaused) {   // [iss-5] nor one the user paused
             qCInfo(lcBt) << "seeding" << t.id << "again: its files are shared again";
-            t.h.set_flags(lt::torrent_flags::auto_managed);
-            t.h.resume();
+            runAgain(t);
             t.resumeDirty = true;
         }
     }
@@ -1481,9 +1485,22 @@ void Worker::resumeTorrent(const QString &id)
     if (std::exchange(t->rec.seedPaused, false))   // [iss-5] it runs again (a damaged one fetches what it lost)
         persistRecord(*t);
     noteRunsOpenly(*t);
-    t->h.set_flags(lt::torrent_flags::auto_managed);
-    t->h.resume();
+    runAgain(*t);
     t->resumeDirty = true;
+}
+
+// [bt-defaults] issue #46: a shared file offered as a torrent (bt/seedLibrary) is not auto-managed. In libtorrent's
+// queue it counted against active_limit (500 torrents running, whatever Active seeds says) like every seed: with
+// 1,176 shared files and 26 own torrents about 700 were always queued, a queued torrent refuses every peer and
+// announces nothing, and which ones ran was chosen by libtorrent's seed rank, which cannot see who wants a queued
+// one (measured: 19 of 34 shared files that peers asked for never ran in 40 minutes). Running costs no thread
+// and next to no memory (all 1,202 running: 59 MiB, as with 500). The user's own torrents stay in the queue
+// (Active seeds and Active downloads), now without 1,176 others in it
+void Worker::runAgain(Torrent &t)
+{
+    if (!librarySeed(t))
+        t.h.set_flags(lt::torrent_flags::auto_managed);
+    t.h.resume();
 }
 
 // [iss-5] Pause on a finished torrent: no uploads, no announces as a seeder (libtorrent's pause tells the
@@ -1522,8 +1539,7 @@ void Worker::setSeedingPaused(const QString &id, bool paused)
         } else {
             qCInfo(lcBt) << "seeding of" << t->id << "resumed by the user";
             noteRunsOpenly(*t);
-            t->h.set_flags(lt::torrent_flags::auto_managed);
-            t->h.resume();
+            runAgain(*t);
         }
     }
     t->resumeDirty = true;

@@ -4,12 +4,17 @@
 #include "bt_test_util.h"
 #include "bt_plugin_impl.h"   // [iss-9] the plugin's counts
 
+#include "mx/durable_file.h"
 #include "mx/hash_gate.h"
 
 #include <QtCore/QElapsedTimer>
 #include <QtNetwork/QNetworkInterface>
 #include <QtNetwork/QTcpServer>
 
+#include <libtorrent/disabled_disk_io.hpp>
+#include <libtorrent/ip_filter.hpp>
+#include <libtorrent/magnet_uri.hpp>
+#include <libtorrent/peer_info.hpp>
 #include <libtorrent/session.hpp>
 #include <libtorrent/session_params.hpp>
 
@@ -68,6 +73,8 @@ private slots:
     void magnetLinkAsksTheDhtFirst();
     void addingALibraryDoesNotGoThroughItPerFile();
     void libraryComesAfterTheStart();
+    void thirtySeedsAllRunWithTheDefaults();
+    void librarySeedsRunOutsideTheQueue();
 };
 
 void TstBtLibrary::downloadsFindPeersWhileALibraryIsSeeded()
@@ -434,6 +441,145 @@ void TstBtLibrary::libraryComesAfterTheStart()
     QCOMPARE(ids(d), all);
     QCOMPARE(countsOf(d).seedHashes, 0);
     QVERIFY(!QFile::exists(root + QStringLiteral("/a/bt/torrents/") + firstId + QStringLiteral(".json")));
+}
+
+// [bt-defaults] issue #46: people seed 30 to 50 of their own torrents at once. With the defaults
+// (bt/maxActiveSeeds 50, bt/maxUploads 40) 30 seeding torrents that each have a downloader all run, and every
+// downloader is unchoked at the same time. Up to 6.00 (10 and 16) only 10 ran: a queued torrent takes no
+// peers, and a running one that uploads more than 2 KiB/s counts against the limit for as long as it does
+// (dont_count_slow_torrents), so the downloader here keeps each torrent at about 8 KiB/s. The torrents are the
+// user's own (added with their data, auto-managed): shared files offered as torrents are not in the queue
+// (librarySeedsRunOutsideTheQueue)
+void TstBtLibrary::thirtySeedsAllRunWithTheDefaults()
+{
+    const int n = 30;
+    const QString root = freshDir(QStringLiteral("thirty"));
+    Node s(root + QStringLiteral("/s"));
+    s.create();
+    QVERIFY(s.start());
+    QStringList ids;
+    for (int i = 0; i < n; ++i) {
+        const QString f = QStringLiteral("%1/files/seed%2.bin").arg(root).arg(i, 2, 10, QLatin1Char('0'));
+        makeFile(f, 2 * 1024 * 1024, quint32(500 + i));
+        // on the disk before it is added: the first resume data of a torrent added with its data syncs its files
+        // ([safe-1]), and 60 MiB just written made that wait minutes on a busy disk (a full ctest beside other builds)
+        QVERIFY(mx::durable::syncPath(f));
+        QString err;
+        const QString id = s.be->addTorrent(QString(), makeTorrent(f, 0), root + QStringLiteral("/files"), false, {}, &err);
+        QVERIFY2(!id.isEmpty(), qPrintable(err));
+        ids << id;
+    }
+    QElapsedTimer added;
+    added.start();
+    QVERIFY(QTest::qWaitFor([&] { for (const QString &id : std::as_const(ids)) if (!s.snap(id).finished) return false; return true; }, 120000));
+    qInfo("%d torrents checked and finished %lld ms after the last was added", n, added.elapsed());
+
+    // one downloader of all 30 (plain libtorrent, data not kept), limited so that no torrent finishes in the test
+    lt::settings_pack p;
+    p.set_str(lt::settings_pack::listen_interfaces, "127.0.0.1:0");
+    p.set_bool(lt::settings_pack::enable_dht, false);
+    p.set_bool(lt::settings_pack::enable_lsd, false);
+    p.set_bool(lt::settings_pack::enable_upnp, false);
+    p.set_bool(lt::settings_pack::enable_natpmp, false);
+    p.set_bool(lt::settings_pack::disable_hash_checks, true);
+    p.set_int(lt::settings_pack::download_rate_limit, n * 8 * 1024);
+    p.set_int(lt::settings_pack::active_downloads, -1);
+    p.set_int(lt::settings_pack::active_limit, -1);
+    lt::session_params sp(p);
+    sp.disk_io_constructor = lt::disabled_disk_io_constructor;
+    lt::session leecher(std::move(sp));
+    lt::ip_filter all;   // 127.0.0.1 in the global class: the download limit holds on the loopback
+    all.add_rule(lt::make_address("0.0.0.0"), lt::make_address("255.255.255.255"),
+                 1u << static_cast<std::uint32_t>(lt::session::global_peer_class_id));
+    leecher.set_peer_class_filter(all);
+    const lt::tcp::endpoint seedEp(lt::make_address("127.0.0.1"), std::uint16_t(s.plugin->status().listenPort));
+    QList<lt::torrent_handle> handles;
+    for (const QString &id : std::as_const(ids)) {
+        lt::add_torrent_params atp = lt::parse_magnet_uri(QStringLiteral("magnet:?xt=urn:btih:%1").arg(id).toStdString());
+        atp.save_path = (root + QStringLiteral("/leech")).toStdString();
+        lt::torrent_handle h = leecher.add_torrent(std::move(atp));
+        h.connect_peer(seedEp);
+        handles << h;
+    }
+    int seeding = 0, unchoked = 0;
+    auto look = [&] {
+        seeding = 0;
+        unchoked = 0;
+        for (const QString &id : std::as_const(ids))
+            if (s.snap(id).state == mx::TransferState::Seeding)
+                ++seeding;
+        for (const lt::torrent_handle &h : std::as_const(handles)) {
+            std::vector<lt::peer_info> peers;
+            h.get_peer_info(peers);
+            for (const lt::peer_info &pi : peers)
+                if (pi.remote_endpoint() == seedEp && !(pi.flags & (lt::peer_info::connecting | lt::peer_info::handshake))
+                    && !(pi.flags & lt::peer_info::remote_choked))
+                    ++unchoked;
+        }
+        return seeding == n && unchoked == n;
+    };
+    const bool together = QTest::qWaitFor(look, 90000);
+    qInfo("%d torrents seeding, %d downloaders unchoked at the same time", seeding, unchoked);
+    QVERIFY2(together, qPrintable(QStringLiteral("seeding %1 of %2, unchoked %3").arg(seeding).arg(n).arg(unchoked)));
+    // and they stay so: no torrent is queued again while its downloader takes data
+    QTest::qWait(3000);
+    look();
+    QCOMPARE(seeding, n);
+}
+
+// [bt-defaults] issue #46: shared files offered as torrents (bt/seedLibrary) are not in libtorrent's queue. In it
+// they counted against active_limit (500) with the user's torrents, and a queued one refuses every peer: with
+// about 1,200 of them most were never reachable. Here no seed may run in the queue at all (Active seeds 0): the
+// user's own finished torrent waits, every shared file seeds, also after a restart (when the resume data of 6.00
+// says auto-managed or queued, see Worker::restore), and after a pause and resume by the user
+void TstBtLibrary::librarySeedsRunOutsideTheQueue()
+{
+    const int n = 40;
+    const QString root = freshDir(QStringLiteral("outside"));
+    const QList<mx::SharedFile> lib = makeLibrary(root + QStringLiteral("/lib"), n);
+    QCOMPARE(int(lib.size()), n);
+    const QString mine = root + QStringLiteral("/dl/mine.bin");
+    makeFile(mine, 300000, 11);
+    QString own;
+    QHash<QString, QString> seeded;
+    auto running = [](const Node &x, const QList<QString> &ids) {
+        int r = 0;
+        for (const QString &id : ids)
+            r += x.snap(id).state == mx::TransferState::Seeding;
+        return r;
+    };
+    for (int round = 0; round < 2; ++round) {   // the second time from what the first one saved
+        Node a(root + QStringLiteral("/a"));
+        a.settings.setValue(QString(mx::keys::bt::SeedLibrary), true);
+        a.settings.setValue(QString(mx::keys::bt::MaxActiveSeeds), 0);
+        a.create();
+        QVERIFY(a.start());
+        if (round == 0) {
+            QString err;
+            own = a.be->addTorrent(QString(), makeTorrent(mine, 0), root + QStringLiteral("/dl"), false, {}, &err);
+            QVERIFY2(!own.isEmpty(), qPrintable(err));
+        }
+        a.plugin->setSharedFiles(lib);
+        if (round == 0) {
+            QVERIFY(QTest::qWaitFor([&] { return a.seeded.size() >= n; }, 120000));
+            seeded = a.seeded;
+        }
+        const QList<QString> ids = seeded.values();
+        QVERIFY(QTest::qWaitFor([&] { return a.snap(own).finished && running(a, ids) == n; }, 60000));
+        QTest::qWait(3000);   // libtorrent's queue has looked at them (at once when a torrent is added or finishes)
+        QCOMPARE(running(a, ids), n);
+        QVERIFY2(a.snap(own).state != mx::TransferState::Seeding, qPrintable(a.snap(own).statusText));   // the user's: queued
+        if (round == 1) {   // paused and resumed by the user: it runs again, still outside the queue
+            const QString one = ids.first();
+            a.be->setSeedingPaused(one, true);
+            QVERIFY(QTest::qWaitFor([&] { return a.snap(one).state != mx::TransferState::Seeding; }, 10000));
+            a.be->setSeedingPaused(one, false);
+            QVERIFY(QTest::qWaitFor([&] { return a.snap(one).state == mx::TransferState::Seeding; }, 10000));
+            QTest::qWait(3000);
+            QCOMPARE(a.snap(one).state, mx::TransferState::Seeding);
+        }
+        a.plugin->stop();
+    }
 }
 
 QTEST_GUILESS_MAIN(TstBtLibrary)

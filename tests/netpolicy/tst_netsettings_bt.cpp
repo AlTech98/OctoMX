@@ -6,12 +6,16 @@
 //     the extension handshake (bt/pex), the bitfield (bt/superSeeding), the unchokes (bt/maxUploadsPerTorrent);
 //   * a second session downloads (bt/seedLibrary, bt/seedCompleted, the seed limits, bandwidth/limitLan);
 //   * a local HTTP tracker and a local web seed count what reaches them (bt/extraTrackers, bt/webSeeds);
-//   * the file on disk (bt/preallocate).
+//   * the file on disk (bt/preallocate);
+//   * a settings file written by 6.00 (bt/maxActiveSeeds, bt/maxUploads: what an update keeps).
+#include "bt_common.h"
 #include "bt_test_util.h"
+#include "core/json_settings.h"
 
 #include "mx/settings_keys.h"
 
 #include <libtorrent/create_torrent.hpp>
+#include <libtorrent/settings_pack.hpp>
 
 #include <QtCore/QElapsedTimer>
 #include <QtCore/QTimer>
@@ -236,6 +240,7 @@ private slots:
     void webSeedsUsedOrNot();
     void preallocateReservesTheFile();
     void lanPeersLimitedOrNot();
+    void limitsOfA600ProfileAfterTheUpdate();
 };
 
 // bt/pex: a peer that takes part in peer exchange is told the other peers of the torrent (a ut_pex
@@ -689,6 +694,86 @@ void TstNetSettingsBt::lanPeersLimitedOrNot()
     QVERIFY2(QTest::qWaitFor([&] { return c.finished.contains(id); }, 30000), qPrintable(QString::number(c.snap(id).totalDone)));
     qInfo("127.0.0.1 peer: %.0f KB/s with limitLan on (limit %d KB/s); with it off all %lld MB in %lld ms",
           limited / 1024, limit / 1024, size / (1024 * 1024), t2.elapsed());
+}
+
+// [bt-defaults] 6.01 raised the defaults of Active seeds (10 to 50) and Upload slots (16 to 40). A settings
+// file holds only what the user set (JsonSettings writes the values set, the Settings dialog sets only what
+// it changes, Reset removes the key), so a user who set either keeps the value, whatever it is (the old
+// default included), and one who never set it gets the new default. Each file below is the text 6.00 writes
+// (JsonSettings::sync and its reader are the same since 6.00): its keys are read, what libtorrent gets is
+// built from them, and a later save writes them back as they were, never the new defaults
+void TstNetSettingsBt::limitsOfA600ProfileAfterTheUpdate()
+{
+    using sp = lt::settings_pack;
+    struct Case {
+        const char *name;
+        const char *file;   // settings.json as 6.00 wrote it
+        int seeds, uploads, perTorrent;   // what 6.01 uses
+        bool stored;          // the two keys are in the file
+    };
+    const Case cases[] = {
+        // the reporter of #46: their own numbers
+        {"set", "{\n"
+                "    \"bt/maxActiveSeeds\": 200,\n"
+                "    \"bt/maxConnections\": 2000,\n"
+                "    \"bt/maxConnectionsPerTorrent\": 100,\n"
+                "    \"bt/maxUploads\": 200,\n"
+                "    \"bt/maxUploadsPerTorrent\": 50,\n"
+                "    \"bt/seedLibrary\": true\n"
+                "}\n",
+         200, 200, 50, true},
+        // set to the numbers that were the defaults of 6.00: still the user's choice
+        {"set to the old defaults", "{\n"
+                                    "    \"bt/maxActiveSeeds\": 10,\n"
+                                    "    \"bt/maxUploads\": 16\n"
+                                    "}\n",
+         10, 16, 4, true},
+        // never touched (other BitTorrent settings changed)
+        {"never set", "{\n"
+                      "    \"bt/listenPort\": 6881,\n"
+                      "    \"bt/maxActiveDownloads\": 3,\n"
+                      "    \"bt/seedLibrary\": true\n"
+                      "}\n",
+         50, 40, 4, false},
+    };
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    for (const Case &c : cases) {
+        const QString path = dir.filePath(QString::fromLatin1(c.name).replace(QLatin1Char(' '), QLatin1Char('-')) + QStringLiteral(".json"));
+        {
+            QFile f(path);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write(c.file);
+        }
+        {
+            mx::JsonSettings s(path);
+            QVERIFY2(s.load(), c.name);
+            QCOMPARE(s.value(QString(k::bt::MaxActiveSeeds)).toInt(), c.seeds);
+            QCOMPARE(s.value(QString(k::bt::MaxUploads)).toInt(), c.uploads);
+            QCOMPARE(s.storedValues().contains(QString(k::bt::MaxActiveSeeds)), c.stored);
+            QCOMPARE(s.storedValues().contains(QString(k::bt::MaxUploads)), c.stored);
+            // what the session is given: the same numbers; slots per torrent and the queue's ceiling unchanged
+            const mx::bt::Config cfg = mx::bt::Config::fromSettings(&s);
+            const lt::settings_pack p = mx::bt::makeSettingsPack(cfg, true, 0, {}, 0, 0);
+            QCOMPARE(p.get_int(sp::active_seeds), c.seeds);
+            QCOMPARE(p.get_int(sp::unchoke_slots_limit), c.uploads);
+            QCOMPARE(cfg.maxUploadsPerTorrent, c.perTorrent);
+            QCOMPARE(p.get_int(sp::active_limit), 500);
+            // a later save (any other change) leaves the two keys as they were
+            s.setValue(QStringLiteral("bt/listenPort"), 6882);
+            s.sync();
+        }
+        QFile f(path);
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        const QJsonObject o = QJsonDocument::fromJson(f.readAll()).object();
+        QCOMPARE(o.value(QStringLiteral("bt/listenPort")).toInt(), 6882);
+        QCOMPARE(o.contains(QString(k::bt::MaxActiveSeeds)), c.stored);
+        QCOMPARE(o.contains(QString(k::bt::MaxUploads)), c.stored);
+        if (c.stored) {
+            QCOMPARE(o.value(QString(k::bt::MaxActiveSeeds)).toInt(), c.seeds);
+            QCOMPARE(o.value(QString(k::bt::MaxUploads)).toInt(), c.uploads);
+        }
+    }
 }
 
 QTEST_GUILESS_MAIN(TstNetSettingsBt)

@@ -11400,8 +11400,8 @@ OctoMX never replaces its own files here.</source>
         <translation>Сколько торрентов скачивается одновременно; остальные ждут в очереди.</translation>
     </message>
     <message>
-        <source>How many complete torrents are seeded at the same time; the others pause.</source>
-        <translation>Сколько завершенных торрентов раздается одновременно; остальные приостанавливаются.</translation>
+        <source>How many complete torrents are seeded at the same time; the others wait in the queue. A seed that uploads almost nothing does not count. Shared files offered as torrents are not counted: they seed for as long as they are shared.</source>
+        <translation>Сколько завершенных торрентов раздается одновременно; остальные ждут в очереди. Раздача, которая почти ничего не отдает, не учитывается. Общие файлы, доступные как торренты, не учитываются: они раздаются, пока остаются общими.</translation>
     </message>
     <message>
         <source>Stop seeding a downloaded torrent when you have uploaded this many times its size. 0 seeds without a limit. Shared files offered as torrents are not limited.</source>

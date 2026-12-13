@@ -371,6 +371,10 @@ lt::settings_pack makeSettingsPack(const Config &c, bool online, int port, const
     p.set_int(sp::active_seeds, qMax(0, c.maxActiveSeeds));
     p.set_int(sp::active_limit, qMax(500, c.maxActiveDownloads + c.maxActiveSeeds));
     p.set_bool(sp::dont_count_slow_torrents, true);
+    // [bt-defaults] every torrent the queue runs announces on the DHT: libtorrent's default lets only the first 88
+    // (in its queue order) do it, the others ran without anybody finding them. Library seeds are outside the queue
+    // and always announce. libtorrent spreads the announces over dht_announce_interval (15 minutes) itself
+    p.set_int(sp::active_dht_limit, -1);
     p.set_int(sp::download_rate_limit, qMax(0, downBps));
     p.set_int(sp::upload_rate_limit, qMax(0, upBps));
     applyRatePacing(p, qMax(0, downBps), qMax(0, upBps), 1);   // [bw-2]

@@ -50,7 +50,7 @@ const QHash<QString, const char *> &tipTable()
         {"bt/maxUploads", QT_TRANSLATE_NOOP("QObject", "How many peers receive data from you at the same time, for all torrents together, peers of your own network included. These are BitTorrent's own slots: Max total uploads (File Transfers) does not count them.")},
         {"bt/maxUploadsPerTorrent", QT_TRANSLATE_NOOP("QObject", "How many peers of one torrent receive data from you at the same time, peers of your own network included.")},
         {"bt/maxActiveDownloads", QT_TRANSLATE_NOOP("QObject", "How many torrents download at the same time; the others wait in the queue.")},
-        {"bt/maxActiveSeeds", QT_TRANSLATE_NOOP("QObject", "How many complete torrents are seeded at the same time; the others pause.")},
+        {"bt/maxActiveSeeds", QT_TRANSLATE_NOOP("QObject", "How many complete torrents are seeded at the same time; the others wait in the queue. A seed that uploads almost nothing does not count. Shared files offered as torrents are not counted: they seed for as long as they are shared.")},
         {"bt/seedRatioLimit", QT_TRANSLATE_NOOP("QObject", "Stop seeding a downloaded torrent when you have uploaded this many times its size. 0 seeds without a limit. Shared files offered as torrents are not limited.")},
         {"bt/seedTimeLimitMin", QT_TRANSLATE_NOOP("QObject", "Stop seeding a downloaded torrent after it has seeded this many minutes. 0 seeds without a limit. Shared files offered as torrents are not limited.")},
         {"bt/seedLimitAction", QT_TRANSLATE_NOOP("QObject", "What happens when a seed limit is reached: stop seeding and keep the entry, or remove it from the list (the files stay).")},

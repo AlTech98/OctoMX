@@ -260,10 +260,10 @@ QList<SettingDef> buildSchema()
         L({"Prefer encryption", "Require encryption", "Disable encryption"}));
     B.i(bt::MaxConnections, 300, 10, 5000, "Maximum BitTorrent connections");
     B.i(bt::MaxConnectionsPerTorrent, 80, 2, 1000, "Maximum connections per torrent");
-    B.i(bt::MaxUploads, 16, 1, 500, "BitTorrent upload slots");
+    B.i(bt::MaxUploads, 40, 1, 500, "BitTorrent upload slots");   // [bt-defaults] 16 up to 6.00
     B.i(bt::MaxUploadsPerTorrent, 4, 1, 100, "Upload slots per torrent");
     B.i(bt::MaxActiveDownloads, 5, 1, 100, "Active torrent downloads");
-    B.i(bt::MaxActiveSeeds, 10, 0, 500, "Active seeding torrents");
+    B.i(bt::MaxActiveSeeds, 50, 0, 500, "Active seeding torrents");   // [bt-defaults] 10 up to 6.00 (#46)
     B.d(bt::SeedRatioLimit, 2.0, 0.0, 100.0, "Stop seeding at ratio (0 = never)");
     B.i(bt::SeedTimeLimitMin, 0, 0, 525600, "Stop seeding after minutes (0 = never)");
     B.e(bt::SeedLimitAction, QStringLiteral("pause"), L({"pause", "remove"}), "When the seed limit is reached",

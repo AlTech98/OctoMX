@@ -356,6 +356,7 @@ private:
     // .torrent and "it is a seed" say all; the library hashes it again when they are lost). There can be
     // thousands: they cost no disk sync and no resume data
     static bool librarySeed(const Torrent &t) { return !t.rec.seededPath.isEmpty(); }
+    void runAgain(Torrent &t);                     // [bt-defaults] resume: the user's torrents in libtorrent's queue, a library seed outside it
     void askFlush(Torrent &t);                     // [lt-1] flush_cache(), counted
     void fence(Torrent &t);                        // [lt-1] ... which tells when everything verified until now is written
     void onFlushed(Torrent &t);                    // [lt-1]

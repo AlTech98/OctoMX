@@ -139,6 +139,7 @@ void TstNetSettings::btSessionSettingsReachLibtorrent()
     QCOMPARE(p.get_int(sp::unchoke_slots_limit), 9);
     QCOMPARE(p.get_int(sp::active_downloads), 3);
     QCOMPARE(p.get_int(sp::active_seeds), 4);
+    QCOMPARE(p.get_int(sp::active_dht_limit), -1);   // [bt-defaults] every running torrent announces on the DHT
     // trackers and identity
     s.setValue(QStringLiteral("bt/announceToAllTrackers"), false);
     s.setValue(QStringLiteral("bt/anonymousMode"), true);
