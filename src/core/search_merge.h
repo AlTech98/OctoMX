@@ -15,7 +15,8 @@
 //     rounded size) joins the same row as a candidate too.
 //  3. [merge-1] inner files: when a bundle's file list is known, every inner file that is sameFile()
 //     as a plain-file row makes the torrent a source of that row (derived source, extra["innerOf"] =
-//     bundle key, ["insideBundle"] = torrent name, ["bundlePath"], ["btFileIndex"], candidate=true);
+//     bundle key, ["insideBundle"] = torrent name, ["bundlePath"], ["btFileIndex"], candidate=true;
+//     [bundle-1] ["bundleFiles"] = its real files, ["bundleSize"] = its size);
 //     the bundle row stays and lists those files in SearchHit::innerMatches.
 //  4. never when hashes conflict; a torrent whose file list / count later shows several files is
 //     split out of the row again (setBundleFiles(), or a hit that brings the list), its inner files

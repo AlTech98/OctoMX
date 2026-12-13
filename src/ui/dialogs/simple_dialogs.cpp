@@ -352,7 +352,8 @@ BundleFilesDialog::BundleFilesDialog(const QString &bundleName, const QList<Bund
         for (int i = 0; i < m_tree->topLevelItemCount(); ++i)
             m_tree->topLevelItem(i)->setCheckState(0, Qt::Unchecked);
     });
-    okButton(this, 292, 294);
+    m_ok = okButton(this, 292, 294);
+    m_ok->setObjectName(QStringLiteral("bundleOk"));
     cancelButton(this, 373, 294);
     updateTotal();
 }
@@ -366,6 +367,9 @@ void BundleFilesDialog::updateTotal()
             ++n;
             total += m_files.value(i).size;
         }
+    // [bundle-1] no file ticked means nothing to download: OK waits (an empty choice would read as "every file")
+    if (m_ok)
+        m_ok->setEnabled(n > 0);
     m_total->setText(tr("%1 of %n file(s) selected, %2", nullptr, int(m_files.size())).arg(n).arg(fmt::exactSizes() ? fmt::exactBytes(total) : fmt::size(total)));
 }
 

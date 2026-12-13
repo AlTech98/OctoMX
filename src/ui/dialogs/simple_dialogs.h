@@ -13,6 +13,7 @@ class QLineEdit;
 class QPlainTextEdit;
 class QTreeWidget;
 class QLabel;
+class QPushButton;
 
 namespace mx {
 class Settings;
@@ -95,12 +96,13 @@ class BundleFilesDialog : public QDialog {
 public:
     BundleFilesDialog(const QString &bundleName, const QList<mx::BundleFile> &files, const QList<int> &selected,
                       QWidget *parent = nullptr);
-    QList<int> selectedIndexes() const;   // empty list means "all"
+    QList<int> selectedIndexes() const;   // empty list means "all"; [bundle-1] OK is disabled while nothing is ticked
 
 private:
     void updateTotal();
     QTreeWidget *m_tree;
     QLabel *m_total;
+    QPushButton *m_ok = nullptr;   // [bundle-1] disabled while no file is ticked
     QList<mx::BundleFile> m_files;
 };
 

@@ -174,7 +174,12 @@ public:
     virtual void clearCompleted() = 0;                        // remove finished rows (keeps files)
     virtual void clearUpload(const QString &id) = 0;
     virtual void cancelUpload(const QString &id) = 0;
-    virtual void setWantedFiles(const QString &id, const QList<int> &indexes) = 0; // bundles
+    // bundles: the files to download, by BundleFile::index. [bundle-1] An EMPTY list means EVERY file (as
+    // DownloadRequest::wantedFiles); there is no way to want no file (pause or remove the download instead): the Select
+    // Files window keeps OK disabled while nothing is ticked, the local API refuses "files": []. Files it did not want
+    // before are added to it (a finished download downloads again, a download of one file of the torrent becomes the
+    // torrent's row); files that are no longer wanted keep what they have, and one that holds nothing goes from the disk
+    virtual void setWantedFiles(const QString &id, const QList<int> &indexes) = 0;
     virtual void openFile(const QString &id) = 0;             // launch with the OS handler
     virtual void openFolder(const QString &id) = 0;
     virtual QString incomingDir() const = 0;

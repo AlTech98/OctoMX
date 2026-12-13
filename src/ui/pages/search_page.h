@@ -45,6 +45,7 @@ class VerticalButton;
 class StaticText;
 class FileDownloadDialog;
 class FilterRow;
+class BundleFilesDialog;
 
 class SearchTab : public QWidget {
     Q_OBJECT
@@ -89,6 +90,16 @@ public:
     // tests: answer the Yes/No warnings (dangerous / suspected fake) and the File Download dialog
     static std::function<int(const QString &title, const QString &text)> s_askHook;
     static std::function<bool(FileDownloadDialog *)> s_resumeDialogHook;
+    // [bundle-1] "Other Files Of This Torrent...": a result that is a file of a torrent of several files (a source
+    // "inside" it, SearchMerger::relinkAll, or its own identity names a file of a torrent whose row is in this search).
+    // *bundleKey = the torrent's row, *file = the file's index in it; false: none.
+    static bool parentTorrentOf(const SearchModel *model, const mx::SearchHit &h, const mx::SearchSource &clicked, QString *bundleKey,
+                                int *file);
+    // the window Select Files for that torrent with the file ticked; OK downloads the ticked files (a download of the torrent
+    // that is in Transfers already wants them too). A file list the search does not know yet is asked for first (the
+    // status bar says so) and the window opens when it arrives
+    void openOtherFiles(const QString &bundleKey, int file);
+    static std::function<bool(BundleFilesDialog *)> s_otherFilesHook;   // tests: answer the window (false = Cancel)
     // [ui-f] the file-type filter: a code of mx::FileTypeFilter ("any", "audio:min:192", "custom:mkv,srt")
     QString fileTypeCode() const;
     void setFileTypeCode(const QString &code);   // as if chosen (persists, updates the quick buttons)
@@ -179,6 +190,8 @@ private:
     QList<mx::SearchHit> m_pending;
     QTimer *m_flush;
     QString m_bundleDialogKey;                   // waiting for requestBundleFiles() results
+    QString m_otherFilesKey;                     // [bundle-1] Other Files Of This Torrent...: waiting for this file list
+    int m_otherFilesFile = -1;
     void withFolder(const QString &folder, const std::function<void()> &start);   // [ui-l]
     QList<QPersistentModelIndex> selectedResults() const;
     void downloadRows(const QList<QPersistentModelIndex> &rows);

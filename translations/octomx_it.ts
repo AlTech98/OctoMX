@@ -580,6 +580,14 @@
         <translation>%1. I trasferimenti riprendono quando torna disponibile.</translation>
     </message>
     <message>
+        <source>&quot;%1&quot; is in the list already and paused: resume it to download.</source>
+        <translation>&quot;%1&quot; è già nell&apos;elenco ed è in pausa: riprendilo per scaricarlo.</translation>
+    </message>
+    <message>
+        <source>&quot;%1&quot; is now part of the download of &quot;%2&quot;, which is paused: resume it to download.</source>
+        <translation>&quot;%1&quot; fa ora parte del download di &quot;%2&quot;, che è in pausa: riprendilo per scaricare.</translation>
+    </message>
+    <message>
         <source>%1: %2</source>
         <translation>%1: %2</translation>
     </message>
@@ -7839,6 +7847,10 @@
         <translation>Scegli quali file di questo torrent o cartella scaricare</translation>
     </message>
     <message>
+        <source>This file is part of a torrent of several files: choose more of its files to download; what you have stays and is not downloaded again</source>
+        <translation>Questo file fa parte di un torrent con più file: scegli altri suoi file da scaricare; quello che hai resta e non viene scaricato di nuovo</translation>
+    </message>
+    <message>
         <source>Choose another folder where the finished file is saved</source>
         <translation>Scegli un&apos;altra cartella in cui salvare il file finito</translation>
     </message>
@@ -12811,6 +12823,17 @@ Aprirlo lo stesso?
     <message>
         <source>Unknown</source>
         <translation>Sconosciuto</translation>
+    </message>
+    <message>
+        <source>BT (in torrent)</source>
+        <translation>BT (nel torrent)</translation>
+    </message>
+    <message numerus="yes">
+        <source>Part of the torrent: %1, %n file(s), %2</source>
+        <translation>
+            <numerusform>Parte del torrent: %1, %n file, %2</numerusform>
+            <numerusform>Parte del torrent: %1, %n file, %2</numerusform>
+        </translation>
     </message>
     <message>
         <source>Probably the same file on %1: same name and exact size, but no common hash.</source>
@@ -19166,6 +19189,10 @@ Usare invece il nome &quot;%2&quot;?</translation>
         <translation>nessuna risposta</translation>
     </message>
     <message>
+        <source>The file list of &quot;%1&quot; could not be fetched: %2</source>
+        <translation>Non è stato possibile ottenere l&apos;elenco dei file di &quot;%1&quot;: %2</translation>
+    </message>
+    <message>
         <source>Artist and / or Title</source>
         <translation>Artista e/o titolo</translation>
     </message>
@@ -19593,6 +19620,10 @@ The file is larger than the download, cannot be read, or is already used by anot
 Il file è più grande del download, non si può leggere o è già usato da un altro download.</translation>
     </message>
     <message>
+        <source>Fetching the file list of &quot;%1&quot;...</source>
+        <translation>Recupero dell&apos;elenco dei file di &quot;%1&quot;...</translation>
+    </message>
+    <message>
         <source>Select a file in the list first, then press Download.</source>
         <translation>Prima seleziona un file nella lista, poi premi Scarica.</translation>
     </message>
@@ -19611,6 +19642,10 @@ Il file è più grande del download, non si può leggere o è già usato da un a
     <message>
         <source>Manually Download</source>
         <translation>Scarica manualmente</translation>
+    </message>
+    <message>
+        <source>Other Files Of This Torrent...</source>
+        <translation>Altri file di questo torrent...</translation>
     </message>
     <message>
         <source>Browse</source>
@@ -21267,6 +21302,10 @@ Poi tutto viene scaricato di nuovo da zero, con le stesse fonti, cartella, nome 
     <message>
         <source>Select Files...</source>
         <translation>Scegli file...</translation>
+    </message>
+    <message>
+        <source>Other Files Of This Torrent...</source>
+        <translation>Altri file di questo torrent...</translation>
     </message>
     <message>
         <source>Change Destination of %1...</source>

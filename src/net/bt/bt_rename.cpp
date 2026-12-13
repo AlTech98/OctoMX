@@ -754,8 +754,12 @@ std::vector<lt::download_priority_t> Worker::wantedPriorities(const Torrent &t) 
     if (!t.ti || !t.ti->is_valid())
         return v;
     const lt::file_storage &fs = t.ti->layout();
-    v.assign(std::size_t(fs.num_files()), t.rec.wantFiles.isEmpty() ? lt::default_priority : lt::dont_download);
-    for (int i : t.rec.wantFiles)
+    // [bundle-1] a wish given while it was held (Select Files, "nothing yet" of a fallback to a part file) is the one
+    // it gets: every file wanted for a moment would make libtorrent create each file (Linux: hollow, full size;
+    // Windows: empty), and they would stay after the wish took the unwanted ones back
+    const QList<int> &want = !t.pendingWanted.isEmpty() ? t.pendingWanted : t.rec.wantFiles;
+    v.assign(std::size_t(fs.num_files()), want.isEmpty() ? lt::default_priority : lt::dont_download);
+    for (int i : want)
         if (i >= 0 && i < fs.num_files())
             v[std::size_t(i)] = lt::default_priority;
     for (int i = 0; i < fs.num_files(); ++i)

@@ -245,6 +245,8 @@ void Download::restoreState(const QByteArray &blob)
     for (auto it = vbn.constBegin(); it != vbn.constEnd(); ++it) m_verifiedByNet.insert(it.key().toInt(), it.value().toLongLong());
     if (m.value(QStringLiteral("errorPaused")).toBool()) m_userPaused = true;
     m_sharePaused = m.value(QStringLiteral("sharePaused")).toBool() && isFinished();   // [iss-5]
+    m_widenKept.clear();   // [bundle-1]
+    for (const QVariant &v : m.value(QStringLiteral("widenKept")).toList()) m_widenKept << v.toInt();
     // [engine-4] per-download AFS / AEQ
     m_afs = m.contains(QStringLiteral("afs")) ? qBound(-1, m.value(QStringLiteral("afs")).toInt(), 1440) : -1;
     m_aeq = m.contains(QStringLiteral("aeq")) ? qBound(-1, m.value(QStringLiteral("aeq")).toInt(), 100000) : -1;
@@ -370,6 +372,11 @@ QByteArray Download::saveState() const
     if (!vbn.isEmpty()) m.insert(QStringLiteral("verifiedByNet"), vbn);
     if (m_userPaused && !m_rec.errorText.isEmpty()) m.insert(QStringLiteral("errorPaused"), true);
     if (m_sharePaused && isFinished()) m.insert(QStringLiteral("sharePaused"), true);   // [iss-5]
+    if (!m_widenKept.isEmpty() && !isFinished()) {   // [bundle-1]
+        QVariantList kept;
+        for (int i : m_widenKept) kept << i;
+        m.insert(QStringLiteral("widenKept"), kept);
+    }
     if (m_afs >= 0) m.insert(QStringLiteral("afs"), m_afs);
     if (m_aeq >= 0) m.insert(QStringLiteral("aeq"), m_aeq);
     if (m_seq) m.insert(QStringLiteral("seq"), true);          // [dl-1]
@@ -1153,12 +1160,177 @@ void Download::setPriority(int p)
     markDirty(true);
 }
 
-void Download::setWantedFiles(const QList<int> &idx)
+void Download::setWantedFiles(const QList<int> &idxIn)
 {
-    m_rec.wantedFiles = idx;
+    // [bundle-1] an empty list is every file (Select Files with all ticked): the backend is given them one by one (an
+    // empty list there wants nothing)
+    QList<int> idx = idxIn;
+    if (idx.isEmpty() && m_torrent && m_torrent->hasMetadata())
+        for (int i = 0; i < m_torrent->snap().files.size(); ++i)
+            if (!m_torrent->isPadFile(i)) idx << i;
+    // [bundle-1] files it does not want yet (Select Files, Other Files Of This Torrent...): it widens first (one file of
+    // the torrent becomes the torrent's row, a finished one downloads again); then what was unticked goes
+    QList<int> more;
+    for (int i : std::as_const(idx))
+        if (!wantedNow().contains(i)) more << i;
+    if (!more.isEmpty() && canWiden()) {
+        widen(more, {});
+        QList<int> want = idx;
+        std::sort(want.begin(), want.end());
+        if (wantedNow() == want) return;
+    }
+    m_rec.wantedFiles = idxIn.isEmpty() ? QList<int>() : idx;
     if (m_torrent) m_host->backend()->setWantedFiles(m_torrentId, idx);
     persist(true);
     markDirty(true);
+}
+
+// ============================================================================ [bundle-1] more of its torrent
+
+namespace {
+QString slashed(QString p) { return p.replace(QLatin1Char('\\'), QLatin1Char('/')); }
+} // namespace
+
+bool Download::canWiden() const
+{
+    TorrentBackend *be = m_host->backend();
+    if (!be || m_torrentId.isEmpty() || hidden() || streamRestricts()) return false;
+    if (m_promoting || !m_promoteTorrent.isEmpty() || m_completing || m_removing || m_verify.running || m_restartPending
+        || !m_movingTo.isEmpty() || isRenaming())
+        return false;
+    if (!be->torrents().contains(m_torrentId)) return false;
+    const TorrentSnapshot sn = m_torrent ? m_torrent->snap() : be->snapshot(m_torrentId);
+    return sn.hasMetadata && sn.files.size() > 1;
+}
+
+QList<int> Download::wantedNow() const
+{
+    TorrentBackend *be = m_host->backend();
+    QList<int> real;
+    if (be && !m_torrentId.isEmpty()) {
+        const TorrentSnapshot sn = m_torrent ? m_torrent->snap() : be->snapshot(m_torrentId);
+        for (int i = 0; i < sn.files.size(); ++i)
+            if (!padPath(slashed(sn.files.at(i).path))) real << i;
+    }
+    QList<int> out;
+    if (!m_rec.wantedFiles.isEmpty()) {
+        for (int i : m_rec.wantedFiles)
+            if (i >= 0 && (real.isEmpty() || real.contains(i)) && !out.contains(i)) out << i;
+    } else if (!m_rec.isBundle && m_rec.hashes.btFileIndex >= 0) {
+        out << m_rec.hashes.btFileIndex;
+    } else {
+        out = real;
+    }
+    std::sort(out.begin(), out.end());
+    return out;
+}
+
+QList<int> Download::missingFiles(const QList<int> &want) const
+{
+    TorrentBackend *be = m_host->backend();
+    if (!be || m_torrentId.isEmpty()) return {};
+    const TorrentSnapshot sn = m_torrent ? m_torrent->snap() : be->snapshot(m_torrentId);
+    QList<int> asked = want;
+    if (asked.isEmpty())
+        for (int i = 0; i < sn.files.size(); ++i) asked << i;
+    const QList<int> now = wantedNow();
+    QList<int> out;
+    for (int i : std::as_const(asked))
+        if (i >= 0 && i < sn.files.size() && !padPath(slashed(sn.files.at(i).path)) && !now.contains(i) && !out.contains(i)) out << i;
+    std::sort(out.begin(), out.end());
+    return out;
+}
+
+int Download::torrentFileIndex(const QString &bundlePath) const
+{
+    TorrentBackend *be = m_host->backend();
+    if (!be || m_torrentId.isEmpty() || bundlePath.isEmpty()) return -1;
+    const TorrentSnapshot sn = m_torrent ? m_torrent->snap() : be->snapshot(m_torrentId);
+    const QString bp = slashed(bundlePath);
+    for (int i = 0; i < sn.files.size(); ++i) {
+        const QString p = slashed(sn.files.at(i).path);
+        if (p == bp || p.endsWith(QLatin1Char('/') + bp) || bp.endsWith(QLatin1Char('/') + p)) return i;
+    }
+    return -1;
+}
+
+bool Download::widen(const QList<int> &add, const QList<SearchSource> &sources)
+{
+    TorrentBackend *be = m_host->backend();
+    if (!canWiden()) return false;
+    const TorrentSnapshot sn = m_torrent ? m_torrent->snap() : be->snapshot(m_torrentId);
+    const QList<int> fresh = missingFiles(add);
+    const QList<int> before = wantedNow();
+    QList<int> all = before;
+    for (int i : fresh) all << i;
+    std::sort(all.begin(), all.end());
+    QList<int> real;
+    for (int i = 0; i < sn.files.size(); ++i)
+        if (!padPath(slashed(sn.files.at(i).path))) real << i;
+    if (!fresh.isEmpty()) {
+        const bool wasFinished = isFinished();
+        qCInfo(lcEngine) << m_rec.id << "wants more of its torrent" << m_torrentId.left(8) << ": files" << before << "+" << fresh
+                         << (wasFinished ? "(it was complete)" : "");
+        // the files it has complete stay shared while the rest downloads; nothing of them is fetched again (the backend
+        // keeps their pieces)
+        m_widenKept.clear();
+        for (int i : before)
+            if (i < sn.files.size() && sn.files.at(i).size > 0 && sn.files.at(i).done >= sn.files.at(i).size) m_widenKept << i;
+        if (!m_rec.isBundle) {
+            // one file of the torrent becomes the torrent's row: the sources of the other networks serve that file
+            // (found there by its own hashes), the identity is the torrent
+            const int idx = before.value(0, m_rec.hashes.btFileIndex);
+            FileHashes file = m_rec.hashes;
+            file.btih.clear();
+            file.btFileIndex = -1;
+            QList<SearchSource> changed;
+            if (idx >= 0 && idx < sn.files.size()) {
+                for (auto &s : m_slots) {
+                    if (s->desc.net == Net::BitTorrent) continue;
+                    if (!s->desc.extra.contains(QStringLiteral("bundlePath"))) {
+                        s->desc.extra.insert(QStringLiteral("bundlePath"), slashed(sn.files.at(idx).path));
+                        s->desc.extra.insert(QStringLiteral("size"), sn.files.at(idx).size);
+                    }
+                    if (!file.isEmpty() && !s->desc.extra.contains(QStringLiteral("hashes")))
+                        s->desc.extra.insert(QStringLiteral("hashes"), file.toVariant());
+                    changed << s->desc;
+                }
+            }
+            if (!changed.isEmpty() && recordDao()) recordDao()->addSources(m_rec.id, changed);
+            m_rec.hashes = FileHashes();
+            m_rec.hashes.btih = hash::fromHex(m_torrentId);
+            m_hinted = FileHashes();
+            m_rec.isBundle = true;
+            m_rec.files.clear();
+        }
+        m_rec.wantedFiles = all.size() == real.size() ? QList<int>() : all;
+        m_rec.savePath.clear();   // the torrent's folder (onTorrentMetadata)
+        be->setWantedFiles(m_torrentId, all);
+        if (wasFinished) {
+            m_completionNote.clear();
+            m_rec.completed = QDateTime();
+            m_finishedBefore = false;
+            if (m_sharePaused) {   // [iss-5] its seeding was paused: it downloads now
+                m_sharePaused = false;
+                if (!be->setSeedingPaused(m_torrentId, false)) be->resumeTorrent(m_torrentId);
+            }
+            setState(TransferState::Queued, transferStateTyped(TransferState::Queued));
+        }
+        if (m_torrent) {
+            m_torrent->refresh();
+            onTorrentMetadata();   // the torrent's name, size, files and folder
+        } else {
+            const QString top = sn.files.isEmpty() ? sn.name : slashed(sn.files.first().path).section(QLatin1Char('/'), 0, 0);
+            m_rec.savePath = QDir(sn.savePath).filePath(top.isEmpty() ? sn.name : top);
+            if (!sn.name.isEmpty()) m_rec.name = sn.name;
+        }
+        m_host->sharingChanged();
+    }
+    if (!sources.isEmpty()) addSources(sources, nullptr, true);
+    persist(true);
+    markDirty(true);
+    emit needsSchedule();
+    return true;
 }
 
 void Download::beginShutdown()
@@ -1940,8 +2112,9 @@ void Download::openSlot(SourceSlot *s)
         FileHashes c = s->claimed;
         c.mergeFrom(h);
         h = c;
-    } else if (s->wasCandidate) {
-        // [merge-1] a confirmed copy of another network is still found there by its own hash
+    } else if (s->wasCandidate || (m_rec.isBundle && m_torrent && s->desc.extra.contains(QStringLiteral("hashes")))) {
+        // [merge-1] a confirmed copy of another network is still found there by its own hash; [bundle-1] so is a source
+        // of one file of a torrent that became the torrent's row
         FileHashes c = sanitized(FileHashes::fromVariant(s->desc.extra.value(QStringLiteral("hashes")).toMap()));
         if (!c.isEmpty() && !c.conflicts(h)) {
             c.mergeFrom(h);
@@ -3022,6 +3195,9 @@ void Download::maybeComplete()
         // [merge-1] "finished" alone is not enough: right after a promotion the snapshot can still be the
         // metadata-only one (no file wanted = finished) before the recheck; every wanted file must be done
         const TorrentSnapshot &sn = m_torrent->snap();
+        // [bundle-1] the snapshot shows the files it wants now (a widening reaches the backend's report a moment later)
+        for (int i : wantedNow())
+            if (i < sn.files.size() && sn.files.at(i).priority <= 0) return;
         bool wanted = false;
         for (int i = 0; i < sn.files.size(); ++i) {
             if (m_torrent->isPadFile(i) || sn.files.at(i).priority <= 0) continue;
@@ -3358,6 +3534,8 @@ void Download::completeTorrentSynced()
     }
     m_rec.completed = QDateTime::currentDateTime();
     m_active = false;
+    m_widenKept.clear();   // [bundle-1]
+    if (m_rec.isBundle && sn.totalSize > 0) m_rec.size = sn.totalSize;   // [bundle-1] what it wants now (a widening changed it)
     setState(TransferState::Completed, transferStateTyped(TransferState::Completed));
     qCInfo(lcEngine) << m_rec.id << "torrent complete:" << userText(m_rec.savePath) << "injected" << m_torrent->injectedCount()
                      << "pieces /" << m_torrent->injectedBytes() << "bytes from other networks";
@@ -4429,8 +4607,32 @@ TransferInfo Download::info() const
                 files << b;
             }
             if (m_rec.isBundle) t.files = files;
+            else if (files.size() > 1) {   // [bundle-1] one file of a torrent of several
+                t.torrentName = sn.name;
+                t.torrentFiles = files;
+            }
         }
         t.rateUpBps = sn.rateUpBps;
+    } else if (!m_rec.isBundle && m_rec.hashes.btFileIndex >= 0 && !m_torrentId.isEmpty() && m_host->backend()) {
+        // [bundle-1] finished in an earlier session (no store): the torrent its file is part of, as the backend has it
+        const TorrentSnapshot sn = m_host->backend()->snapshot(m_torrentId);
+        if (sn.hasMetadata) {
+            QList<BundleFile> files;
+            for (int i = 0; i < sn.files.size(); ++i) {
+                if (padPath(QDir::fromNativeSeparators(sn.files.at(i).path))) continue;
+                BundleFile b;
+                b.path = sn.files.at(i).path;
+                b.size = sn.files.at(i).size;
+                b.index = i;
+                b.done = sn.files.at(i).done;
+                b.wanted = sn.files.at(i).priority > 0;
+                files << b;
+            }
+            if (files.size() > 1) {
+                t.torrentName = sn.name;
+                t.torrentFiles = files;
+            }
+        }
     }
     if (m_part && !isFinished()) {
         t.done = (m_part->scheme() == PartStore::NoUnits) ? m_part->heldBytes() : m_part->verifiedBytes();
@@ -4462,8 +4664,23 @@ TransferInfo Download::info() const
     // [core-5] the Network column of the parent row: the networks feeding the download now plus
     // every network it has a usable (not banned) source on, also while nothing is transferring
     if (!isFinished()) {
-        for (const auto &s : m_slots)
-            if (!s->banned && !s->removedByUser && s->desc.net != Net::Unknown) nets.insert(int(s->desc.net));
+        // [bundle-1] a source of one file of a torrent (another network's copy of that file) counts while that file is
+        // wanted and still missing: a widened row does not name a network that has nothing more to give it
+        QSet<QString> idle;
+        if (m_rec.isBundle && m_torrent && m_torrent->hasMetadata()) {
+            const TorrentSnapshot &sn = m_torrent->snap();
+            for (const TorrentFile &f : sn.files)
+                if (f.priority <= 0 || (f.size > 0 && f.done >= f.size)) idle.insert(slashed(f.path));
+        }
+        for (const auto &s : m_slots) {
+            if (s->banned || s->removedByUser || s->desc.net == Net::Unknown) continue;
+            const QString bp = slashed(s->desc.extra.value(QStringLiteral("bundlePath")).toString());
+            if (!bp.isEmpty() && s->desc.net != Net::BitTorrent && !idle.isEmpty() && std::any_of(idle.cbegin(), idle.cend(), [&bp](const QString &p) {
+                    return p == bp || p.endsWith(QLatin1Char('/') + bp) || bp.endsWith(QLatin1Char('/') + p);
+                }))
+                continue;
+            nets.insert(int(s->desc.net));
+        }
         if (m_torrent || !m_pendingTorrentUrl.isEmpty()) nets.insert(int(Net::BitTorrent));
         if (m_part && btCandidateKnown()) nets.insert(int(Net::BitTorrent));   // [eng-1] a candidate already
         // [iss-10] issue #41: sources were found, none is usable now (banned, removed): where they were found
@@ -5513,6 +5730,7 @@ void Download::creditWholeFile()
 void Download::addHitSources(const SearchHit &hit)
 {
     if (isFinished() || hidden()) return;
+    if (m_rec.isBundle && !hit.isBundle) return;   // [bundle-1] one file of its torrent: its sources came mapped to that file
     if (!hit.hashes.isEmpty() && !m_rec.hashes.conflicts(hit.hashes)) learnHashes(hit.hashes, true, QStringLiteral("search hit"));
     if (m_rec.size <= 0 && hit.size > 0 && !hit.isBundle) {
         m_rec.size = hit.size;
@@ -6420,10 +6638,16 @@ QStringList Download::busyPaths() const
     if (!m_repairPath.isEmpty()) out << m_repairPath;   // [ver-1] also before its part store exists
     if (m_part) out << m_part->path();
     if (m_torrent || !m_torrentId.isEmpty() || !m_promoteTorrent.isEmpty()) {
-        if (!m_rec.savePath.isEmpty()) out << m_rec.savePath;
+        // [bundle-1] widened: the files it had complete stay shared, only the others are busy (not its whole folder)
+        const bool kept = !m_widenKept.isEmpty() && m_torrent && m_torrent->hasMetadata();
+        if (!m_rec.savePath.isEmpty() && !kept) out << m_rec.savePath;
         if (m_torrent && m_torrent->hasMetadata()) {
             const TorrentSnapshot &sn = m_torrent->snap();
-            for (const TorrentFile &f : sn.files) out << QDir(sn.savePath).filePath(f.path);
+            for (int i = 0; i < sn.files.size(); ++i) {
+                const TorrentFile &f = sn.files.at(i);
+                if (kept && m_widenKept.contains(i) && f.size > 0 && f.done >= f.size) continue;
+                out << QDir(sn.savePath).filePath(f.path);
+            }
         }
     }
     return out;

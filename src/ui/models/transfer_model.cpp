@@ -738,6 +738,15 @@ static QString orderMarks(const TransferInfo &t)
     return QStringLiteral("  ") + (t.sequential ? QCoreApplication::translate("TransferModel", "[Seq]") : QCoreApplication::translate("TransferModel", "[F+L]"));
 }
 
+// [bundle-1] a download of one file of a torrent of several files names that torrent (Search says it the same way)
+static QString partOfTorrent(const TransferInfo &t)
+{
+    qint64 size = 0;
+    for (const BundleFile &f : t.torrentFiles)
+        size += f.size;
+    return QObject::tr("Part of the torrent: %1, %n file(s), %2", nullptr, int(t.torrentFiles.size())).arg(mx::ui::oneLine(t.torrentName), fmt::size(size));
+}
+
 static QString orderTip(const TransferInfo &t)
 {
     QStringList what;
@@ -817,6 +826,8 @@ QVariant TransferModel::fileData(const TransferInfo &t, int col, int role) const
                 tip += QLatin1Char('\n') + tr("Added: %1").arg(fmt::dateTime(t.added));
             if (t.completed.isValid())
                 tip += QLatin1Char('\n') + tr("Completed: %1").arg(fmt::dateTime(t.completed));
+            if (!t.isUpload && !t.torrentName.isEmpty())   // [bundle-1]
+                tip += QLatin1Char('\n') + partOfTorrent(t);
             return tip;
         }
         if (col == DBytes)
@@ -836,6 +847,8 @@ QVariant TransferModel::fileData(const TransferInfo &t, int col, int role) const
                 const QString line = piecebar::tipLine(t.done, t.size, t.pieceMap);
                 tip = plainTransferring(t) ? line : tip + QLatin1Char('\n') + line;
             }
+            if (!t.isUpload && !t.torrentName.isEmpty())   // [bundle-1] the torrent this file is part of
+                tip += QLatin1Char('\n') + partOfTorrent(t);
             if (!t.diagnosis.isEmpty()) tip += QStringLiteral("\n\n") + coreTextLines(t.diagnosis);   // [diag-1] why it is slow
             if (!t.isUpload && (t.sequential || t.firstLastFirst))   // [dl-1] the download order
                 tip += QStringLiteral("\n\n") + orderTip(t);

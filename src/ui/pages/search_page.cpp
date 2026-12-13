@@ -32,6 +32,7 @@
 #include "ui/kit/selection_menu.h"
 #include "ui/kit/tips.h"
 #include "ui/kit/colors.h"
+#include "ui/kit/core_text.h"
 #include "ui/kit/file_types.h"
 #include "ui/kit/fit_layout.h"
 #include "ui/kit/fit_need.h"
@@ -170,6 +171,12 @@ SearchTab::SearchTab(mx::Core *core, MainWindow *mw, QWidget *parent) : QWidget(
     connect(s, &SearchService::bundleFilesUnavailable, this, [this](quint32 id, const QString &key, const QString &reason) {
         if (id == m_id && !m_bundleDialogKey.isEmpty() && key == m_bundleDialogKey)
             startWholeBundle(reason);
+        if (id == m_id && !m_otherFilesKey.isEmpty() && key == m_otherFilesKey) {   // [bundle-1]
+            const int row = m_model->rowOfKey(key);
+            m_otherFilesKey.clear();
+            m_main->showNotice(tr("The file list of \"%1\" could not be fetched: %2")
+                                   .arg(row >= 0 ? m_model->hitAt(row).fileName : QString(), coreText(reason)));
+        }
     });
     // [ui-h] Settings > Search "Groups of duplicate results expanded by default": a result that several
     // users have (two or more source rows) opens by itself; bundles (file lists) stay closed
@@ -1022,6 +1029,16 @@ void SearchTab::onHits(quint32 id, const QList<SearchHit> &hits)
     m_pending << hits;
     if (!m_flush->isActive())
         m_flush->start();
+    if (!m_otherFilesKey.isEmpty()) {   // [bundle-1] the file list for Other Files Of This Torrent... arrived
+        for (const SearchHit &h : hits)
+            if (h.key == m_otherFilesKey && !h.files.isEmpty()) {
+                const QString key = m_otherFilesKey;
+                const int file = m_otherFilesFile;
+                m_otherFilesKey.clear();
+                QTimer::singleShot(0, this, [this, key, file] { flushPending(); openOtherFiles(key, file); });
+                break;
+            }
+    }
     if (!m_bundleDialogKey.isEmpty()) {
         for (const SearchHit &h : hits)
             if (h.key == m_bundleDialogKey && !h.files.isEmpty()) {
@@ -1278,6 +1295,67 @@ void SearchTab::manuallyResumeSelected()
 }
 
 std::function<bool(FileDownloadDialog *)> SearchTab::s_resumeDialogHook;
+std::function<bool(BundleFilesDialog *)> SearchTab::s_otherFilesHook;
+
+bool SearchTab::parentTorrentOf(const SearchModel *model, const SearchHit &h, const SearchSource &clicked, QString *bundleKey, int *file)
+{
+    if (!model || h.isBundle)
+        return false;
+    // a source "inside" a torrent: the clicked one, else the first of the result whose torrent row is here
+    QList<SearchSource> inside;
+    if (clicked.extra.contains(QStringLiteral("innerOf")))
+        inside << clicked;
+    else
+        inside = h.sources;
+    for (const SearchSource &x : std::as_const(inside)) {
+        const QString key = x.extra.value(QStringLiteral("innerOf")).toString();
+        const int idx = x.extra.value(QStringLiteral("btFileIndex"), -1).toInt();
+        if (key.isEmpty() || idx < 0 || model->rowOfKey(key) < 0 || !model->hitAt(model->rowOfKey(key)).isBundle)
+            continue;
+        *bundleKey = key;
+        *file = idx;
+        return true;
+    }
+    // its own identity is a file of a torrent whose row is in this search
+    if (h.hashes.btih.size() == 20 && h.hashes.btFileIndex >= 0) {
+        for (int r = 0; r < model->rowCount(); ++r) {
+            const SearchHit &b = model->hitAt(r);
+            if (b.isBundle && b.hashes.btih == h.hashes.btih && b.key != h.key) {
+                *bundleKey = b.key;
+                *file = h.hashes.btFileIndex;
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+void SearchTab::openOtherFiles(const QString &bundleKey, int file)
+{
+    const int row = m_model->rowOfKey(bundleKey);
+    if (row < 0)
+        return;
+    const SearchHit bh = m_model->hitAt(row);
+    if (bh.files.isEmpty()) {
+        // the list comes from the torrent's metadata: asked for now, the window opens when it is here
+        m_otherFilesKey = bundleKey;
+        m_otherFilesFile = file;
+        if (m_id)
+            m_core->search()->requestBundleFiles(m_id, bundleKey);
+        m_main->showNotice(tr("Fetching the file list of \"%1\"...").arg(bh.fileName));
+        return;
+    }
+    BundleFilesDialog dlg(bh.fileName, bh.files, {file}, this);
+    if (s_otherFilesHook ? !s_otherFilesHook(&dlg) : dlg.exec() != QDialog::Accepted)
+        return;
+    DownloadRequest req = requestFor(bh);
+    for (const SearchHit::InnerMatch &m : bh.innerMatches)   // the other networks' copies of its files (as Download does)
+        req.sources << m.sources;
+    req.wantedFiles = dlg.selectedIndexes();
+    req.saveDir = m_saveDir;   // [ui-l]
+    if (m_core->transfers()->download(req).isEmpty())
+        m_main->reportDownloadProblem(bh.fileName, tr("The download could not be started."));
+}
 
 // [ui-l] what is started in `start` goes to `folder`; the core says when it was here already and stays
 void SearchTab::withFolder(const QString &folder, const std::function<void()> &start)
@@ -1381,6 +1459,14 @@ void SearchTab::showContextMenu(const QModelIndex &viewIndex, const QPoint &glob
     selmenu::targetsAll(to, keys);
     // one result: the window that picks the partial file to resume from is about one file
     selmenu::oneRow(menu->addAction(tr("Manually Download"), this, &SearchTab::manuallyResumeSelected), n);
+    // [bundle-1] a file of a torrent of several files: the other files of that torrent
+    QString parentKey;
+    int parentFile = -1;
+    if (parentTorrentOf(m_model, src.parent().isValid() ? m_model->hitFor(src.parent()) : h, s, &parentKey, &parentFile)) {
+        QAction *other = menu->addAction(tr("Other Files Of This Torrent..."), this, [this, parentKey, parentFile] { openOtherFiles(parentKey, parentFile); });
+        other->setObjectName(QStringLiteral("actOtherFiles"));
+        selmenu::oneRow(other, n);
+    }
     menu->addSeparator();
     const bool hasUser = u.isValid();
     QStringList userKeys, userRows;   // the results whose user is added

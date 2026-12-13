@@ -516,6 +516,9 @@ public:
     // limits and the shared-files rule never resume a torrent paused like this. false = unsupported or not
     // known (the caller then uses pauseTorrent / resumeTorrent).
     virtual bool setSeedingPaused(const QString &id, bool paused) { Q_UNUSED(id) Q_UNUSED(paused) return false; }
+    // [bundle-1] indexes: exactly the files to fetch (every index for every file); {-1} wants none for now. Unlike
+    // TransferService::setWantedFiles an empty list is not "every file": once the metadata is known it wants none, before
+    // that it leaves the wish as it was. The engine sends explicit lists only (Download::setWantedFiles)
     virtual void setWantedFiles(const QString &id, const QList<int> &indexes) = 0;
     virtual void setTorrentPriority(const QString &id, int priority) = 0;
     // Check every piece on disk again. [ver-1] A paused torrent is checked too and stays paused

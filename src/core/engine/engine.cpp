@@ -811,6 +811,54 @@ struct DownloadEngine::Private : public engine::EngineHost {
         while (kept.size() > 500) { kept.removeFirst(); changedAny = true; }
         if (changedAny) saveKept();
     }
+    // [bundle-1] the download of the list whose torrent the request asks for (all of it, some files of it, or one file of
+    // it through a source "inside" it: SearchMerger::relinkAll), if that download can want more: *want = the files
+    // asked for (empty = all), *srcs = the request's sources for that download (a file's sources mapped onto that file)
+    Download *torrentDownloadFor(const DownloadRequest &req, QList<int> *want, QList<SearchSource> *srcs) const
+    {
+        TorrentBackend *be = ctx.torrents;
+        if (!be) return nullptr;
+        struct Ask { QByteArray btih; QList<int> files; };
+        QList<Ask> asks;
+        const bool torrentRequest = req.hashes.btih.size() == 20;
+        if (torrentRequest) {
+            asks << Ask{req.hashes.btih, req.hashes.btFileIndex >= 0 ? QList<int>{req.hashes.btFileIndex} : req.wantedFiles};
+        } else {
+            for (const SearchSource &s : req.sources) {
+                if (s.net != Net::BitTorrent || !s.extra.contains(QStringLiteral("innerOf"))) continue;
+                const FileHashes inner = FileHashes::fromVariant(s.extra.value(QStringLiteral("hashes")).toMap());
+                const int idx = s.extra.value(QStringLiteral("btFileIndex"), inner.btFileIndex).toInt();
+                if (inner.btih.size() == 20 && idx >= 0) asks << Ask{inner.btih, {idx}};
+            }
+        }
+        for (const Ask &a : std::as_const(asks)) {
+            const QString tid = QString::fromLatin1(a.btih.toHex());
+            for (Download *x : list) {
+                if (x->torrentId() != tid || !x->canWiden()) continue;
+                *want = a.files;
+                srcs->clear();
+                if (torrentRequest) {
+                    *srcs = req.sources;
+                    return x;
+                }
+                // one file of the torrent, found on other networks: those sources serve that file (its pieces check them)
+                const TorrentSnapshot sn = be->snapshot(tid);
+                const int idx = a.files.first();
+                if (idx >= sn.files.size()) return nullptr;
+                const TorrentFile &f = sn.files.at(idx);
+                for (SearchSource s : req.sources) {
+                    if (s.net == Net::BitTorrent || s.extra.contains(QStringLiteral("innerOf"))) continue;
+                    s.extra.insert(QStringLiteral("candidate"), true);
+                    if (!s.extra.contains(QStringLiteral("hashes")) && !req.hashes.isEmpty()) s.extra.insert(QStringLiteral("hashes"), req.hashes.toVariant());
+                    s.extra.insert(QStringLiteral("bundlePath"), QDir::fromNativeSeparators(f.path));
+                    s.extra.insert(QStringLiteral("size"), f.size);
+                    *srcs << s;
+                }
+                return x;
+            }
+        }
+        return nullptr;
+    }
     int keptForRequest(const DownloadRequest &req) const
     {
         const QString uri = req.uri.trimmed();
@@ -1769,6 +1817,47 @@ QString DownloadEngine::download(const DownloadRequest &reqIn)
         emit downloadNotice(x->id(), x->isFinished() ? MX_TR("\"%1\" is here already: %2").arg(outsideText(x->record().name), QDir::toNativeSeparators(x->record().savePath))
                                                      : MX_TR("\"%1\" is in the list already and keeps its folder.").arg(outsideText(x->record().name)));
     };
+    // [bundle-1] a request for (more of) a torrent that a download of the list has: that download wants the union (one
+    // row for the torrent, what it has stays); one that asks for nothing new is the download that is here already. A
+    // download the user paused stays paused, and the notice says where the file went and why nothing comes yet
+    const auto pausedNote = [&req, this](Download *x) {
+        if (!x->isPausedByUser())
+            return;
+        if (req.name.isEmpty() || req.name == x->record().name)
+            emit downloadNotice(x->id(), MX_TR("\"%1\" is in the list already and paused: resume it to download.").arg(outsideText(x->record().name)));
+        else
+            emit downloadNotice(x->id(), MX_TR("\"%1\" is now part of the download of \"%2\", which is paused: resume it to download.")
+                                             .arg(outsideText(req.name), outsideText(x->record().name)));
+    };
+    if (i2p != I2pMode::Only) {
+        QList<int> want;
+        QList<SearchSource> srcs;
+        if (Download *x = d->torrentDownloadFor(req, &want, &srcs)) {
+            const QList<int> more = x->missingFiles(want);
+            if (!more.isEmpty()) {
+                qCInfo(lcEngine) << "request for" << userText(req.name) << "widens download" << x->id();
+                if (x->widen(more, srcs)) {
+                    place(x);
+                    pausedNote(x);
+                    d->emitNow(x, true);
+                    d->rebalance();
+                    return x->id();
+                }
+            } else if (x->isFinished()) {
+                qCInfo(lcEngine) << "download of" << userText(req.name) << "already complete in" << x->id();
+                openAlready(x->id(), x->record().name);
+                place(x);
+                return x->id();
+            } else {
+                qCInfo(lcEngine) << "joining" << userText(req.name) << "into running download" << x->id() << "of its torrent";
+                if (!srcs.isEmpty()) x->addSources(srcs, nullptr, true);
+                place(x);
+                pausedNote(x);
+                d->requestRebalance();
+                return x->id();
+            }
+        }
+    }
     // join a download of the same file
     for (Download *x : std::as_const(d->list)) {
         const bool sameHash = !req.hashes.isEmpty() && x->hashes().matches(req.hashes);
@@ -2029,7 +2118,14 @@ void DownloadEngine::clearCompleted()
 
 void DownloadEngine::setWantedFiles(const QString &id, const QList<int> &indexes)
 {
-    if (Download *x = d->byId.value(id)) x->setWantedFiles(indexes);
+    if (Download *x = d->byId.value(id)) {
+        const bool wasFinished = x->isFinished();
+        x->setWantedFiles(indexes);
+        if (wasFinished && !x->isFinished()) {   // [bundle-1] widened: it downloads again, a place in the queue now
+            d->emitNow(x, true);
+            d->rebalance();
+        }
+    }
 }
 
 void DownloadEngine::openFile(const QString &id)

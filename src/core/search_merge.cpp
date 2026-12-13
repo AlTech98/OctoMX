@@ -723,6 +723,12 @@ void SearchMerger::relinkAll(QStringList *changed)
             s.extra.insert(QStringLiteral("btFileIndex"), f.index);
             s.extra.insert(QStringLiteral("size"), f.size);
             s.extra.insert(QStringLiteral("fileName"), baseName(f.path));
+            // [bundle-1] the torrent it is part of, for the row's tool tip ("Part of the torrent: <name>, N files, <size>")
+            int real = 0;
+            for (const BundleFile &x : bh.files)
+                if (!isPadFile(x.path)) ++real;
+            s.extra.insert(QStringLiteral("bundleFiles"), real);
+            s.extra.insert(QStringLiteral("bundleSize"), bh.size);
             const QString pn = best.extra.value(QStringLiteral("providerName")).toString();
             if (!pn.isEmpty()) s.extra.insert(QStringLiteral("indexName"), pn);
             const QString tu = best.extra.value(QStringLiteral("torrentUrl")).toString();

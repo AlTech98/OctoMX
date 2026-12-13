@@ -28,6 +28,7 @@ class StaticText;
 class FilterRow;
 class LoadIncompleteDialog;
 class AddLinkDialog;
+class BundleFilesDialog;
 
 class TransfersPage : public Page {
     Q_OBJECT
@@ -57,6 +58,11 @@ public:
     static std::function<bool(LoadIncompleteDialog *)> s_loadIncompleteHook;
     static std::function<bool(AddLinkDialog *)> s_addLinkHook;   // [dl-1] tests: fill + accept the Add Link dialog
     static std::function<QStringList()> s_torrentFilesHook;      // [iss-10] tests: the files the .torrent chooser picks
+    // [bundle-1] "Other Files Of This Torrent..." of a download of one file of a torrent of several files: the window
+    // Select Files for that torrent, the files it wants ticked; OK makes the download want the ticked files (it becomes
+    // the torrent's row; a finished one downloads the new files)
+    void selectOtherFiles(const mx::TransferInfo &t);
+    static std::function<bool(BundleFilesDialog *)> s_otherFilesHook;   // tests: answer the window (false = Cancel)
 
 protected:
     bool eventFilter(QObject *o, QEvent *e) override;

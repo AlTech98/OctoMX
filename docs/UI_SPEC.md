@@ -216,7 +216,8 @@ files, browse, hotlist, chat users, channel list, networks, ignored users) follo
    incoming folder; the ones that cannot move are named together), Edit Trackers (one window: the union
    of the trackers with "in n of N" for each, add / remove / replace where it fits, the rows that are no
    torrents skipped and counted in the first line; untouched trackers keep their place and tier order).
-   Select Files is about the files of one torrent and works on one row.
+   Select Files is about the files of one torrent and works on one row; so is Other Files Of This Torrent
+   [bundle-1].
 3. A check mark or a radio entry shows the state of all: checked when all have it, no mark when they
    differ (the AFS / AEQ titles then say "(several)"); a click sets it for all.
 4. An entry that works on one row only (Open, Open Containing Folder, Preview, Why Is This Slow, Search
@@ -2076,6 +2077,41 @@ Fidelity checks must treat these as intentional (the classic forms stay reachabl
   `Complete, but the eD2k copy was not the same file (its eD2k hash differs; this file is complete by
   BitTorrent piece hashes)`. With the setting `search/mergeByNameAndSize` off (default on), only plain
   files with equal normalised names merge (a bundle never meets a non-bundle).
+* **More of a torrent one file of which is here** [bundle-1] (owner, 6.01: one file of a folder torrent had
+  been downloaded through its `BT (inside "...")` source; asking for the whole torrent later put a row on
+  `Complete` at once with nothing downloaded and empty files). A request that asks for files of a torrent
+  that a download of the list already has in BitTorrent (a whole torrent, files chosen in Select Files, or
+  a plain file whose `BT (inside "...")` source is that torrent) **widens that download**: one row for the
+  torrent, it wants the union of the files, its name and size become the torrent's (a row of one file
+  becomes the torrent's row, `Select Files...` then applies), a finished one goes back to downloading,
+  the files it has stay and are not fetched again (libtorrent checks them by their pieces; they stay
+  shared while the rest comes), the other networks' sources of the first file keep serving that file.
+  A request that asks for nothing new is `here already` (a finished row) or joins the running one. A row the
+  user paused stays paused: the status bar says `"<file>" is now part of the download of "<torrent>", which
+  is paused: resume it to download.` (the torrent itself asked for: `"<torrent>" is in the list already and
+  paused: resume it to download.`); nothing is fetched from any network until Resume. Files
+  that are not wanted are never created; a file unticked in Select Files that holds no byte yet and that
+  this session made (a widening or Select Files wanted it while it was not on the disk) is removed from the
+  disk with the folders made for it that are empty, the edges of its pieces stay in the torrent's part
+  file; a file with any byte, and a file of the user's (a torrent seeded in place), stays. While a
+  widened row downloads, its Network column names a network of another file's copy only while that file is
+  wanted and missing (a complete first file's eD2k copy is not named). Select Files with every file ticked
+  wants every file (before 6.01 it wanted none and the row stayed `Complete`); with no file ticked its OK
+  is disabled (an empty choice means every file; to download nothing, pause or remove the row). A row that was cleared or removed is not widened: the request
+  is a new download that checks what is on the disk. Not for a download in I2P only, while it is moved,
+  renamed, verified or still waiting for its metadata (then the old way: a new row or the join).
+  **Other Files Of This Torrent...** (Search and Transfers, one row; only on a file that is part of a
+  torrent of several files: a Search result with a `BT (inside "...")` source whose torrent's row is in
+  the same search, or one of its source rows; a Transfers row of one file of such a torrent) opens
+  `Select Files To Download` for that torrent with the file ticked (Transfers: the files the row wants);
+  OK asks for the ticked files (Search: the torrent with them, as Download on the torrent's row would;
+  Transfers: the row wants them), Cancel asks for nothing. A torrent whose file list the search does not
+  know yet is asked for first: the status bar says `Fetching the file list of "<torrent>"...` and the
+  window opens when it arrives, or the status bar says `The file list of "<torrent>" could not be
+  fetched: <reason>`. **Tool tips**: the Search row (File, Network, Status) and the Transfers row (File,
+  Status) have the line `Part of the torrent: <name>, <n> files, <size>`. **Mark**: the Network column
+  of the collapsed Search row says `BT (in torrent)` instead of `BT` when its only BitTorrent source is
+  a larger torrent that holds it (`BT (in torrent)+eD2k`); no new column, no colour.
 * **The name OctoMX** [ren-1] (owner: "as a name I choose OctoMX"; "OctoMX is the only version and
   name we use"): every place where the program names itself says OctoMX (title `OctoMX v6.00`,
   `About OctoMX...`, `Exit OctoMX`, message box titles, the `OctoMX Peer Network` tabs and pages, the

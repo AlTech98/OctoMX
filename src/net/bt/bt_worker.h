@@ -209,6 +209,10 @@ private:
         std::shared_ptr<const lt::torrent_info> ti;
         std::vector<lt::download_priority_t> filePrio;
         QList<int> pendingWanted;        // wanted indexes to apply once metadata is known
+        // [bundle-1] files this session made wanted (a widening, Select Files) that were not on the disk then, with the
+        // folders that were missing for them (deepest first): only such a file is removed when it is unwanted holding
+        // nothing, never a file of the user's (a torrent seeded in place, "Open Torrent File To" onto existing data)
+        std::map<int, QStringList> madeWanted;
         std::vector<lt::tcp::endpoint> pendingPeers;   // addPeer() before the torrent was in the session
         std::vector<std::function<void()>> pendingOps; // commands issued before add_torrent_alert
         std::set<int> reserved;

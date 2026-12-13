@@ -147,6 +147,8 @@ userPathsIn(err)  # error of the BitTorrent backend, the home and program folder
 userValuesIn(why, {m_keepName, m_rec.name})  # program: why the name a promoted download keeps waits, the names marked
 
 [src/core/engine/download.cpp]
+before  # number: the indexes of the files it wanted before a widening (bundle-1)
+fresh  # number: the indexes of the files a widening adds (bundle-1)
 m_rec.id  # id
 err  # error
 pt.left(8)  # id
@@ -373,6 +375,8 @@ next  # number: the seconds until the names step is tried again
 sharedWith  # program: "torrent " and an id, or a fixed text (whose file a torrent takes as its data)
 
 [src/net/bt/bt_worker.cpp]
+t.id.left(8)  # id
+i  # number: a file index
 cfg.i2pTunnels.samOptions()  # program: the numbers of the tunnel settings
 qs(ec.message())  # error
 e.what()  # error

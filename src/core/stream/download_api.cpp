@@ -164,7 +164,8 @@ bool refusesPlace(HttpResponse &resp, const QJsonObject &body)
 }
 
 // "files": a list of distinct file indexes (>= 0)
-bool parseFiles(const QJsonValue &v, QList<int> *out, QString *why)
+// change: the files of a download in the list (POST /downloads/<id>), where leaving "files" out changes nothing
+bool parseFiles(const QJsonValue &v, QList<int> *out, QString *why, bool change = false)
 {
     if (!v.isArray()) {
         *why = QStringLiteral("\"files\" is a list of file indexes, for example [0, 2].");
@@ -179,7 +180,9 @@ bool parseFiles(const QJsonValue &v, QList<int> *out, QString *why)
         if (!out->contains(int(d))) *out << int(d);
     }
     if (out->isEmpty()) {
-        *why = QStringLiteral("\"files\" is empty: name at least one file (leave \"files\" out for every file).");
+        // [bundle-1] there is no "no file": an empty list would read as "every file" further in (TransferService)
+        *why = change ? QStringLiteral("\"files\" is empty: name at least one file (for every file, name them all; to download nothing, pause the download).")
+                      : QStringLiteral("\"files\" is empty: name at least one file (leave \"files\" out for every file).");
         return false;
     }
     std::sort(out->begin(), out->end());
@@ -908,7 +911,7 @@ void StreamService::changeDownload(HttpResponse &resp, const QString &id, const 
     QList<int> files;
     if (hasFiles) {
         QString why;
-        if (!parseFiles(body.value(QStringLiteral("files")), &files, &why)) {
+        if (!parseFiles(body.value(QStringLiteral("files")), &files, &why, true)) {
             error(resp, 400, QStringLiteral("files"), why);
             return;
         }

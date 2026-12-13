@@ -89,6 +89,10 @@
 #include "ui/kit/translation.h"
 #include "ui/main_window.h"
 #include "ui/pages/page.h"
+#include "ui/pages/search_page.h"
+#include "ui/pages/transfers_page.h"
+#include "ui/models/search_model.h"
+#include "ui/models/transfer_model.h"
 #include "ui/hotlist_pane.h"
 #include "ui/os_integration.h"
 #include "ui/tray.h"
@@ -313,6 +317,106 @@ template <class D> void dialog(D *d, const QString &name)
     settle(10);
 }
 
+// the menu a list opens on one row (a handler may exec() it: a timer inspects and closes it from inside that loop)
+void inspectRowMenu(MxListView *l, const QModelIndex &idx, const QString &name)
+{
+    bool done = false;
+    QTimer::singleShot(80, qApp, [&done, name] {
+        if (auto *m = qobject_cast<QMenu *>(QApplication::activePopupWidget())) {
+            inspectMenu(m, name);
+            m->close();
+        }
+        done = true;
+    });
+    l->selectRow(idx);
+    emit l->contextMenuAt(idx, l->viewport()->mapToGlobal(l->visualRect(idx).center()));
+    QElapsedTimer t;
+    t.start();
+    while (!done && t.elapsed() < 2000)
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
+    if (auto *m = qobject_cast<QMenu *>(QApplication::activePopupWidget()))
+        m->close();
+    settle(20);
+}
+
+// [bundle-1] a file inside a torrent of several files: its menu in Search and in Transfers has "Other Files Of This
+// Torrent..." (the demo data has no such file: one is made here, with invented names)
+void inspectInsideMenus(Core *core, MainWindow *mw)
+{
+    const QString torrent = QStringLiteral("Sample Show Season 1");
+    const QByteArray btih = QByteArray::fromHex("8b91b9b79006d8df9cf5a7b396cbffc96f41c13e");
+    QList<BundleFile> files;
+    for (int i = 0; i < 3; ++i) {
+        BundleFile f;
+        f.path = torrent + QStringLiteral("/Sample Show 1x0%1.bin").arg(i + 1);
+        f.size = 1000000 + i;
+        f.index = i;
+        f.wanted = i == 0;
+        files << f;
+    }
+    SearchHit b;
+    b.key = QStringLiteral("btih:langfit");
+    b.fileName = torrent;
+    b.size = 3000003;
+    b.isBundle = true;
+    b.hashes.btih = btih;
+    b.files = files;
+    b.networks = {Net::BitTorrent};
+    SearchHit h;
+    h.key = QStringLiteral("ed2k:langfit-inside");
+    h.fileName = QStringLiteral("Sample Show 1x01.bin");
+    h.size = 1000000;
+    h.hashes.ed2k = QByteArray(16, char(0x41));
+    h.networks = {Net::ED2K, Net::BitTorrent};
+    SearchSource e;
+    e.net = Net::ED2K;
+    h.sources << e;
+    SearchSource in;
+    in.net = Net::BitTorrent;
+    in.extra.insert(QStringLiteral("candidate"), true);
+    in.extra.insert(QStringLiteral("innerOf"), b.key);
+    in.extra.insert(QStringLiteral("insideBundle"), torrent);
+    in.extra.insert(QStringLiteral("btFileIndex"), 0);
+    in.extra.insert(QStringLiteral("bundleFiles"), 3);
+    in.extra.insert(QStringLiteral("bundleSize"), b.size);
+    h.sources << in;
+    mw->showPage(QStringLiteral("search"));
+    if (auto *sp = qobject_cast<SearchPage *>(mw->page(QStringLiteral("search")))) {
+        if (SearchTab *tab = sp->newTab(true)) {
+            tab->model()->applyHits({h, b});
+            settle(100);
+            MxListView *l = tab->list();
+            for (int r = 0; r < l->model()->rowCount(); ++r) {
+                const QModelIndex vi = l->model()->index(r, 0);
+                if (tab->model()->hitFor(l->mapToSource(vi)).key == h.key)
+                    inspectRowMenu(l, vi, QStringLiteral("main-search-inside.menu-row"));
+            }
+        }
+    }
+    TransferInfo t;
+    t.id = QStringLiteral("langfit-inside");
+    t.name = QStringLiteral("Sample Show 1x01.bin");
+    t.size = 1000000;
+    t.done = 1000000;
+    t.state = TransferState::Completed;
+    t.hashes.btih = btih;
+    t.hashes.btFileIndex = 0;
+    t.networks = {Net::BitTorrent};
+    t.torrentName = torrent;
+    t.torrentFiles = files;
+    mockInsertDownload(core, t);
+    mw->showPage(QStringLiteral("transfers"));
+    settle(100);
+    if (auto *tp = mw->findChild<TransfersPage *>()) {
+        MxListView *l = tp->downloadList();
+        auto *m = qobject_cast<TransferModel *>(l->model());
+        for (int r = 0; m && r < m->rowCount(); ++r)
+            if (m->transferAt(r).id == t.id)
+                inspectRowMenu(l, l->mapFromSource(m->index(r, 0)), QStringLiteral("main-transfers-inside.menu-row"));
+    }
+    closeOthers(mw);
+}
+
 TransferInfo firstDownload(Core *core)
 {
     const QList<TransferInfo> l = core->transfers()->downloads();
@@ -360,6 +464,7 @@ void runAll(Core *core, MainWindow *mw)
         inspectListMenus(mw->hotlistPane(), QStringLiteral("main-hotlist"));
     mw->setHotlistVisible(false);
     closeOthers(mw);
+    inspectInsideMenus(core, mw);   // [bundle-1]
 
     // ---- the menus of the window
     inspectMenu(mw->helpMenu(), QStringLiteral("menu-help"));

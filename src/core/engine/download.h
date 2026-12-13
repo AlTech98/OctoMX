@@ -155,6 +155,20 @@ public:
     void setNotOwned(bool on) { m_notOwned = on; }
     void setPriority(int p);
     void setWantedFiles(const QList<int> &idx);
+    // ---- [bundle-1] a request for more of its torrent (Search: the whole torrent, Select Files, another file of it;
+    // Transfers: Select Files). canWiden(): a torrent whose file list is known, not renamed, checked, promoted, moved
+    // or removed right now. wantedNow(): the files it wants (every file of the torrent when it wants all).
+    // missingFiles(want): what of `want` (empty = every file) it does not want yet (empty: nothing new).
+    // widen(add, sources): it wants those files too. A download of one file of the torrent becomes the torrent's row
+    // (its name and size; the sources of the other networks keep serving that file); a finished one downloads again
+    // (what it has stays and is checked by the pieces); the backend is told the union. sources: the request's,
+    // already mapped to the torrent's files (bundlePath)
+    bool canWiden() const;
+    QList<int> wantedNow() const;
+    QList<int> missingFiles(const QList<int> &want) const;
+    bool widen(const QList<int> &add, const QList<SearchSource> &sources);
+    // [bundle-1] a file of the torrent by its path inside it (as BundleFile::path); -1 = none
+    int torrentFileIndex(const QString &bundlePath) const;
     // [safe-1] the safe quit: beginShutdown() closes every source, gives the reservations back and
     // starts syncing the part file (no wait); shutdown(waitMs) waits up to waitMs until it is synced,
     // then stores the record (it claims only what is synced). true = nothing was left unsaved.
@@ -640,6 +654,9 @@ private:
     int m_wholeFileFailures = 0;
     qint64 m_awaitHashSetUntil = 0;             // whole-file failure: wait for a hash set first
     bool m_promoting = false;
+    // [bundle-1] files of its torrent that were complete when it was widened: they stay shared (not busy) while the
+    // rest downloads (stored)
+    QList<int> m_widenKept;
     QString m_promoteTorrent;                  // candidate torrent id while promotion is checked
     int m_promoteFile = -1;
     bool m_promoteTrusted = false;

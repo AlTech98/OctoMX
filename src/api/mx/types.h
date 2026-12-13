@@ -326,6 +326,11 @@ struct TransferInfo {
     // [iss-12] downloads renamed by the user: the name the networks know it by (a torrent's own name, which
     // its magnet links and .torrent keep); empty when it was never renamed
     QString   originalName;
+    // [bundle-1] downloads of one file of a torrent of several files (not a bundle row): that torrent's name and its
+    // files (path, size, index; wanted / done as for a bundle), for the tool tip and "Other Files Of This Torrent...";
+    // empty otherwise
+    QString   torrentName;
+    QList<BundleFile> torrentFiles;
 };
 
 // [ui-l] What moves for the file of a transfer row now and what was uploaded of it, over every network

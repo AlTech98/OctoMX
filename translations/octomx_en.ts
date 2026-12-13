@@ -580,6 +580,14 @@
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>&quot;%1&quot; is in the list already and paused: resume it to download.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>&quot;%1&quot; is now part of the download of &quot;%2&quot;, which is paused: resume it to download.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>%1: %2</source>
         <translation type="unfinished"></translation>
     </message>
@@ -7836,6 +7844,10 @@
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>This file is part of a torrent of several files: choose more of its files to download; what you have stays and is not downloaded again</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Choose another folder where the finished file is saved</source>
         <translation type="unfinished"></translation>
     </message>
@@ -12769,6 +12781,17 @@ Open it all the same?
     <message>
         <source>Unknown</source>
         <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>BT (in torrent)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message numerus="yes">
+        <source>Part of the torrent: %1, %n file(s), %2</source>
+        <translation>
+            <numerusform>Part of the torrent: %1, %n file, %2</numerusform>
+            <numerusform>Part of the torrent: %1, %n files, %2</numerusform>
+        </translation>
     </message>
     <message>
         <source>Probably the same file on %1: same name and exact size, but no common hash.</source>
@@ -19091,6 +19114,10 @@ Use the name &quot;%2&quot; instead?</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>The file list of &quot;%1&quot; could not be fetched: %2</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Artist and / or Title</source>
         <translation type="unfinished"></translation>
     </message>
@@ -19497,6 +19524,10 @@ The file is larger than the download, cannot be read, or is already used by anot
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>Fetching the file list of &quot;%1&quot;...</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Select a file in the list first, then press Download.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -19514,6 +19545,10 @@ The file is larger than the download, cannot be read, or is already used by anot
     </message>
     <message>
         <source>Manually Download</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Other Files Of This Torrent...</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -21146,6 +21181,10 @@ Everything is then downloaded again from zero, with the same sources, folder, na
     </message>
     <message>
         <source>Select Files...</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Other Files Of This Torrent...</source>
         <translation type="unfinished"></translation>
     </message>
     <message>

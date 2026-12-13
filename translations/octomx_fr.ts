@@ -5496,8 +5496,16 @@
         <translation> Exiger le chiffrement trouve moins d&apos;hôtes et de sources : la plupart des pairs Gnutella ne proposent pas TLS.</translation>
     </message>
     <message>
+        <source>&quot;%1&quot; is in the list already and paused: resume it to download.</source>
+        <translation>&quot;%1&quot; est déjà dans la liste et en pause : reprenez-le pour le télécharger.</translation>
+    </message>
+    <message>
         <source>&quot;%1&quot; is missing</source>
         <translation>&quot;%1&quot; manque</translation>
+    </message>
+    <message>
+        <source>&quot;%1&quot; is now part of the download of &quot;%2&quot;, which is paused: resume it to download.</source>
+        <translation>&quot;%1&quot; fait désormais partie du téléchargement de &quot;%2&quot;, qui est en pause : reprenez-le pour télécharger.</translation>
     </message>
     <message>
         <source>%1 (OctoMX was not closed properly)</source>
@@ -7837,6 +7845,10 @@
     <message>
         <source>Choose which files of this torrent or folder to download</source>
         <translation>Choisir les fichiers de ce torrent ou de ce dossier à télécharger</translation>
+    </message>
+    <message>
+        <source>This file is part of a torrent of several files: choose more of its files to download; what you have stays and is not downloaded again</source>
+        <translation>Ce fichier fait partie d&apos;un torrent de plusieurs fichiers : choisir d&apos;autres fichiers à télécharger ; ce que vous avez reste et n&apos;est pas retéléchargé</translation>
     </message>
     <message>
         <source>Choose another folder where the finished file is saved</source>
@@ -12811,6 +12823,17 @@ L&apos;ouvrir quand même ?
     <message>
         <source>Unknown</source>
         <translation>Inconnu</translation>
+    </message>
+    <message>
+        <source>BT (in torrent)</source>
+        <translation>BT (dans un torrent)</translation>
+    </message>
+    <message numerus="yes">
+        <source>Part of the torrent: %1, %n file(s), %2</source>
+        <translation>
+            <numerusform>Fait partie du torrent : %1, %n fichier, %2</numerusform>
+            <numerusform>Fait partie du torrent : %1, %n fichiers, %2</numerusform>
+        </translation>
     </message>
     <message>
         <source>Probably the same file on %1: same name and exact size, but no common hash.</source>
@@ -19166,6 +19189,10 @@ Utiliser plutôt le nom &quot;%2&quot; ?</translation>
         <translation>pas de réponse</translation>
     </message>
     <message>
+        <source>The file list of &quot;%1&quot; could not be fetched: %2</source>
+        <translation>Impossible d&apos;obtenir la liste des fichiers de &quot;%1&quot; : %2</translation>
+    </message>
+    <message>
         <source>Artist and / or Title</source>
         <translation>Artiste et / ou titre</translation>
     </message>
@@ -19593,6 +19620,10 @@ The file is larger than the download, cannot be read, or is already used by anot
 Le fichier est plus grand que le téléchargement, ne peut pas être lu ou est déjà utilisé par un autre téléchargement.</translation>
     </message>
     <message>
+        <source>Fetching the file list of &quot;%1&quot;...</source>
+        <translation>Récupération de la liste des fichiers de &quot;%1&quot;...</translation>
+    </message>
+    <message>
         <source>Select a file in the list first, then press Download.</source>
         <translation>Sélectionnez d&apos;abord un fichier dans la liste, puis cliquez sur Télécharger.</translation>
     </message>
@@ -19611,6 +19642,10 @@ Le fichier est plus grand que le téléchargement, ne peut pas être lu ou est d
     <message>
         <source>Manually Download</source>
         <translation>Télécharger manuellement</translation>
+    </message>
+    <message>
+        <source>Other Files Of This Torrent...</source>
+        <translation>Autres fichiers de ce torrent...</translation>
     </message>
     <message>
         <source>Browse</source>
@@ -21267,6 +21302,10 @@ Tout est alors téléchargé de nouveau depuis zéro, avec les mêmes sources, l
     <message>
         <source>Select Files...</source>
         <translation>Choisir les fichiers...</translation>
+    </message>
+    <message>
+        <source>Other Files Of This Torrent...</source>
+        <translation>Autres fichiers de ce torrent...</translation>
     </message>
     <message>
         <source>Change Destination of %1...</source>

@@ -69,6 +69,8 @@ const Entry kEntries[] = {
     {"Search For Alternates...", QT_TRANSLATE_NOOP("MenuTips", "Search for this exact file by its hash, to find more sources even under other names")},
     {"Search For Similar...", QT_TRANSLATE_NOOP("MenuTips", "Start a new search with the words of this file's name")},
     {"Select Files...", QT_TRANSLATE_NOOP("MenuTips", "Choose which files of this torrent or folder to download")},
+    // [bundle-1] Transfers and Search
+    {"Other Files Of This Torrent...", QT_TRANSLATE_NOOP("MenuTips", "This file is part of a torrent of several files: choose more of its files to download; what you have stays and is not downloaded again")},
     {"Change Destination...", QT_TRANSLATE_NOOP("MenuTips", "Choose another folder where the finished file is saved")},
     {"Start Transfer", QT_TRANSLATE_NOOP("MenuTips", "Let this queued user start downloading at once, before the others in the queue (where the network allows it)")},
     {"Enqueue", QT_TRANSLATE_NOOP("MenuTips", "Here the same as Open: the finished file opens with the program your system uses for it")},

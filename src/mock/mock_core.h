@@ -30,5 +30,7 @@ struct MockOptions {
 Core *createMockCoreWithOptions(const QString &profileDir, const MockOptions &opt, QObject *parent = nullptr);
 // [ui-g] tests: a demo Hotlist user (by name) goes online / offline; false when there is no such entry
 bool mockSetHotlistOnline(Core *core, const QString &name, bool online);
+// [bundle-1] tests: a download row as it is given (its id, state, files and torrentFiles kept)
+void mockInsertDownload(Core *core, const TransferInfo &t);
 
 } // namespace mx

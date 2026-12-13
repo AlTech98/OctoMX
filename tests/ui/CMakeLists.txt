@@ -129,3 +129,5 @@ include(${CMAKE_CURRENT_SOURCE_DIR}/iss15_tests.cmake OPTIONAL)   # [iss-15]
 include(${CMAKE_CURRENT_SOURCE_DIR}/lang1_tests.cmake OPTIONAL)
 # [lang-2a] the five other languages (es, fr, de, pt_BR, ru)
 include(${CMAKE_CURRENT_SOURCE_DIR}/lang2_tests.cmake OPTIONAL)
+# [bundle-1] 6.01: a request for more of a torrent widens its download; Other Files Of This Torrent...
+include(${CMAKE_CURRENT_SOURCE_DIR}/bundle1_tests.cmake OPTIONAL)

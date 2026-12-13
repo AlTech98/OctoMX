@@ -1005,6 +1005,22 @@ void TransfersPage::selectBundleFiles(const TransferInfo &t)
         core()->transfers()->setWantedFiles(t.id, dlg.selectedIndexes());
 }
 
+std::function<bool(BundleFilesDialog *)> TransfersPage::s_otherFilesHook;
+
+void TransfersPage::selectOtherFiles(const TransferInfo &t)
+{
+    QList<int> wanted;
+    for (const BundleFile &f : t.torrentFiles)
+        if (f.wanted)
+            wanted << f.index;
+    if (wanted.isEmpty())
+        wanted << -1;   // nothing ticked rather than everything
+    BundleFilesDialog dlg(t.torrentName, t.torrentFiles, wanted, this);
+    if (s_otherFilesHook ? !s_otherFilesHook(&dlg) : dlg.exec() != QDialog::Accepted)
+        return;
+    core()->transfers()->setWantedFiles(t.id, dlg.selectedIndexes());
+}
+
 void TransfersPage::pasteLinks()
 {
     AddLinkDialog dlg(this, core()->settings());
@@ -1461,6 +1477,12 @@ void TransfersPage::showDownloadMenu(const QModelIndex &viewIndex, const QPoint 
         QAction *files = menu->addAction(tr("Select Files..."), this, [this, t] { selectBundleFiles(t); });
         files->setEnabled(!t.files.isEmpty());
         selmenu::oneRow(files, n);
+    }
+    if (!t.isBundle && !t.torrentFiles.isEmpty()) {
+        // [bundle-1] one file of a torrent of several files: the other files of that torrent
+        QAction *other = menu->addAction(tr("Other Files Of This Torrent..."), this, [this, t] { selectOtherFiles(t); });
+        other->setObjectName(QStringLiteral("actOtherFiles"));
+        selmenu::oneRow(other, n);
     }
     QAction *dest = menu->addAction(n > 1 ? tr("Change Destination of %1...").arg(unfinished.size()) : tr("Change Destination..."), this,
                                     [this, unfinished, byIds] { changeDestination(byIds(unfinished)); });

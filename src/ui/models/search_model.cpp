@@ -136,7 +136,10 @@ QString networkText(const SearchHit &h)
     QSet<int> live;
     QStringList indexes = h.indexes;
     bool indexBt = false;
+    bool ownBt = false, innerBt = false;   // [bundle-1] a BitTorrent source of its own / a torrent of several files holding it
     for (const SearchSource &s : h.sources) {
+        if (s.net == Net::BitTorrent)
+            (s.extra.contains(QStringLiteral("innerOf")) ? innerBt : ownBt) = true;
         const QString idx = providerOf(s);
         if (!idx.isEmpty()) {
             if (!indexes.contains(idx))
@@ -168,7 +171,8 @@ QString networkText(const SearchHit &h)
     QStringList parts;
     for (Net n : order)
         if (live.contains(int(n)))
-            parts << netLabel(n);
+            // [bundle-1] the mark of a file inside a larger torrent: its only BitTorrent source is that torrent
+            parts << (n == Net::BitTorrent && innerBt && !ownBt ? QObject::tr("BT (in torrent)") : netLabel(n));
     return parts.join(QLatin1Char('+'));
 }
 
@@ -491,6 +495,19 @@ static QString probableNote(const SearchHit &h)
             nets << n;
     }
     QStringList lines;
+    // [bundle-1] the torrent it is part of, first (where one looks first)
+    QStringList parents;
+    for (const SearchSource &s : h.sources) {
+        const QString in = s.extra.value(QStringLiteral("insideBundle")).toString();
+        const int count = s.extra.value(QStringLiteral("bundleFiles")).toInt();
+        if (in.isEmpty() || count < 2)
+            continue;
+        const QString line = QObject::tr("Part of the torrent: %1, %n file(s), %2", nullptr, count)
+                                 .arg(mx::ui::oneLine(in), fmt::size(s.extra.value(QStringLiteral("bundleSize")).toLongLong()));
+        if (!parents.contains(line))
+            parents << line;
+    }
+    lines << parents;
     if (!nets.isEmpty())
         lines << QObject::tr("Probably the same file on %1: same name and exact size, but no common hash.").arg(nets.join(QStringLiteral(", ")))
               << QObject::tr("Every block is checked while downloading; a network whose copy differs is dropped.");

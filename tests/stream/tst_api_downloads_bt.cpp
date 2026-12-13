@@ -203,6 +203,14 @@ void TstApiDownloadsBt::bundleWithFiles()
     QCOMPARE(readFile(sw.target(2)), f2);
     // the wanted files changed afterwards: the third one is fetched too
     QCOMPARE(env.api("POST", "/api/v1/downloads/" + id.toLatin1(), QJsonObject{{QStringLiteral("files"), QJsonArray{0, 7}}}).status, 400);
+    // [bundle-1] no file is not a choice: an empty list would read as "every file" further in (TransferService)
+    const Reply none = env.api("POST", "/api/v1/downloads/" + id.toLatin1(), QJsonObject{{QStringLiteral("files"), QJsonArray{}}});
+    QCOMPARE(none.status, 400);
+    QCOMPARE(none.json().value(QStringLiteral("error")).toString(), QStringLiteral("files"));
+    // the change endpoint does not tell to leave "files" out for every file (there that changes nothing)
+    QCOMPARE(none.json().value(QStringLiteral("message")).toString(),
+             QStringLiteral("\"files\" is empty: name at least one file (for every file, name them all; to download nothing, pause the download)."));
+    QCOMPARE(fileOf(getDl(env, id), 1).value(QStringLiteral("wanted")).toBool(true), false);
     const Reply ch = env.api("POST", "/api/v1/downloads/" + id.toLatin1(), QJsonObject{{QStringLiteral("files"), QJsonArray{0, 1, 2}}});
     QCOMPARE(ch.status, 200);
     QCOMPARE(fileOf(ch.json(), 1).value(QStringLiteral("wanted")).toBool(), true);

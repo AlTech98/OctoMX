@@ -773,9 +773,11 @@ download is in that state already (a finished download cannot be paused). `sourc
     }
 
 Fields (any of them; at least one): `priority` (-1, 0, 1), `files` (the wanted files of a bundle,
-indexes; `409 files_unknown` while its file list is not known; the files no longer wanted stop, what
-they hold stays), `sequential` and `firstLastFirst` (`true` / `false`). Nothing else is changed here
-(no folder, no name).
+indexes, at least one: `[]` answers `400 files`, as there is no "no file", pause the download instead;
+`409 files_unknown` while its file list is not known; files not wanted before are fetched, a finished
+download downloads again; the files no longer wanted stop, what they hold stays, and a file that this
+choice or an earlier one of this session made and that holds nothing yet goes from the disk),
+`sequential` and `firstLastFirst` (`true` / `false`). Nothing else is changed here (no folder, no name).
 
 ### POST /api/v1/downloads/&lt;id&gt;/rename
 

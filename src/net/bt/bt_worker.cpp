@@ -10,6 +10,7 @@
 #include "mx/ui_text.h"
 
 #include <QtCore/QDir>
+#include <cerrno>
 #include <climits>
 #include <cstring>
 #include <algorithm>
@@ -41,6 +42,11 @@
 #include <libtorrent/session_stats.hpp>
 #include <libtorrent/torrent_info.hpp>
 #include <libtorrent/write_resume_data.hpp>
+
+#ifndef Q_OS_WIN
+#include <fcntl.h>
+#include <unistd.h>
+#endif
 
 namespace mx {
 namespace bt {
@@ -1546,6 +1552,30 @@ void Worker::setSeedingPaused(const QString &id, bool paused)
     refreshSoon(t->id);
 }
 
+namespace {
+// [bundle-1] a file on the disk that holds no byte: empty (Windows: libtorrent opens a file it is told to want and does
+// not size a sparse one), or one hole (Linux, macOS: it is truncated to its size, sparse). Unknown = it holds data.
+bool holdsNoData(const QString &path)
+{
+    const QFileInfo fi(path);
+    if (!fi.isFile() || fi.isSymLink())
+        return false;
+    if (fi.size() == 0)
+        return true;
+#if !defined(Q_OS_WIN) && defined(SEEK_DATA)
+    const int fd = ::open(QFile::encodeName(path).constData(), O_RDONLY | O_CLOEXEC);
+    if (fd < 0)
+        return false;
+    const off_t at = ::lseek(fd, 0, SEEK_DATA);
+    const int err = errno;
+    ::close(fd);
+    return at < 0 && err == ENXIO;
+#else
+    return false;
+#endif
+}
+} // namespace
+
 void Worker::applyWanted(Torrent &t, const QList<int> &indexes)
 {
     if (!t.ti)
@@ -1566,6 +1596,55 @@ void Worker::applyWanted(Torrent &t, const QList<int> &indexes)
             if (v[i] != lt::dont_download && !was && i < fp.size() && fp[i] < fs.file_size(lt::file_index_t(int(i))))
                 t.finishedReported = false;
         }
+    }
+    // [bundle-1] a file that is no longer wanted and holds nothing, made by this session when it was wanted (a widening
+    // or Select Files, before any of its data came), goes from the disk before libtorrent hears of it, and so do the
+    // folders made for it that are empty now: libtorrent then keeps the edges of the pieces it shares with wanted files
+    // in its part file, as for a file that was never wanted, and no empty or hollow file is left beside the wanted ones.
+    // A file with any byte stays (libtorrent keeps it as it is), and so does a file that was on the disk before it was
+    // wanted (the user's: a torrent seeded in place)
+    {
+        const std::vector<lt::download_priority_t> now = t.h.get_file_priorities();
+        std::vector<std::int64_t> fp;
+        t.h.file_progress(fp, lt::torrent_handle::piece_granularity);
+        const std::string save = t.haveStatus && !t.st.save_path.empty() ? t.st.save_path : t.rec.savePath.toStdString();
+        const QString saveDir = QDir::cleanPath(QString::fromStdString(save));
+        bool removed = false;
+        for (std::size_t i = 0; i < v.size(); ++i) {
+            const bool was = i < now.size() ? now[i] != lt::dont_download : true;
+            if (fs.pad_file_at(lt::file_index_t(int(i))) || fs.file_size(lt::file_index_t(int(i))) == 0)
+                continue;
+            const QString path = QDir::cleanPath(QString::fromStdString(diskPath(fs, t.rec.names, lt::file_index_t(int(i)), save)));
+            if (v[i] != lt::dont_download && !was) {
+                // made wanted now: remember it if it is not on the disk yet, with the folders libtorrent will make for it
+                if (QFileInfo::exists(path))
+                    continue;
+                QStringList dirs;
+                for (QString d = QFileInfo(path).absolutePath(); d.startsWith(saveDir + QLatin1Char('/')) && !QFileInfo::exists(d);
+                     d = QFileInfo(d).absolutePath())
+                    dirs << d;
+                t.madeWanted[int(i)] = dirs;
+                continue;
+            }
+            if (v[i] != lt::dont_download || !was)
+                continue;
+            const auto made = t.madeWanted.find(int(i));
+            if (made == t.madeWanted.end())
+                continue;
+            const QStringList dirs = made->second;
+            t.madeWanted.erase(made);
+            if ((i < fp.size() && fp[i] > 0) || !holdsNoData(path) || !QFile::remove(path))
+                continue;
+            removed = true;
+            qCInfo(lcBt).noquote() << "torrent" << t.id.left(8) << "file" << i << "no longer wanted and empty: removed from the disk";
+            for (const QString &d : dirs)   // deepest first; rmdir leaves a folder that holds anything
+                if (!QDir().rmdir(d))
+                    break;
+        }
+        // libtorrent's open handles of those files are closed before the priorities change (its disk jobs run in order):
+        // a file wanted again later is made anew, not written into the removed one
+        if (removed)
+            t.h.flush_cache();
     }
     t.h.prioritize_files(v);
     t.syncAll = true;   // [lt-1] data may leave the part file for the files

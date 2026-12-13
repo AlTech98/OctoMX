@@ -5624,8 +5624,16 @@
         <translation> С «Требовать шифрование» находится меньше узлов и источников: большинство пиров Gnutella не поддерживает TLS.</translation>
     </message>
     <message>
+        <source>&quot;%1&quot; is in the list already and paused: resume it to download.</source>
+        <translation>«%1» уже есть в списке и приостановлен: продолжите его, чтобы скачать.</translation>
+    </message>
+    <message>
         <source>&quot;%1&quot; is missing</source>
         <translation>нет «%1»</translation>
+    </message>
+    <message>
+        <source>&quot;%1&quot; is now part of the download of &quot;%2&quot;, which is paused: resume it to download.</source>
+        <translation>«%1» теперь входит в загрузку «%2», которая приостановлена: продолжите её, чтобы скачать.</translation>
     </message>
     <message>
         <source>%1 (OctoMX was not closed properly)</source>
@@ -7981,6 +7989,10 @@
     <message>
         <source>Choose which files of this torrent or folder to download</source>
         <translation>Выбрать, какие файлы этого торрента или папки скачивать</translation>
+    </message>
+    <message>
+        <source>This file is part of a torrent of several files: choose more of its files to download; what you have stays and is not downloaded again</source>
+        <translation>Этот файл входит в торрент из нескольких файлов: выбрать другие его файлы для скачивания; то, что у вас есть, остается и не скачивается заново</translation>
     </message>
     <message>
         <source>Choose another folder where the finished file is saved</source>
@@ -12962,6 +12974,18 @@ Open it all the same?
     <message>
         <source>Unknown</source>
         <translation>Неизвестно</translation>
+    </message>
+    <message>
+        <source>BT (in torrent)</source>
+        <translation>BT (в торренте)</translation>
+    </message>
+    <message numerus="yes">
+        <source>Part of the torrent: %1, %n file(s), %2</source>
+        <translation>
+            <numerusform>Часть торрента: %1, %n файл, %2</numerusform>
+            <numerusform>Часть торрента: %1, %n файла, %2</numerusform>
+            <numerusform>Часть торрента: %1, %n файлов, %2</numerusform>
+        </translation>
     </message>
     <message>
         <source>Probably the same file on %1: same name and exact size, but no common hash.</source>
@@ -19370,6 +19394,10 @@ Use the name &quot;%2&quot; instead?</source>
         <translation>нет ответа</translation>
     </message>
     <message>
+        <source>The file list of &quot;%1&quot; could not be fetched: %2</source>
+        <translation>Не удалось получить список файлов «%1»: %2</translation>
+    </message>
+    <message>
         <source>Artist and / or Title</source>
         <translation>Исполнитель и/или название</translation>
     </message>
@@ -19800,6 +19828,10 @@ The file is larger than the download, cannot be read, or is already used by anot
 Файл больше загрузки, не читается или уже используется другой загрузкой.</translation>
     </message>
     <message>
+        <source>Fetching the file list of &quot;%1&quot;...</source>
+        <translation>Получение списка файлов «%1»...</translation>
+    </message>
+    <message>
         <source>Select a file in the list first, then press Download.</source>
         <translation>Сначала выберите файл в списке, затем нажмите «Скачать».</translation>
     </message>
@@ -19818,6 +19850,10 @@ The file is larger than the download, cannot be read, or is already used by anot
     <message>
         <source>Manually Download</source>
         <translation>Скачать вручную</translation>
+    </message>
+    <message>
+        <source>Other Files Of This Torrent...</source>
+        <translation>Другие файлы этого торрента...</translation>
     </message>
     <message>
         <source>Browse</source>
@@ -21499,6 +21535,10 @@ Everything is then downloaded again from zero, with the same sources, folder, na
     <message>
         <source>Select Files...</source>
         <translation>Выбрать файлы...</translation>
+    </message>
+    <message>
+        <source>Other Files Of This Torrent...</source>
+        <translation>Другие файлы этого торрента...</translation>
     </message>
     <message>
         <source>Change Destination of %1...</source>

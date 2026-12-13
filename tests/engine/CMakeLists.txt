@@ -81,6 +81,9 @@ if(TARGET mxnet_bt)
     mx_engine_test(tst_engine_names bt_node.h)   # [iss-12] the names of a torrent's files, decided before it writes
     target_link_libraries(tst_engine_names PRIVATE mxnet_bt LibtorrentRasterbar::torrent-rasterbar)
     set_tests_properties(engine_engine_names PROPERTIES TIMEOUT 1500)
+    mx_engine_test(tst_engine_widen bt_node.h)   # [bundle-1] a request for more of a torrent widens its download
+    target_link_libraries(tst_engine_widen PRIVATE mxnet_bt LibtorrentRasterbar::torrent-rasterbar)
+    set_tests_properties(engine_engine_widen PROPERTIES TIMEOUT 2400)
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         # the fallbacks of the no-replace rename, cut by a kill: fallback_shim in the children
         add_library(mx_fallback_shim SHARED fallback_shim.c)

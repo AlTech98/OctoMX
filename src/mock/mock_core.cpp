@@ -787,6 +787,12 @@ public:
                 return &t;
         return nullptr;
     }
+    // [bundle-1] tests: a download row as it is given (id, state, files)
+    void insertDownload(const TransferInfo &t)
+    {
+        m_downloads << t;
+        emit transferAdded(t);
+    }
     QString addDownload(TransferInfo t)
     {
         t.id = QStringLiteral("n%1").arg(++m_next);
@@ -815,8 +821,47 @@ public:
             QTimer::singleShot(2000, this, start);
         return id;
     }
+    // [bundle-1] as the engine: a download of one file of a torrent of several (torrentFiles known) that is asked for
+    // more files of it becomes the torrent's row wanting both (empty = every file)
+    bool widen(TransferInfo *t, const QList<int> &indexes)
+    {
+        if (t->isBundle || t->torrentFiles.isEmpty())
+            return false;
+        QList<int> want = indexes;
+        for (const BundleFile &f : std::as_const(t->torrentFiles))
+            if (f.wanted && !want.isEmpty() && !want.contains(f.index))
+                want << f.index;
+        t->isBundle = true;
+        t->name = t->torrentName;
+        t->files = t->torrentFiles;
+        t->torrentName.clear();
+        t->torrentFiles.clear();
+        const QByteArray btih = t->hashes.btih;
+        t->hashes = FileHashes();
+        t->hashes.btih = btih;
+        qint64 size = 0;
+        for (BundleFile &f : t->files) {
+            f.wanted = want.isEmpty() || want.contains(f.index);
+            if (f.wanted) size += f.size;
+        }
+        t->size = size;
+        if (t->state == TransferState::Completed) {
+            t->state = TransferState::Queued;
+            t->statusText = MX_TT("Queued");
+        }
+        emit transferChanged(*t);
+        return true;
+    }
     QString download(const DownloadRequest &req) override
     {
+        if (req.hashes.btih.size() == 20)   // [bundle-1] more of a torrent one file of which is here
+            for (TransferInfo &t : m_downloads)
+                if (!t.isBundle && t.hashes.btih == req.hashes.btih && !t.torrentFiles.isEmpty()) {
+                    QList<int> want = req.wantedFiles;
+                    if (want.isEmpty() && req.hashes.btFileIndex >= 0) want << req.hashes.btFileIndex;
+                    widen(&t, want);
+                    return t.id;
+                }
         for (const TransferInfo &t : m_downloads)
             if (!req.hashes.isEmpty() && t.hashes.matches(req.hashes))
                 return t.id;   // join the running download
@@ -1566,6 +1611,7 @@ public:
     void setWantedFiles(const QString &id, const QList<int> &indexes) override
     {
         if (TransferInfo *t = find(id)) {
+            if (widen(t, indexes)) return;   // [bundle-1]
             qint64 size = 0;
             for (const BundleFile &f : t->files)
                 if (indexes.isEmpty() || indexes.contains(f.index))
@@ -2875,6 +2921,12 @@ bool mockSetHotlistOnline(Core *core, const QString &name, bool online)
 {
     auto *u = core ? dynamic_cast<MockUsers *>(core->users()) : nullptr;
     return u && u->setOnline(name, online);
+}
+
+void mockInsertDownload(Core *core, const TransferInfo &t)
+{
+    if (auto *x = core ? dynamic_cast<MockTransfers *>(core->transfers()) : nullptr)
+        x->insertDownload(t);
 }
 
 Core *createMockCore(const QString &profileDir, QObject *parent)
