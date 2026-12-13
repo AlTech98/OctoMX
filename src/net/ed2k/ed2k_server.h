@@ -122,6 +122,11 @@ public:
     ServerConnection *current() const;   // logged-in connection or nullptr
     // [iss-15] #41 offered to the server we are logged in to (cleared at every login, switch and disconnect)
     bool offered(const QByteArray &ed2kHash) const { return current() && m_offered.contains(ed2kHash); }
+    // [kad-4] for the Connection Test: shared files offered to that server of those that can be, and the callback
+    // requests (OP_CALLBACKREQUESTED: someone wants a LowID user to connect) this session
+    int offeredCount() const { return current() ? int(m_offered.size()) : 0; }
+    int offerableCount() const { return int(m_shared.size()); }
+    int callbackRequests() const { return m_callbackRequests; }
     bool isConnecting() const { return !m_attempts.isEmpty(); }
     mx::TypedText statusText() const;   // [lang-1] review 3: typed
 
@@ -210,6 +215,7 @@ private:
     QList<mx::SharedFile> m_shared;
     QSet<QByteArray> m_offered;
     qint64 m_lastOfferMs = 0;
+    int m_callbackRequests = 0;   // [kad-4]
     // udp pings
     int m_pingCursor = 0;
     qint64 m_lastPingMs = 0;

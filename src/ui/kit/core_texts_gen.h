@@ -528,11 +528,13 @@ static const char *const kCoreTexts[] = {
     QT_TRANSLATE_NOOP("CoreText", "Its files are not in one folder: rename them one by one (Select Files...)."),
     QT_TRANSLATE_NOOP("CoreText", "Its torrent is not shared any more."),
     QT_TRANSLATE_NOOP("CoreText", "JSON error at offset %1: %2"),
-    QT_TRANSLATE_NOOP("CoreText", "Kad UDP firewall test finished"),
     QT_TRANSLATE_NOOP("CoreText", "Kad UDP firewall test on the shared UDP port"),
     QT_TRANSLATE_NOOP("CoreText", "Kad UDP firewall test packet arrived"),
     QT_TRANSLATE_NOOP("CoreText", "Kad UDP firewall test running (%1 of %2)"),
-    QT_TRANSLATE_NOOP("CoreText", "Kad UDP firewall test timed out"),
+    //: Connection Test, Kad. %1, %2: tests finished of those needed; %3: the last result (open, firewalled, timed out ...)
+    QT_TRANSLATE_NOOP("CoreText", "Kad UDP firewall test running again (%1 of %2), last result: %3"),
+    //: Connection Test, Kad. %1: the result (firewalled, timed out ...)
+    QT_TRANSLATE_NOOP("CoreText", "Kad UDP firewall test: %1, tested again every hour"),
     QT_TRANSLATE_NOOP("CoreText", "Kad and eD2k client UDP"),
     QT_TRANSLATE_NOOP("CoreText", "Kad callback not possible"),
     QT_TRANSLATE_NOOP("CoreText", "Kad contacts"),
@@ -820,6 +822,7 @@ static const char *const kCoreTexts[] = {
     QT_TRANSLATE_NOOP("CoreText", "Server rejected the range request (HTTP 416)"),
     QT_TRANSLATE_NOOP("CoreText", "Server sent an invalid Content-Range: \"%1\""),
     QT_TRANSLATE_NOOP("CoreText", "Server sent the wrong range (bytes %1-%2, requested %3-%4)"),
+    QT_TRANSLATE_NOOP("CoreText", "Shared files on the server"),
     QT_TRANSLATE_NOOP("CoreText", "Sharing"),
     QT_TRANSLATE_NOOP("CoreText", "Sharing %1 (%2)"),
     QT_TRANSLATE_NOOP("CoreText", "Size mismatch: the server's file is %1, expected %2"),
@@ -922,6 +925,8 @@ static const char *const kCoreTexts[] = {
     QT_TRANSLATE_NOOP("CoreText", "The server address \"%1\" is not valid"),
     QT_TRANSLATE_NOOP("CoreText", "The server does not accept this program version any more"),
     QT_TRANSLATE_NOOP("CoreText", "The server does not accept this user name"),
+    QT_TRANSLATE_NOOP("CoreText", "The server lists your shared files for those who search, 200 more a minute."),
+    QT_TRANSLATE_NOOP("CoreText", "The server lists your shared files for those who search, 200 more a minute. With a LowID others reach you only through the server: it asks you to connect to them (a callback request). That fails when they have a LowID too."),
     QT_TRANSLATE_NOOP("CoreText", "The server refused the login"),
     QT_TRANSLATE_NOOP("CoreText", "The server takes no new user names now"),
     QT_TRANSLATE_NOOP("CoreText", "The server's file has a different hash than this download"),
@@ -1612,6 +1617,7 @@ static const char *const kCoreTexts[] = {
     QT_TRANSLATE_NOOP("CoreText", "this session"),
     QT_TRANSLATE_NOOP("CoreText", "this user does not test ports"),
     QT_TRANSLATE_NOOP("CoreText", "timed out"),
+    QT_TRANSLATE_NOOP("CoreText", "timed out, treated as firewalled"),
     QT_TRANSLATE_NOOP("CoreText", "too large (%1) for a single %2 file"),
     QT_TRANSLATE_NOOP("CoreText", "too many connections are being made"),
     QT_TRANSLATE_NOOP("CoreText", "too many header lines"),
@@ -1694,6 +1700,8 @@ static const CoreNoun kCoreNouns[] = {
 static const CoreCounted kCoreCounted[] = {
     {{QT_TRANSLATE_N_NOOP("CoreText", "%1 files"), ""}, "%1 file"},
     {{QT_TRANSLATE_N_NOOP("CoreText", "%1 of %n files"), ""}, "%1 of %n file"},
+    //: Connection Test, eD2k. %1: files offered to the server so far; %n: the shared files that can be offered
+    {{QT_TRANSLATE_N_NOOP("CoreText", "%1 of %n files offered"), ""}, "%1 of %n file offered"},
     {{QT_TRANSLATE_N_NOOP("CoreText", "%1 of %n indexes responding"), ""}, "%1 of %n index responding"},
     {{QT_TRANSLATE_N_NOOP("CoreText", "%1 of %n keywords"), ""}, "%1 of %n keyword"},
     {{QT_TRANSLATE_N_NOOP("CoreText", "%1 of %n packets sent obfuscated"), ""}, "%1 of %n packet sent obfuscated"},
@@ -1717,6 +1725,8 @@ static const CoreCounted kCoreCounted[] = {
     {{QT_TRANSLATE_N_NOOP("CoreText", "%n blocks damaged so far"), ""}, "%n block damaged so far"},
     {{QT_TRANSLATE_N_NOOP("CoreText", "%n blocks damaged, downloaded again on resume"), ""}, "%n block damaged, downloaded again on resume"},
     {{QT_TRANSLATE_N_NOOP("CoreText", "%n blocks damaged, downloading again"), ""}, "%n block damaged, downloading again"},
+    //: Connection Test, eD2k: the server asked this LowID user to connect to someone who wants a file
+    {{QT_TRANSLATE_N_NOOP("CoreText", "%n callback requests this session"), ""}, "%n callback request this session"},
     //: copies of the file found by name and size on one network, sources not checked by a hash yet (Transfers, a download's row "By name and size: eD2k"): those confirmed as the same file
     {{QT_TRANSLATE_N_NOOP("CoreText", "%n confirmed"), ""}, "%n confirmed"},
     //: download sources (Transfers, the "+ 3 more sources" row of a download: the sources not shown one per row): connected
@@ -2049,6 +2059,8 @@ static const CorePlaces kCorePlaces[] = {
     {"It does not seed: %1.", "t"},
     {"JSON error at offset %1: %2", "no"},
     {"Kad UDP firewall test running (%1 of %2)", "nn"},
+    {"Kad UDP firewall test running again (%1 of %2), last result: %3", "nnt"},
+    {"Kad UDP firewall test: %1, tested again every hour", "t"},
     {"Kad nodes see your UDP port %1 as %2: the router translates the port, so it is not forwarded. Forward UDP port %1 to this computer (or enable UPnP).", "nn"},
     {"Kad v%1, type %2, TCP %3", "nnn"},
     {"Kad v%1, type %2, verified, TCP %3", "nnn"},
@@ -2419,6 +2431,8 @@ static const char *const kTypedOnly[] = {
     "In your internet router (%1), forward %2 to %3.",
     "Index %1",
     "Kad UDP firewall test running (%1 of %2)",
+    "Kad UDP firewall test running again (%1 of %2), last result: %3",
+    "Kad UDP firewall test: %1, tested again every hour",
     "Kad nodes see your UDP port %1 as %2: the router translates the port, so it is not forwarded. Forward UDP port %1 to this computer (or enable UPnP).",
     "Kad v%1, type %2, TCP %3",
     "Kad v%1, type %2, verified, TCP %3",

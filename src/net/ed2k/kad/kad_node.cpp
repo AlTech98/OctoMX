@@ -81,6 +81,7 @@ void KadNode::start()
     m_udpFirewalled = m_udpLastState = m_udpTimedOut = false;
     m_udpVerified = !m_cfg.firewallChecks || m_cfg.forceUdpFirewalled;
     m_udpChecksRunning = m_udpChecksFinished = 0;
+    m_udpLastVerdict = FirewallInfo::Udp::None;
     m_udpTestNeedsLookup = m_cfg.firewallChecks;
     m_udpTestStart = 0;   // [iss-17] the clock of the UDP test starts with its first lookup (as aMule: Connected())
     m_sparseEvery = 10;   // [kad-2]
@@ -165,6 +166,10 @@ KadNode::FirewallInfo KadNode::firewallInfo() const
     f.udpTimedOut = m_udpTimedOut;
     f.udpFinished = m_udpChecksFinished;
     f.udpNeeded = UDP_FIREWALLTEST_CLIENTSTOASK;
+    using V = FirewallInfo::Udp;
+    if (m_udpChecksFinished >= UDP_FIREWALLTEST_CLIENTSTOASK) f.udpVerdict = m_udpFirewalled ? V::Firewalled : V::Open;
+    else if (m_udpTimedOut) f.udpVerdict = V::TimedOut;
+    else if ((f.udpVerdict = m_udpLastVerdict) != V::None) f.udpVerdictIsOld = true;
     return f;
 }
 
@@ -1143,7 +1148,13 @@ void KadNode::buddyLost()
 bool KadNode::checkCallback(const QByteArray &checkWire, const QByteArray &fileWire) const
 {
     if (checkWire.size() != 16 || fileWire.size() != 16) return false;
-    if ((KadId::fromWire(checkWire) ^ KadId::allOnes()) != m_id) return false;
+    // [kad-4] the check is the buddy ID the downloader read from our TAG_BUDDYHASH. eMule (and OctoMX) write that tag as
+    // the hex of the ID's wire bytes (Search.cpp: md4str(uBuddyID.GetData())) and read it back so; aMule writes and reads
+    // the hex of its big-endian bytes (ToByteArray / SetValueBE). An aMule downloader so sends our ID with the bytes of
+    // each 32-bit word reversed, and no buddy looks at it (Process_KADEMLIA_CALLBACK_REQ: "JOHNTODO"): its callback
+    // came through and was dropped here (kad-4, aMule 2.3.3). Both are our buddy ID: either is taken.
+    const KadId buddy = buddyId();
+    if (checkWire != buddy.toWire() && checkWire != buddy.toHash()) return false;
     return m_shared.contains(KadId::fromWire(fileWire).toHash());
 }
 
@@ -1245,7 +1256,7 @@ void KadNode::lookupReached(Lookup &l, const KadPeer &peer)
         } else if (hasBuddy()) {
             tags << Tag::makeInt(TAG_SOURCETYPE, big ? 5 : 3) << Tag::makeInt(TAG_SERVERIP, m_buddyIp)
                  << Tag::makeInt(TAG_SERVERPORT, m_buddyPort)
-                 << Tag::makeStr(TAG_BUDDYHASH, QString::fromLatin1(buddyId().toWire().toHex()))
+                 << Tag::makeStr(TAG_BUDDYHASH, buddyHashTag())
                  << Tag::makeInt(TAG_SOURCEPORT, m_host->kadTcpPort());
         } else {
             l.prepareToStop(m_host->kadNowSecs());
@@ -1654,6 +1665,12 @@ void KadNode::firewallTick(qint64 now)
         m_fwAsked.clear();
         m_fwAnswers.clear();
         // UDP recheck
+        // [kad-4] what the diagnostics say while the new test runs: the last verdict (a test with none keeps the one
+        // before). A timed-out test is not carried into m_udpLastState, as in eMule and aMule (ReCheckFirewallUDP)
+        if (m_udpChecksFinished >= UDP_FIREWALLTEST_CLIENTSTOASK)
+            m_udpLastVerdict = m_udpFirewalled ? FirewallInfo::Udp::Firewalled : FirewallInfo::Udp::Open;
+        else if (m_udpTimedOut)
+            m_udpLastVerdict = FirewallInfo::Udp::TimedOut;
         m_udpLastState = m_udpFirewalled;
         m_udpChecksRunning = m_udpChecksFinished = 0;
         m_udpTimedOut = false;

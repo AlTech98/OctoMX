@@ -1403,6 +1403,16 @@
         <translation>Торрент этой загрузки больше не в общем доступе.</translation>
     </message>
     <message>
+        <source>Kad UDP firewall test running again (%1 of %2), last result: %3</source>
+        <extracomment>Connection Test, Kad. %1, %2: tests finished of those needed; %3: the last result (open, firewalled, timed out ...)</extracomment>
+        <translation>Снова идет проверка брандмауэра UDP для Kad (%1 из %2), последний результат: %3</translation>
+    </message>
+    <message>
+        <source>Kad UDP firewall test: %1, tested again every hour</source>
+        <extracomment>Connection Test, Kad. %1: the result (firewalled, timed out ...)</extracomment>
+        <translation>Проверка брандмауэра UDP для Kad: %1, повторяется каждый час</translation>
+    </message>
+    <message>
         <source>Kad contacts</source>
         <translation>Контакты Kad</translation>
     </message>
@@ -2127,6 +2137,10 @@
         <translation>Виден из Интернета как</translation>
     </message>
     <message>
+        <source>Shared files on the server</source>
+        <translation>Общие файлы на сервере</translation>
+    </message>
+    <message>
         <source>Sharing</source>
         <translation>Общий доступ</translation>
     </message>
@@ -2219,6 +2233,14 @@
         <translation>Порт TCP %1 проброшен, но внешняя проверка все еще видит его закрытым</translation>
     </message>
     <message>
+        <source>The server lists your shared files for those who search, 200 more a minute.</source>
+        <translation>Сервер показывает ваши общие файлы тем, кто ищет. Они передаются ему по 200 в минуту.</translation>
+    </message>
+    <message>
+        <source>The server lists your shared files for those who search, 200 more a minute. With a LowID others reach you only through the server: it asks you to connect to them (a callback request). That fails when they have a LowID too.</source>
+        <translation>Сервер показывает ваши общие файлы тем, кто ищет. Они передаются ему по 200 в минуту. С LowID другие могут связаться с вами только через сервер: он просит вас подключиться к ним (запрос обратного подключения). Это не работает, если у них тоже LowID.</translation>
+    </message>
+    <message>
         <source>Verifying %1%... (%2)</source>
         <translation>Проверка %1%... (%2)</translation>
     </message>
@@ -2229,6 +2251,10 @@
     <message>
         <source>no UPnP router answered, also not when asked directly (a firewall on this computer can hide the router&apos;s answer)</source>
         <translation>ни один UPnP-маршрутизатор не ответил, даже при прямом запросе (брандмауэр на этом компьютере может скрывать ответ маршрутизатора)</translation>
+    </message>
+    <message>
+        <source>timed out, treated as firewalled</source>
+        <translation>время истекло, считается за брандмауэром</translation>
     </message>
     <message numerus="yes">
         <source>%n more peer(s)</source>
@@ -6084,10 +6110,6 @@
         <translation>Ошибка JSON в позиции %1: %2</translation>
     </message>
     <message>
-        <source>Kad UDP firewall test finished</source>
-        <translation>Проверка брандмауэра UDP для Kad завершена</translation>
-    </message>
-    <message>
         <source>Kad UDP firewall test on the shared UDP port</source>
         <translation>Проверка брандмауэра UDP для Kad на общем UDP-порту</translation>
     </message>
@@ -6098,10 +6120,6 @@
     <message>
         <source>Kad UDP firewall test running (%1 of %2)</source>
         <translation>Идет проверка брандмауэра UDP для Kad (%1 из %2)</translation>
-    </message>
-    <message>
-        <source>Kad UDP firewall test timed out</source>
-        <translation>Истекло время ожидания проверки брандмауэра UDP для Kad</translation>
     </message>
     <message>
         <source>Kad and eD2k client UDP</source>
@@ -7576,6 +7594,15 @@
         <translation>вы не подключены к сети OctoMX</translation>
     </message>
     <message numerus="yes">
+        <source>%1 of %n files offered</source>
+        <extracomment>Connection Test, eD2k. %1: files offered to the server so far; %n: the shared files that can be offered</extracomment>
+        <translation>
+            <numerusform>%1 из %n файла предложено</numerusform>
+            <numerusform>%1 из %n файлов предложено</numerusform>
+            <numerusform>%1 из %n файлов предложено</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
         <source>%n banned</source>
         <comment>connections</comment>
         <extracomment>connection attempts to peers of a torrent that failed because the peer is banned (IP filter) (Connection Test, a torrent&apos;s Connections: &quot;failed: 44 timed out, 1 banned&quot;)</extracomment>
@@ -7593,6 +7620,15 @@
             <numerusform>заблокирован %n</numerusform>
             <numerusform>заблокировано %n</numerusform>
             <numerusform>заблокировано %n</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n callback requests this session</source>
+        <extracomment>Connection Test, eD2k: the server asked this LowID user to connect to someone who wants a file</extracomment>
+        <translation>
+            <numerusform>%n запрос обратного подключения за этот сеанс</numerusform>
+            <numerusform>%n запроса обратного подключения за этот сеанс</numerusform>
+            <numerusform>%n запросов обратного подключения за этот сеанс</numerusform>
         </translation>
     </message>
     <message numerus="yes">

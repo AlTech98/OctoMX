@@ -60,6 +60,7 @@ private slots:
     void loopbackPlugins();
     void firewalledWithoutBuddyPublishesNothing();   // [iss-11]
     void buddySearchWithoutOffer();   // [iss-11] L-c
+    void callbackFromAnAMuleDownloader();   // [kad-4]
     void tcpAckConnectionDirection();   // [kad-2]
     void udpReask();
     void partialFileSharing();
@@ -998,6 +999,22 @@ void TstKad::udpTestTimesOutWithoutTester()
     int stored = 0;
     for (int i = 0; i < FW; ++i) stored += nodes[size_t(i)]->node->index().sourceEntries();
     QVERIFY(stored > 0);
+
+    // [kad-4] the verdict the Connection Test shows (KadPlugin::diagnostics): this test's, "timed out" ...
+    using V = KadNode::FirewallInfo::Udp;
+    QCOMPARE(fw->firewallInfo().udpVerdict, V::TimedOut);
+    QVERIFY(!fw->firewallInfo().udpVerdictIsOld);
+    // ... and when a new test runs (Test Now calls recheckFirewall; a reporter's report, 24 s after it, said "running
+    // (0 of 2)", Unknown) it is still the last one's, marked as such, until the new test has its own
+    fw->recheckFirewall();
+    net.run(2);
+    QCOMPARE(fw->firewallInfo().udpFinished, 0);
+    QVERIFY(!fw->firewallInfo().udpTimedOut);
+    QCOMPARE(fw->firewallInfo().udpVerdict, V::TimedOut);
+    QVERIFY(fw->firewallInfo().udpVerdictIsOld);
+    net.run(7 * 60, [&] { return fw->firewallInfo().udpTimedOut; });
+    QCOMPARE(fw->firewallInfo().udpVerdict, V::TimedOut);
+    QVERIFY(!fw->firewallInfo().udpVerdictIsOld);
 }
 
 namespace {
@@ -1447,6 +1464,45 @@ void TstKad::firewalledWithoutBuddyPublishesNothing()
     QVERIFY2(st.contains(QLatin1String("shared files not published yet: firewalled, looking for a buddy")), qPrintable(st));
     for (int i = 0; i < N; ++i)
         if (i != SHARER) QCOMPARE(inst[size_t(i)]->kad->node()->index().keywordEntries() + inst[size_t(i)]->kad->node()->index().sourceEntries(), 0);
+}
+
+// [kad-4] a callback through our buddy, asked by an aMule downloader. A firewalled source's entry names its buddy in
+// TAG_BUDDYHASH; OctoMX writes it as eMule does, the hex of the buddy ID's wire bytes (Search.cpp: md4str(GetData())),
+// and eMule reads it back so (md4cpy into GetDataPtr). aMule reads the same text as big-endian bytes (SetValueBE) and
+// sends that ID in KADEMLIA_CALLBACK_REQ; the buddy relays it unchecked as OP_CALLBACK. Against the real aMule 2.3.3
+// (closed network, kad-4) the callback came to OctoMX and was dropped: nobody could download from a firewalled OctoMX
+// through its buddy from aMule. The loopback test (loopbackPlugins "firewalled-buddy") passed because its downloader is
+// OctoMX, which reads the tag as it was written; this checks what each real client sends.
+void TstKad::callbackFromAnAMuleDownloader()
+{
+    SimNet net;
+    SimNode n;
+    n.net = &net;
+    n.ip = ipFromString(QStringLiteral("20.44.4.1"));
+    n.uh = md4(QByteArray("kad-4 firewalled sharer"));
+    KadConfig cfg;
+    cfg.dataDir = n.dir.path();
+    n.node = std::make_unique<KadNode>(&n, cfg);
+    KadNode *k = n.node.get();
+    mx::SharedFile f;
+    f.name = QStringLiteral("kad4 callback sample.bin");
+    f.size = 307200;
+    f.hashes.ed2k = md4(QByteArray("kad-4 shared file"));
+    k->setSharedFiles({f});
+    const QByteArray fileWire = KadId::fromHash(f.hashes.ed2k).toWire();   // eMule and aMule: CUInt128(hash), WriteUInt128
+    const QByteArray tag = QByteArray::fromHex(k->buddyHashTag().toLatin1());
+    QCOMPARE(tag.size(), 16);
+    QCOMPARE(tag, k->buddyId().toWire());
+    const QByteArray fromEmule = tag;                              // md4cpy(GetDataPtr()), WriteUInt128: the same bytes
+    const QByteArray fromAmule = KadId::fromHash(tag).toWire();    // SetValueBE(hash), WriteUInt128
+    QVERIFY(fromAmule != fromEmule);
+    QCOMPARE(fromAmule, k->buddyId().toHash());                    // as captured: c2679ff2... for the ID C2679FF2...
+    QVERIFY(k->checkCallback(fromEmule, fileWire));
+    QVERIFY2(k->checkCallback(fromAmule, fileWire), "an aMule downloader's callback is dropped");
+    // still nothing for another ID or a file that is not shared
+    QVERIFY(!k->checkCallback(KadId::fromHash(md4(QByteArray("another node"))).toWire(), fileWire));
+    QVERIFY(!k->checkCallback(fromAmule, KadId::fromHash(md4(QByteArray("not shared"))).toWire()));
+    QVERIFY(!k->checkCallback(fromEmule, f.hashes.ed2k.left(15) + 'x'));
 }
 
 // [iss-11] L-c every node firewalled for TCP: nobody offers itself as a buddy. Before the search ends the line says it is

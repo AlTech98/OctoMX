@@ -1660,6 +1660,16 @@
         <translation>Il suo torrent non è più condiviso.</translation>
     </message>
     <message>
+        <source>Kad UDP firewall test running again (%1 of %2), last result: %3</source>
+        <extracomment>Connection Test, Kad. %1, %2: tests finished of those needed; %3: the last result (open, firewalled, timed out ...)</extracomment>
+        <translation>Test firewall UDP di Kad di nuovo in corso (%1 di %2), ultimo risultato: %3</translation>
+    </message>
+    <message>
+        <source>Kad UDP firewall test: %1, tested again every hour</source>
+        <extracomment>Connection Test, Kad. %1: the result (firewalled, timed out ...)</extracomment>
+        <translation>Test firewall UDP di Kad: %1, ripetuto ogni ora</translation>
+    </message>
+    <message>
         <source>Kad contacts</source>
         <translation>Contatti Kad</translation>
     </message>
@@ -2428,6 +2438,10 @@
         <translation>Visto da Internet come</translation>
     </message>
     <message>
+        <source>Shared files on the server</source>
+        <translation>File condivisi sul server</translation>
+    </message>
+    <message>
         <source>Sharing</source>
         <translation>Condivisione</translation>
     </message>
@@ -2718,6 +2732,14 @@
     <message>
         <source>The router that answered reports no internet address (0.0.0.0): it is not the device connected to the internet, so its port mappings do not help. Forward the ports on the router that is.</source>
         <translation>Il router che ha risposto non riporta un indirizzo Internet (0.0.0.0): non è il dispositivo collegato a Internet, quindi le sue mappature non servono. Inoltra le porte sul router che lo è.</translation>
+    </message>
+    <message>
+        <source>The server lists your shared files for those who search, 200 more a minute.</source>
+        <translation>Il server mostra i tuoi file condivisi a chi cerca. Gli vengono offerti 200 al minuto.</translation>
+    </message>
+    <message>
+        <source>The server lists your shared files for those who search, 200 more a minute. With a LowID others reach you only through the server: it asks you to connect to them (a callback request). That fails when they have a LowID too.</source>
+        <translation>Il server mostra i tuoi file condivisi a chi cerca. Gli vengono offerti 200 al minuto. Con un LowID gli altri ti raggiungono solo attraverso il server: ti chiede di connetterti a loro (una richiesta di richiamata). Non funziona se anche loro hanno un LowID.</translation>
     </message>
     <message>
         <source>The signed checksum list does not list %1.</source>
@@ -3055,6 +3077,18 @@
         <source>Verifying %1%...</source>
         <translation>Verifica %1%...</translation>
     </message>
+    <message>
+        <source>timed out, treated as firewalled</source>
+        <translation>tempo scaduto, considerata dietro firewall</translation>
+    </message>
+    <message numerus="yes">
+        <source>%1 of %n files offered</source>
+        <extracomment>Connection Test, eD2k. %1: files offered to the server so far; %n: the shared files that can be offered</extracomment>
+        <translation>
+            <numerusform>%1 di %n file offerto</numerusform>
+            <numerusform>%1 di %n file offerti</numerusform>
+        </translation>
+    </message>
     <message numerus="yes">
         <source>%n active of %1, torrents %2 at once</source>
         <extracomment>Connection Test, General, Download slots. %n: downloads running now; %1: how many may run at once (Settings, File Transfers, Max total downloads); %2: how many torrent downloads may run at once (Settings, BitTorrent, Active torrent downloads)</extracomment>
@@ -3086,6 +3120,14 @@
         <translation>
             <numerusform>%n esclusa</numerusform>
             <numerusform>%n escluse</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n callback requests this session</source>
+        <extracomment>Connection Test, eD2k: the server asked this LowID user to connect to someone who wants a file</extracomment>
+        <translation>
+            <numerusform>%n richiesta di richiamata in questa sessione</numerusform>
+            <numerusform>%n richieste di richiamata in questa sessione</numerusform>
         </translation>
     </message>
     <message numerus="yes">
@@ -5832,10 +5874,6 @@
         <translation>Errore JSON alla posizione %1: %2</translation>
     </message>
     <message>
-        <source>Kad UDP firewall test finished</source>
-        <translation>Test firewall UDP di Kad finito</translation>
-    </message>
-    <message>
         <source>Kad UDP firewall test on the shared UDP port</source>
         <translation>Test firewall UDP di Kad sulla porta UDP condivisa</translation>
     </message>
@@ -5846,10 +5884,6 @@
     <message>
         <source>Kad UDP firewall test running (%1 of %2)</source>
         <translation>Test firewall UDP di Kad in corso (%1 di %2)</translation>
-    </message>
-    <message>
-        <source>Kad UDP firewall test timed out</source>
-        <translation>Test firewall UDP di Kad scaduto</translation>
     </message>
     <message>
         <source>Kad and eD2k client UDP</source>

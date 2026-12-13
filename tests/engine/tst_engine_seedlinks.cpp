@@ -70,6 +70,47 @@ private slots:
             QCOMPARE(all.sha1, f.hashes.sha1);
         }
     }
+
+    // [kad-4] RealCore::shutdown() closes the database right after the engine's shutdown and the event loop runs on
+    // until the program ends: a seed whose torrent was made meanwhile (or a hash that finished) still arrives. It
+    // ran the hash_links lookup on the closed database (a reporter's log at the update from 5.15 to 6.00:
+    // "QSqlQuery::prepare: database not open", "query failed: Driver not loaded ... FROM hash_links WHERE ed2k=? OR
+    // aich=? OR sha1=? OR tth=? OR sha256=? OR (btih=? AND bt_index=?)"). After the shutdown it is left alone; the
+    // next start seeds the file again and links it then.
+    void seedAfterShutdownRunsNoQuery()
+    {
+        Env env(QStringLiteral("seedlinks-late"), true);
+        const QString dir = env.root + QStringLiteral("/lib");
+        QDir().mkpath(dir);
+        {
+            QFile f(dir + QStringLiteral("/quillmarsh-late.bin"));
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write(QByteArray(70000, 'q'));
+        }
+        SeedBackend be;
+        env.engineUp(&be);
+        env.library->addFolder(dir, true);
+        QVERIFY(env.library->waitIdle(60000));
+        const QList<SharedFile> files = env.library->files();
+        QCOMPARE(int(files.size()), 1);
+        const QString id = QString::fromLatin1(QByteArray(20, '\x5a').toHex());
+
+        env.engine->shutdown();
+        env.db->close();   // as RealCore::shutdown() does next
+        QTest::failOnWarning(QRegularExpression(QStringLiteral("query failed|database not open|Driver not loaded")));
+        emit be.seeds->seedReady(files.first().path, id);
+        QCoreApplication::processEvents();
+
+        // a later start links it (the database open again, a new engine as at the next program start)
+        QString err;
+        QVERIFY2(env.db->open(env.root + QStringLiteral("/octomx.db"), &err), qPrintable(err));
+        env.engineDown(true);
+        env.engineUp(&be);
+        emit be.seeds->seedReady(files.first().path, id);
+        FileHashes h;
+        h.btih = QByteArray(20, '\x5a');
+        QCOMPARE(HashLinksDao(env.db.get()).expand(h).ed2k, files.first().hashes.ed2k);
+    }
 };
 
 QTEST_GUILESS_MAIN(TstEngineSeedLinks)

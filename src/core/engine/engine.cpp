@@ -229,6 +229,10 @@ struct DownloadEngine::Private : public engine::EngineHost {
     // find the same file on the other networks through the hash-link registry.
     void linkSeed(const QString &path)
     {
+        // [kad-4] not after shutdown(): the core closes the database right after it and the event loop still delivers
+        // a seed or a hash that finished in the meantime (a 5.15 log at the update to 6.00: "query failed: Driver not
+        // loaded" on hash_links). Nothing is lost: the shared file is seeded again at the next start and linked then.
+        if (stopped) return;
         const QString id = pendingSeeds.value(path);
         if (id.isEmpty() || !ctx.library) return;
         // [iss-9] one lookup: going through the whole list for every seeded file made adding a library of
@@ -1328,6 +1332,7 @@ struct DownloadEngine::Private : public engine::EngineHost {
         }
         if (ctx.library) {
             QObject::connect(ctx.library, &Library::fileHashed, q, [this](const SharedFile &f) {
+                if (stopped) return;   // [kad-4] the downloads are saved and the database may be closed (linkSeed)
                 const QString p = QFileInfo(f.path).absoluteFilePath();
                 for (Download *d : std::as_const(list)) if (d->awaitsHashOf(p)) d->onFileHashed(f);
                 if (pendingSeeds.contains(p)) linkSeed(p);
@@ -2182,6 +2187,7 @@ void DownloadEngine::onUrlTorrentAdded(const QString &url, const QString &id)
 
 void DownloadEngine::onSeedReady(const QString &path, const QString &id)
 {
+    if (d->stopped) return;   // [kad-4] after shutdown(): see linkSeed
     const QString p = QFileInfo(path).absoluteFilePath();
     d->pendingSeeds.insert(p, id);
     d->librarySeeded.insert(p, id);   // [iss-10]

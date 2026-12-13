@@ -1022,6 +1022,9 @@ void TstEd2kPublish::callbackRoomPerKind()
     }
     const A first = directFirst ? A::Direct : A::Server, other = directFirst ? A::Server : A::Direct;
     qInfo("after 16 s: %d started of the first kind, table %s", x.core->callbackConnectsStarted(first), qPrintable(x.core->tableText()));
+    // [kad-4] the Connection Test's eD2k row counts every callback request the server passed on (Ed2kPlugin::diagnostics)
+    QVERIFY(x.core->servers()->current() && x.core->servers()->current()->lowId());
+    QCOMPARE(x.core->servers()->callbackRequests(), directFirst ? 0 : sent);
     QVERIFY2(x.core->connectionCount() >= 10, qPrintable(x.core->tableText()));   // the table is at the limit
     QVERIFY(x.core->callbackConnectsStarted(first) >= 10);
     directFirst ? askServer(41, 1) : askDirect(41, 1);

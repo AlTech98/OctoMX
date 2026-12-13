@@ -244,6 +244,20 @@ mx::PluginDiagnostics Ed2kPlugin::diagnostics() const
                                 c->lowId() ? MX_TT("A LowID means the server could not open a connection to your TCP port %1. You can still download, "
                                                             "but not from other LowID users, and you get fewer sources.").num(tcp.port)
                                            : mx::TypedText()};
+        // [kad-4] whether the server has the shared files (a LowID user's are offered too), and with a LowID whether
+        // anyone came through the server: the only way in for eD2k peers while Kad has no buddy
+        const int offerable = sm->offerableCount(), offered = sm->offeredCount();
+        d.items << mx::DiagItem{QStringLiteral("ed2k.offer"), MX_TT("Shared files on the server"),
+                                offered > 0 || offerable == 0 ? mx::DiagLevel::Ok : mx::DiagLevel::Unknown,
+                                /*: Connection Test, eD2k. %1: files offered to the server so far; %n: the shared files that can be offered */
+                                MX_TN("%1 of %n file offered", "%1 of %n files offered", offerable).num(offered),
+                                c->lowId() ? /*: Connection Test, eD2k: the server asked this LowID user to connect to someone who wants a file */
+                                             MX_TN("%n callback request this session", "%n callback requests this session", sm->callbackRequests())
+                                           : mx::TypedText(),
+                                c->lowId() ? MX_TT("The server lists your shared files for those who search, 200 more a minute. With a LowID others reach you "
+                                                   "only through the server: it asks you to connect to them (a callback request). That fails when they have "
+                                                   "a LowID too.")
+                                           : MX_TT("The server lists your shared files for those who search, 200 more a minute.")};
     } else if (m_core->kadState().running && m_core->kadState().connected) {
         d.tcpIn = m_core->kadState().tcpFirewalled ? mx::Reach::No : mx::Reach::Yes;
         d.tcpEvidence = MX_TT("Kad firewall check");

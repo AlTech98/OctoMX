@@ -1660,6 +1660,16 @@
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>Kad UDP firewall test running again (%1 of %2), last result: %3</source>
+        <extracomment>Connection Test, Kad. %1, %2: tests finished of those needed; %3: the last result (open, firewalled, timed out ...)</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Kad UDP firewall test: %1, tested again every hour</source>
+        <extracomment>Connection Test, Kad. %1: the result (firewalled, timed out ...)</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Kad contacts</source>
         <translation type="unfinished"></translation>
     </message>
@@ -2428,6 +2438,10 @@
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>Shared files on the server</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Sharing</source>
         <translation type="unfinished"></translation>
     </message>
@@ -2717,6 +2731,14 @@
     </message>
     <message>
         <source>The router that answered reports no internet address (0.0.0.0): it is not the device connected to the internet, so its port mappings do not help. Forward the ports on the router that is.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The server lists your shared files for those who search, 200 more a minute.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The server lists your shared files for those who search, 200 more a minute. With a LowID others reach you only through the server: it asks you to connect to them (a callback request). That fails when they have a LowID too.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -3053,6 +3075,18 @@
         <source>Verifying %1%...</source>
         <translation type="unfinished"></translation>
     </message>
+    <message>
+        <source>timed out, treated as firewalled</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message numerus="yes">
+        <source>%1 of %n files offered</source>
+        <extracomment>Connection Test, eD2k. %1: files offered to the server so far; %n: the shared files that can be offered</extracomment>
+        <translation>
+            <numerusform>%1 of %n file offered</numerusform>
+            <numerusform>%1 of %n files offered</numerusform>
+        </translation>
+    </message>
     <message numerus="yes">
         <source>%n active of %1, torrents %2 at once</source>
         <extracomment>Connection Test, General, Download slots. %n: downloads running now; %1: how many may run at once (Settings, File Transfers, Max total downloads); %2: how many torrent downloads may run at once (Settings, BitTorrent, Active torrent downloads)</extracomment>
@@ -3084,6 +3118,14 @@
         <translation>
             <numerusform>%n banned</numerusform>
             <numerusform>%n banned</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n callback requests this session</source>
+        <extracomment>Connection Test, eD2k: the server asked this LowID user to connect to someone who wants a file</extracomment>
+        <translation>
+            <numerusform>%n callback request this session</numerusform>
+            <numerusform>%n callback requests this session</numerusform>
         </translation>
     </message>
     <message numerus="yes">
@@ -5829,10 +5871,6 @@
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Kad UDP firewall test finished</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>Kad UDP firewall test on the shared UDP port</source>
         <translation type="unfinished"></translation>
     </message>
@@ -5842,10 +5880,6 @@
     </message>
     <message>
         <source>Kad UDP firewall test running (%1 of %2)</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Kad UDP firewall test timed out</source>
         <translation type="unfinished"></translation>
     </message>
     <message>

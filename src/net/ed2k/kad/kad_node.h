@@ -123,6 +123,9 @@ public:
     quint32 buddyIp() const { return m_buddyIp; }      // eD2k order
     quint16 buddyPort() const { return m_buddyPort; }
     KadId buddyId() const { return m_id ^ KadId::allOnes(); }
+    // [kad-4] TAG_BUDDYHASH of our source entries: as eMule, the hex of the buddy ID's wire bytes (aMule reads it as
+    // big-endian bytes: see checkCallback)
+    QString buddyHashTag() const { return QString::fromLatin1(buddyId().toWire().toHex()); }
     quint8 connectOptions(bool withCallback) const;
     const KadCounters &counters() const { return m_ctr; }
     int runningLookups() const { return int(m_lookups.size()); }
@@ -141,6 +144,10 @@ public:
         bool udpVerified = false;   // a UDP firewall test packet arrived: UDP open
         bool udpTimedOut = false;
         int udpFinished = 0, udpNeeded = 0;
+        // [kad-4] the UDP verdict to show: this test's, else (a new test runs: the hourly recheck, or the Connection
+        // Test started it) the one before (udpVerdictIsOld). udpVerified is aMule's "a verdict exists", open or not.
+        enum class Udp { None, Open, Firewalled, TimedOut } udpVerdict = Udp::None;
+        bool udpVerdictIsOld = false;
         bool checksOn = true;
     };
     FirewallInfo firewallInfo() const;
@@ -309,6 +316,7 @@ private:
     // UDP firewall test
     bool m_udpFirewalled = false, m_udpLastState = false, m_udpVerified = false, m_udpTimedOut = false;
     int m_udpChecksRunning = 0, m_udpChecksFinished = 0;
+    FirewallInfo::Udp m_udpLastVerdict = FirewallInfo::Udp::None;   // [kad-4] the last test's, for the diagnostics
     qint64 m_udpTestStart = 0;
     bool m_udpTestNeedsLookup = true;
     QList<KadPeer> m_udpCandidates;

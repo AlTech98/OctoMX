@@ -169,8 +169,8 @@ void KadPlugin::syncState()
     k.ip = m_node->kadIp() ? kadIpToEd2k(m_node->kadIp()) : 0;
     {   // [diag-1] the eD2k facade reports the shared UDP socket's reachability from this
         const KadNode::FirewallInfo f = m_node->firewallInfo();
-        k.udpChecked = f.checksOn && (f.udpVerified || f.udpTimedOut || f.udpFinished >= f.udpNeeded);
-        k.udpOpen = f.udpVerified || (k.udpChecked && !m_node->udpFirewalled());
+        k.udpChecked = f.checksOn && f.udpVerdict != KadNode::FirewallInfo::Udp::None;   // [kad-4] as Kad's own row
+        k.udpOpen = k.udpChecked && f.udpVerdict == KadNode::FirewallInfo::Udp::Open;
     }
     LocalCaps &caps = m_core->caps();
     const bool useBuddy = k.tcpFirewalled && m_node->hasBuddy();
@@ -298,14 +298,25 @@ mx::PluginDiagnostics KadPlugin::diagnostics() const
         } else {
             d.tcpEvidence = MX_TN("Kad firewall check running (%1 of %n answer)", "Kad firewall check running (%1 of %n answers)", f.tcpNeeded).num(f.tcpAnswers);
         }
-        if (f.udpVerified) {
-            d.udpIn = mx::Reach::Yes;
-            d.udpEvidence = MX_TT("Kad UDP firewall test packet arrived");
-        } else if (f.udpTimedOut || f.udpFinished >= f.udpNeeded) {
-            d.udpIn = m_node->udpFirewalled() ? mx::Reach::No : mx::Reach::Yes;
-            d.udpEvidence = f.udpTimedOut ? MX_TT("Kad UDP firewall test timed out") : MX_TT("Kad UDP firewall test finished");
-        } else {
+        // [kad-4] the verdict, and whether it is this test's or (a new test runs) the last one's. Before, a report taken
+        // right after Test Now (which starts a new test) said "running (0 of 2)" and Unknown though the test before had
+        // a verdict, and a test that ended firewalled (aMule's "verified" is also set then) said "packet arrived", Yes.
+        using V = KadNode::FirewallInfo::Udp;
+        if (f.udpVerdict == V::None) {
             d.udpEvidence = MX_TT("Kad UDP firewall test running (%1 of %2)").num(f.udpFinished).num(f.udpNeeded);
+        } else {
+            d.udpIn = f.udpVerdict == V::Open ? mx::Reach::Yes : mx::Reach::No;
+            const mx::TypedText verdict = f.udpVerdict == V::Open ? MX_TT("open")
+                                          : f.udpVerdict == V::Firewalled ? MX_TT("firewalled")
+                                                                          : MX_TT("timed out, treated as firewalled");
+            if (f.udpVerdictIsOld)
+                d.udpEvidence = /*: Connection Test, Kad. %1, %2: tests finished of those needed; %3: the last result (open, firewalled, timed out ...) */
+                    MX_TT("Kad UDP firewall test running again (%1 of %2), last result: %3").num(f.udpFinished).num(f.udpNeeded).arg(verdict);
+            else if (f.udpVerdict == V::Open)
+                d.udpEvidence = MX_TT("Kad UDP firewall test packet arrived");
+            else
+                d.udpEvidence = /*: Connection Test, Kad. %1: the result (firewalled, timed out ...) */
+                    MX_TT("Kad UDP firewall test: %1, tested again every hour").arg(verdict);
         }
     }
     if (m_node->kadIp()) {
@@ -718,7 +729,11 @@ void KadPlugin::onKadTcp(PeerConnection *pc, quint8 opcode, const QByteArray &pa
         const QByteArray check = r.bytes(16), file = r.bytes(16);
         const quint32 ip = r.u32();
         const quint16 tcp = r.u16();
-        if (!r.ok() || !m_node->checkCallback(check, file)) return;
+        if (!r.ok() || !m_node->checkCallback(check, file)) {   // [kad-4] it was silent: say why nobody was called back
+            emit logMessage(QStringLiteral("callback from the buddy dropped: %1").arg(!r.ok() ? QStringLiteral("too short")
+                            : QStringLiteral("not our buddy ID or not a shared file (check %1, file %2)").arg(QString::fromLatin1(check.toHex()), QString::fromLatin1(file.toHex()))));
+            return;
+        }
         const quint32 ed2kIp = kadIpToEd2k(ip);
         if (!m_core->acceptableSourceIp(ed2kIp) || !tcp) return;
         // [iss-11] H1 as eMule (TryToConnect(true)): past the connection limit and before the source connects

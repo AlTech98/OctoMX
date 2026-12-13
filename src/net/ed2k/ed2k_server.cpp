@@ -728,6 +728,7 @@ void ServerManager::tryConnect(int i, bool manual)
     // [iss-11] N1 a callback is asked for only by the server we are logged in to, and only while we have a LowID
     connect(c, &ServerConnection::callbackRequested, this, [this, c](quint32 ip, quint16 port, quint8 crypt, const QByteArray &uh) {
         if (c != current() || !c->lowId()) return;
+        ++m_callbackRequests;
         emit callbackRequested(ip, port, crypt, uh);
     });
     connect(c, &ServerConnection::serverListReceived, this, [this](const QList<ServerInfo> &l) {
