@@ -52,10 +52,14 @@ private slots:
     void fuzzParsers();
     void simulatedNetwork();
     void udpTestTimesOutWithoutTester();   // [iss-17]
+    void tcpAckOnOurConnectionNotCounted();   // [kad-2]
+    void sparseNetworkLookupsBackOff();   // [kad-2]
+    void sparseLookupsAfterOffline();   // [kad-2]
     void loopbackPlugins_data();
     void loopbackPlugins();
     void firewalledWithoutBuddyPublishesNothing();   // [iss-11]
     void buddySearchWithoutOffer();   // [iss-11] L-c
+    void tcpAckConnectionDirection();   // [kad-2]
     void udpReask();
     void partialFileSharing();
 };
@@ -640,6 +644,9 @@ struct SimNode : KadHost {
     bool offerBuddy = false, takeBuddy = false;
     QList<QPair<quint32, quint16>> buddyRequests;   // eD2k IP, UDP port
     bool kadIncomingBuddy(quint32, quint16, const QByteArray &) override { return offerBuddy; }
+    // [kad-2] a TCP firewall check asked of this node (it answers FIREWALLED_RES when the hook says it connects)
+    std::function<bool(quint32 ed2kIp)> tcpCheck;
+    bool kadTcpFirewallCheck(quint32 ed2kIp, quint16, const QByteArray &, quint8) override { return tcpCheck && tcpCheck(ed2kIp); }
     bool kadRequestBuddy(quint32 ed2kIp, quint16, quint16 udpPort, const QByteArray &, quint8) override
     {
         if (!takeBuddy) return false;
@@ -653,6 +660,12 @@ struct SimNet {
     QList<Msg> queue;
     QHash<quint64, SimNode *> byAddr;
     quint64 delivered = 0, obfuscated = 0;
+    QHash<quint32, QMap<qint64, int>> reqPerMinute;   // [kad-2] KADEMLIA2_REQ received: node IP -> minute -> count
+    QSet<quint32> offline;                            // [kad-2] nodes whose datagrams are lost (both ways)
+    void countReq(quint32 toIp, const QByteArray &plain)
+    {
+        if (plain.size() >= 2 && quint8(plain[1]) == KADEMLIA2_REQ) ++reqPerMinute[toIp][nowMs / 60000];
+    }
     void deliver()
     {
         int guard = 0;
@@ -660,12 +673,18 @@ struct SimNet {
             const Msg m = queue.takeFirst();
             SimNode *n = byAddr.value((quint64(m.toIp) << 16) | m.toPort);
             if (!n || !n->node->running() || m.data.size() < 2) continue;
+            if (offline.contains(m.fromIp) || offline.contains(m.toIp)) continue;
             ++delivered;
             const quint8 b0 = quint8(m.data[0]);
-            if (b0 == PROT_KAD || b0 == PROT_KADPACK) { n->node->handleDatagram(m.fromIp, m.fromPort, m.data, false, false, 0); continue; }
+            if (b0 == PROT_KAD || b0 == PROT_KADPACK) {
+                countReq(m.toIp, m.data);
+                n->node->handleDatagram(m.fromIp, m.fromPort, m.data, false, false, 0);
+                continue;
+            }
             const Deobfuscated d = n->node->deobfuscate(m.fromIp, m.data);
             if (!d.obfuscated || !d.kad) continue;
             ++obfuscated;
+            countReq(m.toIp, d.plain);
             const bool valid = d.receiverVerifyKey && d.receiverVerifyKey == n->node->verifyKeyFor(m.fromIp);
             n->node->handleDatagram(m.fromIp, m.fromPort, d.plain, true, valid, d.senderVerifyKey);
         }
@@ -827,11 +846,13 @@ struct KadInstance {
     QTemporaryDir dir;
     std::shared_ptr<Ed2kCore> core = makeSharedCore();
     std::unique_ptr<KadPlugin> kad;
-    explicit KadInstance(bool firewalled = false, bool udpFirewalled = false, int findBuddyDelay = 5, bool checks = false)
+    // lanTcp false: the eD2k side takes no LAN or loopback address as a source, so this node checks nobody's TCP port
+    explicit KadInstance(bool firewalled = false, bool udpFirewalled = false, int findBuddyDelay = 5, bool checks = false,
+                         bool lanTcp = true)
     {
         settings.setValue(QStringLiteral("ed2k/tcpPort"), 0);
         settings.setValue(QStringLiteral("ed2k/udpPort"), 0);
-        settings.setValue(QStringLiteral("ed2k/allowLan"), true);
+        settings.setValue(QStringLiteral("ed2k/allowLan"), lanTcp);
         settings.setValue(QStringLiteral("ed2k/autoConnect"), false);
         settings.setValue(QStringLiteral("ed2k/autoUpdateServerList"), false);
         settings.setValue(QStringLiteral("ed2k/udpPing"), false);
@@ -962,6 +983,275 @@ void TstKad::udpTestTimesOutWithoutTester()
     int stored = 0;
     for (int i = 0; i < FW; ++i) stored += nodes[size_t(i)]->node->index().sourceEntries();
     QVERIFY(stored > 0);
+}
+
+namespace {
+// [kad-2] a simulated network of `helpers` open nodes (no checks of their own) and one node that runs the firewall
+// checks; the helpers answer its TCP check requests (FIREWALLED_RES) through `tcpCheck`
+struct CheckNet {
+    SimNet net;
+    std::vector<std::unique_ptr<SimNode>> nodes;
+    QStringList log;
+    SimNode *checker = nullptr;
+    explicit CheckNet(int helpers, bool checksOnChecker, int firstOctet = 21)
+    {
+        for (int i = 0; i <= helpers; ++i) {
+            auto n = std::make_unique<SimNode>();
+            n->net = &net;
+            n->ip = ipFromString(QStringLiteral("%1.17.%2.1").arg(firstOctet).arg(i));
+            n->uh = md4(QByteArray("kad-2 user") + QByteArray::number(i));
+            KadConfig cfg;
+            cfg.dataDir = n->dir.path();
+            cfg.maxPacketsPerSec = 200;
+            cfg.searchTolerance = 0xFFFFFFFFu;
+            cfg.firewallChecks = i == helpers && checksOnChecker;
+            n->node = std::make_unique<KadNode>(n.get(), cfg);
+            net.byAddr.insert((quint64(n->ip) << 16) | n->port, n.get());
+            nodes.push_back(std::move(n));
+        }
+        checker = nodes.back().get();
+        QObject::connect(checker->node.get(), &KadNode::logMessage, [this](const QString &l) { log << l; });
+    }
+    void start()
+    {
+        for (auto &n : nodes) n->node->start();
+        const quint32 seed = kadIpFromEd2k(nodes[0]->ip);
+        for (size_t i = 1; i < nodes.size(); ++i) nodes[i]->node->addBootstrapNode(seed, 4672, true);
+    }
+};
+} // namespace
+
+// [kad-2] the TCP firewall check counts an ACK only when the tester sent it on a connection it opened to us. aMule and
+// eMule send it on a connection that already exists between the two, also one WE opened (both sides check each other
+// at the start: we connect to the tester for its check, it answers ours on that connection): that proves nothing
+// about our port. interop-1 runF4: an OctoMX whose incoming TCP was blocked said "we are open".
+void TstKad::tcpAckOnOurConnectionNotCounted()
+{
+    // inbound blocked: no tester can open a connection to the checker; two of them have one the checker opened and
+    // send their ACK there (one before its FIREWALLED_RES arrives, one after)
+    {
+        CheckNet c(12, true);
+        KadNode *fw = c.checker->node.get();
+        const quint32 fwEd2k = c.checker->ip;
+        int asked = 0;
+        QList<quint32> later;   // testers whose ACK comes after their answer
+        for (size_t i = 0; i + 1 < c.nodes.size(); ++i) {
+            SimNode *h = c.nodes[i].get();
+            h->tcpCheck = [&, h](quint32 ed2kIp) {
+                if (ed2kIp != fwEd2k) return false;
+                ++asked;
+                if (asked == 1) fw->onTcpFirewallAck(h->ip, false);   // before its FIREWALLED_RES
+                else if (asked == 2) later << h->ip;
+                return true;   // "connected": FIREWALLED_RES goes out
+            };
+        }
+        c.start();
+        c.net.run(900, [&] {
+            for (quint32 ip : std::as_const(later)) fw->onTcpFirewallAck(ip, false);
+            later.clear();
+            return fw->firewallKnown();
+        });
+        const QString all = c.log.join(QLatin1Char('\n'));
+        QVERIFY2(fw->firewallKnown(), qPrintable(all));
+        QVERIFY2(fw->firewalled(), qPrintable(all));
+        QVERIFY2(!all.contains(QLatin1String("we are open")), qPrintable(all));
+        QCOMPARE(fw->firewallInfo().tcpAcks, 0);
+        QCOMPARE(int(c.log.filter(QStringLiteral("came on a connection we opened")).size()), 2);
+        QVERIFY2(asked >= 6, qPrintable(QString::number(asked)));   // the two were replaced by two more testers
+        QVERIFY(fw->firewallInfo().tcpAnswers >= 4);   // the asks go out before the answers come: sometimes more
+    }
+    // an open node: the testers connect to it and send the ACK there
+    {
+        CheckNet c(12, true, 22);
+        KadNode *fw = c.checker->node.get();
+        const quint32 fwEd2k = c.checker->ip;
+        QList<quint32> acks;
+        quint32 counted = 0;
+        for (size_t i = 0; i + 1 < c.nodes.size(); ++i) {
+            SimNode *h = c.nodes[i].get();
+            h->tcpCheck = [&, h](quint32 ed2kIp) {
+                if (ed2kIp != fwEd2k) return false;
+                acks << h->ip;
+                return true;
+            };
+        }
+        c.start();
+        c.net.run(120, [&] {
+            for (quint32 ip : std::as_const(acks)) {
+                fw->onTcpFirewallAck(ip, true);
+                if (!counted && fw->firewallInfo().tcpAcks == 1) counted = ip;
+            }
+            acks.clear();
+            return fw->firewallKnown() && !fw->firewalled();
+        });
+        QVERIFY2(fw->firewallKnown() && !fw->firewalled(), qPrintable(c.log.join(QLatin1Char('\n'))));
+        QVERIFY(c.log.join(QLatin1Char('\n')).contains(QLatin1String("TCP firewall check passed, we are open")));
+        QVERIFY(fw->firewallInfo().tcpAcks >= 2);
+        // one ACK per tester: the same one again counts for nothing, nor does a later one on our own connection
+        const int acksNow = fw->firewallInfo().tcpAcks, answersNow = fw->firewallInfo().tcpAnswers;
+        QVERIFY(counted);
+        fw->onTcpFirewallAck(counted, true);
+        fw->onTcpFirewallAck(counted, false);
+        QCOMPARE(fw->firewallInfo().tcpAcks, acksNow);
+        QCOMPARE(fw->firewallInfo().tcpAnswers, answersNow);
+    }
+}
+
+// [kad-2] a network that has no more contacts to give (three nodes): the random lookup (every 10 s below 30 contacts)
+// and the self lookup (every 60 s) back off. After the first minutes one node gets far fewer than the 10 KADEMLIA2_REQ
+// per minute from one address that aMule accepts (PacketTracking.cpp:128-130); a node joining later is found again
+// at once. A start in a big network is not slower (the lookups of its first five minutes: printed)
+void TstKad::sparseNetworkLookupsBackOff()
+{
+    CheckNet c(2, false, 23);
+    c.start();
+    c.net.run(10 * 60);
+    for (auto &n : c.nodes) QCOMPARE(n->node->contacts(), 2);
+    const quint32 watched = c.nodes[0]->ip;
+    const qint64 from = c.net.nowMs / 60000;
+    c.net.run(30 * 60);
+    int worst = 0, total = 0;
+    const QMap<qint64, int> &perMinute = c.net.reqPerMinute.value(watched);
+    for (auto it = perMinute.begin(); it != perMinute.end(); ++it) {
+        if (it.key() < from) continue;
+        worst = qMax(worst, it.value());
+        total += it.value();
+    }
+    int early = 0;
+    for (auto it = perMinute.begin(); it != perMinute.end(); ++it)
+        if (it.key() < 2) early = qMax(early, it.value());
+    qInfo("3 nodes: KADEMLIA2_REQ to one node, minutes 10-40: at most %d per minute, %d in all (first 2 minutes: at most %d per minute)",
+          worst, total, early);
+    QVERIFY2(worst <= 3, qPrintable(QString::number(worst)));
+    // a fourth node joins: the others take it into their tables and come back to the short intervals
+    auto n = std::make_unique<SimNode>();
+    n->net = &c.net;
+    n->ip = ipFromString(QStringLiteral("23.17.9.1"));
+    n->uh = md4("kad-2 late user");
+    KadConfig cfg;
+    cfg.dataDir = n->dir.path();
+    cfg.maxPacketsPerSec = 200;
+    cfg.searchTolerance = 0xFFFFFFFFu;
+    cfg.firewallChecks = false;
+    n->node = std::make_unique<KadNode>(n.get(), cfg);
+    c.net.byAddr.insert((quint64(n->ip) << 16) | n->port, n.get());
+    n->node->start();
+    n->node->addBootstrapNode(kadIpFromEd2k(watched), 4672, true);
+    c.nodes.push_back(std::move(n));
+    c.net.run(120, [&] { for (auto &x : c.nodes) if (x->node->contacts() < 3) return false; return true; });
+    for (auto &x : c.nodes) QCOMPARE(x->node->contacts(), 3);
+
+    // a big network: the first five minutes of 200 nodes, lookups and contacts
+    SimNet big;
+    std::vector<std::unique_ptr<SimNode>> bn;
+    for (int i = 0; i < 200; ++i) {
+        auto b = std::make_unique<SimNode>();
+        b->net = &big;
+        b->ip = ipFromString(QStringLiteral("24.%1.%2.1").arg(i / 200).arg(i % 200));
+        b->uh = md4(QByteArray("kad-2 big") + QByteArray::number(i));
+        KadConfig bc;
+        bc.dataDir = b->dir.path();
+        bc.firewallChecks = false;
+        bc.maxPacketsPerSec = 200;
+        bc.searchTolerance = 0xFFFFFFFFu;
+        b->node = std::make_unique<KadNode>(b.get(), bc);
+        big.byAddr.insert((quint64(b->ip) << 16) | b->port, b.get());
+        bn.push_back(std::move(b));
+    }
+    for (auto &b : bn) b->node->start();
+    for (size_t i = 1; i < bn.size(); ++i) bn[i]->node->addBootstrapNode(kadIpFromEd2k(bn[0]->ip), 4672, true);
+    big.run(300);
+    quint64 lookups = 0;
+    int minC = 1 << 30, sum = 0, conn = 0;
+    for (auto &b : bn) {
+        lookups += b->node->counters().lookups;
+        minC = qMin(minC, b->node->contacts());
+        sum += b->node->contacts();
+        conn += b->node->connected();
+    }
+    qInfo("200 nodes, first 300 s: %llu lookups (%.1f per node), avg %d contacts (min %d), %d connected", lookups,
+          double(lookups) / 200, sum / 200, minC, conn);
+    QCOMPARE(conn, 200);
+    QVERIFY2(minC >= 10, qPrintable(QString::number(minC)));
+}
+
+// [kad-2] a node with a small table that was offline (a laptop, a router restart) for 40 minutes: its lookups backed
+// off while nothing answered. When it is back its old contacts answer but none is new, and nobody unknown asks it
+// (the others have backed off too): connected again, and the first answer after unanswered lookups, bring the short
+// intervals back, so it finds the nodes that joined while it was away within minutes, not an hour
+void TstKad::sparseLookupsAfterOffline()
+{
+    // outage minutes -> {seconds to X's first lookup, seconds until X has all 15 others}
+    auto scenario = [](int outage, int firstOctet) -> QPair<qint64, qint64> {
+        CheckNet c(7, false, firstOctet);
+        SimNode *x = c.nodes.back().get();
+        KadNode *xn = x->node.get();
+        c.start();
+        c.net.run(15 * 60);
+        if (xn->contacts() != 7) return {-2, -2};
+        c.net.offline.insert(x->ip);
+        c.net.run((outage - 5) * 60);
+        // eight nodes join while it is away
+        for (int i = 0; i < 8; ++i) {
+            auto n = std::make_unique<SimNode>();
+            n->net = &c.net;
+            n->ip = ipFromString(QStringLiteral("%1.18.%2.1").arg(firstOctet).arg(i));
+            n->uh = md4(QByteArray("kad-2 joined") + QByteArray::number(i));
+            KadConfig cfg;
+            cfg.dataDir = n->dir.path();
+            cfg.maxPacketsPerSec = 200;
+            cfg.searchTolerance = 0xFFFFFFFFu;
+            cfg.firewallChecks = false;
+            n->node = std::make_unique<KadNode>(n.get(), cfg);
+            c.net.byAddr.insert((quint64(n->ip) << 16) | n->port, n.get());
+            n->node->start();
+            n->node->addBootstrapNode(kadIpFromEd2k(c.nodes[0]->ip), 4672, true);
+            c.nodes.push_back(std::move(n));
+        }
+        c.net.run(5 * 60);
+        c.net.offline.remove(x->ip);
+        const qint64 back = c.net.nowMs;
+        const quint64 lookups0 = xn->counters().lookups;
+        qint64 firstLookup = -1, found = -1;
+        c.net.run(90 * 60, [&] {
+            if (firstLookup < 0 && xn->counters().lookups > lookups0) firstLookup = (c.net.nowMs - back) / 1000;
+            if (found < 0 && xn->contacts() >= 15) found = (c.net.nowMs - back) / 1000;
+            return found >= 0;
+        });
+        return {firstLookup, found};
+    };
+    for (int outage : {40, 10}) {
+        const auto r = scenario(outage, 25 + (outage == 10));
+        qInfo("offline %d min while 8 nodes join, back: first lookup after %lld s, all 15 others in the table after %lld s",
+              outage, r.first, r.second);
+        QVERIFY2(r.second >= 0 && r.second <= 5 * 60, qPrintable(QString::number(r.second)));
+    }
+    // nobody joins: no new contact brings the short intervals back, the two rules do. The 3 nodes are offline from
+    // minute `from` for `outage` minutes; counted: the lookups X starts in the 10 minutes after it is back
+    auto quiet = [](int from, int outage, int firstOctet, quint64 *resets) -> quint64 {
+        CheckNet c(2, false, firstOctet);
+        SimNode *x = c.nodes.back().get();
+        KadNode *xn = x->node.get();
+        c.start();
+        c.net.run(from * 60);
+        c.net.offline.insert(x->ip);
+        c.net.run(outage * 60);
+        c.net.offline.remove(x->ip);
+        const quint64 l0 = xn->counters().lookups, r0 = xn->counters().sparseResets;
+        c.net.run(10 * 60);
+        *resets = xn->counters().sparseResets - r0;
+        return xn->counters().lookups - l0;
+    };
+    quint64 resets = 0;
+    // 25 minutes away: more than the 20 without contact after which a node is not connected
+    const quint64 afterLong = quiet(15, 25, 28, &resets);
+    qInfo("3 nodes, X offline from minute 15 for 25 min: %llu lookups in the 10 min after, %llu resets", afterLong, resets);
+    QVERIFY2(resets >= 1, "connected again: back to the short intervals");
+    QVERIFY2(afterLong >= 6, qPrintable(QString::number(afterLong)));
+    // 5 minutes away at minute 3, while the lookups still come often: some get no answer; still connected after
+    const quint64 afterShort = quiet(3, 5, 29, &resets);
+    qInfo("3 nodes, X offline from minute 3 for 5 min: %llu lookups in the 10 min after, %llu resets", afterShort, resets);
+    QVERIFY2(resets >= 1, "the first answer after unanswered lookups: back to the short intervals");
 }
 
 void TstKad::loopbackPlugins_data()
@@ -1157,6 +1447,45 @@ void TstKad::buddySearchWithoutOffer()
     QVERIFY(mx::netpolicy::loopbackOnly());
     QVERIFY2(checker.kad->status().statusText.contains(QLatin1String("restricted to this computer (MX_LOOPBACK_ONLY)")),
              qPrintable(checker.kad->status().statusText));
+}
+
+// [kad-2] the real plugins over TCP. B checks A as OctoMX does (it opens a connection to A and sends the ACK there):
+// counted. C cannot check (it takes no loopback source); it answers A's request with an ACK on the connection A
+// opened to it, as aMule does when a connection exists: not counted, and the log says why
+void TstKad::tcpAckConnectionDirection()
+{
+    {
+        KadInstance b;
+        KadInstance a(false, false, 3600, true);   // runs the firewall checks
+        a.kad->addServer(QStringLiteral("127.0.0.1:%1").arg(b.udp()), QString());
+        KadNode *an = a.kad->node();
+        QStringList log;
+        connect(an, &KadNode::logMessage, this, [&log](const QString &l) { log << l; });
+        QVERIFY2(waitUntil([&] { return an->firewallInfo().tcpAcks == 1; }, 30000), qPrintable(log.join(QLatin1Char('\n'))));
+        QVERIFY(log.filter(QStringLiteral("came on a connection we opened")).isEmpty());
+    }
+    KadInstance c(false, false, 5, false, false);
+    KadInstance a(false, false, 3600, true);
+    a.kad->addServer(QStringLiteral("127.0.0.1:%1").arg(c.udp()), QString());
+    KadNode *an = a.kad->node();
+    QStringList log;
+    connect(an, &KadNode::logMessage, this, [&log](const QString &l) { log << l; });
+    QVERIFY2(waitUntil([&] { return an->connected(); }, 30000), qPrintable(log.join(QLatin1Char('\n'))));
+    QTest::qWait(1000);   // A's FIREWALLED2_REQ (sent with its HELLO) has reached C
+    bool sent = false;
+    connect(c.core.get(), &Ed2kCore::peerHandshake, this, [&sent](PeerConnection *pc) {
+        if (pc->outgoing() || sent) return;
+        sent = true;
+        pc->send(PROT_EMULE, OP_KAD_FWTCPCHECK_ACK);   // on the connection A opened
+    });
+    PeerDescriptor d;
+    d.ip = ipFromString(QStringLiteral("127.0.0.1"));
+    d.port = c.core->tcpPort();
+    QVERIFY(a.core->connectPeerNow(d, Ed2kCore::Asker::Own, "kad-2 test"));
+    QVERIFY2(waitUntil([&] { return !log.filter(QStringLiteral("came on a connection we opened")).isEmpty(); }, 15000),
+             qPrintable(log.join(QLatin1Char('\n'))));
+    QVERIFY(sent);
+    QCOMPARE(an->firewallInfo().tcpAcks, 0);
 }
 
 void TstKad::udpReask()

@@ -71,6 +71,7 @@ public:
     void addAnswers(int n = 1) { m_answers += n; }
     int requestsSent() const { return m_requests; }
     int responses() const { return int(m_responded.size()); }
+    bool answered() const { return m_answered; }   // [kad-2] a KADEMLIA2_RES was taken (every type; responses() not for Node)
     bool stopping() const { return m_stopping; }
     qint64 created() const { return m_created; }
     int lifetime() const;                  // seconds
@@ -108,6 +109,7 @@ private:
     qint64 m_created;
     qint64 m_lastResponse;
     bool m_lastResponseSeen = false;   // a response arrived since the last jumpStart()
+    bool m_answered = false;
     bool m_stopping = false;
     int m_answers = 0;
     int m_requests = 0;

@@ -274,6 +274,7 @@ bool Lookup::processResponse(LookupHost *host, quint32 ip, quint16 port, const Q
     if (contacts.size() > requestCount() && !(m_askedMore && fromId == m_askedMoreId && contacts.size() <= KADEMLIA_FIND_VALUE_MORE))
         return false;
     m_lastResponseSeen = true;
+    m_answered = true;
     if (m_type == LookupType::NodeFwCheckUdp) { ++m_answers; return true; }
     if (m_type == LookupType::Node) {
         ++m_answers;

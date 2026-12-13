@@ -702,7 +702,8 @@ void KadPlugin::onKadTcp(PeerConnection *pc, quint8 opcode, const QByteArray &pa
     Reader r(payload);
     switch (opcode) {
     case OP_KAD_FWTCPCHECK_ACK:
-        m_node->onTcpFirewallAck(pc->ip());
+        // [kad-2] an aMule / eMule tester that already has a connection with us sends it there, also on one we opened
+        m_node->onTcpFirewallAck(pc->ip(), !pc->outgoing());
         return;
     case OP_FWCHECKUDPREQ: {
         const quint16 intern = r.u16(), ext = r.u16();

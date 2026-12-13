@@ -83,6 +83,11 @@ void KadNode::start()
     m_udpChecksRunning = m_udpChecksFinished = 0;
     m_udpTestNeedsLookup = m_cfg.firewallChecks;
     m_udpTestStart = 0;   // [iss-17] the clock of the UDP test starts with its first lookup (as aMule: Connected())
+    m_sparseEvery = 10;   // [kad-2]
+    m_selfEvery = 60;
+    m_sparseAddedMark = m_selfAddedMark = 0;
+    m_sparseReset = m_sparseWasConnected = false;
+    m_lookupsUnanswered = 0;
     m_tokens = m_cfg.maxPacketsPerSec;
     m_tokenMs = m_host->kadNowMs();
     emit logMessage(QStringLiteral("started: KadID %1, %2 contacts from nodes.dat").arg(m_id.toHex()).arg(contacts()));
@@ -736,6 +741,9 @@ void KadNode::onReq(const Ctx &c, const QByteArray &p)
     KadReq q;
     if (!decodeKadReq(p, &q)) { ++m_ctr.droppedMalformed; return; }
     if (q.receiver != m_id) return;   // they think we are someone else (fresh KadID)
+    // [kad-2] a node we do not know looks things up through us: the network has more to give, the sparse lookups
+    // come back to their short intervals (it is not added: eMule adds no contact from a request either)
+    if (contacts() < 30 && !m_routing->findByIp(c.ip, c.port)) m_sparseReset = true;
     KadRes r;
     r.target = q.target;
     const int want = qMin<int>(q.type, 32);
@@ -767,6 +775,7 @@ void KadNode::onRes(const Ctx &c, const QByteArray &p)
         if (k.version <= 1) continue;
         if (!isGoodKadIpPort(k.ip, k.udpPort, m_cfg.allowLan)) continue;
         if (k.udpPort == 53 && k.version <= KADEMLIA_VERSION5_48a) continue;
+        if (k.id == m_id) continue;   // [kad-2] ourselves in their answer: a request to ourselves would look like a new node
         if (l->type() == LookupType::NodeFwCheckUdp) {
             if (m_udpCandidates.size() < 64) m_udpCandidates.prepend(k);
             continue;
@@ -776,6 +785,10 @@ void KadNode::onRes(const Ctx &c, const QByteArray &p)
         if (added || m_routing->isAcceptable(k)) results.append(k);
     }
     if (!l->processResponse(this, c.ip, c.port, results)) { ++m_ctr.droppedUnsolicited; return; }
+    if (m_lookupsUnanswered > 0) {   // [kad-2] answers again after lookups that got none: the network is back
+        m_lookupsUnanswered = 0;
+        m_sparseReset = true;
+    }
     if (l->type() == LookupType::NodeFwCheckUdp) udpFwQueryNext();
 }
 
@@ -931,13 +944,28 @@ void KadNode::onFirewalledRes(const Ctx &c, const QByteArray &p)
         emit logMessage(QStringLiteral("our public IP is %1 (from %2)").arg(userText(kadIpToString(ip)), userText(kadIpToString(c.ip))));
         emit statusChanged();
     }
+    if (m_fwAsked.value(c.ip) == -2) return;   // [kad-2] its ACK came on our own connection: it counts for nothing
+    ++m_fwAnswers[c.ip];
     ++m_recheckIp;
 }
 
-void KadNode::onTcpFirewallAck(quint32 ed2kIp)
+void KadNode::onTcpFirewallAck(quint32 ed2kIp, bool theirConnection)
 {
     const quint32 ip = kadIpFromEd2k(ed2kIp);
     if (!m_fwAsked.contains(ip)) return;
+    const qint64 state = m_fwAsked.value(ip);
+    if (state == -1) return;   // [kad-2] its ACK was counted: one per tester (before, a repeated one counted again)
+    if (!theirConnection) {
+        // [kad-2] the tester had a connection with us that WE opened and sent the ACK there (aMule reuses it,
+        // ClientList.cpp RequestTCP / BaseClient.cpp ConnectionEstablished): it says nothing about our port. Neither
+        // open nor firewalled: this tester's answer is taken back (or never counted), so the check asks one more node
+        if (state == -2) return;
+        m_fwAsked[ip] = -2;
+        m_recheckIp = qMax(0, m_recheckIp - m_fwAnswers.take(ip));
+        emit logMessage(QStringLiteral("TCP firewall check: the answer of %1 came on a connection we opened, not counted")
+                            .arg(userText(kadIpToString(ip))));
+        return;
+    }
     m_fwAsked[ip] = -1;   // counted (an ACK per asked IP)
     const bool was = firewalled();
     ++m_fwAcks;
@@ -1138,6 +1166,7 @@ Lookup *KadNode::startLookup(LookupType type, const KadId &target)
     if (start.isEmpty()) return nullptr;
     auto *l = new Lookup(type, target, m_id, m_host->kadNowSecs(), m_nextLookupId++);
     m_lookups.insert(target, l);
+    ++m_ctr.lookups;   // [kad-2]
     l->start(this, start);
     return l;
 }
@@ -1623,6 +1652,7 @@ void KadNode::firewallTick(qint64 now)
         m_fwAcks = 0;
         m_recheckIp = 0;
         m_fwAsked.clear();
+        m_fwAnswers.clear();
         // UDP recheck
         m_udpLastState = m_udpFirewalled;
         m_udpChecksRunning = m_udpChecksFinished = 0;
@@ -1680,14 +1710,39 @@ void KadNode::tick()
                           c.version >= KADEMLIA_VERSION6_49aBETA ? &c.id : nullptr, false);
         },
         [this](const KadId &t) { startLookup(LookupType::Node, t); });
+    // [kad-2] a sparse table: the self and the random lookups below come often while they find new contacts, then
+    // less and less (doubling) in a network that has no more to give (3 nodes, a LAN): aMule allows 10 KADEMLIA2_REQ
+    // per minute from one address (PacketTracking.cpp). A new contact, from anywhere, brings them back
+    const quint64 added = m_routing->addedTotal();
+    const bool isConnected = connected();
+    if (isConnected && !m_sparseWasConnected) m_sparseReset = true;   // connected again (after 20 min without contact)
+    m_sparseWasConnected = isConnected;
+    if (m_sparseReset) {   // as a new contact
+        m_sparseReset = false;
+        ++m_ctr.sparseResets;
+        m_selfAddedMark = m_sparseAddedMark = ~added;
+    }
+    if (contacts() < 30 && added != m_selfAddedMark) m_nextSelfLookup = qMin(m_nextSelfLookup, now + 60);
+    if (contacts() < 30 && added != m_sparseAddedMark) m_nextSparseLookup = qMin(m_nextSparseLookup, now + 10);
     if (now >= m_nextSelfLookup && contacts() > 0) {
-        if (startLookup(LookupType::NodeComplete, m_id)) m_nextSelfLookup = now + (contacts() < 30 ? 60 : 4 * 3600);
-        else m_nextSelfLookup = now + 10;
+        if (startLookup(LookupType::NodeComplete, m_id)) {
+            if (contacts() < 30) {
+                m_selfEvery = added != m_selfAddedMark ? 60 : qMin<qint64>(m_selfEvery * 2, 4 * 3600);
+                m_selfAddedMark = added;
+                m_nextSelfLookup = now + m_selfEvery;
+            } else {
+                m_nextSelfLookup = now + 4 * 3600;
+            }
+        } else {
+            m_nextSelfLookup = now + 10;
+        }
     }
     // sparse table (fresh network, LAN, just bootstrapped): a random lookup every 10 s; the zone
     // big timers alone would do only one per zone and hour
     if (contacts() > 0 && contacts() < 30 && now >= m_nextSparseLookup) {
-        m_nextSparseLookup = now + 10;
+        m_sparseEvery = added != m_sparseAddedMark ? 10 : qMin<qint64>(m_sparseEvery * 2, 3600);
+        m_sparseAddedMark = added;
+        m_nextSparseLookup = now + m_sparseEvery;
         startLookup(LookupType::Node, KadId::random());
     }
     // lookups
@@ -1696,6 +1751,7 @@ void KadNode::tick()
         Lookup *l = m_lookups.value(t);
         if (!l) continue;
         if (l->maintain(this, now) == 2) {
+            if (l->requestsSent() > 0 && !l->answered()) ++m_lookupsUnanswered;   // [kad-2]
             m_lookups.remove(t);
             lookupFinished(l);
             delete l;

@@ -63,6 +63,8 @@ struct KadCounters {
     quint64 keywordPublishes = 0, sourcePublishes = 0;   // PUBLISH_RES received for our publishes
     quint64 keywordsPublished = 0, filesPublished = 0;   // keyword / file lookups that got ≥ 1 PUBLISH_RES
     quint64 buddyRequests = 0, buddyOffers = 0;          // FINDBUDDY_REQ sent / FINDBUDDY_RES received
+    quint64 lookups = 0;                                 // [kad-2] lookups started (every kind)
+    quint64 sparseResets = 0;                            // [kad-2] the sparse lookups back to 10 s / 60 s, not by a new contact
 };
 
 class KadHost {
@@ -177,7 +179,8 @@ public:
     QList<mx::MemoryUse> memoryUse() const;   // [iss-11]
 
     // ---- TCP-side events (via the host)
-    void onTcpFirewallAck(quint32 ed2kIp);
+    // [kad-2] theirConnection: the ACK came on a connection the tester opened to us (only that one proves our port)
+    void onTcpFirewallAck(quint32 ed2kIp, bool theirConnection);
     // a peer asked us (OP_FWCHECKUDPREQ) to test its UDP ports
     void answerUdpFirewallCheck(quint32 ed2kIp, quint16 internPort, quint16 externPort, quint32 senderKey, bool alreadyKnown);
     void onUdpFirewallCheckFailed(quint32 ed2kIp);
@@ -283,6 +286,15 @@ private:
     bool m_publishAllowed = false;
     qint64 m_nextSelfLookup = 0, m_nextFirewallCheck = 0, m_nextFindBuddy = 0, m_nextExternPortLookup = 0;
     qint64 m_nextSave = 0, m_nextBootstrap = 0, m_nextSparseLookup = 0, m_nextPublishKey = 0, m_nextPublishSrc = 0, m_nextSourceSearch = 0;
+    // [kad-2] below 30 contacts: the intervals of the random and the self lookup, doubled while the table gains no
+    // new contact (up to eMule's own timers: a zone's random lookup each hour, the self lookup each 4 hours)
+    qint64 m_sparseEvery = 10, m_selfEvery = 60;
+    quint64 m_sparseAddedMark = 0, m_selfAddedMark = 0;
+    // back to the short intervals at the next tick: a KADEMLIA2_REQ from a node not in the table, connected again
+    // (after a time without contact), a lookup answered after lookups that got no answer
+    bool m_sparseReset = false;
+    bool m_sparseWasConnected = false;
+    int m_lookupsUnanswered = 0;        // lookups in a row that ended with requests sent and no answer
     quint32 m_kadIp = 0;             // host order
     // TCP firewall check
     int m_recheckIp = 0;             // FIREWALLED_RES received this round
@@ -290,7 +302,9 @@ private:
     bool m_lastFirewallState = true;
     bool m_fwHadVerdict = false;     // [diag-1] a check round finished with a verdict
     bool m_buddySearchFailed = false;   // [iss-11] L-c a buddy search ended without one (since the last buddy)
-    QHash<quint32, qint64> m_fwAsked;   // host ip -> ms (FIREWALLED(2)_REQ sent)
+    QHash<quint32, qint64> m_fwAsked;   // host ip -> ms (FIREWALLED(2)_REQ sent); -1 its ACK counted, -2 its ACK came
+                                        // on a connection we opened ([kad-2]: the tester counts for nothing)
+    QHash<quint32, int> m_fwAnswers;    // [kad-2] FIREWALLED_RES counted in m_recheckIp, per tester
     // UDP firewall test
     bool m_udpFirewalled = false, m_udpLastState = false, m_udpVerified = false, m_udpTimedOut = false;
     int m_udpChecksRunning = 0, m_udpChecksFinished = 0;

@@ -75,6 +75,9 @@ public:
     bool checkGlobalIpLimits(quint32 ip) const;
 
     int count() const { return m_count; }
+    // [kad-2] contacts that were new to the table since it was made (not a split or a merge moving them): the
+    // sparse network lookups back off while it does not grow
+    quint64 addedTotal() const { return m_added; }
     int zoneCount() const;      // leaves
     int maxDepth() const;
     quint32 estimateUsers() const;
@@ -106,6 +109,7 @@ private:
     KadId m_me;
     RoutingOptions m_opt;
     std::unique_ptr<Zone> m_root;
+    quint64 m_added = 0;
     QHash<quint32, int> m_ipCount;      // per IP
     QHash<quint32, int> m_subnetCount;  // per /24
     int m_count = 0;

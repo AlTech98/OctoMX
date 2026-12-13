@@ -213,7 +213,9 @@ bool RoutingTable::addToZone(Zone *z, std::unique_ptr<Contact> &c, bool &update,
     if (int(z->bin.size()) < K) {
         update = false;
         if (m_count >= m_opt.maxContacts) return false;
-        return binAdd(z, c);
+        if (!binAdd(z, c)) return false;
+        ++m_added;   // [kad-2]
+        return true;
     }
     if (canSplit(z)) {
         split(z);
