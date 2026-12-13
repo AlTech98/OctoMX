@@ -5,6 +5,8 @@
 // with its three plural forms, the bundled Tahoma draws Cyrillic (regular and bold, the Windows / Linux and the
 // macOS copies), Cyrillic accelerators and names work, and the settings search finds a setting by a word of
 // the language and by the English word in every language.
+#include <memory>
+
 #include <QtCore/QFile>
 #include <QtCore/QProcess>
 #include <QtCore/QTemporaryDir>
@@ -40,11 +42,14 @@
 #include "ui/dialogs/rename_dialog.h"
 #include "ui/dialogs/settings_themes.h"
 #include "ui/kit/fit_check.h"
+#include "ui/kit/fit_layout.h"
+#include "ui/kit/scale.h"
 #include "ui/kit/theme.h"
 #include "ui/kit/theme_manager.h"
 #include "ui/kit/translation.h"
 #include "ui/kit/widgets.h"
 #include "ui/models/search_model.h"
+#include "ui/main_window.h"
 
 using namespace mx;
 using namespace mx::ui;
@@ -494,6 +499,122 @@ private slots:
         QCOMPARE(got, QString(tr).replace(QLatin1String("%1"), QStringLiteral("3")).replace(QLatin1String("%2"), QStringLiteral("Zqx reason")));
         translation::setLanguage(QStringLiteral("en"));
         coretext::clearCache();
+    }
+
+    // [lang-3] the row of page buttons: a button whose text needs more than its even share takes the room from
+    // the buttons that have spare room; the row keeps its length, and a row whose texts fit stays the classic one
+    void pageRowSharesItsRoom()
+    {
+        using fit::shareRow;
+        QCOMPARE(shareRow({50, 60, 70}, 80), (QList<int>{80, 80, 80}));             // every text fits: the classic row
+        QCOMPARE(shareRow({50, 80, 70}, 80), (QList<int>{80, 80, 80}));             // a text that just fits
+        QCOMPARE(shareRow({50, 100, 60, 70}, 80), (QList<int>{74, 100, 73, 73}));   // the others share the rest
+        QCOMPARE(shareRow({79, 100, 60, 70}, 80), (QList<int>{79, 100, 71, 70}));   // never below a button's own need
+        QCOMPARE(shareRow({50, 100, 97, 70}, 80), (QList<int>{53, 100, 97, 70}));   // two need more
+        QCOMPARE(shareRow({50, 120, 130, 60}, 80), (QList<int>{50, 105, 105, 60})); // too long together: the long ones share
+        QCOMPARE(shareRow({}, 80), QList<int>());
+    }
+
+    // the page buttons fit in all seven languages at 100, 125 and 150 % in the window sizes of 1,024, 1,280 and
+    // 1,366 px wide screens (the first-run size, the fit detector's size, the whole screen; a scale the screen
+    // does not allow is left out), and English keeps the classic even row to the pixel at every width
+    void pageRowFitsInEveryLanguage()
+    {
+        if (m_probe)
+            QSKIP("probe run");
+        core();
+        const double was = uiScale();
+        struct Screen {
+            int w, h;
+        };
+        const Screen screens[] = {{1024, 768}, {1280, 800}, {1366, 768}};
+        QStringList bad;
+        int checked = 0, shared = 0;
+        for (const double f : {1.0, 1.25, 1.5}) {
+            setUiScale(f);
+            installClassicLook(qApp);
+            for (const QString &l : {QStringLiteral("en"), QStringLiteral("it"), QStringLiteral("es"), QStringLiteral("fr"),
+                                     QStringLiteral("de"), QStringLiteral("pt_BR"), QStringLiteral("ru")}) {
+                QVERIFY(translation::setLanguage(l));
+                auto mw = std::make_unique<MainWindow>(m_core);
+                mw->show();
+                QVERIFY(QTest::qWaitForWindowExposed(mw.get()));
+                QList<int> widths;
+                for (const Screen &sc : screens) {
+                    if (f > maxScaleForArea(QSize(sc.w, sc.h - 40)))   // a work area above a 40-px task bar
+                        continue;
+                    widths << qMin(S(800), sc.w - S(8)) << qMin(S(1024), sc.w - S(8)) << sc.w;
+                }
+                const QStringList ids = {QStringLiteral("networks"), QStringLiteral("shared"), QStringLiteral("search"), QStringLiteral("transfers"),
+                                         QStringLiteral("bandwidth"), QStringLiteral("chat"), QStringLiteral("hotlist")};
+                for (const int want : std::as_const(widths)) {
+                    const int w = qMax(want, mw->minimumWidth());
+                    mw->resize(w, S(600));
+                    QCoreApplication::processEvents();
+                    QCOMPARE(mw->width(), w);
+                    ++checked;
+                    const QString at = QStringLiteral("%1 %2 % %3 px").arg(l).arg(qRound(f * 100)).arg(w);
+                    for (const fit::Finding &x : fit::check(mw.get(), false))
+                        if (x.kind == fit::Kind::Cut && x.widget && x.widget->objectName().startsWith(QLatin1String("btn_")))
+                            bad << at + QStringLiteral(": ") + x.describe();
+                    // the classic row: seven even buttons from x 2 to the end of the band
+                    const int pitch = qBound(S(98), (w - S(2) - S(2)) / 7, S(154)), gap = S(4);
+                    bool classic = true, anyNeedsMore = false;
+                    for (int i = 0; i < ids.size(); ++i) {
+                        const ThinButton *b = mw->pageButton(ids.at(i));
+                        QVERIFY(b);
+                        classic = classic && b->geometry() == QRect(S(2) + pitch * i, S(27), pitch - gap, S(21));
+                        anyNeedsMore = anyNeedsMore || S(2) + S(16) + S(3) + b->fontMetrics().horizontalAdvance(b->text()) + uiLine() > pitch - gap;
+                    }
+                    QVERIFY2(classic || (l != QLatin1String("en") && anyNeedsMore), qPrintable(at + QStringLiteral(": not the classic row")));
+                    shared += classic ? 0 : 1;
+                    // the row ends where the classic one ends (the Help button above lines up with it)
+                    QCOMPARE(mw->pageButton(ids.last())->geometry().right(), S(2) + pitch * 7 - gap - 1);
+                }
+            }
+        }
+        translation::setLanguage(QStringLiteral("en"));
+        setUiScale(was);
+        installClassicLook(qApp);
+        qInfo("%d rows checked, %d of them shared out", checked, shared);
+        QVERIFY(checked >= 7 * 21);
+        QVERIFY2(bad.isEmpty(), qPrintable(bad.join(QLatin1Char('\n'))));
+    }
+
+    // the case the fit run under wine found: Brazilian Portuguese at 150 % on a 1,280-px screen, the window the
+    // program opens there at first (1,268 px): "Arquivos compartilhados" needs 151 px of text room, an even
+    // share gives 142; the row now gives it what it needs and ends where it ended
+    void brazilianSharedFilesAt150On1280()
+    {
+        if (m_probe)
+            QSKIP("probe run");
+        core();
+        const double was = uiScale();
+        setUiScale(1.5);
+        installClassicLook(qApp);
+        QVERIFY(translation::setLanguage(QStringLiteral("pt_BR")));
+        {
+            MainWindow mw(m_core);
+            mw.show();
+            QVERIFY(QTest::qWaitForWindowExposed(&mw));
+            const int w = qMin(S(1024), 1280 - S(8));
+            QCOMPARE(w, 1268);
+            mw.resize(w, S(600));
+            QCoreApplication::processEvents();
+            const ThinButton *b = mw.pageButton(QStringLiteral("shared"));
+            QCOMPARE(b->text(), QStringLiteral("Arquivos compartilhados"));
+            const int textRoom = b->width() - S(2) - S(16) - S(3) - uiLine();
+            const int need = b->fontMetrics().horizontalAdvance(b->text());
+            const int pitch = (w - S(4)) / 7, evenRoom = pitch - S(4) - S(2) - S(16) - S(3) - uiLine();
+            QVERIFY2(evenRoom < need, qPrintable(QStringLiteral("even %1, need %2").arg(evenRoom).arg(need)));   // the case is real
+            QVERIFY2(textRoom >= need, qPrintable(QStringLiteral("has %1, needs %2").arg(textRoom).arg(need)));
+            for (const fit::Finding &x : fit::check(&mw, false))
+                QVERIFY2(!(x.widget && x.widget->objectName().startsWith(QLatin1String("btn_"))), qPrintable(x.describe()));
+            QCOMPARE(mw.pageButton(QStringLiteral("hotlist"))->geometry().right(), S(2) + pitch * 7 - S(4) - 1);
+        }
+        translation::setLanguage(QStringLiteral("en"));
+        setUiScale(was);
+        installClassicLook(qApp);
     }
 
     // the bundled Tahoma has the Russian alphabet in regular and bold, and in the macOS copies; a Russian

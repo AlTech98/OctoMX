@@ -18,6 +18,10 @@
 // --only     only the windows whose name matches
 // --wider <percent>  [mac-fit] every glyph of the interface font that much wider (110 = 10 % wider): finds on
 //            Linux the texts that fit only by a few pixels and are cut with another system's font (macOS)
+// --screen <width>x<height>  [lang-3] the size of the offscreen screen (default 2560x1600): the main window then
+//            takes the room the program gives it on such a screen at first (1024x689 design px, never more than
+//            the screen's work area less a title bar and borders), and the scale is never more than the screen
+//            allows (applyUiScale), as in the program. "1280x800 at 150 %" is a laptop the fit run under wine found
 // --outline  [mac-fit] the font drawn as macOS draws it: its outlines without hinting at 100 % too (Linux and
 //            Windows use its 11-px bitmaps there)
 // --markup   [lang-1, iss-13] every translation of the run is replaced by markup ("<img src=...>", "<a href=...>",
@@ -560,12 +564,19 @@ int main(int argc, char **argv)
     const QCommandLineOption oMarkup(QStringLiteral("markup"), QStringLiteral("every translation is markup before its text"));
     const QCommandLineOption oOutline(QStringLiteral("outline"), QStringLiteral("outlines without hinting, as macOS"));
     const QCommandLineOption oWider(QStringLiteral("wider"), QStringLiteral("glyph width in percent"), QStringLiteral("pct"), QStringLiteral("100"));
-    cl.addOptions({oLang, oScale, oShots, oReport, oStrict, oOnly, oStrictU, oKnown, oMarkup, oWider, oOutline});
+    const QCommandLineOption oScreen(QStringLiteral("screen"), QStringLiteral("screen size"), QStringLiteral("WxH"), QStringLiteral("2560x1600"));
+    cl.addOptions({oLang, oScale, oShots, oReport, oStrict, oOnly, oStrictU, oKnown, oMarkup, oWider, oOutline, oScreen});
     cl.parse(rawArgs);
     g.lang = cl.value(oLang);
     g.scale = cl.value(oScale).toInt();
     g.only = QRegularExpression(cl.value(oOnly));
     g.markup = cl.isSet(oMarkup);
+    const QStringList screenWH = cl.value(oScreen).split(QLatin1Char('x'));
+    const int screenW = screenWH.value(0).toInt(), screenH = screenWH.value(1).toInt();
+    if (screenW < 640 || screenH < 480) {
+        fprintf(stderr, "--screen: <width>x<height>, at least 640x480\n");
+        return 2;
+    }
     setGlyphWidthForTests(cl.value(oWider).toInt());   // [mac-fit] before the first font is made
     setOutlineGlyphsForTests(cl.isSet(oOutline));
     MarkupWatch watch;   // counts only in a --markup run (no other name holds its mark)
@@ -579,8 +590,9 @@ int main(int argc, char **argv)
         const QString cfg = screenDir.filePath(QStringLiteral("screen.json"));
         QFile f(cfg);
         if (f.open(QIODevice::WriteOnly))
-            f.write("{ \"synchronousWindowSystemEvents\": false, \"windowFrameMargins\": false, \"screens\": [ { \"name\": \"fit\", "
-                    "\"x\": 0, \"y\": 0, \"width\": 2560, \"height\": 1600, \"logicalDpi\": 96, \"logicalBaseDpi\": 96, \"dpr\": 1 } ] }");
+            f.write(QStringLiteral("{ \"synchronousWindowSystemEvents\": false, \"windowFrameMargins\": false, \"screens\": [ { \"name\": \"fit\", "
+                                   "\"x\": 0, \"y\": 0, \"width\": %1, \"height\": %2, \"logicalDpi\": 96, \"logicalBaseDpi\": 96, \"dpr\": 1 } ] }")
+                        .arg(screenW).arg(screenH).toUtf8());
         f.close();
 #ifdef Q_OS_WIN
         // [wine-fit] Qt cuts the platform's arguments at every ':', so "C:\...\screen.json" was the file "C": a
@@ -631,8 +643,13 @@ int main(int argc, char **argv)
         QDir().mkpath(g.shotsDir);
     }
     auto *mw = new MainWindow(core);
-    mw->resize(SS(1024, 689));
+    QSize mwSize = SS(1024, 689);
+    if (cl.isSet(oScreen))   // [lang-3] as MainWindow's first-run size: never beyond the work area
+        mwSize = mwSize.boundedTo(QGuiApplication::primaryScreen()->availableGeometry().size() - SS(8, 31)).expandedTo(mw->minimumSize());
+    mw->resize(mwSize);
     mw->move(0, 0);
+    fprintf(stderr, "scale %d %%, screen %s, main window %dx%d\n", qRound(uiScale() * 100), qPrintable(cl.value(oScreen)),
+            mwSize.width(), mwSize.height());
     mw->show();
     settle(400);
     runAll(core, mw);

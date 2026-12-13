@@ -428,7 +428,7 @@ ShownText discoveryFailureText(const DiscoveryFacts &f)
         const QStringList ad = f.adapters;
         tried << (f.searchSkipped ? MX_TT("did not search itself (test switch MX_UPNP_FORCE_WINDOWS)")
                   : ad.isEmpty() ? MX_TT("searched for a UPnP router, but no adapter had an IPv4 address")
-                               : MX_TT("searched for a UPnP router on %1 (%2)").arg(typedNoun(ad.size(), MX_TR("adapter"))).user(ad.join(QStringLiteral(", "))));
+                               : /*: Connection Test, why no router was found: what was tried. %n: the network adapters searched on; %1: their names ("eth0, wlan0") */ MX_TN("searched for a UPnP router on %n adapter (%1)", "searched for a UPnP router on %n adapters (%1)", ad.size()).user(ad.join(QStringLiteral(", "))));
         if (f.unicastTried && !f.gateway.isEmpty()) tried << MX_TT("asked the gateway %1 directly").user(f.gateway);
         if (f.cacheTried) tried << MX_TT("tried the router address remembered from before");
         if (f.notifyListening) tried << MX_TT("listened for router announcements");

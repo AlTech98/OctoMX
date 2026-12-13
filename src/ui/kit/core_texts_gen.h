@@ -338,7 +338,6 @@ static const char *const kCoreTexts[] = {
     QT_TRANSLATE_NOOP("CoreText", "Connected: %1, %2 online"),
     QT_TRANSLATE_NOOP("CoreText", "Connecting"),
     QT_TRANSLATE_NOOP("CoreText", "Connecting to %1..."),
-    QT_TRANSLATE_NOOP("CoreText", "Connecting to %1...; %2"),
     QT_TRANSLATE_NOOP("CoreText", "Connecting to Remote User"),
     QT_TRANSLATE_NOOP("CoreText", "Connecting to the DHT..."),
     QT_TRANSLATE_NOOP("CoreText", "Connecting to the I2P network"),
@@ -1489,9 +1488,7 @@ static const char *const kCoreTexts[] = {
     QT_TRANSLATE_NOOP("CoreText", "router without internet address"),
     QT_TRANSLATE_NOOP("CoreText", "schedule in force"),
     QT_TRANSLATE_NOOP("CoreText", "scrape %1, %2"),
-    QT_TRANSLATE_NOOP("CoreText", "searched for a UPnP router on %1 (%2)"),
     QT_TRANSLATE_NOOP("CoreText", "searched for a UPnP router, but no adapter had an IPv4 address"),
-    QT_TRANSLATE_NOOP("CoreText", "searched on %1, %2"),
     QT_TRANSLATE_NOOP("CoreText", "seeding of finished torrents is off (Settings, Torrent Seeding)"),
     QT_TRANSLATE_NOOP("CoreText", "self-signed, valid from %1"),
     QT_TRANSLATE_NOOP("CoreText", "send buffer overflow"),
@@ -1654,7 +1651,6 @@ static const char *const kCoreTexts[] = {
 };
 static const CoreNoun kCoreNouns[] = {
     {QT_TRANSLATE_N_NOOP("CoreText", "%n DHT node(s)"), "DHT node", "DHT nodes"},
-    {QT_TRANSLATE_N_NOOP("CoreText", "%n adapter(s)"), "adapter", "adapters"},
     {QT_TRANSLATE_N_NOOP("CoreText", "%n address(s)"), "address", "addresses"},
     {QT_TRANSLATE_N_NOOP("CoreText", "%n answer(s)"), "answer", "answers"},
     {QT_TRANSLATE_N_NOOP("CoreText", "%n attempt(s)"), "attempt", "attempts"},
@@ -1684,7 +1680,6 @@ static const CoreNoun kCoreNouns[] = {
     {QT_TRANSLATE_N_NOOP("CoreText", "%n primary link(s)"), "primary link", "primary links"},
     {QT_TRANSLATE_N_NOOP("CoreText", "%n result(s)"), "result", "results"},
     {QT_TRANSLATE_N_NOOP("CoreText", "%n seed(s)"), "seed", "seeds"},
-    {QT_TRANSLATE_N_NOOP("CoreText", "%n server(s)"), "server", "servers"},
     {QT_TRANSLATE_N_NOOP("CoreText", "%n shared file(s)"), "shared file", "shared files"},
     {QT_TRANSLATE_N_NOOP("CoreText", "%n source(s)"), "source", "sources"},
     {QT_TRANSLATE_N_NOOP("CoreText", "%n torrent(s)"), "torrent", "torrents"},
@@ -1822,6 +1817,10 @@ static const CoreCounted kCoreCounted[] = {
     //: download sources (Transfers, the "+ 3 more sources" row of a download: the sources not shown one per row): waiting
     {QT_TRANSLATE_N_NOOP3("CoreText", "%n waiting", "sources"), "%n waiting"},
     {{QT_TRANSLATE_N_NOOP("CoreText", "0 of %n indexes responding"), ""}, "0 of %n index responding"},
+    //: Networks, the eD2k status while it connects. %n: the servers it tries at once
+    {{QT_TRANSLATE_N_NOOP("CoreText", "Connecting to %n servers..."), ""}, "Connecting to %n server..."},
+    //: Networks, the eD2k status while it connects. %n: the servers it tries at once; %1: a note (why the last server failed)
+    {{QT_TRANSLATE_N_NOOP("CoreText", "Connecting to %n servers...; %1"), ""}, "Connecting to %n server...; %1"},
     {{QT_TRANSLATE_N_NOOP("CoreText", "Connecting to the swarm (%n peers known)..."), ""}, "Connecting to the swarm (%n peer known)..."},
     {{QT_TRANSLATE_N_NOOP("CoreText", "Connecting... (%1 of %n ultrapeers)"), ""}, "Connecting... (%1 of %n ultrapeer)"},
     {{QT_TRANSLATE_N_NOOP("CoreText", "Connecting... (%n hosts known)"), ""}, "Connecting... (%n host known)"},
@@ -1847,6 +1846,10 @@ static const CoreCounted kCoreCounted[] = {
     //: Connection Test, Gnutella, Encryption (TLS). %n: outgoing connections set up with TLS; %1: all outgoing connections that tried TLS
     {{QT_TRANSLATE_N_NOOP("CoreText", "outgoing TLS %n of %1 worked"), ""}, "outgoing TLS %n of %1 worked"},
     {{QT_TRANSLATE_N_NOOP("CoreText", "same complete-source count (%1) on %n different eD2k files"), ""}, "same complete-source count (%1) on %n different eD2k file"},
+    //: Connection Test, why no router was found: what was tried. %n: the network adapters searched on; %1: their names ("eth0, wlan0")
+    {{QT_TRANSLATE_N_NOOP("CoreText", "searched for a UPnP router on %n adapters (%1)"), ""}, "searched for a UPnP router on %n adapter (%1)"},
+    //: Connection Test, Router (UPnP / NAT-PMP), Not found. %n: the network adapters searched on; %1: the answers ("2 answers from other devices", "nothing answered")
+    {{QT_TRANSLATE_N_NOOP("CoreText", "searched on %n adapters, %1"), ""}, "searched on %n adapter, %1"},
 };
 // the kind of each place of a template, %1 first (see tools/lang/collect.py): t = a text of ours,
 // n = a number or size, e = ours or other text, o = shown as it is (every place not listed here)
@@ -2008,7 +2011,6 @@ static const CorePlaces kCorePlaces[] = {
     {"Connected: %1", "t"},
     {"Connected: %1, %2", "tt"},
     {"Connected: %1, %2 online", "tt"},
-    {"Connecting to %1...; %2", "tt"},
     {"Connecting... (%1)", "t"},
     {"Connecting... (DHT: %1, no rats-search peers found yet)", "t"},
     {"Connecting... (DHT: 0 nodes after %1 s: is UDP blocked?)", "n"},
@@ -2244,8 +2246,6 @@ static const CorePlaces kCorePlaces[] = {
     {"protocol error: %1", "t"},
     {"response larger than %1", "t"},
     {"scrape %1, %2", "tt"},
-    {"searched for a UPnP router on %1 (%2)", "to"},
-    {"searched on %1, %2", "tt"},
     {"server %1 assigned a LowID (%2): it could not connect back to TCP port %3", "onn"},
     {"short response (%1 of %2)", "nt"},
     {"size does not match %1 kbps × %2 s", "nn"},
@@ -2383,7 +2383,6 @@ static const char *const kTypedOnly[] = {
     "Connected: %1",
     "Connected: %1, %2 online",
     "Connecting to %1...",
-    "Connecting to %1...; %2",
     "Connecting... (%1)",
     "Connecting... (DHT: %1, no rats-search peers found yet)",
     "Connecting... (DHT: 0 nodes after %1 s: is UDP blocked?)",
@@ -2604,8 +2603,6 @@ static const char *const kTypedOnly[] = {
     "reported by %1",
     "response larger than %1",
     "scrape %1, %2",
-    "searched for a UPnP router on %1 (%2)",
-    "searched on %1, %2",
     "server %1 assigned a HighID",
     "size does not match %1 kbps × %2 s",
     "size mismatch (%1 != %2)",

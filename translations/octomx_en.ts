@@ -1072,10 +1072,6 @@
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Connecting to %1...; %2</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>Connecting to Remote User</source>
         <translation type="unfinished"></translation>
     </message>
@@ -3119,11 +3115,43 @@
         </translation>
     </message>
     <message numerus="yes">
+        <source>Connecting to %n servers...</source>
+        <extracomment>Networks, the eD2k status while it connects. %n: the servers it tries at once</extracomment>
+        <translation>
+            <numerusform>Connecting to %n server...</numerusform>
+            <numerusform>Connecting to %n servers...</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>Connecting to %n servers...; %1</source>
+        <extracomment>Networks, the eD2k status while it connects. %n: the servers it tries at once; %1: a note (why the last server failed)</extracomment>
+        <translation>
+            <numerusform>Connecting to %n server...; %1</numerusform>
+            <numerusform>Connecting to %n servers...; %1</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
         <source>Peers close the connection during the handshake (%1 of %n tried): check Settings, BitTorrent, Encryption (Prefer encryption works with everybody, Require encryption does not).</source>
         <extracomment>%n: connection attempts to peers; %1: those the peer closed during the handshake. A download&apos;s diagnosis (Transfers, the tool tip of the download; Connection Test, the download&apos;s Diagnosis). The settings named as the Settings window names them: the BitTorrent page, its Encryption box and its choices Prefer encryption and Require encryption</extracomment>
         <translation>
             <numerusform>Peers close the connection during the handshake (%1 of %n tried): check Settings, BitTorrent, Encryption (Prefer encryption works with everybody, Require encryption does not).</numerusform>
             <numerusform>Peers close the connection during the handshake (%1 of %n tried): check Settings, BitTorrent, Encryption (Prefer encryption works with everybody, Require encryption does not).</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>searched for a UPnP router on %n adapters (%1)</source>
+        <extracomment>Connection Test, why no router was found: what was tried. %n: the network adapters searched on; %1: their names (&quot;eth0, wlan0&quot;)</extracomment>
+        <translation>
+            <numerusform>searched for a UPnP router on %n adapter (%1)</numerusform>
+            <numerusform>searched for a UPnP router on %n adapters (%1)</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>searched on %n adapters, %1</source>
+        <extracomment>Connection Test, Router (UPnP / NAT-PMP), Not found. %n: the network adapters searched on; %1: the answers (&quot;2 answers from other devices&quot;, &quot;nothing answered&quot;)</extracomment>
+        <translation>
+            <numerusform>searched on %n adapter, %1</numerusform>
+            <numerusform>searched on %n adapters, %1</numerusform>
         </translation>
     </message>
     <message numerus="yes">
@@ -4725,15 +4753,7 @@
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>searched for a UPnP router on %1 (%2)</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>searched for a UPnP router, but no adapter had an IPv4 address</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>searched on %1, %2</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -5153,13 +5173,6 @@
         <translation type="unfinished"></translation>
     </message>
     <message numerus="yes">
-        <source>%n adapter(s)</source>
-        <translation>
-            <numerusform>%n adapter</numerusform>
-            <numerusform>%n adapters</numerusform>
-        </translation>
-    </message>
-    <message numerus="yes">
         <source>%n answer(s)</source>
         <translation>
             <numerusform>%n answer</numerusform>
@@ -5269,13 +5282,6 @@
         <translation>
             <numerusform>%n seed</numerusform>
             <numerusform>%n seeds</numerusform>
-        </translation>
-    </message>
-    <message numerus="yes">
-        <source>%n server(s)</source>
-        <translation>
-            <numerusform>%n server</numerusform>
-            <numerusform>%n servers</numerusform>
         </translation>
     </message>
     <message numerus="yes">

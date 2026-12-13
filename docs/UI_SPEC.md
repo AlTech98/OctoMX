@@ -1575,6 +1575,9 @@ Fidelity checks must treat these as intentional (the classic forms stay reachabl
   results" below.]
 * **Rows A / B**: the seven page buttons share the window width (94 px at the classic 682-px band,
   at most 150 px); the news bar fills row A up to Ignored / Settings / Help, which end with row B.
+  [lang-3] In a translation a page button whose name needs more than its even share gets it from the
+  buttons with spare room (which stay even among themselves); the row ends where it ends, and English,
+  or a row whose names fit, keeps the even row.
   Tab strips offer the window width before their slots shrink.
 * **Interface scale** (Settings ▸ Appearance ▸ Interface, wizard page 1): Automatic (the display's
   scale setting; 125 % / 150 % on a ≥ 2560 / ≥ 3200-px screen at 100 %; [iss-1] on X11 / Wayland at 100 % also

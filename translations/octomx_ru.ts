@@ -2457,10 +2457,6 @@
         <translation>Подключено: %1, в сети %2</translation>
     </message>
     <message>
-        <source>Connecting to %1...; %2</source>
-        <translation>Подключение к %1...; %2</translation>
-    </message>
-    <message>
         <source>DHT ping %1</source>
         <translation>DHT-пинг %1</translation>
     </message>
@@ -4956,16 +4952,8 @@
         <translation>scrape %1, %2</translation>
     </message>
     <message>
-        <source>searched for a UPnP router on %1 (%2)</source>
-        <translation>поиск UPnP-маршрутизатора через %1 (%2)</translation>
-    </message>
-    <message>
         <source>searched for a UPnP router, but no adapter had an IPv4 address</source>
         <translation>поиск UPnP-маршрутизатора: ни у одного адаптера нет адреса IPv4</translation>
-    </message>
-    <message>
-        <source>searched on %1, %2</source>
-        <translation>поиск через %1, %2</translation>
     </message>
     <message>
         <source>seeding of finished torrents is off (Settings, Torrent Seeding)</source>
@@ -5412,14 +5400,6 @@
         </translation>
     </message>
     <message numerus="yes">
-        <source>%n adapter(s)</source>
-        <translation>
-            <numerusform>%n адаптер</numerusform>
-            <numerusform>%n адаптера</numerusform>
-            <numerusform>%n адаптеров</numerusform>
-        </translation>
-    </message>
-    <message numerus="yes">
         <source>%n address(s)</source>
         <translation>
             <numerusform>%n адрес</numerusform>
@@ -5593,14 +5573,6 @@
             <numerusform>%n сид</numerusform>
             <numerusform>%n сида</numerusform>
             <numerusform>%n сидов</numerusform>
-        </translation>
-    </message>
-    <message numerus="yes">
-        <source>%n server(s)</source>
-        <translation>
-            <numerusform>%n сервер</numerusform>
-            <numerusform>%n сервера</numerusform>
-            <numerusform>%n серверов</numerusform>
         </translation>
     </message>
     <message numerus="yes">
@@ -7656,12 +7628,48 @@
         </translation>
     </message>
     <message numerus="yes">
+        <source>Connecting to %n servers...</source>
+        <extracomment>Networks, the eD2k status while it connects. %n: the servers it tries at once</extracomment>
+        <translation>
+            <numerusform>Подключение к %n серверу...</numerusform>
+            <numerusform>Подключение к %n серверам...</numerusform>
+            <numerusform>Подключение к %n серверам...</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>Connecting to %n servers...; %1</source>
+        <extracomment>Networks, the eD2k status while it connects. %n: the servers it tries at once; %1: a note (why the last server failed)</extracomment>
+        <translation>
+            <numerusform>Подключение к %n серверу...; %1</numerusform>
+            <numerusform>Подключение к %n серверам...; %1</numerusform>
+            <numerusform>Подключение к %n серверам...; %1</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
         <source>Peers close the connection during the handshake (%1 of %n tried): check Settings, BitTorrent, Encryption (Prefer encryption works with everybody, Require encryption does not).</source>
         <extracomment>%n: connection attempts to peers; %1: those the peer closed during the handshake. A download&apos;s diagnosis (Transfers, the tool tip of the download; Connection Test, the download&apos;s Diagnosis). The settings named as the Settings window names them: the BitTorrent page, its Encryption box and its choices Prefer encryption and Require encryption</extracomment>
         <translation>
             <numerusform>Пиры закрывают соединение во время рукопожатия (%1 из %n проверенного): проверьте «Настройки, BitTorrent, Шифрование» («Предпочитать шифрование» работает со всеми, «Требовать шифрование» нет).</numerusform>
             <numerusform>Пиры закрывают соединение во время рукопожатия (%1 из %n проверенных): проверьте «Настройки, BitTorrent, Шифрование» («Предпочитать шифрование» работает со всеми, «Требовать шифрование» нет).</numerusform>
             <numerusform>Пиры закрывают соединение во время рукопожатия (%1 из %n проверенных): проверьте «Настройки, BitTorrent, Шифрование» («Предпочитать шифрование» работает со всеми, «Требовать шифрование» нет).</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>searched for a UPnP router on %n adapters (%1)</source>
+        <extracomment>Connection Test, why no router was found: what was tried. %n: the network adapters searched on; %1: their names (&quot;eth0, wlan0&quot;)</extracomment>
+        <translation>
+            <numerusform>поиск UPnP-маршрутизатора через %n адаптер (%1)</numerusform>
+            <numerusform>поиск UPnP-маршрутизатора через %n адаптера (%1)</numerusform>
+            <numerusform>поиск UPnP-маршрутизатора через %n адаптеров (%1)</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>searched on %n adapters, %1</source>
+        <extracomment>Connection Test, Router (UPnP / NAT-PMP), Not found. %n: the network adapters searched on; %1: the answers (&quot;2 answers from other devices&quot;, &quot;nothing answered&quot;)</extracomment>
+        <translation>
+            <numerusform>поиск через %n адаптер, %1</numerusform>
+            <numerusform>поиск через %n адаптера, %1</numerusform>
+            <numerusform>поиск через %n адаптеров, %1</numerusform>
         </translation>
     </message>
     <message>

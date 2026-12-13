@@ -257,7 +257,9 @@ nicht („%n bekannt“, „%n verbunden“); Verben schon („%n wartet“ / �
 | primary link, rats-search link | primäre Verbindung, rats-search-Link | |
 | lookup | Abfrage | |
 | mapping (UPnP) | Zuordnung | |
-| a counted piece after a preposition (damage found in %2) | Klammer statt Präposition: „Schäden gefunden (%2)“ | der eingesetzte Teil steht im Nominativ |
+| a counted piece after a preposition (damage found in %2) | Bezeichnung mit Doppelpunkt statt Präposition: „Geprüft, Schäden gefunden: %1. Die beschädigten Daten ...“ | der eingesetzte Teil steht im Nominativ; keine Klammer um ihn, er hat oft selbst eine („3 Blöcke (1,5 MiB)“) |
+| a counted piece with an adjective after „von“ (%n of %1 published, %1 = „12 freigegebene Dateien“) | „%1, davon %n veröffentlicht“ | „von %1“ verlangte „freigegebenen“ |
+| the noun counted in the sentence after a preposition (Connecting to %n servers..., searched on %n adapters) | im Dativ schreiben: „Verbinde mit %n Server...“ / „Verbinde mit %n Servern...“, „auf %n Adapter“ / „auf %n Adaptern“ | 6.01: diese Texte zählen das Wort selbst, weil ein eingesetzter Teil den Fall nicht nehmen kann |
 | Pronomen, Artikel, Adjektive mit Endung | nach dem Gezählten im `<extracomment>`: „hat uns in ihrer Upload-Warteschlange“ (Quelle), „%n weiterer Peer“, „%n weitere Quelle“, „%n sonstiger“ (Versuch) | Partizipien bleiben gleich |
 | and %n more | Dateien: „und %n weitere“; gemischt (Dateien, Downloads, Torrents): „und noch %n“; Fehler, Tracker: „und %n weiterer“ / „und %n weitere“ | „and 1 more of this kind“ (Dateien) = „und 1 weitere dieser Art“ |
 | Available users: %1 + %2 | Verfügbare Benutzer: %1 + %2 | Bezeichnung, kein Wort nach der Summe |

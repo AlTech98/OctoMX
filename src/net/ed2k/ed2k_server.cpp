@@ -446,8 +446,9 @@ mx::TypedText ServerManager::statusText() const
         return MX_TT("Connecting to %1...").user(i >= 0 && !m_servers[i].name.isEmpty() ? m_servers[i].name : m_manualId);   // review 3: classic
     }
     if (!m_attempts.isEmpty())
-        return note.isEmpty() ? MX_TT("Connecting to %1...").arg(mx::typedNoun(m_attempts.size(), MX_TR("server")))
-                              : MX_TT("Connecting to %1...; %2").arg(mx::typedNoun(m_attempts.size(), MX_TR("server"))).arg(note);
+        // [lang-3] the servers are counted in the sentence: after "to" German and Russian decline the noun ("mit 3 Servern")
+        return note.isEmpty() ? /*: Networks, the eD2k status while it connects. %n: the servers it tries at once */ MX_TN("Connecting to %n server...", "Connecting to %n servers...", m_attempts.size())
+                              : /*: Networks, the eD2k status while it connects. %n: the servers it tries at once; %1: a note (why the last server failed) */ MX_TN("Connecting to %n server...; %1", "Connecting to %n servers...; %1", m_attempts.size()).arg(note);
     if (note.isEmpty()) return m_running ? MX_TT("Not connected") : MX_TT("Offline");
     return (m_running ? MX_TT("Not connected; %1") : MX_TT("Offline; %1")).arg(note);
 }

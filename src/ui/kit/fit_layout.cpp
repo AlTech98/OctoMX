@@ -3,6 +3,8 @@
 #include "ui/kit/fit_layout.h"
 #include "ui/kit/plain_text.h"
 
+#include <algorithm>
+
 #include <QtCore/QCoreApplication>
 #include <QtCore/QEvent>
 #include <QtCore/QPointer>
@@ -315,6 +317,64 @@ void setAutoFit(bool on)
 bool autoFit()
 {
     return g_on;
+}
+
+QList<int> shareRow(const QList<int> &needs, int each)
+{
+    const int n = int(needs.size());
+    QList<int> out(n, each);
+    bool cut = false;
+    qint64 sum = 0;
+    for (const int need : needs) {
+        cut = cut || need > each;
+        sum += qMax(0, need);
+    }
+    if (!cut || n == 0)
+        return out;   // the classic row
+    const qint64 total = qint64(each) * n;
+    QList<bool> fixed(n, false);
+    qint64 left = total;
+    int open = n;
+    if (sum <= total) {
+        // the buttons that need more than an even share of what is left get their need, until none does
+        for (bool again = true; again && open;) {
+            again = false;
+            const qint64 share = left / open;
+            for (int i = 0; i < n; ++i)
+                if (!fixed.at(i) && needs.at(i) > share) {
+                    fixed[i] = true;
+                    out[i] = needs.at(i);
+                    left -= needs.at(i);
+                    --open;
+                    again = true;
+                }
+        }
+    } else {
+        // too long together: the short texts keep their room (shortest first), the long ones share the rest
+        QList<int> order(n);
+        for (int i = 0; i < n; ++i)
+            order[i] = i;
+        std::stable_sort(order.begin(), order.end(), [&](int a, int b) { return needs.at(a) < needs.at(b); });
+        for (const int i : std::as_const(order)) {
+            if (qint64(qMax(0, needs.at(i))) * open > left)
+                break;
+            fixed[i] = true;
+            out[i] = qMax(0, needs.at(i));
+            left -= out.at(i);
+            --open;
+        }
+    }
+    // the others share what is left evenly (the odd pixels to the first ones): the row keeps its length
+    if (open) {
+        const qint64 share = left / open;
+        qint64 extra = left - share * open;
+        for (int i = 0; i < n; ++i)
+            if (!fixed.at(i)) {
+                out[i] = int(share) + (extra > 0 ? 1 : 0);
+                --extra;
+            }
+    }
+    return out;
 }
 
 int fitWindow(QWidget *top)

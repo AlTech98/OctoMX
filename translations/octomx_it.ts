@@ -1072,10 +1072,6 @@
         <translation>Connessione a %1 in corso...</translation>
     </message>
     <message>
-        <source>Connecting to %1...; %2</source>
-        <translation>Connessione a %1 in corso...; %2</translation>
-    </message>
-    <message>
         <source>Connecting to Remote User</source>
         <translation>Connessione all&apos;utente remoto</translation>
     </message>
@@ -3121,11 +3117,43 @@
         </translation>
     </message>
     <message numerus="yes">
+        <source>Connecting to %n servers...</source>
+        <extracomment>Networks, the eD2k status while it connects. %n: the servers it tries at once</extracomment>
+        <translation>
+            <numerusform>Connessione a %n server in corso...</numerusform>
+            <numerusform>Connessione a %n server in corso...</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>Connecting to %n servers...; %1</source>
+        <extracomment>Networks, the eD2k status while it connects. %n: the servers it tries at once; %1: a note (why the last server failed)</extracomment>
+        <translation>
+            <numerusform>Connessione a %n server in corso...; %1</numerusform>
+            <numerusform>Connessione a %n server in corso...; %1</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
         <source>Peers close the connection during the handshake (%1 of %n tried): check Settings, BitTorrent, Encryption (Prefer encryption works with everybody, Require encryption does not).</source>
         <extracomment>%n: connection attempts to peers; %1: those the peer closed during the handshake. A download&apos;s diagnosis (Transfers, the tool tip of the download; Connection Test, the download&apos;s Diagnosis). The settings named as the Settings window names them: the BitTorrent page, its Encryption box and its choices Prefer encryption and Require encryption</extracomment>
         <translation>
             <numerusform>I peer chiudono la connessione durante l&apos;handshake (%1 di %n provato): controlla Impostazioni, BitTorrent, Cifratura (Preferisci la cifratura funziona con tutti, Richiedi la cifratura no).</numerusform>
             <numerusform>I peer chiudono la connessione durante l&apos;handshake (%1 di %n provati): controlla Impostazioni, BitTorrent, Cifratura (Preferisci la cifratura funziona con tutti, Richiedi la cifratura no).</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>searched for a UPnP router on %n adapters (%1)</source>
+        <extracomment>Connection Test, why no router was found: what was tried. %n: the network adapters searched on; %1: their names (&quot;eth0, wlan0&quot;)</extracomment>
+        <translation>
+            <numerusform>cercato un router UPnP su %n scheda (%1)</numerusform>
+            <numerusform>cercato un router UPnP su %n schede (%1)</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>searched on %n adapters, %1</source>
+        <extracomment>Connection Test, Router (UPnP / NAT-PMP), Not found. %n: the network adapters searched on; %1: the answers (&quot;2 answers from other devices&quot;, &quot;nothing answered&quot;)</extracomment>
+        <translation>
+            <numerusform>cercato su %n scheda, %1</numerusform>
+            <numerusform>cercato su %n schede, %1</numerusform>
         </translation>
     </message>
     <message numerus="yes">
@@ -4727,16 +4755,8 @@
         <translation>scrape %1, %2</translation>
     </message>
     <message>
-        <source>searched for a UPnP router on %1 (%2)</source>
-        <translation>cercato un router UPnP su %1 (%2)</translation>
-    </message>
-    <message>
         <source>searched for a UPnP router, but no adapter had an IPv4 address</source>
         <translation>cercato un router UPnP, ma nessuna scheda aveva un indirizzo IPv4</translation>
-    </message>
-    <message>
-        <source>searched on %1, %2</source>
-        <translation>cercato su %1, %2</translation>
     </message>
     <message>
         <source>seeding of finished torrents is off (Settings, Torrent Seeding)</source>
@@ -5155,13 +5175,6 @@
         <translation>errore zlib</translation>
     </message>
     <message numerus="yes">
-        <source>%n adapter(s)</source>
-        <translation>
-            <numerusform>%n scheda</numerusform>
-            <numerusform>%n schede</numerusform>
-        </translation>
-    </message>
-    <message numerus="yes">
         <source>%n answer(s)</source>
         <translation>
             <numerusform>%n risposta</numerusform>
@@ -5271,13 +5284,6 @@
         <translation>
             <numerusform>%n seed</numerusform>
             <numerusform>%n seed</numerusform>
-        </translation>
-    </message>
-    <message numerus="yes">
-        <source>%n server(s)</source>
-        <translation>
-            <numerusform>%n server</numerusform>
-            <numerusform>%n server</numerusform>
         </translation>
     </message>
     <message numerus="yes">

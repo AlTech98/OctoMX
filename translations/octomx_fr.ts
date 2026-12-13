@@ -2438,10 +2438,6 @@
         <translation>Connecté : %1, %2 en ligne</translation>
     </message>
     <message>
-        <source>Connecting to %1...; %2</source>
-        <translation>Connexion à %1... ; %2</translation>
-    </message>
-    <message>
         <source>DHT ping %1</source>
         <translation>Ping DHT %1</translation>
     </message>
@@ -4856,16 +4852,8 @@
         <translation>scrape %1, %2</translation>
     </message>
     <message>
-        <source>searched for a UPnP router on %1 (%2)</source>
-        <translation>recherche d&apos;un routeur UPnP sur %1 (%2)</translation>
-    </message>
-    <message>
         <source>searched for a UPnP router, but no adapter had an IPv4 address</source>
         <translation>recherche d&apos;un routeur UPnP, mais aucune carte n&apos;avait d&apos;adresse IPv4</translation>
-    </message>
-    <message>
-        <source>searched on %1, %2</source>
-        <translation>recherche sur %1, %2</translation>
     </message>
     <message>
         <source>seeding of finished torrents is off (Settings, Torrent Seeding)</source>
@@ -5311,13 +5299,6 @@
         </translation>
     </message>
     <message numerus="yes">
-        <source>%n adapter(s)</source>
-        <translation>
-            <numerusform>%n carte</numerusform>
-            <numerusform>%n cartes</numerusform>
-        </translation>
-    </message>
-    <message numerus="yes">
         <source>%n address(s)</source>
         <translation>
             <numerusform>%n adresse</numerusform>
@@ -5469,13 +5450,6 @@
         <translation>
             <numerusform>%n seed</numerusform>
             <numerusform>%n seeds</numerusform>
-        </translation>
-    </message>
-    <message numerus="yes">
-        <source>%n server(s)</source>
-        <translation>
-            <numerusform>%n serveur</numerusform>
-            <numerusform>%n serveurs</numerusform>
         </translation>
     </message>
     <message numerus="yes">
@@ -7520,11 +7494,43 @@
         </translation>
     </message>
     <message numerus="yes">
+        <source>Connecting to %n servers...</source>
+        <extracomment>Networks, the eD2k status while it connects. %n: the servers it tries at once</extracomment>
+        <translation>
+            <numerusform>Connexion à %n serveur...</numerusform>
+            <numerusform>Connexion à %n serveurs...</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>Connecting to %n servers...; %1</source>
+        <extracomment>Networks, the eD2k status while it connects. %n: the servers it tries at once; %1: a note (why the last server failed)</extracomment>
+        <translation>
+            <numerusform>Connexion à %n serveur... ; %1</numerusform>
+            <numerusform>Connexion à %n serveurs... ; %1</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
         <source>Peers close the connection during the handshake (%1 of %n tried): check Settings, BitTorrent, Encryption (Prefer encryption works with everybody, Require encryption does not).</source>
         <extracomment>%n: connection attempts to peers; %1: those the peer closed during the handshake. A download&apos;s diagnosis (Transfers, the tool tip of the download; Connection Test, the download&apos;s Diagnosis). The settings named as the Settings window names them: the BitTorrent page, its Encryption box and its choices Prefer encryption and Require encryption</extracomment>
         <translation>
             <numerusform>Les pairs ferment la connexion pendant le handshake (%1 sur %n tentative) : vérifiez Paramètres, BitTorrent, Chiffrement (Préférer le chiffrement fonctionne avec tout le monde, Exiger le chiffrement non).</numerusform>
             <numerusform>Les pairs ferment la connexion pendant le handshake (%1 sur %n tentatives) : vérifiez Paramètres, BitTorrent, Chiffrement (Préférer le chiffrement fonctionne avec tout le monde, Exiger le chiffrement non).</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>searched for a UPnP router on %n adapters (%1)</source>
+        <extracomment>Connection Test, why no router was found: what was tried. %n: the network adapters searched on; %1: their names (&quot;eth0, wlan0&quot;)</extracomment>
+        <translation>
+            <numerusform>recherche d&apos;un routeur UPnP sur %n carte (%1)</numerusform>
+            <numerusform>recherche d&apos;un routeur UPnP sur %n cartes (%1)</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>searched on %n adapters, %1</source>
+        <extracomment>Connection Test, Router (UPnP / NAT-PMP), Not found. %n: the network adapters searched on; %1: the answers (&quot;2 answers from other devices&quot;, &quot;nothing answered&quot;)</extracomment>
+        <translation>
+            <numerusform>recherche sur %n carte, %1</numerusform>
+            <numerusform>recherche sur %n cartes, %1</numerusform>
         </translation>
     </message>
     <message>

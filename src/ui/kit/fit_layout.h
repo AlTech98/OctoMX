@@ -16,6 +16,8 @@
 // off (the fit detector's "before" numbers).
 #pragma once
 
+#include <QtCore/QList>
+
 class QWidget;
 
 namespace mx::ui::fit {
@@ -27,5 +29,12 @@ void setAutoFit(bool on);
 bool autoFit();
 // fits the window now (again); returns the number of cut texts that are left
 int fitWindow(QWidget *window);
+
+// [lang-3] a row of buttons of one width each (the main window's page buttons): the widths when a translated
+// text needs more than `each`. Unchanged (every button `each`) when every need fits; otherwise a button that
+// needs more gets what it needs from the spare room of the others, which keep the same width among themselves
+// and never less than their own need. The row keeps its length (the sum is each * needs.size()); when the
+// needs together are longer, the short texts keep their room and the long ones share the rest evenly.
+QList<int> shareRow(const QList<int> &needs, int each);
 
 } // namespace mx::ui::fit

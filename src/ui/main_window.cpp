@@ -718,8 +718,18 @@ void MainWindow::relayout()
     const int n = qMax(1, int(m_pageBtnList.size()));
     const int pitch = qBound(S(98), (w - S(2) - S(2)) / n, S(154));
     const int gap = S(4);
-    for (int i = 0; i < m_pageBtnList.size(); ++i)
-        m_pageBtnList[i]->setGeometry(S(2) + pitch * i, S(kRowBY), pitch - gap, S(kRowH));
+    // [lang-3] a translated name longer than its even share takes the room it needs from the buttons that
+    // have spare room (pt_BR "Arquivos compartilhados" at 150 % on a 1,280-px screen); English, and every row
+    // whose names fit, keep the classic even row, and the row ends where it ends now
+    QList<int> widths(n, pitch - gap);
+    if (fit::autoFit()) {
+        QList<int> needs;
+        for (const ThinButton *b : std::as_const(m_pageBtnList))   // the text beside the icon, as ThinButton draws it
+            needs << S(2) + (b->hasIcon() ? S(16) + S(3) : 0) + b->fontMetrics().horizontalAdvance(b->text()) + uiLine();
+        widths = fit::shareRow(needs, pitch - gap);
+    }
+    for (int i = 0, x = S(2); i < m_pageBtnList.size(); x += widths.at(i) + gap, ++i)
+        m_pageBtnList[i]->setGeometry(x, S(kRowBY), widths.at(i), S(kRowH));
     const int bandEnd = S(2) + pitch * n - gap;   // right edge of the last page button
     const int y = S(kRowAY), rh = S(kRowH);
     int help = S(62), btn = S(61);

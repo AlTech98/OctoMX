@@ -2438,10 +2438,6 @@
         <translation>Verbunden: %1, %2 online</translation>
     </message>
     <message>
-        <source>Connecting to %1...; %2</source>
-        <translation>Verbinde mit %1...; %2</translation>
-    </message>
-    <message>
         <source>DHT ping %1</source>
         <translation>DHT-Ping %1</translation>
     </message>
@@ -3172,7 +3168,7 @@
     </message>
     <message>
         <source>Verification of %1 stopped: damage found in %2; the damaged data will be downloaded again when you resume it.</source>
-        <translation>Prüfung von %1 angehalten, Schäden gefunden (%2): Die beschädigten Daten werden erneut heruntergeladen, wenn Sie den Download fortsetzen.</translation>
+        <translation>Prüfung von %1 angehalten, Schäden gefunden: %2. Die beschädigten Daten werden erneut heruntergeladen, wenn Sie den Download fortsetzen.</translation>
     </message>
     <message>
         <source>Verification of %1 stopped: the %2 checked so far are intact.</source>
@@ -3196,11 +3192,11 @@
     </message>
     <message>
         <source>Verified: damage found in %1; the damaged data is being downloaded again.</source>
-        <translation>Geprüft, Schäden gefunden (%1): Die beschädigten Daten werden erneut heruntergeladen.</translation>
+        <translation>Geprüft, Schäden gefunden: %1. Die beschädigten Daten werden erneut heruntergeladen.</translation>
     </message>
     <message>
         <source>Verified: damage found in %1; the damaged data will be downloaded again when you resume it.</source>
-        <translation>Geprüft, Schäden gefunden (%1): Die beschädigten Daten werden erneut heruntergeladen, wenn Sie den Download fortsetzen.</translation>
+        <translation>Geprüft, Schäden gefunden: %1. Die beschädigten Daten werden erneut heruntergeladen, wenn Sie den Download fortsetzen.</translation>
     </message>
     <message>
         <source>Verified: the %1 of %2 received so far are intact.</source>
@@ -3471,8 +3467,8 @@
         <source>%n of %1 published</source>
         <extracomment>Networks, the Kad status. %n: shared files published on Kad; %1: all shared files (&quot;12 shared files&quot;)</extracomment>
         <translation>
-            <numerusform>%n von %1 veröffentlicht</numerusform>
-            <numerusform>%n von %1 veröffentlicht</numerusform>
+            <numerusform>%1, davon %n veröffentlicht</numerusform>
+            <numerusform>%1, davon %n veröffentlicht</numerusform>
         </translation>
     </message>
     <message numerus="yes">
@@ -4856,16 +4852,8 @@
         <translation>Scrape %1, %2</translation>
     </message>
     <message>
-        <source>searched for a UPnP router on %1 (%2)</source>
-        <translation>nach einem UPnP-Router auf %1 gesucht (%2)</translation>
-    </message>
-    <message>
         <source>searched for a UPnP router, but no adapter had an IPv4 address</source>
         <translation>nach einem UPnP-Router gesucht, aber kein Adapter hatte eine IPv4-Adresse</translation>
-    </message>
-    <message>
-        <source>searched on %1, %2</source>
-        <translation>gesucht auf %1, %2</translation>
     </message>
     <message>
         <source>seeding of finished torrents is off (Settings, Torrent Seeding)</source>
@@ -5311,13 +5299,6 @@
         </translation>
     </message>
     <message numerus="yes">
-        <source>%n adapter(s)</source>
-        <translation>
-            <numerusform>%n Adapter</numerusform>
-            <numerusform>%n Adapter</numerusform>
-        </translation>
-    </message>
-    <message numerus="yes">
         <source>%n address(s)</source>
         <translation>
             <numerusform>%n Adresse</numerusform>
@@ -5469,13 +5450,6 @@
         <translation>
             <numerusform>%n Seed</numerusform>
             <numerusform>%n Seeds</numerusform>
-        </translation>
-    </message>
-    <message numerus="yes">
-        <source>%n server(s)</source>
-        <translation>
-            <numerusform>%n Server</numerusform>
-            <numerusform>%n Server</numerusform>
         </translation>
     </message>
     <message numerus="yes">
@@ -7520,11 +7494,43 @@
         </translation>
     </message>
     <message numerus="yes">
+        <source>Connecting to %n servers...</source>
+        <extracomment>Networks, the eD2k status while it connects. %n: the servers it tries at once</extracomment>
+        <translation>
+            <numerusform>Verbinde mit %n Server...</numerusform>
+            <numerusform>Verbinde mit %n Servern...</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>Connecting to %n servers...; %1</source>
+        <extracomment>Networks, the eD2k status while it connects. %n: the servers it tries at once; %1: a note (why the last server failed)</extracomment>
+        <translation>
+            <numerusform>Verbinde mit %n Server...; %1</numerusform>
+            <numerusform>Verbinde mit %n Servern...; %1</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
         <source>Peers close the connection during the handshake (%1 of %n tried): check Settings, BitTorrent, Encryption (Prefer encryption works with everybody, Require encryption does not).</source>
         <extracomment>%n: connection attempts to peers; %1: those the peer closed during the handshake. A download&apos;s diagnosis (Transfers, the tool tip of the download; Connection Test, the download&apos;s Diagnosis). The settings named as the Settings window names them: the BitTorrent page, its Encryption box and its choices Prefer encryption and Require encryption</extracomment>
         <translation>
             <numerusform>Peers schließen die Verbindung während des Handshakes (%1 von %n versuchten): Prüfen Sie Einstellungen, BitTorrent, Verschlüsselung („Verschlüsselung bevorzugen“ funktioniert mit allen, „Verschlüsselung erzwingen“ nicht).</numerusform>
             <numerusform>Peers schließen die Verbindung während des Handshakes (%1 von %n versuchten): Prüfen Sie Einstellungen, BitTorrent, Verschlüsselung („Verschlüsselung bevorzugen“ funktioniert mit allen, „Verschlüsselung erzwingen“ nicht).</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>searched for a UPnP router on %n adapters (%1)</source>
+        <extracomment>Connection Test, why no router was found: what was tried. %n: the network adapters searched on; %1: their names (&quot;eth0, wlan0&quot;)</extracomment>
+        <translation>
+            <numerusform>nach einem UPnP-Router auf %n Adapter gesucht (%1)</numerusform>
+            <numerusform>nach einem UPnP-Router auf %n Adaptern gesucht (%1)</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>searched on %n adapters, %1</source>
+        <extracomment>Connection Test, Router (UPnP / NAT-PMP), Not found. %n: the network adapters searched on; %1: the answers (&quot;2 answers from other devices&quot;, &quot;nothing answered&quot;)</extracomment>
+        <translation>
+            <numerusform>gesucht auf %n Adapter, %1</numerusform>
+            <numerusform>gesucht auf %n Adaptern, %1</numerusform>
         </translation>
     </message>
     <message>

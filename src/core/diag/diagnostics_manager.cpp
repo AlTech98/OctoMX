@@ -628,7 +628,7 @@ DiagGroup DiagnosticsManager::generalGroup(const QList<NetFacts> &nets) const
         int answers = 0;
         for (int n : r.adapterAnswers) answers += n;
         g.items << item(QStringLiteral("general.router"), MX_TT("Router (UPnP / NAT-PMP)"), DiagLevel::Limited, MX_TT("Not found"),
-                        MX_TT("searched on %1, %2").arg(mx::typedNoun(r.adapters.size(), MX_TR("adapter"))).ours(answers ? MX_TR("%1 from other devices").arg(countNoun(answers, MX_TR("answer"))) : MX_TR("nothing answered")),
+                        /*: Connection Test, Router (UPnP / NAT-PMP), Not found. %n: the network adapters searched on; %1: the answers ("2 answers from other devices", "nothing answered") */ MX_TN("searched on %n adapter, %1", "searched on %n adapters, %1", r.adapters.size()).ours(answers ? MX_TR("%1 from other devices").arg(countNoun(answers, MX_TR("answer"))) : MX_TR("nothing answered")),
                         diag::discoveryFailureText(f));
     }
     // external addresses and NAT

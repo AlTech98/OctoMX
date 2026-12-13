@@ -126,7 +126,8 @@ Look at the pictures: a text can fit and still read badly.
 
 When a translation is longer than the English, OctoMX makes room for it by itself: a dialog grows wider by
 the factor its texts need, a control takes free room beside it, a static text wraps onto free lines below
-it (src/ui/kit/fit_layout.h). The English layout never changes. What still does not fit after that shows
+it (src/ui/kit/fit_layout.h), and a page button of the main window whose name is longer than its even share of
+the row takes the room from the buttons with spare room. The English layout never changes. What still does not fit after that shows
 in the report: shorten the wording there. The rows of buttons on the Search and Transfers pages (and the
 legend under the search results) are placed by the page itself and do not grow: keep those texts about as
 long as the English ones.

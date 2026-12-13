@@ -200,7 +200,19 @@ QList<Special> specials()
                  "die Grenze von 21 Ergebnissen wurde erreicht"}
       // a label in front of the numbers: no word follows the count
       << Special{"de", "label", [] { return coreText(MX_TN("%1 of %n packet sent obfuscated", "%1 of %n packets sent obfuscated", 5).num(3)); },
-                 "Verschleiert gesendet: 3 von 5 Paketen"};
+                 "Verschleiert gesendet: 3 von 5 Paketen"}
+      // [lang-3] the noun counted in the sentence after a preposition: the dative ("mit 3 Servern", "auf 2 Adaptern")
+      << Special{"de", "dative in the sentence, 1", [] { return coreText(MX_TN("Connecting to %n server...", "Connecting to %n servers...", 1)); },
+                 "Verbinde mit 1 Server..."}
+      << Special{"de", "dative in the sentence, 3", [] { return coreText(MX_TN("Connecting to %n server...", "Connecting to %n servers...", 3)); },
+                 "Verbinde mit 3 Servern..."}
+      << Special{"de", "dative in the sentence, adapters", [] {
+                     return coreText(MX_TN("searched on %n adapter, %1", "searched on %n adapters, %1", 2).ours(MX_TR("nothing answered")));
+                 }, "gesucht auf 2 Adaptern, ", true}
+      // a counted piece with an adjective stays in the nominative: in front, not after "von"
+      << Special{"de", "label: of them", [] {
+                     return coreText(MX_TN("%n of %1 published", "%n of %1 published", 3).arg(typedNoun(12, MX_TR("shared file"))));
+                 }, "12 freigegebene Dateien, davon 3 veröffentlicht"};
     // French: the first form serves 0 and 1
     s << Special{"fr", "0 takes the first form", [] { return coreText(MX_TN("%n answer received", "%n answers received", 0)); }, "0 réponse reçue"}
       << Special{"fr", "1 takes the first form", [] { return coreText(MX_TN("%n answer received", "%n answers received", 1)); }, "1 réponse reçue"}
@@ -219,7 +231,12 @@ QList<Special> specials()
       << Special{"pt_BR", "a complete source is feminine", [] { return ui("QObject", " (%n complete)", 3); }, " (3 completas)"};
     // Russian: the label of the counted part ("всего %1, из них ..."), the form for 21
     s << Special{"ru", "label: of them", [] { return coreText(MX_TN("%n of %1 connected", "%n of %1 connected", 21).arg(typedNoun(40, MX_TR("peer")))); },
-                 "40 пиров, из них подключен 21"};
+                 "40 пиров, из них подключен 21"}
+      // [lang-3] the dative after "к" in each form
+      << Special{"ru", "dative in the sentence, 21", [] { return coreText(MX_TN("Connecting to %n server...", "Connecting to %n servers...", 21)); },
+                 "Подключение к 21 серверу..."}
+      << Special{"ru", "dative in the sentence, 3", [] { return coreText(MX_TN("Connecting to %n server...", "Connecting to %n servers...", 3)); },
+                 "Подключение к 3 серверам..."};
     return s;
 }
 
