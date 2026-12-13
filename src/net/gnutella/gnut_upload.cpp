@@ -31,7 +31,13 @@ UploadSession::UploadSession(ServeHost *host, QTcpSocket *sock, const QByteArray
     m_reportTimer.setInterval(1000);
     connect(&m_reportTimer, &QTimer::timeout, this, [this] { report(true); });
     connect(m_sock, &QTcpSocket::readyRead, this, &UploadSession::onReadyRead);
-    connect(m_sock, &QTcpSocket::bytesWritten, this, [this](qint64) { if (m_remaining > 0) pump(); else if (m_closeAfter && m_sock->bytesToWrite() == 0) closeNow(); });
+    // [wine-1] while the pump timer waits for the limiter, the timer goes on, not every write's bytesWritten:
+    // that asked again at once, got the few bytes refilled meanwhile and wrote them (thousands of tiny
+    // writes a second; on Windows the socket messages held back every timer of the thread)
+    connect(m_sock, &QTcpSocket::bytesWritten, this, [this](qint64) {
+        if (m_remaining > 0) { if (!m_pumpTimer.isActive()) pump(); }
+        else if (m_closeAfter && m_sock->bytesToWrite() == 0) closeNow();
+    });
     connect(m_sock, &QTcpSocket::disconnected, this, [this] { closeNow(); });
     connect(m_sock, &QTcpSocket::errorOccurred, this, [this](QAbstractSocket::SocketError) { closeNow(); });
     m_idle.start();

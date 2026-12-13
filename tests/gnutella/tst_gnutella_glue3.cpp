@@ -82,6 +82,7 @@ private slots:
     void initTestCase() { mx::registerMetaTypes(); }
     void queueControlAndAccounting();
     void uploadObeysSharedLimit();   // [bw-1]
+    void limitedUploadAsksInSteps();   // [wine-1]
 };
 
 void TstGnutellaGlue3::queueControlAndAccounting()
@@ -279,6 +280,93 @@ void TstGnutellaGlue3::uploadObeysSharedLimit()
     qInfo("gnutella upload 100 -> 400 KB/s after 2 s: %lld bytes in %lld ms", got, ms);
     QCOMPARE(got, qint64(1536 * 1024));
     QVERIFY2(ms > 4000 && ms < 7500, qPrintable(QString::number(ms)));
+    plugin->stop();
+    delete plugin;
+}
+
+// [wine-1] the limiter's asks of the Gnutella uploads, counted
+class AskCountingLimiter : public mx::CoreRateLimiter {
+public:
+    AskCountingLimiter() : mx::CoreRateLimiter(nullptr) {}
+    qint64 acquireFor(Dir d, mx::Net net, qint64 bytes) override
+    {
+        if (d == Up && net == mx::Net::Gnutella) ++upAsks;
+        return mx::CoreRateLimiter::acquireFor(d, net, bytes);
+    }
+    qint64 upAsks = 0;
+};
+
+// [wine-1] a limited upload asks the limiter and writes in steps of its pump timer (25 to 50 ms), not
+// again for every write it made: each write came back as bytesWritten, asked at once, got the few
+// bytes refilled meanwhile and wrote them (about 5,000 writes of 20 to 90 bytes a second, on every
+// system; on Windows the flood of socket messages also held back every timer of the thread). A limit
+// switched off while the pump timer waits lets the rest go at full speed, to the last byte.
+void TstGnutellaGlue3::limitedUploadAsksInSteps()
+{
+    QTemporaryDir dir(QDir::currentPath() + QStringLiteral("/gnut-steps-XXXXXX"));
+    QVERIFY(dir.isValid());
+    MemSettings settings;
+    FileLibrary lib;
+    AskCountingLimiter limiter;
+    settings.setValue(QStringLiteral("gnutella/enabled"), true);
+    settings.setValue(QStringLiteral("gnutella/port"), 0);
+    settings.setValue(QStringLiteral("gnutella/bootstrapHosts"), QStringList{QStringLiteral("127.0.0.1:1")});
+    settings.setValue(QStringLiteral("gnutella/autoBootstrap"), false);
+    settings.setValue(QStringLiteral("gnutella/uploadSlots"), 4);
+    settings.setValue(QStringLiteral("connection/firewalled"), QStringLiteral("open"));
+    const QByteArray d = makeTestData(2 * 1024 * 1024, 37);
+    QVERIFY(writeFile(dir.filePath(QStringLiteral("share/steps.bin")), d));
+    const mx::SharedFile f = lib.addFile(dir.filePath(QStringLiteral("share/steps.bin")));
+    auto *plugin = new GnutellaPlugin;
+    plugin->init(makeContext(&settings, &lib, &limiter, dir.filePath(QStringLiteral("profile"))));
+    plugin->start();
+    plugin->setSharedFiles({f});
+    QTRY_VERIFY_WITH_TIMEOUT(plugin->listenPort() != 0, 5000);
+    limiter.setLimitLan(true);
+    limiter.setLimits(0, 100 * 1024);
+    QTcpSocket s;
+    s.connectToHost(QHostAddress::LocalHost, plugin->listenPort());
+    QVERIFY(s.waitForConnected(5000));
+    const qint64 len = 1024 * 1024;
+    s.write("GET /uri-res/N2R?urn:sha1:" + mx::hash::toBase32(f.hashes.sha1).toLatin1() +
+            " HTTP/1.1\r\nHost: 127.0.0.1\r\nUser-Agent: steps-test/1.0\r\nRange: bytes=0-" + QByteArray::number(len - 1) + "\r\n\r\n");
+    QElapsedTimer t;
+    t.start();
+    QByteArray buf;
+    bool head = false, off = false;
+    qint64 asksLimited = -1, msLimited = 0, bytesLimited = 0;
+    while (t.elapsed() < 20000 && buf.size() < len) {
+        QTest::qWait(2);
+        buf += s.readAll();
+        if (!head) {
+            const int e = int(buf.indexOf("\r\n\r\n"));
+            if (e < 0) continue;
+            QVERIFY2(buf.startsWith("HTTP/1.1 2"), buf.left(e).constData());
+            buf = buf.mid(e + 4);
+            head = true;
+            limiter.upAsks = 0;
+            t.restart();
+        }
+        if (!off && t.elapsed() >= 2000) {   // two seconds limited, then the limit goes while the pump waits
+            asksLimited = limiter.upAsks;
+            msLimited = t.elapsed();
+            bytesLimited = buf.size() + s.bytesAvailable();
+            limiter.setLimits(0, 0);
+            off = true;
+        }
+    }
+    qInfo("limited upload: %lld asks of the limiter in %lld ms (%.0f a second), %lld bytes; all %lld bytes in %lld ms",
+          asksLimited, msLimited, asksLimited * 1000.0 / qMax<qint64>(1, msLimited), bytesLimited, qint64(buf.size()), qint64(t.elapsed()));
+    QVERIFY(off);
+    QCOMPARE(qint64(buf.size()), len);
+    QVERIFY(buf == d.left(int(len)));
+    // 100 KB/s for two seconds (plus the bucket's 100 ms): never far above
+    QVERIFY2(bytesLimited < 100 * 1024 * 2.4, qPrintable(QString::number(bytesLimited)));
+    // the pump timer's pace: 25 ms steps are 40 a second (the bound of Soulseek's f03 test: 150); the
+    // loop asked about 5,000 times a second
+    QVERIFY2(asksLimited * 1000 / qMax<qint64>(1, msLimited) < 150, qPrintable(QString::number(asksLimited)));
+    // the rest at full speed once the limit is off (it waited at most one pump step)
+    QVERIFY2(t.elapsed() - msLimited < 1500, qPrintable(QString::number(t.elapsed() - msLimited)));
     plugin->stop();
     delete plugin;
 }

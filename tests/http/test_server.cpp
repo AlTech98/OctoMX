@@ -65,7 +65,9 @@ public:
         connect(s, &QTcpSocket::bytesWritten, this, [this] { feed(); });
         connect(s, &QTcpSocket::disconnected, this, [this] { endBody(); m_s->deleteLater(); });
         m_timer.setInterval(50);
-        connect(&m_timer, &QTimer::timeout, this, [this] { m_budget += m_rate / 20; feed(); });
+        // [wine-1] a paced body tries its queued bytes first: on a connection the client reset, the send fails and
+        // the body ends (wine did not always report that reset to the server's socket, and the body went on)
+        connect(&m_timer, &QTimer::timeout, this, [this] { if (m_s->bytesToWrite() > 0) m_s->flush(); m_budget += m_rate / 20; feed(); });
     }
 
 private:
