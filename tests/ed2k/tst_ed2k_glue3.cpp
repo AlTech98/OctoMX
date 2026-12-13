@@ -2,6 +2,7 @@
 // glue-3: eD2k upload queue control over loopback (queued clients reported as Queued upload rows,
 // priority reorders the queue, "Start Transfer" forces a slot, cancel drops a client) and the
 // bandwidth accounting of eD2k TCP traffic (wire + payload) through the real core RateLimiter.
+#include "ed2k_connection.h"
 #include "ed2k_core.h"
 #include "ed2k_opcodes.h"
 #include "ed2k_plugin_impl.h"
@@ -12,18 +13,30 @@
 #include "core/rate_limiter.h"
 
 #include <QtCore/QElapsedTimer>
+#include <QtCore/QEventLoop>
 #include <QtCore/QRandomGenerator>
 #include <QtCore/QTemporaryDir>
+#include <QtCore/QTimer>
+#include <QtNetwork/QTcpServer>
 #include <QtTest/QtTest>
 
 using namespace mx::ed2k;
 
 namespace {
 
+// [wine-2] the core limiter, counting how often a download asks it
+class DownAskCountingLimiter : public mx::CoreRateLimiter {
+public:
+    DownAskCountingLimiter() : mx::CoreRateLimiter(nullptr) {}
+    qint64 acquireFor(Dir d, mx::Net net, qint64 bytes) override
+    { if (d == Down && net == mx::Net::ED2K) ++downAsks; return mx::CoreRateLimiter::acquireFor(d, net, bytes); }
+    qint64 downAsks = 0;
+};
+
 struct Node {
     mxtest::MemSettings settings;
     mxtest::FileLibrary lib;
-    mx::CoreRateLimiter limiter{nullptr};
+    DownAskCountingLimiter limiter;
     QTemporaryDir dir;
     Ed2kPlugin *plugin = nullptr;
     QHash<QString, mx::TransferInfo> rows;   // upload id → last report
@@ -78,6 +91,87 @@ QString makeFile(const QString &dir, qint64 size)
     return path;
 }
 
+// [wine-2] one Ed2kConnection alone, fed by a raw peer on loopback: data packets (OP_SENDINGPART, 10 KB of
+// payload each) as fast as the sockets take them; what it hands on is noted with the time
+struct RawFeed : public QObject {
+    static constexpr int kPayload = 10240;
+    QTcpServer srv;
+    QPointer<QTcpSocket> peer;
+    DownAskCountingLimiter limiter;
+    Ed2kConnection *conn = nullptr;
+    QElapsedTimer clock;
+    qint64 received = 0;                       // payload bytes of the data packets handed on
+    qint64 controlMs = -1, receivedAtControl = -1, closedMs = -1, receivedAtClose = -1;
+    RawFeed() { limiter.setLimitLan(true); }   // loopback is a LAN peer: limited too
+    ~RawFeed() override { delete conn; }
+    bool start(bool withLimiter = true)
+    {
+        connect(&srv, &QTcpServer::newConnection, this, [this] {
+            peer = srv.nextPendingConnection();
+            connect(peer, &QTcpSocket::bytesWritten, this, [this] { feed(); });
+        });
+        if (!srv.listen(QHostAddress::LocalHost)) return false;
+        conn = new Ed2kConnection();
+        if (withLimiter) conn->setLimiter(&limiter);
+        conn->setMaxPacket(1024 * 1024);
+        connect(conn, &Ed2kConnection::packetReceived, this, [this](const Packet &p) {
+            if (p.opcode == OP_QUEUERANKING) { controlMs = clock.elapsed(); receivedAtControl = received; return; }
+            received += p.payload.size();
+        });
+        connect(conn, &Ed2kConnection::closed, this, [this](const QString &) { closedMs = clock.elapsed(); receivedAtClose = received; });
+        clock.start();
+        conn->connectToHost(QStringLiteral("127.0.0.1"), srv.serverPort());
+        return QTest::qWaitFor([this] { return peer && conn->isConnected(); }, 5000);
+    }
+    // the packets to send, in order, written while the peer's socket holds less than 1 MB
+    QList<QByteArray> toSend;
+    bool closeWhenSent = false;
+    void feed()
+    {
+        while (peer && !toSend.isEmpty() && peer->bytesToWrite() < 1024 * 1024) peer->write(toSend.takeFirst());
+        if (peer && toSend.isEmpty() && closeWhenSent) { closeWhenSent = false; peer->disconnectFromHost(); }
+    }
+    void sendData(qint64 bytes)
+    {
+        const QByteArray one = encodePacket(PROT_EDONKEY, OP_SENDINGPART, QByteArray(kPayload, 'd'));
+        for (qint64 n = 0; n < bytes; n += kPayload) toSend.append(one);
+        feed();
+    }
+    void sendControl() { toSend.append(encodePacket(PROT_EMULE, OP_QUEUERANKING, QByteArray(12, '\0'))); feed(); }
+    void closeAfterSending() { closeWhenSent = true; feed(); }
+    // waits until `bytes` more were handed on; the time it took in ms, -1 when not within the timeout. A plain
+    // event loop: QTest's waits sleep 10 ms between their rounds, which caps what an unlimited read can do
+    template <typename Pred> bool waitFor(Pred done, int timeoutMs)
+    {
+        if (done()) return true;
+        QEventLoop loop;
+        connect(conn, &Ed2kConnection::packetReceived, &loop, [&] { if (done()) loop.quit(); });
+        connect(conn, &Ed2kConnection::closed, &loop, [&] { if (done()) loop.quit(); }, Qt::QueuedConnection);
+        QTimer::singleShot(timeoutMs, &loop, &QEventLoop::quit);
+        loop.exec();
+        return done();
+    }
+    qint64 msUntilMore(qint64 bytes, int timeoutMs)
+    {
+        const qint64 target = received + bytes;
+        QElapsedTimer t;
+        t.start();
+        return waitFor([&] { return received >= target; }, timeoutMs) ? t.elapsed() : -1;
+    }
+    qint64 lastWaitMs = 0;   // how long the last rate() took: a timer of this thread that came late shows here
+    double rate(int ms)   // payload bytes a second over the next ms
+    {
+        const qint64 r0 = received;
+        QElapsedTimer t;
+        t.start();
+        QEventLoop loop;
+        QTimer::singleShot(ms, &loop, &QEventLoop::quit);
+        loop.exec();
+        lastWaitMs = t.elapsed();
+        return double(received - r0) * 1000.0 / double(lastWaitMs);
+    }
+};
+
 } // namespace
 
 class TstEd2kGlue3 : public QObject {
@@ -86,6 +180,10 @@ private slots:
     void initTestCase() { mx::registerMetaTypes(); }
     void queueControlAndAccounting();
     void transfersObeySharedLimits();   // [bw-1]
+    void limitedReadsInSteps();         // [wine-2]
+    void tailReadWhenThePeerCloses();   // [wine-2]
+    void controlPacketsBehindData();    // [wine-2]
+    void unlimitedReadsAtOnce();        // [wine-2]
 };
 
 void TstEd2kGlue3::queueControlAndAccounting()
@@ -201,16 +299,28 @@ void TstEd2kGlue3::transfersObeySharedLimits()
     qInfo("eD2k upload limit 200 KB/s: %.0f B/s", up);
     QVERIFY2(up > 200 * 1024 * 0.8 && up < 200 * 1024 * 1.12, qPrintable(QString::number(up)));
     // the downloader's limit: 120 KB/s, the uploader unlimited
+    // [wine-2] how often the download asks the limiter: the read retry reads what was refilled, a readyRead
+    // while it waits reads nothing on its own (that read a few bytes at a time, thousands of times a second)
+    QElapsedTimer asking;
+    auto asksPerSecond = [&](qint64 asks0) { return (b.limiter.downAsks - asks0) * 1000 / qMax<qint64>(1, asking.elapsed()); };
     b.limiter.setLimits(120 * 1024, 0);
     a.limiter.setLimits(0, 0);
+    qint64 asks0 = b.limiter.downAsks;
+    asking.start();
     const double down = rate(6000);
-    qInfo("eD2k download limit 120 KB/s: %.0f B/s", down);
+    const qint64 asks = asksPerSecond(asks0);
+    qInfo("eD2k download limit 120 KB/s: %.0f B/s (%.1f %%), %lld asks of the limiter a second", down, down * 100 / (120 * 1024), asks);
     QVERIFY2(down > 120 * 1024 * 0.8 && down < 120 * 1024 * 1.12, qPrintable(QString::number(down)));
+    QVERIFY2(asks < 150, qPrintable(QString::number(asks)));
     // a change while it runs
     b.limiter.setLimits(400 * 1024, 0);
+    asks0 = b.limiter.downAsks;
+    asking.start();
     const double down2 = rate(5000);
-    qInfo("eD2k download limit changed to 400 KB/s: %.0f B/s", down2);
+    const qint64 asks2 = asksPerSecond(asks0);
+    qInfo("eD2k download limit changed to 400 KB/s: %.0f B/s (%.1f %%), %lld asks of the limiter a second", down2, down2 * 100 / (400 * 1024), asks2);
     QVERIFY2(down2 > 400 * 1024 * 0.8 && down2 < 400 * 1024 * 1.12, qPrintable(QString::number(down2)));
+    QVERIFY2(asks2 < 150, qPrintable(QString::number(asks2)));
     // LAN peers exempt (the default): far above the limit
     b.limiter.setLimitLan(false);
     const qint64 charged = b.limiter.chargedTotal(mx::RateLimiter::Down);
@@ -220,6 +330,96 @@ void TstEd2kGlue3::transfersObeySharedLimits()
     QVERIFY(b.limiter.chargedTotal(mx::RateLimiter::Down) - charged < 128 * 1024);
     QVERIFY(b.limiter.exemptTotal(mx::RateLimiter::Down) > 1024 * 1024);
     rs->close();   // the downloader (child of the test) goes with the test, as in the test above
+}
+
+// [wine-2] a limited read: steps of the read retry, the limit kept; raised or switched off while the retry
+// waits, the full speed comes at the next step (50 ms)
+void TstEd2kGlue3::limitedReadsInSteps()
+{
+    RawFeed f;
+    QVERIFY(f.start());
+    f.limiter.setLimits(400 * 1024, 0);
+    f.sendData(10 * 1024 * 1024);
+    QVERIFY(f.msUntilMore(1, 5000) >= 0);
+    QTest::qWait(1000);   // the first burst is spent
+    const qint64 asks0 = f.limiter.downAsks;
+    QElapsedTimer t;
+    t.start();
+    const double r = f.rate(3000);
+    const qint64 asks = (f.limiter.downAsks - asks0) * 1000 / qMax<qint64>(1, t.elapsed());
+    qInfo("limit 400 KB/s: %.0f B/s of payload (%.1f %%), %lld asks of the limiter a second; a 3000 ms timer fired after %lld ms",
+          r, r * 100 / (400 * 1024), asks, f.lastWaitMs);
+    QVERIFY2(r > 400 * 1024 * 0.9 && r < 400 * 1024 * 1.1, qPrintable(QString::number(r)));
+    // raised to 1600 KB/s: 256 KB more take 160 ms at the new rate, plus at most one step
+    f.limiter.setLimits(1600 * 1024, 0);
+    const qint64 raised = f.msUntilMore(256 * 1024, 5000);
+    const double r2 = f.rate(1000);
+    qInfo("raised to 1600 KB/s: 256 KB more in %lld ms, then %.0f B/s (%.1f %%)", raised, r2, r2 * 100 / (1600 * 1024));
+    QVERIFY2(raised >= 0 && raised < 160 + 50 + 100, qPrintable(QString::number(raised)));
+    QVERIFY2(r2 > 1600 * 1024 * 0.9 && r2 < 1600 * 1024 * 1.1, qPrintable(QString::number(r2)));
+    // switched off: 1 MB more (2.5 s at 400 KB/s) within one step and the copying
+    f.limiter.setLimits(0, 0);
+    const qint64 off = f.msUntilMore(1024 * 1024, 5000);
+    qInfo("limit switched off: 1 MB more in %lld ms", off);
+    QVERIFY2(off >= 0 && off < 50 + 100, qPrintable(QString::number(off)));
+    QVERIFY2(asks < 150, qPrintable(QString::number(asks)));   // checked last, so that every number above is printed
+}
+
+// [wine-2] the peer sends and closes while the limit still holds part of it in the socket: all of it is handed
+// on before the connection is finished (it is read at once, it came over the wire already)
+void TstEd2kGlue3::tailReadWhenThePeerCloses()
+{
+    RawFeed f;
+    QVERIFY(f.start());
+    f.limiter.setLimits(100 * 1024, 0);
+    const qint64 sent = 60 * RawFeed::kPayload;   // 600 KB: 6 s at the limit
+    f.sendData(sent);
+    f.closeAfterSending();
+    QVERIFY(f.waitFor([&] { return f.closedMs >= 0; }, 15000));
+    qInfo("600 KB at 100 KB/s, the peer closed after sending: %lld bytes handed on before the close at %lld ms", f.receivedAtClose, f.closedMs);
+    QCOMPARE(f.receivedAtClose, sent);
+}
+
+// [wine-2] a control packet behind limited data comes with the data before it, not later; alone, it is read
+// when it comes
+void TstEd2kGlue3::controlPacketsBehindData()
+{
+    RawFeed f;
+    QVERIFY(f.start());
+    f.limiter.setLimits(200 * 1024, 0);
+    const qint64 before = 40 * RawFeed::kPayload;
+    f.sendData(before);
+    f.sendControl();
+    f.sendData(20 * RawFeed::kPayload);
+    QVERIFY(f.waitFor([&] { return f.controlMs >= 0; }, 10000));
+    const double expectMs = double(before) * 1000 / (200 * 1024);
+    qInfo("queue ranking behind 400 KB at 200 KB/s: at %lld ms (%.0f ms at the limit), after %lld bytes", f.controlMs, expectMs, f.receivedAtControl);
+    QCOMPARE(f.receivedAtControl, before);
+    QVERIFY2(f.controlMs < expectMs + 300, qPrintable(QString::number(f.controlMs)));
+    QVERIFY(f.waitFor([&] { return f.received == before + 20 * RawFeed::kPayload; }, 10000));
+    QTest::qWait(200);
+    f.controlMs = -1;
+    const qint64 sentAt = f.clock.elapsed();
+    f.sendControl();
+    QVERIFY(f.waitFor([&] { return f.controlMs >= 0; }, 5000));
+    qInfo("queue ranking alone: %lld ms", f.controlMs - sentAt);
+    QVERIFY2(f.controlMs - sentAt < 50, qPrintable(QString::number(f.controlMs - sentAt)));   // the bucket is full: no wait
+}
+
+// [wine-2] without a download limit (none set, or no limiter: the server connection) the read retry never
+// starts, so every readyRead reads all
+void TstEd2kGlue3::unlimitedReadsAtOnce()
+{
+    for (const bool withLimiter : {true, false}) {
+        RawFeed f;
+        QVERIFY(f.start(withLimiter));
+        QElapsedTimer t;
+        t.start();
+        f.sendData(20 * 1024 * 1024);
+        const qint64 ms = f.msUntilMore(20 * 1024 * 1024, 20000);
+        qInfo("%s: 20 MB in %lld ms", withLimiter ? "no limit set" : "no limiter", ms);
+        QVERIFY2(ms >= 0 && ms < 5000, qPrintable(QString::number(ms)));
+    }
 }
 
 QTEST_MAIN(TstEd2kGlue3)

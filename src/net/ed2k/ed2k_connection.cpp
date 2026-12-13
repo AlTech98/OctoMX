@@ -44,10 +44,16 @@ void Ed2kConnection::init()
 {
     m_sock->setReadBufferSize(256 * 1024);
     m_sock->setSocketOption(QAbstractSocket::KeepAliveOption, 1);
-    connect(m_sock, &QTcpSocket::readyRead, this, &Ed2kConnection::onReadyRead);
+    // [wine-2] while the read retry waits for the limiter, the retry reads, not every readyRead: a read of
+    // the few bytes refilled meanwhile made room in the full read buffer, the socket took that much more
+    // from the system and said readyRead again (thousands of tiny reads a second)
+    connect(m_sock, &QTcpSocket::readyRead, this, [this] { if (!m_readRetry.isActive()) onReadyRead(); });
     connect(m_sock, &QTcpSocket::bytesWritten, this, &Ed2kConnection::onBytesWritten);
     connect(m_sock, &QTcpSocket::errorOccurred, this, &Ed2kConnection::onSocketError);
-    connect(m_sock, &QTcpSocket::disconnected, this, [this] { finish(MX_TR("connection closed by peer")); });
+    connect(m_sock, &QTcpSocket::disconnected, this, [this] {
+        if (!readTail()) return;
+        finish(MX_TR("connection closed by peer"));
+    });
     connect(m_sock, &QTcpSocket::connected, this, [this] {
         m_state = Open;
         m_activity.start();
@@ -225,7 +231,7 @@ void Ed2kConnection::onReadyRead()
     if (avail <= 0) return;
     qint64 grant = avail;
     const bool exempt = exemptPeer();   // [bw-1]
-    if (m_limiter && !exempt) {
+    if (m_limiter && !exempt && !m_readTail) {
         grant = m_limiter->acquireFor(mx::RateLimiter::Down, mx::Net::ED2K, avail);
         if (grant <= 0) { m_readRetry.start(); return; }
     }
@@ -261,7 +267,22 @@ void Ed2kConnection::onReadyRead()
 void Ed2kConnection::onSocketError()
 {
     if (m_state == Closed) return;
+    if (!readTail()) return;
     finish(m_sock->errorString());
+}
+
+bool Ed2kConnection::readTail()
+{
+    // [wine-2] what the peer sent before it closed is already here (a limited read leaves it in the
+    // socket's buffer): it is read and handled before the connection is finished, at once, since it has
+    // come over the wire already; false when a handler closed or deleted us meanwhile
+    if (m_state != Open || !m_sock || m_sock->bytesAvailable() <= 0) return m_state != Closed;
+    QPointer<Ed2kConnection> self(this);
+    m_readTail = true;
+    onReadyRead();
+    if (!self) return false;
+    m_readTail = false;
+    return m_state != Closed;
 }
 
 void Ed2kConnection::onTick()

@@ -82,6 +82,7 @@ private:
     void onReadyRead();
     void onBytesWritten(qint64);
     void onSocketError();
+    bool readTail();   // [wine-2] the bytes left in the socket when the peer closed
     void onTick();
     void writeWire(const QByteArray &plain, qint64 payloadBytes = 0);
     void meterOut(qint64 payloadBytes);   // [glue-3] accounts m_bytesOut growth
@@ -112,6 +113,7 @@ private:
     quint16 m_peerPort = 0;
     bool m_incoming = false;
     bool m_closeEmitted = false;
+    bool m_readTail = false;
 };
 
 } // namespace mx::ed2k

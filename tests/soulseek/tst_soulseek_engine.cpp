@@ -11,6 +11,7 @@
 #include "core/engine/download.h"
 #include "core/engine/engine.h"
 #include "core/network_manager.h"
+#include "core/rate_limiter.h"
 #include "core/search_merge.h"
 #include "core/upload_tracker.h"
 #include "core/user_manager.h"
@@ -41,6 +42,27 @@ mx::SearchSource source(const QString &user, bool candidate = false)
     if (candidate) s.extra.insert(QStringLiteral("candidate"), true);
     return s;
 }
+
+// [wine-2] the core limiter with a download limit, counting how often a download asks it
+class DownAskCountingLimiter : public gnuttest::CountingLimiter {
+public:
+    explicit DownAskCountingLimiter(int downBps) { core.setLimitLan(true); core.setLimits(downBps, 0); }
+    qint64 acquireFor(Dir d, Net net, qint64 bytes) override
+    {
+        if (d != Down) return bytes;
+        ++downAsks;
+        return core.acquireFor(d, net, bytes);
+    }
+    void accountTraffic(Dir d, Net net, qint64 wire, qint64 payload) override
+    {
+        gnuttest::CountingLimiter::accountTraffic(d, net, wire, payload);
+        if (d == Down) core.accountTraffic(d, net, wire, payload);
+    }
+    int limitBps(Dir d) const override { return d == Down ? core.limitBps(d) : 0; }
+    qint64 downAsks = 0;
+private:
+    CoreRateLimiter core{nullptr};
+};
 
 struct Engine {
     QString root;
@@ -121,6 +143,39 @@ private slots:
         const QString os = QDir::fromNativeSeparators(QCoreApplication::applicationDirPath()) + QStringLiteral("/soulseek-test-data/engine-os-root");
         QDir(os).removeRecursively();
         qputenv("MX_OS_ROOT", os.toUtf8());
+    }
+
+    // [wine-2] a limited download reads in steps of the pump (50 ms) and keeps the limit: a readyRead while the pump
+    // waits reads nothing on its own (that read the few bytes refilled meanwhile, thousands of times a second)
+    void aLimitedDownloadReadsInSteps()
+    {
+        FakeServer srv;
+        QVERIFY(srv.start());
+        Node a(QStringLiteral("alice"), srv), b(QStringLiteral("bob"), srv);
+        const int limit = 400 * 1024;
+        DownAskCountingLimiter lim(limit);
+        a.plugin.init(gnuttest::makeContext(&a.settings, &a.library, &lim, a.dir));
+        const QByteArray data = gnuttest::makeTestData(8000000, 3);
+        b.addFile(QStringLiteral("Films/") + kName, data);
+        b.share();
+        QVERIFY(a.up() && b.up());
+        gnuttest::MemDownloader d(data.size());
+        mx::RangeSource *src = a.plugin.openSource(QStringLiteral("d"), {}, data.size(), source(QStringLiteral("bob")));
+        QVERIFY(src);
+        d.addSource(src);
+        QVERIFY(QTest::qWaitFor([&] { return d.received() > 0; }, 15000));
+        QTest::qWait(1500);   // the first burst is spent
+        const qint64 asks0 = lim.downAsks, got0 = d.received();
+        QElapsedTimer t;
+        t.start();
+        QTest::qWait(4000);
+        const qint64 ms = qMax<qint64>(1, t.elapsed());
+        const double rate = double(d.received() - got0) * 1000 / double(ms);
+        const qint64 asks = (lim.downAsks - asks0) * 1000 / ms;
+        qInfo("soulseek download limited to %d B/s: %.0f B/s (%.1f %%), %lld asks of the limiter a second", limit, rate, rate * 100 / limit, asks);
+        QVERIFY2(rate > limit * 0.8 && rate < limit * 1.12, qPrintable(QString::number(rate)));
+        QVERIFY2(asks < 150, qPrintable(QString::number(asks)));
+        delete src;
     }
 
     // Three users offer a file of that name and size, each another one inside. The result is exactly

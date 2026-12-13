@@ -192,7 +192,10 @@ bool SlskSource::takeFile(const QString &user, const QByteArray &got, QTcpSocket
     m_idleSince = m_lastData = m_clock.elapsed();
     m_rateSince = m_idleSince;
     m_rateBytes = 0;
-    connect(s, &QTcpSocket::readyRead, this, &SlskSource::readFile);
+    // [wine-2] while the pump waits for the limiter, the pump reads, not every readyRead: a read of the few
+    // bytes refilled meanwhile made room in the full read buffer, the socket took that much more from the
+    // system and said readyRead again (thousands of tiny reads a second)
+    connect(s, &QTcpSocket::readyRead, this, [this] { if (!m_pump.isActive()) readFile(); });
     connect(s, &QTcpSocket::disconnected, this, [this] {
         // what came before the end is still used, as the engine asks for it
         if (m_file && m_file->bytesAvailable() == 0 && m_early.isEmpty()) dropFile(MX_TT("The user ended the transfer"), true);
