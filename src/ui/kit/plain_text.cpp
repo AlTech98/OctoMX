@@ -6,6 +6,7 @@
 #include <QtGui/QIcon>
 #include <QtWidgets/QApplication>
 #include <QtWidgets/QLabel>
+#include <QtWidgets/QMessageBox>
 #include <QtWidgets/QSystemTrayIcon>
 
 #ifdef MX_HAVE_DBUS
@@ -24,6 +25,11 @@ namespace {
 // first line) becomes Qt::PlainText when the label is polished. Qt polishes a widget before it is shown, laid out or
 // measured by sizeHint, and its tool-tip label in the constructor, before the tip text is set: the guess never runs
 // on a text. An explicit Qt::RichText (setRichText) is kept.
+// [mac-2] Every QMessageBox is Qt's own box, never the system's (QMessageBox::Option::DontUseNativeDialog): on macOS
+// Qt (6.5 and later) shows a box whose text does not look like rich text as a native NSAlert, which has no QLabel for
+// this rule, sizes itself to any text, and from a show() without exec() runs its own modal loop. The option is set
+// when the box gets its first child (its label, made in QMessageBox's constructor), before it can be shown. File,
+// colour and font dialogs keep their native forms.
 class PlainTextRule : public QObject {
 public:
     using QObject::QObject;
@@ -31,9 +37,13 @@ public:
 protected:
     bool eventFilter(QObject *o, QEvent *e) override
     {
-        if (e->type() == QEvent::Polish)
+        if (e->type() == QEvent::Polish) {
             if (auto *l = qobject_cast<QLabel *>(o); l && l->textFormat() == Qt::AutoText)
                 l->setTextFormat(Qt::PlainText);
+        } else if (e->type() == QEvent::ChildAdded) {
+            if (auto *box = qobject_cast<QMessageBox *>(o); box && !box->testOption(QMessageBox::Option::DontUseNativeDialog))
+                box->setOption(QMessageBox::Option::DontUseNativeDialog);
+        }
         return false;
     }
 };

@@ -17,6 +17,7 @@
 //
 // MX_ISS13_SHOTS=<dir>: pictures of ordinary tips, labels and boxes at 100 and 125 % (compared against main).
 #include <QtCore/QDir>
+#include <QtCore/QElapsedTimer>
 #include <QtCore/QFile>
 #include <QtCore/QMutex>
 #include <QtCore/QRegularExpression>
@@ -43,6 +44,12 @@
 #include <csignal>
 #include <optional>
 #include <type_traits>
+#include <chrono>
+#include <condition_variable>
+#include <cstdio>
+#include <cstdlib>
+#include <mutex>
+#include <thread>
 #include <utility>
 
 #if defined(Q_OS_LINUX) && __has_include(<QtDBus/QDBusConnection>)
@@ -362,16 +369,100 @@ bool writeFile(const QString &path, const QByteArray &d)
     return f.open(QIODevice::WriteOnly) && f.write(d) == d.size();
 }
 
+// [mac-2] where a test function is: its step (set by step()), the elapsed time, a watchdog per function. A function
+// that has not finished after 60 s is told so: the open modal windows and popups are closed (a nested event loop of
+// Qt returns) and cleanup() fails the function naming the step; one that still has not returned 30 s later (a loop
+// that Qt does not run, a native alert) ends the program with the same message instead of waiting for the alarm
+std::mutex g_stepLock;
+QString g_function, g_step, g_timedOut;
+QElapsedTimer g_since;
+
+void step(const QString &what)
+{
+    std::lock_guard<std::mutex> l(g_stepLock);
+    g_step = what;
+}
+
+QString stepText()
+{
+    std::lock_guard<std::mutex> l(g_stepLock);
+    return QStringLiteral("%1, step \"%2\" (%3 ms into the function)").arg(g_function, g_step, QString::number(g_since.elapsed()));
+}
+
+class Watchdog {
+public:
+    explicit Watchdog(int softMs = 60000, int hardMs = 90000) : m_thread([this, softMs, hardMs] { run(softMs, hardMs); }) {}
+    ~Watchdog()
+    {
+        {
+            std::lock_guard<std::mutex> l(m_lock);
+            m_done = true;
+        }
+        m_cv.notify_all();
+        m_thread.join();
+    }
+
+private:
+    void run(int softMs, int hardMs)
+    {
+        std::unique_lock<std::mutex> l(m_lock);
+        if (m_cv.wait_for(l, std::chrono::milliseconds(softMs), [this] { return m_done; }))
+            return;
+        const QString where = stepText();
+        std::fprintf(stderr, "tst_iss13 watchdog: not finished after %d s: %s; closing its windows\n", softMs / 1000, qPrintable(where));
+        std::fflush(stderr);
+        QMetaObject::invokeMethod(qApp, [where] {
+            {
+                std::lock_guard<std::mutex> g(g_stepLock);
+                g_timedOut = where;
+            }
+            QToolTip::hideText();
+            for (int i = 0; i < 20; ++i) {
+                QWidget *w = QApplication::activePopupWidget();
+                if (!w)
+                    w = QApplication::activeModalWidget();
+                if (!w)
+                    break;
+                if (auto *d = qobject_cast<QDialog *>(w))
+                    d->reject();
+                else
+                    w->close();
+            }
+        }, Qt::QueuedConnection);
+        if (m_cv.wait_for(l, std::chrono::milliseconds(hardMs - softMs), [this] { return m_done; }))
+            return;
+        std::fprintf(stderr, "FAIL!  : TstIss13 watchdog: the function did not return after %d s: %s\n", hardMs / 1000, qPrintable(where));
+        std::fflush(stdout);
+        std::fflush(stderr);
+        std::_Exit(3);
+    }
+    std::mutex m_lock;
+    std::condition_variable m_cv;
+    bool m_done = false;
+    std::thread m_thread;
+};
+
+// answers the next modal window: f sees it, then it is closed. A native alert (macOS) is no widget: then there is
+// none to answer; it is looked for for 5 s and the step says so
 void whenModal(std::function<void(QWidget *)> f)
 {
-    QTimer::singleShot(200, qApp, [f] {
+    auto *poll = new QTimer(qApp);
+    poll->setInterval(200);
+    QObject::connect(poll, &QTimer::timeout, qApp, [f, poll, tries = 0]() mutable {
         QWidget *m = QApplication::activeModalWidget();
+        if (!m && ++tries < 25)
+            return;
+        poll->stop();
+        poll->deleteLater();
+        if (!m)
+            qWarning("whenModal: no modal window to answer after 5 s (%s)", qPrintable(stepText()));
         f(m);
         if (auto *b = qobject_cast<QMessageBox *>(m))
             b->done(QMessageBox::Cancel);
         else if (auto *d = qobject_cast<QDialog *>(m))
             d->reject();
     });
+    poll->start();
 }
 
 SearchHit hit(const QString &name, qint64 size, const QString &path = QString(), const QString &user = QStringLiteral("Quorvi"))
@@ -487,6 +578,7 @@ class TstIss13 : public QObject {
     etest::TestPlugin *m_net = nullptr;
     test::FakeChatPlugin *m_chat = nullptr;
     QString m_shots;
+    std::optional<Watchdog> m_watchdog;
 
     void shot(QWidget *w, const QString &name)
     {
@@ -535,6 +627,29 @@ private slots:
     {
         resetAccesses();
         g_trap = qEnvironmentVariableIsSet("MX_ISS13_TRAP");
+        {
+            std::lock_guard<std::mutex> l(g_stepLock);
+            g_function = QString::fromLatin1(QTest::currentTestFunction());
+            g_step = QStringLiteral("start");
+            g_timedOut.clear();
+        }
+        g_since.start();
+        // MX_ISS13_WATCHDOG_MS: another time for the first stage (the second comes half of it later): to see it work
+        const int soft = qEnvironmentVariableIntValue("MX_ISS13_WATCHDOG_MS");
+        if (soft > 0)
+            m_watchdog.emplace(soft, soft + soft / 2);
+        else
+            m_watchdog.emplace();
+    }
+    void cleanup()
+    {
+        m_watchdog.reset();
+        QString late;
+        {
+            std::lock_guard<std::mutex> l(g_stepLock);
+            late = g_timedOut;
+        }
+        QVERIFY2(late.isEmpty(), qPrintable(QStringLiteral("did not finish in time (the watchdog closed its windows): ") + late));
     }
 
     // the control: the counter sees what Qt does with a text it parses (a label set to rich text by hand, past the
@@ -567,31 +682,58 @@ private slots:
         host.resize(300, 200);
         host.show();
         QVERIFY(QTest::qWaitForWindowExposed(&host));
-        for (const QString &t : hostileTexts()) {
+        const QStringList texts = hostileTexts();
+        for (int n = 0; n < texts.size(); ++n) {
+            const QString &t = texts.at(n);
+            // [mac-2] progress: where the time goes (one line per text), the step for the watchdog
+            QElapsedTimer clock;
+            clock.start();
+            QStringList took;
+            auto lap = [&](const QString &kind) {
+                took << QStringLiteral("%1 %2 ms").arg(kind, QString::number(clock.restart()));
+            };
+            step(QStringLiteral("text %1: label").arg(n));
             {
                 QLabel l(t, &host);
                 l.show();
                 QCoreApplication::processEvents();
                 if (isRich(&l)) bad << QStringLiteral("label: ") + shortText(t);
             }
+            lap(QStringLiteral("label"));
+            step(QStringLiteral("text %1: message box").arg(n));
             {
+                // a box with a parent, shown without exec(): Qt's own box, never the system's (on macOS a native
+                // alert would run its own modal loop here and have no label to check)
                 QMessageBox b(QMessageBox::Warning, QStringLiteral("OctoMX"), t, QMessageBox::Ok, &host);
                 b.setInformativeText(t);
+                if (!b.testOption(QMessageBox::Option::DontUseNativeDialog)) bad << QStringLiteral("box may be native: ") + shortText(t);
                 b.show();
                 QCoreApplication::processEvents();
-                for (QLabel *l : b.findChildren<QLabel *>())
-                    if (l->text().contains(kTok) && isRich(l)) bad << QStringLiteral("box: ") + shortText(t);
+                int labels = 0;
+                for (QLabel *l : b.findChildren<QLabel *>()) {
+                    if (!l->text().contains(kTok))
+                        continue;
+                    ++labels;
+                    if (isRich(l)) bad << QStringLiteral("box: ") + shortText(t);
+                }
+                if (labels == 0) bad << QStringLiteral("box without a label to check: ") + shortText(t);
             }
+            lap(QStringLiteral("box"));
+            step(QStringLiteral("text %1: tool tip").arg(n));
             QToolTip::showText(host.mapToGlobal(QPoint(10, 10)), t, &host);
             QCoreApplication::processEvents();
             if (QLabel *tip = visibleTip(); tip && isRich(tip)) bad << QStringLiteral("tool tip: ") + shortText(t);
+            lap(QStringLiteral("tool tip"));
             // a widget's own tip (setToolTip), shown on hover
+            step(QStringLiteral("text %1: widget tip").arg(n));
             host.setToolTip(t);
             QHelpEvent he(QEvent::ToolTip, QPoint(10, 10), host.mapToGlobal(QPoint(10, 10)));
             QApplication::sendEvent(&host, &he);
             if (QLabel *tip = visibleTip(); tip && isRich(tip)) bad << QStringLiteral("widget tip: ") + shortText(t);
             QToolTip::hideText();
+            lap(QStringLiteral("widget tip"));
             // a tip of an item of a Qt item view, of a header (they go through tips::show too)
+            step(QStringLiteral("text %1: item and header tips").arg(n));
             {
                 QTableWidget tw(1, 1, &host);
                 tw.resize(280, 180);
@@ -618,6 +760,8 @@ private slots:
                 else if (isRich(tip)) bad << QStringLiteral("header tip: ") + shortText(t);
                 QToolTip::hideText();
             }
+            lap(QStringLiteral("item and header tips"));
+            qInfo("text %d (%d characters): %s", n, int(t.size()), qPrintable(took.join(QStringLiteral(", "))));
         }
         bad.removeDuplicates();
         QVERIFY2(bad.isEmpty(), qPrintable(bad.join(QLatin1Char('\n'))));
@@ -768,6 +912,7 @@ private slots:
             {RenameDialog::tr("The file \"%1\"").arg(file), folder + QLatin1Char('/') + file, file, QString()},
             {RenameDialog::tr("The folder \"%1\" (the whole download)").arg(folder), QString(), folder, QString()}};
         {
+            step(QStringLiteral("the Rename window"));
             RenameDialog d(choices, known, QStringLiteral("Zorblat note"), m_mw);
             d.show();
             QVERIFY(QTest::qWaitForWindowExposed(&d));
@@ -801,6 +946,7 @@ private slots:
                 bad << interpreted();
             }
         });
+        step(QStringLiteral("the refusal box"));
         QVERIFY(!rename::renameDownload(m_mw, m_core, gone));
         QVERIFY2(boxText.contains(QStringLiteral("\"%1\"").arg(file)), qPrintable(boxText));
         // the taken name: the question quotes both names, its button names the free one without an accelerator
@@ -835,6 +981,7 @@ private slots:
                 bad << interpreted();
             }
         });
+        step(QStringLiteral("the taken-name question"));
         const bool renamed = rename::renameDownload(m_mw, m_core, t);
         RenameDialog::s_execHook = {};
         QVERIFY(!renamed);
@@ -852,19 +999,31 @@ private slots:
     {
         QStringList bad;
         const QStringList t = hostileTexts();
-        for (const QString &name : t) {
+        for (int n = 0; n < t.size(); ++n) {
+            const QString &name = t.at(n);
+            QElapsedTimer clock;   // [mac-2] progress, one line per text
+            clock.start();
+            QStringList took;
+            auto lap = [&](const QString &kind) {
+                took << QStringLiteral("%1 %2 ms").arg(kind, QString::number(clock.restart()));
+            };
+            step(QStringLiteral("text %1: File Download").arg(n));
             {
                 FileDownloadDialog d(hit(name, 777), {}, m_dir.filePath(QStringLiteral("incomplete")), m_mw, m_core->settings());
                 d.show();
                 QCoreApplication::processEvents();
                 bad << interpreted();
             }
+            lap(QStringLiteral("File Download"));
+            step(QStringLiteral("text %1: Preview With").arg(n));
             {
                 PreviewWithDialog d(name, QString(), QString(), m_mw);
                 d.show();
                 QCoreApplication::processEvents();
                 bad << interpreted();
             }
+            lap(QStringLiteral("Preview With"));
+            step(QStringLiteral("text %1: Select Files").arg(n));
             {
                 QList<BundleFile> files;
                 for (int i = 0; i < 3; ++i) files << BundleFile{t.at((i + 1) % t.size()), 100, i};
@@ -873,8 +1032,15 @@ private slots:
                 QCoreApplication::processEvents();
                 bad << interpreted();
             }
-            whenModal([&bad](QWidget *) { bad << interpreted(); });
+            lap(QStringLiteral("Select Files"));
+            step(QStringLiteral("text %1: message box (exec)").arg(n));
+            whenModal([&bad, &name](QWidget *m) {
+                if (!qobject_cast<QMessageBox *>(m)) bad << QStringLiteral("no message box to check: ") + shortText(name);
+                bad << interpreted();
+            });
             SettingsBinder::message(m_mw, QStringLiteral("OctoMX"), QStringLiteral("%1\n\ncould not be read.").arg(name));
+            lap(QStringLiteral("message box"));
+            qInfo("text %d (%d characters): %s", n, int(name.size()), qPrintable(took.join(QStringLiteral(", "))));
         }
         bad.removeDuplicates();
         QVERIFY2(bad.isEmpty(), qPrintable(bad.join(QLatin1Char('\n'))));
@@ -1221,6 +1387,7 @@ private slots:
             if (dlg)
                 dlg->accept();
         });
+        step(QStringLiteral("the install and keep questions"));
         QVERIFY(askInstallTheme(m_mw, file));
         QVERIFY(asked && kept);
         QCOMPARE(m->appliedId(), QStringLiteral("zorblat-one"));
@@ -1281,6 +1448,7 @@ private slots:
                 bad << interpreted();
             }
         });
+        step(QStringLiteral("the error box of a broken theme"));
         QVERIFY(!askInstallTheme(m_mw, broken));
         QVERIFY2(boxText.contains(shownArchiveName), qPrintable(boxText));
         QCOMPARE(boxFormat, Qt::PlainText);
@@ -1555,6 +1723,7 @@ private slots:
                 QCoreApplication::processEvents();
                 shot(&d, QStringLiteral("label-bundle"));
             }
+            step(QStringLiteral("pictures of the boxes"));
             whenModal([this](QWidget *m) { shot(m, QStringLiteral("box-message")); });
             SettingsBinder::message(mw, QStringLiteral("OctoMX"), QStringLiteral("The file debian-12.8.0-amd64-netinst.iso could not be read.\n\nCheck the folder."));
             whenModal([this](QWidget *m) { shot(m, QStringLiteral("box-question")); });

@@ -284,7 +284,9 @@ other people and are shown exactly as their characters, everywhere: never as ric
 table or font size from a name), never as a resource to load, never as an accelerator.
 * Every label, message box and tool tip is plain text (an application-wide rule, `ui/kit/plain_text.h`):
   Qt's guess (`Qt::AutoText`) never runs on a text. An ordinary text looks as before; a name that looks like
-  HTML shows its `<` and `>`.
+  HTML shows its `<` and `>`. Every message box is Qt's own box, on macOS too (never the system's alert, which
+  Qt would otherwise use for a box whose text does not look like rich text): the same box and the same
+  checks on every system. File, colour and font dialogs keep their native forms.
 * Tool tips: one function, `mx::ui::tips::show()`, also for the items of Qt's lists and headers (the tip of
   an item comes from the model; a delegate's own `helpEvent()` is never called, and src/ui has none). A line
   of a tip is at most about 80 characters wide (wrapped at a space or after a folder's `/` or `\`, or inside a

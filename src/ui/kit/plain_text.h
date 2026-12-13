@@ -9,6 +9,7 @@
 //   tip label before it gets its text). Qt's "looks like rich text" guess (Qt::AutoText) does not run on a text.
 //   Limit: a label measured with heightForWidth() before it was ever polished still parses its text once (Qt does
 //   not polish there); the source check allows heightForWidth() only on reviewed widgets.
+//   The same rule makes every QMessageBox Qt's own box (on macOS not a native alert): the box that is checked here.
 // * Rich text only from OctoMX's own pieces: setRichText() takes a RichText, built from a fixed set of elements
 //   (text, bold, italic, a sized span, a line break, a link to an https address or to an action word). Every text in
 //   it is escaped: a RichText cannot name a picture, a style sheet or any other resource.
