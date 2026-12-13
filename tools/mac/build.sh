@@ -58,5 +58,5 @@ nerr=$(grep -c 'error:' "$B.build.log" || true)
 echo "build: exit $rc, $nerr error lines, $nwarn warning lines (log $B.build.log)"
 if [ "$nerr" != 0 ]; then grep -E 'error:' "$B.build.log" | sort | uniq | head -n 80 | cut -c1-300; fi
 if [ "$nwarn" != 0 ]; then grep -E 'warning:' "$B.build.log" | sort | uniq -c | sort -rn | head -n 60 | cut -c1-300; fi
-[ $rc = 0 ] || { grep -E '^FAILED|ld: |Undefined symbols|referenced from' "$B.build.log" | head -n 40 | cut -c1-300; exit $rc; }
+[ $rc = 0 ] || { grep -E -A4 '^FAILED|ld: |Undefined symbols|referenced from|^dyld' "$B.build.log" | head -n 80 | cut -c1-300; exit $rc; }
 if [ "${MX_WERROR:-0}" = 1 ] && [ "$nwarn" != 0 ]; then echo "build: warnings are failures here (MX_WERROR=1)"; exit 1; fi

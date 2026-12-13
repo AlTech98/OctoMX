@@ -73,12 +73,16 @@ do_qt() {
         python3 -m venv "$venv"
         "$venv/bin/pip" install -q "git+https://github.com/miurahr/aqtinstall.git@$AQT_COMMIT"
     fi
-    say "Qt $QT_VERSION for macOS (qtbase, qttools)"
-    "$venv/bin/aqt" install-qt mac desktop "$QT_VERSION" clang_64 -O "$R/toolchain/qt" --archives qtbase qttools > "$BLD/aqt.log" 2>&1 \
+    # [lang-1] qttranslations: Qt's own texts (qtbase_<lang>.qm) are embedded with every shipped language.
+    # qtdeclarative: lrelease of this Qt is linked against QtQml (and QtNetwork, in qtbase); without the
+    # framework it ends at once with "Library not loaded" (exit 134). Nothing of it goes into the app.
+    say "Qt $QT_VERSION for macOS (qtbase, qttools, qttranslations, qtdeclarative)"
+    "$venv/bin/aqt" install-qt mac desktop "$QT_VERSION" clang_64 -O "$R/toolchain/qt" --archives qtbase qttools qttranslations qtdeclarative > "$BLD/aqt.log" 2>&1 \
         || { tail -n 30 "$BLD/aqt.log"; exit 1; }
     [ -d "$QT_MAC_DIR" ] || { ls "$R/toolchain/qt/$QT_VERSION"; echo "Qt not where expected: $QT_MAC_DIR" >&2; exit 1; }
     sed -n 's/^QMAKE_MACOSX_DEPLOYMENT_TARGET.*/Qt floor: &/p' "$QT_MAC_DIR/mkspecs/common/macx.conf"
     lipo -archs "$QT_MAC_DIR/lib/QtCore.framework/QtCore"
+    "$QT_MAC_DIR/bin/lrelease" -version || { echo "lrelease of this Qt does not start: a framework it needs is not installed" >&2; exit 1; }
 }
 
 do_zlib() {

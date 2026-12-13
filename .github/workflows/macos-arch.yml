@@ -50,7 +50,7 @@ jobs:
   build:
     name: Build, package
     runs-on: ${{ inputs.runner }}
-    timeout-minutes: 150
+    timeout-minutes: 240
     outputs:
       parts: ${{ steps.parts.outputs.parts }}
       deps-key: ${{ steps.deps.outputs.cache-primary-key }}
