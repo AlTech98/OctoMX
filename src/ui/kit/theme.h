@@ -76,6 +76,13 @@ QString uiFontFamily();
 // Prepare a font for the classic look (pixel size, no AA, full hinting). [ui-e] `pixelSize` is in design
 // pixels: above 100 % the face is fontPx(pixelSize) px, antialiased when smoothFonts() (kit/scale.h).
 QFont classicFont(int pixelSize, bool bold = false);
+// [mac-fit] tests only (mx_langfit --wider): every glyph of the interface font `percent` % as wide, to find on
+// Linux the texts that fit only by a few pixels and would be cut with another system's font (macOS draws the
+// same Tahoma without its bitmap strikes, a little wider); 100 = off. Call before the first window.
+void setGlyphWidthForTests(int percent);
+// [mac-fit] tests only (mx_langfit --outline): at 100 % too the font's outlines without hinting instead of its
+// 11-px bitmaps, as macOS draws it (Core Text uses neither the bitmap strikes nor hinting)
+void setOutlineGlyphsForTests(bool on);
 // [ui-e] text used to compare font widths, and (above 100 %) the width of the classic 11-px face
 // with its bitmap strike divided by the width of the outline-only face that is used instead
 QString fontSampleText();

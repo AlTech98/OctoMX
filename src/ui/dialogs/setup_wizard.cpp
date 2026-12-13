@@ -2,6 +2,9 @@
 #include "ui/kit/core_text.h"
 #include "ui/dialogs/setup_wizard.h"
 
+#include <QtCore/QSet>
+#include <QtCore/QTimer>
+#include <memory>
 #include <QtCore/QPointer>
 #include <QtCore/QUrl>
 
@@ -137,6 +140,19 @@ SetupWizard::SetupWizard(mx::Core *core, QWidget *parent) : QWizard(parent), m_c
             runPortTest(true);
         else if (id == Finish)
             updateSummary();
+    });
+    // [mac-fit] a translation: the window is fitted when it first shows, with its first page only (the others are
+    // placed when they show); every other page is fitted once, the first time it shows
+    auto fitted = std::make_shared<QSet<int>>();
+    connect(this, &QWizard::currentIdChanged, this, [this, fitted](int id) {
+        if (!fit::autoFit() || !isVisible() || fitted->contains(id))
+            return;
+        fitted->insert(id);
+        QTimer::singleShot(0, this, [this] {
+            if (layout())
+                layout()->activate();
+            fit::fitWindow(this);
+        });
     });
 }
 

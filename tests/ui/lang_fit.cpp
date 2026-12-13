@@ -16,6 +16,10 @@
 // --known <file>  findings that do not fail a strict run (tests/ui/langfit-known.txt: the places cut in English
 //            too, names, settings keys, Qt's own buttons)
 // --only     only the windows whose name matches
+// --wider <percent>  [mac-fit] every glyph of the interface font that much wider (110 = 10 % wider): finds on
+//            Linux the texts that fit only by a few pixels and are cut with another system's font (macOS)
+// --outline  [mac-fit] the font drawn as macOS draws it: its outlines without hinting at 100 % too (Linux and
+//            Windows use its 11-px bitmaps there)
 // --markup   [lang-1, iss-13] every translation of the run is replaced by markup ("<img src=...>", "<a href=...>",
 //            a style sheet) before its text: a translation file is data too. Fails (exit code 1) when a label shows
 //            such a text as rich text, or when Qt touches a source named in it (counted at Qt's file engine)
@@ -554,12 +558,16 @@ int main(int argc, char **argv)
     const QCommandLineOption oStrictU(QStringLiteral("strict-untranslated"), QStringLiteral("fail on an untranslated text"));
     const QCommandLineOption oKnown(QStringLiteral("known"), QStringLiteral("accepted findings"), QStringLiteral("file"));
     const QCommandLineOption oMarkup(QStringLiteral("markup"), QStringLiteral("every translation is markup before its text"));
-    cl.addOptions({oLang, oScale, oShots, oReport, oStrict, oOnly, oStrictU, oKnown, oMarkup});
+    const QCommandLineOption oOutline(QStringLiteral("outline"), QStringLiteral("outlines without hinting, as macOS"));
+    const QCommandLineOption oWider(QStringLiteral("wider"), QStringLiteral("glyph width in percent"), QStringLiteral("pct"), QStringLiteral("100"));
+    cl.addOptions({oLang, oScale, oShots, oReport, oStrict, oOnly, oStrictU, oKnown, oMarkup, oWider, oOutline});
     cl.parse(rawArgs);
     g.lang = cl.value(oLang);
     g.scale = cl.value(oScale).toInt();
     g.only = QRegularExpression(cl.value(oOnly));
     g.markup = cl.isSet(oMarkup);
+    setGlyphWidthForTests(cl.value(oWider).toInt());   // [mac-fit] before the first font is made
+    setOutlineGlyphsForTests(cl.isSet(oOutline));
     MarkupWatch watch;   // counts only in a --markup run (no other name holds its mark)
     qputenv("MX_UI_SCALE", QByteArray::number(g.scale));
     qputenv("MX_DEMO_FROZEN", "1");

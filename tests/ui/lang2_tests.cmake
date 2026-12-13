@@ -17,3 +17,13 @@ foreach(lang es fr de pt_BR ru)
             TIMEOUT 300)
     endforeach()
 endforeach()
+
+# [mac-fit] the fit detector with the font drawn as macOS draws it (outlines without hinting at 100 % too, where
+# Linux and Windows use Tahoma's 11-px bitmaps): finds on Linux the texts that fit here only by a few pixels or
+# by a line that wraps, before a Mac run does. One language at 100 % (about 20 s); mx_langfit --outline runs the
+# others by hand
+add_test(NAME ui_langfit_es_100_outline COMMAND mx_langfit --lang es --scale 100 --strict --outline
+         --known ${CMAKE_CURRENT_SOURCE_DIR}/langfit-known.txt)
+set_tests_properties(ui_langfit_es_100_outline PROPERTIES
+    ENVIRONMENT "LC_ALL=C.UTF-8;MX_DEMO_FROZEN=1;MX_PORT_MAPPING=0;MX_OVERLAY_DISCOVERY=0;MX_OS_ROOT=${CMAKE_BINARY_DIR}/os-root"
+    TIMEOUT 300)

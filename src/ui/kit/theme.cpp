@@ -23,6 +23,11 @@
 namespace mx::ui {
 
 namespace {
+bool g_outlineGlyphsForTests = false;   // [mac-fit] setOutlineGlyphsForTests()
+bool outlineGlyphsForTests() { return g_outlineGlyphsForTests; }
+} // namespace
+
+namespace {
 QString g_family;
 QString g_fontSource;
 double g_classicWidthFactor = 1.0;
@@ -140,7 +145,7 @@ void loadFonts()
     }
     // [ui-e] above 100 %: the same faces without their bitmap strikes (see withoutBitmaps). The classic
     // 11-px text width is measured first, so fontPx() can size the outlines against the real 100 % look.
-    if (!bundled.isEmpty() && isScaled()) {
+    if (!bundled.isEmpty() && (isScaled() || outlineGlyphsForTests())) {
         auto sampleWidth = [&bundled] {
             QFont f(bundled);
             f.setPixelSize(11);
@@ -248,6 +253,20 @@ QString uiFontFamily()
     return g_family;
 }
 
+namespace {
+int g_glyphWidthForTests = 100;   // [mac-fit] setGlyphWidthForTests()
+} // namespace
+
+void setOutlineGlyphsForTests(bool on)
+{
+    g_outlineGlyphsForTests = on;
+}
+
+void setGlyphWidthForTests(int percent)
+{
+    g_glyphWidthForTests = qBound(50, percent, 200);
+}
+
 QFont classicFont(int pixelSize, bool bold)
 {
     QFont f(uiFontFamily());
@@ -261,6 +280,10 @@ QFont classicFont(int pixelSize, bool bold)
     f.setKerning(false);
     f.setFeature(QFont::Tag("liga"), 0);   // the original WinMX (GDI) never draws ligatures ("fi")
     f.setFeature(QFont::Tag("clig"), 0);
+    if (g_outlineGlyphsForTests)
+        f.setHintingPreference(QFont::PreferNoHinting);
+    if (g_glyphWidthForTests != 100)
+        f.setLetterSpacing(QFont::PercentageSpacing, g_glyphWidthForTests);
     return f;
 }
 

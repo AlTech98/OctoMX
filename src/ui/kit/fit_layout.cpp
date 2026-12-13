@@ -9,6 +9,7 @@
 #include <QtCore/QSet>
 #include <QtGui/QScreen>
 #include <QtWidgets/QAbstractButton>
+#include <QtWidgets/QAbstractSpinBox>
 #include <QtWidgets/QAbstractScrollArea>
 #include <QtWidgets/QApplication>
 #include <QtWidgets/QCheckBox>
@@ -17,6 +18,7 @@
 #include <QtWidgets/QGroupBox>
 #include <QtWidgets/QLabel>
 #include <QtWidgets/QLayout>
+#include <QtWidgets/QLineEdit>
 #include <QtWidgets/QMainWindow>
 #include <QtWidgets/QMenu>
 #include <QtWidgets/QPushButton>
@@ -166,6 +168,47 @@ void setHeightTo(QWidget *w, int height)
     w->resize(w->width(), height);
 }
 
+// [mac-fit] a field a label names: an edit, a drop-down list, a spin box
+bool isField(const QWidget *w)
+{
+    return qobject_cast<const QLineEdit *>(w) || qobject_cast<const QComboBox *>(w) || qobject_cast<const QAbstractSpinBox *>(w);
+}
+
+// [mac-fit] a label (or a check box) still too narrow with a field right beside it ("Save in: [folder]",
+// "[x] Limit to [ 50 ]"): the field gives the
+// rest from its left side, and so does every field that starts where it starts (a column of fields stays a
+// column); each keeps at least two thirds of its width. Returns the pixels the label got.
+int takeFromField(QWidget *w, int missing)
+{
+    QWidget *p = w->parentWidget();
+    const QRect g = w->geometry();
+    QWidget *next = nullptr;
+    for (QObject *o : p->children()) {
+        auto *s = qobject_cast<QWidget *>(o);
+        if (!s || s == w || s->isWindow() || s->isHidden())
+            continue;
+        const QRect sg = s->geometry();
+        if (sg.top() < g.bottom() && sg.bottom() > g.top() && sg.left() >= g.right() && (!next || sg.left() < next->x()))
+            next = s;
+    }
+    if (!next || !isField(next) || managed(next))
+        return 0;
+    QList<QWidget *> column;
+    for (QObject *o : p->children())
+        if (auto *s = qobject_cast<QWidget *>(o); s && !s->isWindow() && !s->isHidden() && isField(s) && !managed(s) &&
+                                                   qAbs(s->x() - next->x()) <= S(1))
+            column << s;
+    int give = missing;
+    for (QWidget *c : std::as_const(column))
+        give = qMin(give, c->width() / 3);
+    if (give <= 0)
+        return 0;
+    for (QWidget *c : std::as_const(column))
+        setWidthAt(c, c->x() + give, c->width() - give);
+    setWidthAt(w, w->x(), w->width() + give);
+    return give;
+}
+
 void makeRoom(const Finding &f)
 {
     QWidget *w = f.widget;
@@ -212,6 +255,10 @@ void makeRoom(const Finding &f)
     if (dl || dr)
         setWidthAt(w, g.x() - dl, g.width() + dl + dr);
     if (dl + dr >= extra)
+        return;
+    if (!(align & (Qt::AlignRight | Qt::AlignHCenter)) &&
+        (qobject_cast<StaticText *>(w) || qobject_cast<QLabel *>(w) || qobject_cast<QCheckBox *>(w) || qobject_cast<QRadioButton *>(w)) &&
+        dl + dr + takeFromField(w, extra - dl - dr) >= extra)
         return;
     // a static text that still does not fit wraps onto the free lines below it
     if (auto *s = qobject_cast<StaticText *>(w)) {
