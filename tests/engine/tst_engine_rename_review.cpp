@@ -506,6 +506,9 @@ void TstEngineRenameReview::killDuringFolderRename_data()
     QTest::newRow("15 ms") << 15;
     QTest::newRow("60 ms") << 60;
     QTest::newRow("250 ms") << 250;
+    // [eng-1] the seam MX_TEST_RENAME_CRASH_AT_END ends the child right after the record that ends the rename: the
+    // window of the 60 ms row on a fast start (all 400 files renamed, the old folder still there)
+    QTest::newRow("at the record of its end") << -1;
 }
 
 // A real SIGKILL at several moments of the rename of a folder of 400 files; the next start must find every
@@ -541,7 +544,12 @@ void TstEngineRenameReview::killDuringFolderRename()
     }
     QProcess child;
     child.setProcessChannelMode(QProcess::ForwardedErrorChannel);
-    child.start(QCoreApplication::applicationFilePath(), {QStringLiteral("--kill-child"), QString::number(ms)});
+    if (ms < 0) {
+        QProcessEnvironment pe = QProcessEnvironment::systemEnvironment();
+        pe.insert(QStringLiteral("MX_TEST_RENAME_CRASH_AT_END"), QStringLiteral("1"));
+        child.setProcessEnvironment(pe);
+    }
+    child.start(QCoreApplication::applicationFilePath(), {QStringLiteral("--kill-child"), QString::number(ms < 0 ? 60000 : ms)});
     QVERIFY(child.waitForFinished(120000));
     qInfo("child: exit status %d code %d", int(child.exitStatus()), child.exitCode());
     Env env(kKillEnv, false, true);
@@ -551,7 +559,12 @@ void TstEngineRenameReview::killDuringFolderRename()
     while (itOld.hasNext()) { itOld.next(); ++nOld; }
     QDirIterator itNew(incoming + QStringLiteral("/Many K"), QDir::Files, QDirIterator::Subdirectories);
     while (itNew.hasNext()) { itNew.next(); ++nNew; }
-    qInfo("after the kill: %d files under Many, %d under Many K", nOld, nNew);
+    qInfo("after the kill: %d files under Many, %d under Many K; folder Many there: %d", nOld, nNew, int(QFileInfo::exists(incoming + QStringLiteral("/Many"))));
+    if (ms < 0) {
+        QCOMPARE(child.exitCode(), 3);   // the seam, not the kill
+        QCOMPARE(nNew, 400);
+        QVERIFY2(!QFileInfo::exists(incoming + QStringLiteral("/Many")), "the rename's end is recorded, its emptied folder is still there");
+    }
     BtNode e(env.root + QStringLiteral("/nodeE"));
     QVERIFY(e.start());
     env.engineUp(e.be, e.plugin.get());

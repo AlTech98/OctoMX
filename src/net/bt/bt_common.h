@@ -113,6 +113,10 @@ struct Record {
     // start takes the one it finds and finishes the rename
     QMap<int, QString> names;
     QMap<int, QString> namesTo;
+    // [eng-1] with namesTo: where each file the rename moves was before it (the folders it empties are removed at its
+    // end, also at the next start when a stop cut it); the record can be written again in the middle of a rename with
+    // names that are partly new, so names alone does not keep them
+    QMap<int, QString> namesFrom;
     // [iss-12] while a rename runs (written with namesTo, kept when a stop cuts it, applied at the next add):
     // heldRun: the run state it gets back (1 running, 2 auto managed: running or queued, 3 paused by the user;
     // 0 nothing held); afterRename: what was asked for meanwhile (kAfter* bits)

@@ -16,6 +16,7 @@
 #include "core/library.h"
 #include "core/upload_tracker.h"
 #include "engine_fakes.h"
+#include "plugin_users.h"
 #include "mx/settings_keys.h"
 #include "mx/simple_settings.h"
 #include "mxhash/ed2k.h"
@@ -72,6 +73,7 @@ public:
     ~Env()
     {
         engineDown(true);
+        releasePlugins(this);
         if (library) library->stop(2000);
         library.reset();
         uploads.reset();
@@ -99,6 +101,7 @@ public:
         ctx.torrentPlugin = torrentPlugin;
         ctx.profileDir = root;
         engine = std::make_unique<DownloadEngine>(ctx);
+        usePlugin(torrentPlugin, this, [this] { engineDown(true); });   // [eng-1] see plugin_users.h
         engine->setTuning(tuning);
         completed = std::make_unique<QSignalSpy>(engine.get(), &TransferService::downloadCompleted);
         if (library && !libraryStarted) { library->start(); libraryStarted = true; }
@@ -107,6 +110,7 @@ public:
     // clean = shutdown() first; otherwise a kill-style teardown (only what was persisted survives)
     void engineDown(bool clean)
     {
+        releasePlugins(this);
         if (!engine) return;
         if (clean) engine->shutdown();
         completed.reset();

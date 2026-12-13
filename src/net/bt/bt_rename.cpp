@@ -100,6 +100,16 @@ void writeRecordSynced(const QString &dataDir, const QString &id, const Record &
         qCWarning(lcBt) << "cannot write record" << id << userPathsIn(err);
 }
 
+// [eng-1] test seam (tst_bt_rename): MX_TEST_RENAME_CRASH_AT_END ends the process right after the record that ends a
+// rename (no namesTo any more) is on the disk: the folders the rename emptied must be gone by then
+void crashAtEndSeam()
+{
+    if (Q_UNLIKELY(qEnvironmentVariableIsSet("MX_TEST_RENAME_CRASH_AT_END"))) {
+        qCWarning(lcBt) << "MX_TEST_RENAME_CRASH_AT_END: the process ends after the record of the rename's end";
+        std::_Exit(3);
+    }
+}
+
 bool isFileThere(const QString &path)
 {
     const QFileInfo fi(path);
@@ -291,20 +301,33 @@ void Worker::applyNamesAt(Torrent &t, lt::add_torrent_params &atp)
                 removeTorrent(id, after & Record::kAfterDeleteFiles, after & Record::kAfterQuiet);
         });
     };
-    if (t.rec.names.isEmpty() && t.rec.namesTo.isEmpty() && atp.renamed_files.empty()) {
+    if (t.rec.names.isEmpty() && t.rec.namesTo.isEmpty() && t.rec.namesFrom.isEmpty() && atp.renamed_files.empty()) {
         giveRunBack();
         return pushAfter();
     }
     // a rename a stop cut: the folders its files came from (removed below once they are empty)
-    QStringList oldPaths;
+    QStringList oldPaths = t.rec.namesFrom.values();   // [eng-1] where they were before it (records of 6.01 and newer)
     if (!t.rec.namesTo.isEmpty() && atp.ti && atp.ti->is_valid())
         for (auto it = t.rec.namesTo.cbegin(); it != t.rec.namesTo.cend(); ++it)
             if (it.key() >= 0 && it.key() < atp.ti->layout().num_files())
                 oldPaths << t.rec.names.value(it.key(), QString::fromStdString(atp.ti->layout().file_path(lt::file_index_t(it.key()))));
-    if (applyNames(atp, t.rec, &rest))
+    bool changed = applyNames(atp, t.rec, &rest);
+    // [eng-1] the rename ends here: its emptied folders go before the record says it ended, so a stop at any moment
+    // leaves either a record that names them or no such folder (the rename's own end does the same, finishRename)
+    if (rest.isEmpty()) {
+        if (!oldPaths.isEmpty()) {
+            const QString save = QString::fromStdString(atp.save_path.empty() ? t.rec.savePath.toStdString() : atp.save_path);
+            pruneEmptyDirs(save, oldPaths);
+            durable::syncDir(save);
+        }
+        changed = changed || !t.rec.namesFrom.isEmpty();
+        t.rec.namesFrom.clear();
+    }
+    if (changed) {
         writeRecordSynced(m_dataDir, t.id, t.rec);
-    if (!oldPaths.isEmpty() && rest.isEmpty())
-        pruneEmptyDirs(QString::fromStdString(atp.save_path), oldPaths);
+        if (rest.isEmpty() && !oldPaths.isEmpty())
+            crashAtEndSeam();
+    }
     if (rest.isEmpty() || !t.rec.heldRun)
         giveRunBack();
     else   // held from the start: the rest of the rename need not wait for a pause
@@ -444,8 +467,12 @@ void Worker::renameFiles(const QString &id, const QMap<int, QString> &paths, boo
             r->wasAuto = t->rec.heldRun == 2;
         }
     }
-    // the names it goes to are on the disk before the first file is touched (see applyNames)
+    // the names it goes to are on the disk before the first file is touched (see applyNames), and where the files
+    // were ([eng-1]: the rest of a cut rename keeps the places from before the stop)
     t->rec.namesTo = target;
+    for (const auto &x : r->todo)
+        if (!t->rec.namesFrom.contains(x.first))
+            t->rec.namesFrom.insert(x.first, cleanRel(filePathOf(fs, t->rec.names, x.first)));
     writeRecordSynced(m_dataDir, t->id, t->rec);
     if (Q_UNLIKELY(qEnvironmentVariableIsSet("MX_TEST_RENAME_CRASH_AFTER"))) {   // test seam: a crash after N files
         r->crashAfter = qEnvironmentVariableIntValue("MX_TEST_RENAME_CRASH_AFTER");
@@ -540,6 +567,9 @@ void Worker::renameFailed(Torrent &t, const QString &err)
         t.rec.namesTo = r.before;
         for (const auto &x : r.todo)   // explicit, also a torrent's own name (an empty map would mean no rename runs)
             t.rec.namesTo.insert(x.first, x.second);
+        if (t.ti && t.ti->is_valid())   // [eng-1] the undo empties the new folders: where each file is now
+            for (const auto &x : r.todo)
+                t.rec.namesFrom.insert(x.first, cleanRel(filePathOf(t.ti->layout(), t.rec.names, x.first)));
         writeRecordSynced(m_dataDir, t.id, t.rec);
     } else {
         // a file that does not go back: it stays where it is (the record says where), the others go on
@@ -607,15 +637,20 @@ void Worker::finishRename(Torrent &t)
     // cut: the names it goes to, the run state it gets back and what was asked for meanwhile stay in the record;
     // the next add finishes the rename, gives the run state back and does the rest (applyNamesAt)
     const int run = t.rec.heldRun;
+    // [eng-1] the folders it emptied go first, then the record says it ended: a stop between the two left an empty
+    // folder of the old name that no start removed (the record no longer named it)
+    const QString save = t.haveStatus && !t.st.save_path.empty() ? QString::fromStdString(t.st.save_path) : t.rec.savePath;
+    pruneEmptyDirs(save, r->oldPaths + r->newPaths + t.rec.namesFrom.values());   // a folder made for a file that did not move goes too
+    durable::syncDir(save);
     if (!r->cut) {
         t.rec.namesTo.clear();
+        t.rec.namesFrom.clear();
         t.rec.heldRun = 0;
         t.rec.afterRename = 0;   // done below (r->after)
     }
     writeRecordSynced(m_dataDir, t.id, t.rec);
-    const QString save = t.haveStatus && !t.st.save_path.empty() ? QString::fromStdString(t.st.save_path) : t.rec.savePath;
-    pruneEmptyDirs(save, r->oldPaths + r->newPaths);   // a folder made for a file that did not move goes too
-    durable::syncDir(save);
+    if (!r->cut)
+        crashAtEndSeam();
     if (t.inSession) {
         t.resumeDirty = true;   // libtorrent's own copy of the names, in the resume data
         requestResume(t, true);

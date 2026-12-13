@@ -84,6 +84,7 @@ private slots:
     void stopMidDownloadAndRestore();
     void crashLosesAtMostOneSaveInterval();
     void updateFromLibtorrent2015();
+    void restoredSeedSyncsNoPayload();
 };
 
 void TstBtRestart::stopMidDownloadAndRestore()
@@ -358,6 +359,111 @@ void TstBtRestart::updateFromLibtorrent2015()
     QFile f(dl + QStringLiteral("/old/b.bin"));
     QVERIFY(f.open(QIODevice::ReadOnly));
     QVERIFY(f.readAll() == all.mid(size));
+}
+
+// [eng-1] a torrent restored from resume data that libtorrent accepts: its start and its quit do not sync every file
+// of it. The check that libtorrent does at the add marked every file for a sync at the next save, which ran on the
+// session's thread: with a restored torrent of 400 or 2,000 files a test's start found no listening port in 10 s
+// on a busy disk, and a quit's save took as long. The resume data claims only synced pieces ([safe-1]); without
+// it (deleted here) every file is synced, as before
+void TstBtRestart::restoredSeedSyncsNoPayload()
+{
+#ifndef Q_OS_LINUX
+    QSKIP("the syncs are counted on Linux (sync_waits.h)");
+#else
+    // MX_TEST_RESTART_FILES: more files, to measure how long the session's thread waits (the review of eng-1: 2,000)
+    const int kFiles = qMax(300, qEnvironmentVariableIntValue("MX_TEST_RESTART_FILES"));
+    constexpr int kSmallPiece = 16 * 1024;
+    const QString root = freshDir(QStringLiteral("restart-many"));
+    const QString dir = root + QStringLiteral("/share/many");
+    for (int i = 0; i < kFiles; ++i)
+        makeFile(dir + QStringLiteral("/f%1.bin").arg(i, 4, 10, QLatin1Char('0')), kSmallPiece + 7 * i, quint32(700 + i));
+    const QByteArray tor = makeTorrent(dir, kSmallPiece);
+    const QString id = infoHashOf(tor);
+    QVERIFY(!id.isEmpty());
+    const QString profile = root + QStringLiteral("/a");
+    const QString resumePath = profile + QStringLiteral("/bt/torrents/") + id + QStringLiteral(".fastresume");
+    qint64 freshAdd = 0;
+    {
+        const qint64 before = syncwaits::calls();
+        Node a(profile);
+        a.create();
+        QVERIFY(a.start());
+        QString err;
+        QCOMPARE(a.be->addTorrent(QString(), tor, root + QStringLiteral("/share"), false, {}, &err), id);
+        QVERIFY(QTest::qWaitFor([&] { return a.snap(id).finished; }, 120000));
+        a.plugin->stop();   // its resume data, written after its files were synced
+        freshAdd = syncwaits::calls() - before;
+        qInfo("added over its files, checked and stopped: %lld syncs (%d files)", freshAdd, kFiles);
+    }
+    QVERIFY(QFileInfo::exists(resumePath));
+    // a start, the check at the add, a quit: the records and the resume data are synced, not the payload. Each part
+    // says how many syncs ran and how long the thread that waited most (the session's) waited for them
+    const auto restart = [&](const char *what, qint64 *syncs) {
+        const qint64 before = syncwaits::calls();
+        const syncwaits::Count w0 = syncwaits::now();
+        QElapsedTimer el;
+        el.start();
+        {
+            Node b(profile);
+            b.create();
+            // without resume data the save asked for at the add syncs every file on the session's thread, before
+            // it sees its listening sockets (300 syncs took more than 10 s here): the bound only catches a hang
+            QVERIFY(b.start(180000));
+            const qint64 portMs = el.elapsed();
+            QVERIFY(QTest::qWaitFor([&] { return b.snap(id).finished; }, 120000));
+            const qint64 finishedMs = el.elapsed();
+            QTest::qWait(2000);   // the save asked for at the add
+            const qint64 startSyncs = syncwaits::calls() - before;
+            const syncwaits::Count w1 = syncwaits::now();
+            QElapsedTimer q;
+            q.start();
+            b.plugin->stop();
+            qInfo("%s, %d files: port after %lld ms, finished after %lld ms; start: %lld syncs, %lld ms waited; quit: %lld ms, "
+                  "%lld syncs, %lld ms waited",
+                  what, kFiles, portMs, finishedMs, startSyncs, syncwaits::mostOneThreadMs(w0, w1), q.elapsed(),
+                  syncwaits::calls() - before - startSyncs, syncwaits::mostOneThreadMs(w1, syncwaits::now()));
+        }
+        *syncs = syncwaits::calls() - before;
+    };
+    // [eng-1] the resume data of this version carries the mark "octomx-synced" (bencoded: the key, then i1e)
+    const QByteArray mark("13:octomx-syncedi1e");
+    const auto resumeBytes = [&] {
+        QFile f(resumePath);
+        return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray();
+    };
+    QVERIFY(resumeBytes().contains(mark));
+    qint64 trusted = 0;
+    restart("with its resume data", &trusted);
+    if (QTest::currentTestFailed()) return;
+    // resume data of an older version (5.2 to 5.5 synced nothing before they wrote it): the same without the mark,
+    // not trusted, every file synced once; what this version writes then is trusted again
+    {
+        QByteArray old = resumeBytes();
+        QVERIFY(old.contains(mark));
+        old.replace(mark, QByteArray());
+        QFile f(resumePath);
+        QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        QCOMPARE(f.write(old), qint64(old.size()));
+    }
+    qint64 olderVersion = 0;
+    restart("with resume data of an older version", &olderVersion);
+    if (QTest::currentTestFailed()) return;
+    QVERIFY(resumeBytes().contains(mark));
+    qint64 afterOlder = 0;
+    restart("with its resume data again", &afterOlder);
+    if (QTest::currentTestFailed()) return;
+    qint64 noResume = 0;
+    QVERIFY(QFile::remove(resumePath));
+    restart("without resume data", &noResume);
+    if (QTest::currentTestFailed()) return;
+    QVERIFY2(trusted < kFiles / 4, qPrintable(QString::number(trusted)));
+    // [eng-1] the add over its files syncs every file once (the save at the add claimed nothing yet), not twice
+    QVERIFY2(freshAdd >= kFiles && freshAdd < kFiles + kFiles / 4, qPrintable(QString::number(freshAdd)));
+    QVERIFY2(olderVersion >= kFiles, qPrintable(QString::number(olderVersion)));
+    QVERIFY2(afterOlder < kFiles / 4, qPrintable(QString::number(afterOlder)));
+    QVERIFY2(noResume >= kFiles, qPrintable(QString::number(noResume)));   // the counter sees them: they are not lost
+#endif
 }
 
 int main(int argc, char **argv)

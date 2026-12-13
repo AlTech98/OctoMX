@@ -3,11 +3,13 @@
 // a local swarm for the crash tests (the same node as tst_engine_bt's).
 #pragma once
 
+#include <QtCore/QElapsedTimer>
 #include <QtTest/QTest>
 
 #include <memory>
 
 #include "bt_plugin.h"
+#include "plugin_users.h"
 #include "mx/settings_keys.h"
 #include "mx/simple_settings.h"
 
@@ -47,10 +49,26 @@ struct BtNode {
         ctx.clientVersion = QStringLiteral(MX_VERSION_STRING);
         plugin->init(ctx);
     }
-    bool start()
+    // [eng-1] an engine that runs on this plugin is shut down first (plugin_users.h)
+    ~BtNode() { pluginGoes(plugin.get()); }
+    BtNode(const BtNode &) = delete;
+    BtNode &operator=(const BtNode &) = delete;
+    // the bound only catches a hang: a start waits for synced writes of its records ([safe-1]), seconds on a busy disk
+    bool start() { return startWithin(60000); }
+    // [eng-1] the session's listening port reached the plugin's status within `ms`; if not, what the status says
+    // tells where it stopped: "Starting..." = no status of the session's thread reached this thread at all, a text
+    // of the session without a port = its thread had not seen its listening sockets yet
+    bool startWithin(int ms)
     {
         plugin->start();
-        return QTest::qWaitFor([this] { return plugin->status().listenPort > 0; }, 10000);
+        QElapsedTimer t;
+        t.start();
+        if (QTest::qWaitFor([this] { return plugin->status().listenPort > 0; }, ms))
+            return true;
+        const NetworkStatus st = plugin->status();
+        qWarning("BtNode %s: no listening port after %lld ms; status %d '%s' port %d", qPrintable(profile), t.elapsed(),
+                 int(st.state), qPrintable(QString(st.statusText)), st.listenPort);
+        return false;
     }
     QString endpoint() const { return QStringLiteral("127.0.0.1:%1").arg(plugin->status().listenPort); }
 };

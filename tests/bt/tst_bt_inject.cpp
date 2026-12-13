@@ -54,7 +54,9 @@ void TstBtInject::injectEverythingWithoutPeers()
     QString err;
     const QString dl = fx.root + QStringLiteral("/c-dl");
     QCOMPARE(c.be->addTorrent(QString(), fx.torrent, dl, /*paused*/ true, {}, &err), fx.id);
-    QVERIFY(QTest::qWaitFor([&] { return c.added.contains(fx.id); }, 5000));
+    // [eng-1] the add writes its .torrent, resume data and record synced ([safe-1]) before libtorrent tells it is
+    // added: more than 5 s while other programs wrote to the disk. The bound only catches a hang
+    QVERIFY(QTest::qWaitFor([&] { return c.added.contains(fx.id); }, 60000));
     QCOMPARE(c.snap(fx.id).numPieces, fx.numPieces);
 
     // pieceHash() == SHA-1 of the original data, for every piece

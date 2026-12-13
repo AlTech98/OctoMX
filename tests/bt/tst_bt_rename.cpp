@@ -9,6 +9,8 @@
 //   * a file that cannot be renamed (a read-only folder): nothing changes (the files renamed before it
 //     go back), the torrent goes on;
 //   * a library seed (seedLocalFile) follows its renamed file without a new torrent.
+#include <QtCore/QJsonDocument>
+#include <QtCore/QJsonObject>
 #include <QtCore/QProcess>
 
 #include <cstdio>
@@ -109,6 +111,17 @@ int runChild(const QString &profile, const QString &torrentFile, const QString &
     if (!n.be->renameTorrentFiles(id, topRename(n.snap(id), to), &err))
         return 5;
     QTest::qWait(30000);   // the seam ends the process long before
+    return 6;
+}
+
+// [eng-1] child mode: start on the profile (the restore finishes a cut rename); MX_TEST_RENAME_CRASH_AT_END ends it
+int runStartChild(const QString &profile)
+{
+    Node n(profile);
+    n.create();
+    if (!n.start())
+        return 2;
+    QTest::qWait(30000);
     return 6;
 }
 } // namespace
@@ -232,15 +245,24 @@ void TstBtRename::renameWhileDownloadingAndSeeding()
 void TstBtRename::crashBetweenFiles_data()
 {
     QTest::addColumn<int>("after");
-    QTest::newRow("before the first file") << 0;
-    QTest::newRow("after one file") << 1;
-    QTest::newRow("after the last file") << 3;
+    // [eng-1] 1: the process ends right after the record that ends the rename is written; 2: after the last file,
+    // then the start that finishes the rename ends right after its record
+    QTest::addColumn<int>("atEnd");
+    QTest::newRow("before the first file") << 0 << 0;
+    QTest::newRow("after one file") << 1 << 0;
+    QTest::newRow("after the last file") << 3 << 0;
+    QTest::newRow("after the record of the rename's end") << -1 << 1;
+    QTest::newRow("after the record of the start that ends it") << 3 << 2;
+    // 3: after the last file, with a record written in the middle of the rename (a pause, a priority...): its names
+    // are the new ones already, only namesFrom still says where the files were
+    QTest::newRow("after the last file, the record written again") << 3 << 3;
 }
 
 void TstBtRename::crashBetweenFiles()
 {
     QFETCH(int, after);
-    const QString root = freshDir(QStringLiteral("rename-crash-%1").arg(after));
+    QFETCH(int, atEnd);
+    const QString root = freshDir(QStringLiteral("rename-crash-%1-%2").arg(after + 1).arg(atEnd));
     QByteArray tor;
     makePack(root, &tor);
     const QString id = infoHashOf(tor);
@@ -255,6 +277,8 @@ void TstBtRename::crashBetweenFiles()
     child.setProcessChannelMode(QProcess::ForwardedChannels);
     QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
     env.insert(QStringLiteral("MX_TEST_RENAME_CRASH_AFTER"), QString::number(after));
+    if (atEnd == 1)
+        env.insert(QStringLiteral("MX_TEST_RENAME_CRASH_AT_END"), QStringLiteral("1"));
     child.setProcessEnvironment(env);
     child.start(QCoreApplication::applicationFilePath(),
                 {QStringLiteral("--child"), profile, tfile, root + QStringLiteral("/share"), QStringLiteral("Crash Test Folder")});
@@ -264,7 +288,32 @@ void TstBtRename::crashBetweenFiles()
     int moved = 0;
     for (const QString &f : {QStringLiteral("alpha.bin"), QStringLiteral("sub/beta.bin"), QStringLiteral("gamma.bin")})
         moved += QFileInfo::exists(share + QStringLiteral("/Crash Test Folder/") + f) ? 1 : 0;
-    qInfo("after the crash: %d of 3 files under the new name", moved);
+    qInfo("after the crash: %d of 3 files under the new name; old folder there: %d", moved, int(QFileInfo::exists(share + QStringLiteral("/Pack"))));
+    if (atEnd == 3) {   // what a write of the record after the last file leaves: names as namesTo
+        QFile f(profile + QStringLiteral("/bt/torrents/") + id + QStringLiteral(".json"));
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        QJsonObject o = QJsonDocument::fromJson(f.readAll()).object();
+        f.close();
+        QVERIFY(o.contains(QStringLiteral("namesTo")));
+        QVERIFY(o.contains(QStringLiteral("namesFrom")));
+        o.insert(QStringLiteral("names"), o.value(QStringLiteral("namesTo")));
+        QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        f.write(QJsonDocument(o).toJson());
+        f.close();
+    }
+    if (atEnd == 2) {   // the start finishes the rename and ends right after its record
+        QProcess start;
+        start.setProcessChannelMode(QProcess::ForwardedChannels);
+        QProcessEnvironment e2 = QProcessEnvironment::systemEnvironment();
+        e2.insert(QStringLiteral("MX_TEST_RENAME_CRASH_AT_END"), QStringLiteral("1"));
+        start.setProcessEnvironment(e2);
+        start.start(QCoreApplication::applicationFilePath(), {QStringLiteral("--start-child"), profile});
+        QVERIFY(start.waitForFinished(60000));
+        QCOMPARE(start.exitCode(), 3);
+        qInfo("after the second crash: old folder there: %d", int(QFileInfo::exists(share + QStringLiteral("/Pack"))));
+    }
+    if (atEnd == 1 || atEnd == 2)   // [eng-1] the record says the rename ended: its old folder must be gone already
+        QVERIFY2(!QFileInfo::exists(share + QStringLiteral("/Pack")), "the record of the rename's end is on the disk, its emptied folder is not removed");
 
     // the next start: every file is found, the rename is finished, nothing is fetched or lost
     Node n(profile);
@@ -451,6 +500,11 @@ void TstBtRename::moreSubfoldersPruned()
 
 int main(int argc, char **argv)
 {
+    if (argc >= 3 && std::strcmp(argv[1], "--start-child") == 0) {
+        QCoreApplication app(argc, argv);
+        mx::registerMetaTypes();
+        return runStartChild(QString::fromLocal8Bit(argv[2]));
+    }
     if (argc >= 6 && std::strcmp(argv[1], "--child") == 0) {
         QCoreApplication app(argc, argv);
         mx::registerMetaTypes();

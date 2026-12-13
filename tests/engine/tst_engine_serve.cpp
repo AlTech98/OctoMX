@@ -10,6 +10,7 @@
 //  * the engine tells a source why it stops using it (banned, paused, done, cancelled);
 //  * "Range not available" from a partial source is not a failure.
 #include <QtCore/QDir>
+#include <QtTest/QSignalSpy>
 #include <QtTest/QTest>
 
 #include "core/library.h"
@@ -108,9 +109,14 @@ void TstEngineServe::busyFileNeverShared()
     QVERIFY(!env.library->findByHash(hashesOf(data, 1), &sf));
     QVERIFY(env.library->read(hashesOf(data, 1), 0, 100).isEmpty());
     QCOMPARE(env.library->hashRuns(), 0);   // never read for hashing while busy
-    // released (the download finished): the folder is looked at again and the file shared
+    // released (the download finished): the folder is looked at again (after the watch debounce) and the file
+    // hashed and shared. [eng-1] Waited for on the event (fileHashed, then the lookup); the bound only catches a
+    // hang: reading and hashing the file and its database rows took more than 20 s on a busy disk
+    QSignalSpy hashed(env.library.get(), &Library::fileHashed);
     env.library->setBusyPaths({});
-    QVERIFY(QTest::qWaitFor([&] { return env.library->findByHash(hashesOf(data, 1), &sf); }, 20000));
+    const bool got = QTest::qWaitFor([&] { return !hashed.isEmpty() || env.library->findByHash(hashesOf(data, 1), &sf); }, 180000);
+    QVERIFY2(got, "the released file was never hashed");
+    QVERIFY(QTest::qWaitFor([&] { return env.library->findByHash(hashesOf(data, 1), &sf); }, 30000));
     QCOMPARE(sf.size, qint64(data.size()));
     QCOMPARE(env.library->sharedFiles().size(), 1);
 }

@@ -18,6 +18,7 @@
 #include <QtCore/QThread>
 
 #include <chrono>
+#include <utility>
 
 #ifdef Q_OS_LINUX
 #include <dlfcn.h>
@@ -37,6 +38,7 @@ inline qint64 clockNs()
 struct Thread {
     qint64 waitedNs = 0;   // all its waits for a sync that ended
     qint64 sinceNs = -1;   // the one it waits for now: since when
+    qint64 calls = 0;      // [eng-1] its syncs, started
 };
 inline QHash<Qt::HANDLE, Thread> &perThread()
 {
@@ -68,6 +70,14 @@ inline qint64 threadMs(const Count &before, const Count &after, Qt::HANDLE threa
 {
     return (after.value(thread) - before.value(thread)) / 1000000;
 }
+// [eng-1] how many syncs the threads of the program started until now (Linux; elsewhere 0)
+inline qint64 calls()
+{
+    QMutexLocker lock(&mutex());
+    qint64 n = 0;
+    for (const Thread &th : std::as_const(perThread())) n += th.calls;
+    return n;
+}
 
 #ifdef Q_OS_LINUX
 inline int timed(int (*real)(int), int fd)
@@ -75,7 +85,9 @@ inline int timed(int (*real)(int), int fd)
     const Qt::HANDLE self = QThread::currentThreadId();
     {
         QMutexLocker lock(&mutex());
-        perThread()[self].sinceNs = clockNs();
+        Thread &th = perThread()[self];
+        th.sinceNs = clockNs();
+        ++th.calls;
     }
     const int r = real ? real(fd) : -1;
     QMutexLocker lock(&mutex());

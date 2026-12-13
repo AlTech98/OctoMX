@@ -216,6 +216,7 @@ bool BtPlugin::setTorrentI2pMode(const QString &id, I2pMode mode)
     rec.trackers = from->m_editsSent.contains(id) ? from->m_editsSent.take(id) : old.trackers;
     rec.names = old.names;         // [iss-12] and the names it gave the files
     rec.namesTo = old.namesTo;
+    rec.namesFrom = old.namesFrom;
     rec.namesDecided = old.namesDecided;   // decided once (a magnet link that waits for it: in the other session)
     rec.namesRun = old.namesRun;
     if (sn.paused && rec.namesRun)   // [i2p-2] paused just now: the record has the run state from before it (it runs at the next start)

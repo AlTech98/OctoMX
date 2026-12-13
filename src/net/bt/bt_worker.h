@@ -227,6 +227,9 @@ private:
         bool saveAfterFlush = false;     // [lt-1] quit: everything is written first, then the resume data
         std::set<int> unsynced;          // [lt-1] finished since the files holding them were last synced
         bool syncAll = true;             // ... or not known: every file is synced with the next resume data
+        // [eng-1] restored from resume data libtorrent accepted: the pieces it claims were synced before it was
+        // written ([safe-1], writeResume()), so the check at the add finds nothing to sync (no syncAll then)
+        bool resumeTrusted = false;
         std::vector<bool> replayed;      // restored from resume data: libtorrent re-posts piece_finished for these at load
         std::map<int, Inject> injected;  // waiting for piece_finished / hash_failed
         std::map<int, QByteArray> held;  // injected while checking files

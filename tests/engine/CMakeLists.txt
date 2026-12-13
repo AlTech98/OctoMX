@@ -75,15 +75,22 @@ if(TARGET mxnet_bt)
     target_link_libraries(tst_engine_rename PRIVATE mxnet_bt LibtorrentRasterbar::torrent-rasterbar)
     mx_engine_test(tst_engine_rename_review bt_node.h)   # [iss-12] the scenarios of the review of Rename...
     target_link_libraries(tst_engine_rename_review PRIVATE mxnet_bt LibtorrentRasterbar::torrent-rasterbar)
+    # [eng-1] a row seeds 400 files and syncs each of them when it completes: on a busy disk a row took longer
+    # than Qt's 300 s for a function (SIGABRT with no message of where it waited); the waits say where they stop
+    set_tests_properties(engine_engine_rename_review PROPERTIES TIMEOUT 1800)
+    set_property(TEST engine_engine_rename_review APPEND PROPERTY ENVIRONMENT "QTEST_FUNCTION_TIMEOUT=900000")
     mx_engine_test(tst_engine_rename_review2 bt_node.h)   # [iss-12] the scenarios of the second review
     target_link_libraries(tst_engine_rename_review2 PRIVATE mxnet_bt LibtorrentRasterbar::torrent-rasterbar)
     set_tests_properties(engine_engine_rename_review2 PROPERTIES TIMEOUT 1800)   # seeds of 2000 files
+    set_property(TEST engine_engine_rename_review2 APPEND PROPERTY ENVIRONMENT "QTEST_FUNCTION_TIMEOUT=900000")   # [eng-1] as above
     mx_engine_test(tst_engine_names bt_node.h)   # [iss-12] the names of a torrent's files, decided before it writes
     target_link_libraries(tst_engine_names PRIVATE mxnet_bt LibtorrentRasterbar::torrent-rasterbar)
     set_tests_properties(engine_engine_names PROPERTIES TIMEOUT 1500)
     mx_engine_test(tst_engine_widen bt_node.h)   # [bundle-1] a request for more of a torrent widens its download
     target_link_libraries(tst_engine_widen PRIVATE mxnet_bt LibtorrentRasterbar::torrent-rasterbar)
     set_tests_properties(engine_engine_widen PROPERTIES TIMEOUT 2400)
+    # [eng-1] twoMagnetsSameName runs 20 times: past Qt's 300 s for a function at run 16 while other builds ran
+    set_property(TEST engine_engine_names APPEND PROPERTY ENVIRONMENT "QTEST_FUNCTION_TIMEOUT=900000")
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         # the fallbacks of the no-replace rename, cut by a kill: fallback_shim in the children
         add_library(mx_fallback_shim SHARED fallback_shim.c)

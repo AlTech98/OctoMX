@@ -87,8 +87,7 @@ QStringList filesUnder(const QString &dir)
 
 bool startNode(BtNode &n)
 {
-    n.plugin->start();
-    return QTest::qWaitFor([&n] { return n.plugin->status().listenPort > 0; }, 60000);
+    return n.startWithin(60000);   // [eng-1] says what the status was when it fails
 }
 
 bool seed(BtNode &s, const QByteArray &tor, const QString &tid, const QString &dir)

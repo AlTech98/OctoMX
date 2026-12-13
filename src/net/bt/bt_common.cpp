@@ -150,6 +150,8 @@ QVariantMap Record::toVariant() const
         m.insert(QStringLiteral("names"), namesMap(names));
     if (!namesTo.isEmpty())
         m.insert(QStringLiteral("namesTo"), namesMap(namesTo));
+    if (!namesFrom.isEmpty())
+        m.insert(QStringLiteral("namesFrom"), namesMap(namesFrom));
     if (heldRun)
         m.insert(QStringLiteral("heldRun"), heldRun);
     if (afterRename)
@@ -198,6 +200,7 @@ Record Record::fromVariant(const QVariantMap &m)
     };
     r.names = namesOf(m.value(QStringLiteral("names")).toMap());
     r.namesTo = namesOf(m.value(QStringLiteral("namesTo")).toMap());
+    r.namesFrom = namesOf(m.value(QStringLiteral("namesFrom")).toMap());
     r.heldRun = qBound(0, m.value(QStringLiteral("heldRun")).toInt(), 3);
     r.afterRename = m.value(QStringLiteral("afterRename")).toInt() & 15;
     r.namesDecided = m.value(QStringLiteral("namesDecided"), true).toBool();   // a record of an earlier version: decided

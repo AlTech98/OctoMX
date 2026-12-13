@@ -21,6 +21,7 @@
 #include <QtTest/QTest>
 
 #include <QtCore/QDirIterator>
+#include <QtCore/QElapsedTimer>
 #include <QtCore/QProcess>
 
 #include <libtorrent/bencode.hpp>
@@ -29,11 +30,13 @@
 #include <libtorrent/torrent_info.hpp>
 
 #include <csignal>
+#include <functional>
 #include <cstdlib>
 #include <cstring>
 #include <sys/stat.h>
 
 #include "bt_node.h"
+#include "../bt/sync_waits.h"   // [eng-1] the syncs of this program (Linux), one source file only
 #include "torrent_files.h"   // [iss-12] the files in one order on every system
 #include "engine_env.h"
 #include "mx/file_names.h"
@@ -125,8 +128,50 @@ Answer renameAndWait(Env &env, const QString &id, const QString &name, const QSt
 // a node's session up (its listening port known); more time than BtNode::start() gives, for a loaded machine
 bool startNode(BtNode &n)
 {
-    n.plugin->start();
-    return QTest::qWaitFor([&n] { return n.plugin->status().listenPort > 0; }, 60000);
+    return n.startWithin(60000);   // [eng-1] says what the status was when it fails
+}
+
+// [eng-1] one node's view of the torrent, for a setup that stops
+QString nodeView(const char *who, BtNode &n, const QString &tid)
+{
+    const TorrentSnapshot sn = n.be->snapshot(tid);
+    return QStringLiteral("%1: state %2 '%3' paused %4 finished %5 seeds %6 peers %7 done %8 of %9 check %10 '%11'")
+        .arg(QLatin1String(who)).arg(int(sn.state)).arg(sn.statusText).arg(int(sn.paused)).arg(int(sn.finished)).arg(sn.seeds).arg(sn.peers)
+        .arg(sn.totalDone).arg(sn.totalSize).arg(sn.checkPpm).arg(sn.notSeeding);
+}
+
+// [eng-1] waits for `done` while something moves: what `view` shows changes, or a thread of this program ends a sync
+// to the disk (sync_waits.h, Linux). A node's session thread syncs every file of a torrent of 2,000 files once or
+// twice when it is added or finished ([safe-1]); its status does not change meanwhile, and on a busy disk that took
+// more than the 60 and 120 s these waits had. Fails after `quietMs` without either, and after `capMs` in all
+bool waitMoving(const std::function<bool()> &done, const std::function<QString()> &view, int quietMs, int capMs, const char *what)
+{
+    QElapsedTimer all, quiet;
+    all.start();
+    quiet.start();
+    QString last = view();
+    qint64 syncs = syncwaits::calls();
+    qint64 shown = 0;
+    const bool trace = qEnvironmentVariableIsSet("MX_TEST_SETUP_TRACE");
+    const bool ok = QTest::qWaitFor([&] {
+        if (done()) return true;
+        const QString v = view();
+        const qint64 c = syncwaits::calls();
+        if (v != last || c != syncs) {
+            last = v;
+            syncs = c;
+            quiet.restart();
+        }
+        if (trace && all.elapsed() - shown >= 5000) {
+            shown = all.elapsed();
+            qInfo("setup %s %llds: %s; syncs %lld", what, shown / 1000, qPrintable(v), c);
+        }
+        return quiet.elapsed() > quietMs || all.elapsed() > capMs;
+    }, capMs + 5000) && done();
+    if (!ok)
+        qWarning("setup: %s not done after %lld ms (%lld ms without a change or a sync); %s", what, all.elapsed(), quiet.elapsed(),
+                 qPrintable(view()));
+    return ok;
 }
 
 // a torrent of `n` files in 5 sub folders, seeded by S, downloaded by the engine on node E; the engine and
@@ -144,17 +189,39 @@ QString setupSeededFolder(const QString &envName, int n, QString *tidOut)
     BtNode s(env.root + QStringLiteral("/nodeS"));
     if (!startNode(s)) return QString();
     QString err;
+    QElapsedTimer phase;
+    phase.start();
+    const qint64 syncs0 = syncwaits::calls();
     s.be->addTorrent(QString(), tor, env.root + QStringLiteral("/seed"), false, {}, &err);
-    if (!QTest::qWaitFor([&] { return s.be->snapshot(tid).finished; }, 60000)) return QString();
+    if (!waitMoving([&] { return s.be->snapshot(tid).finished; }, [&] { return nodeView("S", s, tid); }, 120000, 600000, "the seed's check"))
+        return QString();
+    const qint64 seedMs = phase.restart(), seedSyncs = syncwaits::calls() - syncs0;
     BtNode e(env.root + QStringLiteral("/nodeE"));
     if (!startNode(e)) return QString();
     env.engineUp(e.be, e.plugin.get());
     DownloadRequest r;
     r.uri = env.root + QStringLiteral("/Big.torrent");
     const QString id = env.engine->download(r);
-    if (!QTest::qWaitFor([&] { return !e.be->snapshot(tid).id.isEmpty(); }, 10000)) return QString();
+    if (!QTest::qWaitFor([&] { return !e.be->snapshot(tid).id.isEmpty(); }, 10000)) {
+        qWarning("setup: the download's torrent was not in E's plugin after 10 s; row '%s'", qPrintable(env.info(id).statusText));
+        return QString();
+    }
     e.ctl->addPeer(tid, s.endpoint());
-    if (!env.waitDone(id, 120000)) return QString();
+    phase.restart();
+    const qint64 syncs1 = syncwaits::calls();
+    // the transfer (5 MB over the loopback: well under a second), then E syncs the files of what it claims before
+    // its resume data says so, then it reports the torrent finished
+    if (!waitMoving([&] { return e.be->snapshot(tid).finished; },
+                    [&] { return nodeView("E", e, tid) + QStringLiteral(" | ") + nodeView("S", s, tid); }, 120000, 600000, "the download"))
+        return QString();
+    qInfo("setup timing: seed checked in %lld ms (%lld syncs), downloaded and reported in %lld ms (%lld syncs)", seedMs, seedSyncs,
+          phase.elapsed(), syncwaits::calls() - syncs1);
+    // then the engine's completion, which waits for the torrent's flush (up to 15 s) and syncs each of the n files
+    // to the disk ([safe-1]): 2,000 syncs took more than a minute on a busy disk. Its bound only catches a hang
+    if (!env.waitDone(id, 600000)) {
+        qWarning("setup: the finished torrent was not complete in the engine after 600 s; row '%s'", qPrintable(env.info(id).statusText));
+        return QString();
+    }
     QTest::qWait(1500);
     env.engineDown(true);
     return id;
@@ -306,6 +373,7 @@ private slots:
     void torrentSeedsWhatIsThere();
     void originalNameBack();
     void windowsRecordOneFile();
+    void setupRepeat();
 };
 
 void TstEngineRenameReview2::pausedForRename_data()
@@ -430,7 +498,8 @@ void TstEngineRenameReview2::linkFallbackTorrent()
     env.engineUp(e.be, e.plugin.get());
     struct Down { Env &x; ~Down() { x.engineDown(true); } } down{env};
     QVERIFY(QTest::qWaitFor([&] { return e.be->snapshot(tid).finished; }, 30000));
-    QTest::qWait(3000);
+    // [eng-1] the start finishes the cut rename, the row follows when the plugin says it is done (see placeholderTorrent)
+    QVERIFY(QTest::qWaitFor([&] { return !e.be->snapshot(tid).renaming && QFileInfo::exists(env.info(id).savePath); }, 60000));
     const TransferInfo t = env.info(id);
     qInfo("after the start: old %d new %d same inode %d; row %s / %s; plugin %s paused %d", int(QFileInfo::exists(a)), int(QFileInfo::exists(b)),
           int(inodeOf(a) && inodeOf(a) == inodeOf(b)), qPrintable(t.name), qPrintable(t.savePath), qPrintable(e.be->snapshot(tid).name),
@@ -493,10 +562,12 @@ void TstEngineRenameReview2::placeholderTorrent()
     env.engineUp(e.be, e.plugin.get());
     struct Down { Env &x; ~Down() { x.engineDown(true); } } down{env};
     (void)QTest::qWaitFor([&] { return e.be->snapshot(tid).finished; }, 30000);
-    QTest::qWait(3000);
+    // [eng-1] the start finishes the cut rename; the row follows once the plugin says it is done. Waited for (a fixed
+    // 3 s was too short on a busy disk: the file was under its new name, the row still under the old one)
+    const bool settled = QTest::qWaitFor([&] { return !e.be->snapshot(tid).renaming && QFileInfo::exists(env.info(id).savePath); }, 60000);
     const TorrentSnapshot s = e.be->snapshot(tid);
     const TransferInfo t = env.info(id);
-    qInfo("after the start: old %d (%lld B) new %d (%lld B); row %s / %s / %s; plugin %s paused %d finished %d", int(QFileInfo::exists(a)),
+    qInfo("after the start (settled %d): old %d (%lld B) new %d (%lld B); row %s / %s / %s; plugin %s paused %d finished %d", int(settled), int(QFileInfo::exists(a)),
           QFileInfo(a).size(), int(QFileInfo::exists(b)), QFileInfo(b).size(), qPrintable(t.name), qPrintable(t.savePath), qPrintable(t.statusText),
           qPrintable(s.name), int(s.paused), int(s.finished));
     QCOMPARE(readFile(t.savePath), data);
@@ -822,6 +893,25 @@ void TstEngineRenameReview2::windowsRecordOneFile()
     const QString after = QDir::cleanPath(QString(env.info(id).savePath).replace(QLatin1Char('\\'), QLatin1Char('/')));
     env.engineDown(true);
     QVERIFY2(QFileInfo(after).isFile(), qPrintable(after));   // still the file, not turned into the folder
+}
+
+// [eng-1] by hand: MX_TEST_SETUP_RUNS=n repeats the set-up of the 2,000 file seed and counts the ones that stop
+void TstEngineRenameReview2::setupRepeat()
+{
+    const int runs = qEnvironmentVariableIntValue("MX_TEST_SETUP_RUNS");
+    if (runs <= 0)
+        QSKIP("set MX_TEST_SETUP_RUNS=n");
+    int failed = 0;
+    for (int i = 0; i < runs; ++i) {
+        QElapsedTimer t;
+        t.start();
+        QString tid;
+        const bool ok = !setupSeededFolder(QStringLiteral("r2-repeat"), 2000, &tid).isEmpty();
+        if (!ok) ++failed;
+        qInfo("setup run %d: %s in %lld ms (%d of %d failed so far)", i, ok ? "ok" : "FAILED", t.elapsed(), failed, i + 1);
+    }
+    qInfo("setup: %d of %d failed", failed, runs);
+    QCOMPARE(failed, 0);
 }
 
 int main(int argc, char **argv)

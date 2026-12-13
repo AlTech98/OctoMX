@@ -183,7 +183,9 @@ void TstBtTransfer::multiFileWantedPauseResumeRemove()
         QVERIFY(s.files[iOne].priority > 0);
         QCOMPARE(s.totalSize, s.files[iOne].size + s.files[iThree].size);
     }
-    QVERIFY(QTest::qWaitFor([&] { return b.added.contains(id); }, 5000));
+    // [eng-1] the add writes its .torrent, resume data and record synced ([safe-1]) before libtorrent tells it is
+    // added: more than 5 s while other programs wrote to the disk. The bound only catches a hang
+    QVERIFY(QTest::qWaitFor([&] { return b.added.contains(id); }, 60000));
     b.ctl->addPeer(id, a.endpoint());
     QTest::qWait(2500);
     QCOMPARE(b.snap(id).totalDone, 0);   // paused → nothing moves

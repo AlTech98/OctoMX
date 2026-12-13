@@ -29,6 +29,7 @@
 #include <libtorrent/operations.hpp>
 #include <libtorrent/socket_type.hpp>
 #include <libtorrent/announce_entry.hpp>
+#include <libtorrent/bdecode.hpp>
 #include <libtorrent/bencode.hpp>
 #include <libtorrent/hasher.hpp>
 #include <libtorrent/ip_filter.hpp>
@@ -57,6 +58,19 @@ constexpr lt::status_flags_t kStatusFlags = lt::torrent_handle::query_pieces | l
                                             | lt::torrent_handle::query_save_path;
 
 QString qs(const std::string &s) { return QString::fromStdString(s); }
+
+// [eng-1] a key of OctoMX's own in the resume data writeResume() writes (libtorrent ignores it, and drops it when it is
+// read and written again): this resume data claims only pieces whose files were synced first. Resume data without
+// it (written by 5.2 to 5.5, which synced nothing, by a later version before 6.01, or at the add) is not trusted:
+// every file is synced once at the next save, as before 6.01
+constexpr char kSyncedKey[] = "octomx-synced";
+
+bool resumeSyncedMark(const QByteArray &resume)
+{
+    lt::error_code ec;
+    const lt::bdecode_node n = lt::bdecode(lt::span<char const>(resume.constData(), resume.size()), ec);
+    return !ec && n.type() == lt::bdecode_node::dict_t && n.dict_find_int_value(kSyncedKey, 0) == 1;
+}
 
 QString sessionFile(const QString &dataDir) { return dataDir + QStringLiteral("/session.dat"); }
 QString recordFile(const QString &dataDir, const QString &id) { return Worker::torrentsDir(dataDir) + QLatin1Char('/') + id + QStringLiteral(".json"); }
@@ -506,6 +520,14 @@ bool Worker::restoreRecord(Record rec, bool haveRecord, QList<TorrentSnapshot> *
     Torrent &t = m_t[id];
     t.id = id;
     t.rec = rec;
+    // [eng-1] its resume data claims only pieces whose files were synced (it has the mark kSyncedKey): no sync of
+    // every file at the next save (one fdatasync per file on the worker's thread at every start: thousands of
+    // files held BitTorrent still for many seconds on a busy disk). A seed of a library file never syncs
+    // (librarySeed()); resume data libtorrent rejects makes it sync everything again (fastresume_rejected_alert)
+    if (haveResume && rec.seededPath.isEmpty() && resumeSyncedMark(fr)) {
+        t.resumeTrusted = true;
+        t.syncAll = false;
+    }
     t.torrentFileWritten = files && id == recordId ? files->torrentExists : QFileInfo::exists(torrentFile(m_dataDir, id));
     if (atp.ti == nullptr || !atp.ti->priv()) {
         for (const QString &u : m_userTrackers)
@@ -733,7 +755,11 @@ void Worker::writeResume(const lt::add_torrent_params &p0)
         for (const int i : t->unsynced)
             if (i < int(p.have_pieces.size()) && p.have_pieces[lt::piece_index_t(i)])
                 claimed.insert(i);
-        if (t->syncAll) {
+        if (t->syncAll && p.have_pieces.none_set() && p.unfinished_pieces.empty() && !(p.flags & lt::torrent_flags::seed_mode)) {
+            // [eng-1] it claims nothing (seed mode would claim every piece): nothing to sync yet, every file is
+            // synced with the first resume data that claims something. A torrent added over files already there
+            // saved at its add, before its check found them, and synced every file then and again after the check
+        } else if (t->syncAll) {
             for (const QString &f : payloadFiles(*ti, t->rec.names, p.save_path))
                 durable::syncPath(f);
             t->syncAll = false;
@@ -754,7 +780,12 @@ void Worker::writeResume(const lt::add_torrent_params &p0)
         for (const int i : claimed)
             t->unsynced.erase(i);
     }
-    const std::vector<char> buf = lt::write_resume_data_buf(p);
+    // [eng-1] the mark: the pieces it claims were synced above (a library seed syncs nothing: no mark)
+    lt::entry e = lt::write_resume_data(p);
+    if (!librarySeed(*t))
+        e[kSyncedKey] = lt::entry::integer_type(1);
+    std::vector<char> buf;
+    lt::bencode(std::back_inserter(buf), e);
     QString err;
     if (!writeFileAtomic(resumeFile(m_dataDir, id), toBytes(buf), &err, !librarySeed(*t)))
         qCWarning(lcBt) << "cannot write fastresume" << id << err;
@@ -2730,9 +2761,14 @@ void Worker::handleAlert(lt::alert *a)
     case lt::torrent_checked_alert::alert_type: {
         auto *ca = static_cast<lt::torrent_checked_alert *>(a);
         if (Torrent *t = find(ca->handle)) {
-            t->syncAll = true;   // [lt-1] the check found pieces no alert told of
+            const bool asked = t->checksDone < t->checksAsked;   // a recheck(), not the check at the add
+            // [lt-1] the check found pieces no alert told of. [eng-1] Not the check at the add of resume data
+            // libtorrent accepted: it claims only pieces that were synced (resumeTrusted)
+            if (asked || !t->resumeTrusted)
+                t->syncAll = true;
+            t->resumeTrusted = false;   // a later check is a recheck
             t->checkRunning = false;   // [iss-5]
-            if (t->checksDone < t->checksAsked) ++t->checksDone;   // [ver-1] a recheck() ended (not the check when it was added)
+            if (asked) ++t->checksDone;   // [ver-1] a recheck() ended (not the check when it was added)
             if (t->recheckOfFinished) {
                 t->recheckOfFinished = false;
                 // the libtorrent quirk of wakeTorrent(): a finished torrent that lost pieces in the
@@ -2892,8 +2928,16 @@ void Worker::handleAlert(lt::alert *a)
     case lt::performance_alert::alert_type:
         qCDebug(lcBt).noquote() << userText(qs(a->message()));
         break;
+    case lt::fastresume_rejected_alert::alert_type: {
+        qCInfo(lcBt).noquote() << userText(qs(a->message()));
+        // [eng-1] libtorrent checks every piece itself now: what it finds may not be synced
+        if (Torrent *t = find(static_cast<lt::torrent_alert *>(a)->handle)) {
+            t->resumeTrusted = false;
+            t->syncAll = true;
+        }
+        break;
+    }
     case lt::metadata_failed_alert::alert_type:
-    case lt::fastresume_rejected_alert::alert_type:
     case lt::dht_bootstrap_alert::alert_type:
         qCInfo(lcBt).noquote() << userText(qs(a->message()));
         break;
