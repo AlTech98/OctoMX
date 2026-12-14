@@ -272,6 +272,39 @@ void TstEngineMap::partDownloadRestoredMap()
     QVERIFY(QTest::qWaitFor([&] { return env.info(id).done >= 2 * P; }, 30000));
     env.engine->pause(id);
     QVERIFY(env.waitState(id, TransferState::Paused, 5000));
+    // [flaky-2] the map is read once the pause has settled: what was received before it is written, and a part it
+    // completed is checked. "Paused" comes before that: under four dd loops a part was complete in memory (held
+    // 37.9 MB of the 38.9, written 25.5 MB) and one part was being checked when the map was read; it was verified a
+    // moment later, the record kept it, and the restored map had a verified part more (2 runs in 8). The writes and
+    // the check take what the disk gives: waited for as long as they move, at most 10 s without a change
+    {
+        auto pending = [&] {
+            const QVariantMap m = env.engine->debugInfo(id);
+            return QStringLiteral("checking %1, written %2 of %3")
+                .arg(m.value(QStringLiteral("verifyingUnits")).toInt())
+                .arg(m.value(QStringLiteral("writtenBytes")).toLongLong())
+                .arg(m.value(QStringLiteral("held")).toLongLong());
+        };
+        auto settled = [&] {
+            const QVariantMap m = env.engine->debugInfo(id);
+            return m.value(QStringLiteral("verifyingUnits")).toInt() == 0
+                && m.value(QStringLiteral("writtenBytes")).toLongLong() == m.value(QStringLiteral("held")).toLongLong();
+        };
+        QString last = pending();
+        const QString atPause = last;
+        QElapsedTimer quiet, all;
+        quiet.start();
+        all.start();
+        QVERIFY2(QTest::qWaitFor([&] {
+            if (settled()) return true;
+            if (const QString now = pending(); now != last) {
+                last = now;
+                quiet.restart();
+            }
+            return quiet.elapsed() > 10000;
+        }, 300000) && settled(), qPrintable(QStringLiteral("the pause did not settle: ") + pending()));
+        qInfo("paused: %s; settled after %lld ms", qPrintable(atPause), qint64(all.elapsed()));
+    }
     const TransferInfo before = env.info(id);
     const RangeSet verified = rangesOf(env.engine->debugInfo(id).value(QStringLiteral("verifiedRanges")));
     QVERIFY(verified.total() >= 2 * P);

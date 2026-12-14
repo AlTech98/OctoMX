@@ -20,17 +20,44 @@
 #include <QtNetwork/QTcpServer>
 #include <QtTest/QtTest>
 
+#include <algorithm>
+
 using namespace mx::ed2k;
 
 namespace {
 
 // [wine-2] the core limiter, counting how often a download asks it
+// [flaky-2] and, for eD2k in each direction, what it granted over the time it was asked: the bucket holds
+// kSliceMs (100 ms) of the limit, so a gap between two asks counts for at most that much. A gap is time the
+// program did not ask: a machine that does not run it (under load: the upload measured 121 KB/s of 200), or
+// one long piece of work on this thread
 class DownAskCountingLimiter : public mx::CoreRateLimiter {
 public:
-    DownAskCountingLimiter() : mx::CoreRateLimiter(nullptr) {}
+    DownAskCountingLimiter() : mx::CoreRateLimiter(nullptr) { m_clock.start(); }
     qint64 acquireFor(Dir d, mx::Net net, qint64 bytes) override
-    { if (d == Down && net == mx::Net::ED2K) ++downAsks; return mx::CoreRateLimiter::acquireFor(d, net, bytes); }
+    {
+        if (d == Down && net == mx::Net::ED2K) ++downAsks;
+        const qint64 n = mx::CoreRateLimiter::acquireFor(d, net, bytes);
+        if (net == mx::Net::ED2K) {
+            Asked &a = asked[d == Up ? 1 : 0];
+            const qint64 now = m_clock.elapsed();
+            if (a.lastMs >= 0) {
+                a.coveredMs += qMin<qint64>(now - a.lastMs, kSliceMs);
+                a.gapsMs.append(now - a.lastMs);
+            }
+            a.lastMs = now;
+            a.granted += n;
+        }
+        return n;
+    }
     qint64 downAsks = 0;
+    struct Asked {
+        qint64 lastMs = -1, coveredMs = 0, granted = 0;
+        QList<qint64> gapsMs;
+    };
+    Asked asked[2];   // Down, Up
+private:
+    QElapsedTimer m_clock;
 };
 
 struct Node {
@@ -295,9 +322,43 @@ void TstEd2kGlue3::transfersObeySharedLimits()
         QTest::qWait(ms);
         return double(dl->receivedBytes() - r0) * 1000.0 / double(t.elapsed());
     };
-    const double up = rate(6000);
-    qInfo("eD2k upload limit 200 KB/s: %.0f B/s", up);
-    QVERIFY2(up > 200 * 1024 * 0.8 && up < 200 * 1024 * 1.12, qPrintable(QString::number(up)));
+    // [flaky-2] a limit is measured where it is kept: what the limiter granted over the time it was asked
+    // (DownAskCountingLimiter::Asked), in a window that lasts until it was asked for `ms`. On the clock the limit
+    // must never be exceeded; and while held back, the connection asks again within the 100 ms the bucket holds
+    // (its retry: 40 ms), most of the time: the median gap between two asks
+    struct Measured {
+        double limited = 0, delivered = 0;
+        qint64 wallMs = 0, askedMs = 0, medianGapMs = -1;
+    };
+    auto measure = [&](DownAskCountingLimiter &lim, mx::RateLimiter::Dir d, int ms) {
+        QTest::qWait(1500);   // a change settles
+        DownAskCountingLimiter::Asked &a = lim.asked[d == mx::RateLimiter::Up ? 1 : 0];
+        const qint64 r0 = dl->receivedBytes(), g0 = a.granted, c0 = a.coveredMs;
+        const qsizetype n0 = a.gapsMs.size();
+        QElapsedTimer t;
+        t.start();
+        (void)QTest::qWaitFor([&] { return a.coveredMs - c0 >= ms; }, 10 * ms);
+        Measured m;
+        m.wallMs = t.elapsed();
+        m.askedMs = a.coveredMs - c0;
+        m.limited = double(a.granted - g0) * 1000.0 / double(qMax<qint64>(1, m.askedMs));
+        m.delivered = double(dl->receivedBytes() - r0) * 1000.0 / double(qMax<qint64>(1, m.wallMs));
+        QList<qint64> gaps = a.gapsMs.mid(n0);
+        std::sort(gaps.begin(), gaps.end());
+        if (!gaps.isEmpty()) m.medianGapMs = gaps.at(gaps.size() / 2);
+        return m;
+    };
+    auto problem = [](const Measured &m, int limit, int ms) {
+        if (m.askedMs < ms) return QStringLiteral("asked for %1 ms in %2 ms").arg(m.askedMs).arg(m.wallMs);
+        if (m.limited < limit * 0.8 || m.limited > limit * 1.12) return QStringLiteral("granted %1 B/s while asked").arg(m.limited, 0, 'f', 0);
+        if (m.delivered > limit * 1.12) return QStringLiteral("delivered %1 B/s").arg(m.delivered, 0, 'f', 0);
+        if (m.medianGapMs < 0 || m.medianGapMs > mx::CoreRateLimiter::kSliceMs) return QStringLiteral("median gap between asks %1 ms").arg(m.medianGapMs);
+        return QString();
+    };
+    const Measured up = measure(a.limiter, mx::RateLimiter::Up, 6000);
+    qInfo("eD2k upload limit 200 KB/s: %.0f B/s granted while asked (%lld of %lld ms, median gap %lld ms), %.0f B/s delivered",
+          up.limited, up.askedMs, up.wallMs, up.medianGapMs, up.delivered);
+    QVERIFY2(problem(up, 200 * 1024, 6000).isEmpty(), qPrintable(problem(up, 200 * 1024, 6000)));
     // the downloader's limit: 120 KB/s, the uploader unlimited
     // [wine-2] how often the download asks the limiter: the read retry reads what was refilled, a readyRead
     // while it waits reads nothing on its own (that read a few bytes at a time, thousands of times a second)
@@ -307,26 +368,32 @@ void TstEd2kGlue3::transfersObeySharedLimits()
     a.limiter.setLimits(0, 0);
     qint64 asks0 = b.limiter.downAsks;
     asking.start();
-    const double down = rate(6000);
+    const Measured down = measure(b.limiter, mx::RateLimiter::Down, 6000);
     const qint64 asks = asksPerSecond(asks0);
-    qInfo("eD2k download limit 120 KB/s: %.0f B/s (%.1f %%), %lld asks of the limiter a second", down, down * 100 / (120 * 1024), asks);
-    QVERIFY2(down > 120 * 1024 * 0.8 && down < 120 * 1024 * 1.12, qPrintable(QString::number(down)));
+    qInfo("eD2k download limit 120 KB/s: %.0f B/s granted while asked (%.1f %%; %lld of %lld ms, median gap %lld ms), %.0f B/s "
+          "delivered, %lld asks of the limiter a second", down.limited, down.limited * 100 / (120 * 1024), down.askedMs, down.wallMs,
+          down.medianGapMs, down.delivered, asks);
+    QVERIFY2(problem(down, 120 * 1024, 6000).isEmpty(), qPrintable(problem(down, 120 * 1024, 6000)));
     QVERIFY2(asks < 150, qPrintable(QString::number(asks)));
     // a change while it runs
     b.limiter.setLimits(400 * 1024, 0);
     asks0 = b.limiter.downAsks;
     asking.start();
-    const double down2 = rate(5000);
+    const Measured down2 = measure(b.limiter, mx::RateLimiter::Down, 5000);
     const qint64 asks2 = asksPerSecond(asks0);
-    qInfo("eD2k download limit changed to 400 KB/s: %.0f B/s (%.1f %%), %lld asks of the limiter a second", down2, down2 * 100 / (400 * 1024), asks2);
-    QVERIFY2(down2 > 400 * 1024 * 0.8 && down2 < 400 * 1024 * 1.12, qPrintable(QString::number(down2)));
+    qInfo("eD2k download limit changed to 400 KB/s: %.0f B/s granted while asked (%.1f %%; %lld of %lld ms, median gap %lld ms), "
+          "%.0f B/s delivered, %lld asks of the limiter a second", down2.limited, down2.limited * 100 / (400 * 1024), down2.askedMs,
+          down2.wallMs, down2.medianGapMs, down2.delivered, asks2);
+    QVERIFY2(problem(down2, 400 * 1024, 5000).isEmpty(), qPrintable(problem(down2, 400 * 1024, 5000)));
     QVERIFY2(asks2 < 150, qPrintable(QString::number(asks2)));
     // LAN peers exempt (the default): far above the limit
     b.limiter.setLimitLan(false);
     const qint64 charged = b.limiter.chargedTotal(mx::RateLimiter::Down);
     const double lan = rate(2000);
     qInfo("eD2k download from a LAN peer, limit 400 KB/s, LAN exempt: %.0f B/s", lan);
-    QVERIFY2(lan > 1500 * 1024 || dl->done(), qPrintable(QString::number(lan)));
+    // [flaky-2] above the limit (it was 1500 KB/s: a loaded machine moved 670 to 860 KB/s); that the limit does
+    // not apply is what the limiter says below: nothing charged, all of it exempt
+    QVERIFY2(lan > 400 * 1024 * 1.12 || dl->done(), qPrintable(QString::number(lan)));
     QVERIFY(b.limiter.chargedTotal(mx::RateLimiter::Down) - charged < 128 * 1024);
     QVERIFY(b.limiter.exemptTotal(mx::RateLimiter::Down) > 1024 * 1024);
     rs->close();   // the downloader (child of the test) goes with the test, as in the test above

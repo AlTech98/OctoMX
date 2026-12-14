@@ -8,6 +8,7 @@
 //    (libtorrent pe_plaintext) or no encryption at all is refused; an RC4 peer works.
 #include "net_test_servers.h"
 #include "bt_test_util.h"
+#include "sync_waits.h"   // [flaky-2]
 
 #include "mx/net_policy.h"
 
@@ -210,7 +211,24 @@ void TstNetPolicyBt::randomPortsAndTorrentLimits()
     // the second torrent first: the first one (no peer yet) holds the only active slot
     const QString id2 = n.be->addTorrent(QString(), other, bttest::freshDir(QStringLiteral("np-lim-dl2")), false, {}, &err);
     QVERIFY(!id2.isEmpty());
-    QTRY_VERIFY_WITH_TIMEOUT(n.be->torrentDiagnostics(id2).queued, 10000);
+    // [flaky-2] "queued" comes after both adds were recorded (each writes its record, its .torrent and its resume
+    // data, synced, on the session thread, and a state change saves again), libtorrent's check of the second
+    // torrent and its queue decision, seen at the next status (every second). The syncs take what the other
+    // programs of the machine leave of the disk: under four dd loops this test function made 44 syncs of up to 1.5 s,
+    // 23.7 s in all, and "queued" came after 8.7 to 19.3 s (it failed 3 times in 4 with the 10 s this had); on a
+    // quiet disk it comes in 1 to 2 s. 10 s hold for the rest
+    {
+        QElapsedTimer clock;
+        clock.start();
+        const syncwaits::Count before = syncwaits::now();
+        const bool queued = QTest::qWaitFor([&] {
+            return n.be->torrentDiagnostics(id2).queued || clock.elapsed() - syncwaits::mostOneThreadMs(before, syncwaits::now()) > 10000;
+        }, 120000) && n.be->torrentDiagnostics(id2).queued;
+        const qint64 syncMs = syncwaits::mostOneThreadMs(before, syncwaits::now());
+        qInfo("the second torrent queued: %s after %lld ms, %lld ms of them waiting for the disk", queued ? "yes" : "no",
+              qint64(clock.elapsed()), syncMs);
+        QVERIFY(queued);
+    }
     QVERIFY(!n.be->torrentDiagnostics(id).queued);
     for (const Seed &sd : seeds) n.ctl->addPeer(id, QStringLiteral("127.0.0.1:%1").arg(sd.port));
     int most = 0;
