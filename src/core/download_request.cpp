@@ -21,7 +21,14 @@ bool resolveDownloadRequest(DownloadRequest &req, QString *error)
     const QString uri = req.uri.trimmed();
     if (!uri.isEmpty()) {
         const QString lower = uri.toLower();
-        if (lower.startsWith(QLatin1String("magnet:")) || lower.startsWith(QLatin1String("ed2k:"))) {
+        // [ed3k-12] a node or a source of node lists is no download; a source is used only after the user said
+        // yes in the window (bootstrap.md 3 "MUST ask"): the local API and a program without a window refuse it
+        if (lower.startsWith(QLatin1String("ed3k:node"))) {
+            if (error) *error = MX_TR("ed3k node links are not downloads: paste them into the OctoMX window");
+            return false;
+        }
+        if (lower.startsWith(QLatin1String("magnet:")) || lower.startsWith(QLatin1String("ed2k:"))
+            || lower.startsWith(QLatin1String("ed3k:file?"))) {   // [ed3k-1]
             const hash::ParsedLink l = hash::parseLink(uri);
             if (!l.isValid()) {
                 if (error) *error = l.error.isEmpty() ? MX_TR("Invalid link") : l.error;

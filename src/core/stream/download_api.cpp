@@ -116,6 +116,7 @@ QJsonObject hashesJson(const FileHashes &h)
     b32("aich", h.aich);
     hex("sha256", h.sha256);
     hex("md5", h.md5);
+    hex("blake3", h.blake3);
     return o;
 }
 
@@ -137,6 +138,7 @@ DownloadRequest requestOfHit(const SearchHit &hit)
     DownloadRequest r = requestFromHit(hit);
     const QString u = r.uri.trimmed().toLower();
     const bool link = u.startsWith(QLatin1String("magnet:")) || u.startsWith(QLatin1String("ed2k:"))
+                      || u.startsWith(QLatin1String("ed3k:file?"))   // [ed3k-1]
                       || u.startsWith(QLatin1String("http://")) || u.startsWith(QLatin1String("https://"))
                       || u.startsWith(QLatin1String("ftp://"));
     if (!link) {
@@ -144,7 +146,8 @@ DownloadRequest requestOfHit(const SearchHit &hit)
         for (const SearchSource &s : hit.sources) {
             const QString su = s.uri.trimmed().toLower();
             if (s.extra.value(QStringLiteral("candidate")).toBool()) continue;
-            if (su.startsWith(QLatin1String("magnet:")) || su.startsWith(QLatin1String("ed2k:"))) { r.uri = s.uri; break; }
+            if (su.startsWith(QLatin1String("magnet:")) || su.startsWith(QLatin1String("ed2k:"))
+                || su.startsWith(QLatin1String("ed3k:file?"))) { r.uri = s.uri; break; }   // [ed3k-1]
         }
     }
     return r;
@@ -445,7 +448,8 @@ QJsonObject StreamService::downloadJson(const TransferInfo &t, bool full, bool w
     if (!full) return o;
     o.insert(QStringLiteral("path"), t.savePath.isEmpty() ? QJsonValue(QJsonValue::Null) : QJsonValue(native(t.savePath)));
     o.insert(QStringLiteral("hashes"), hashesJson(t.hashes));
-    if (!t.hashes.isEmpty()) o.insert(QStringLiteral("magnet"), t.hashes.toMagnet(t.name, t.size));
+    // [ed3k-1] a magnet only with a hash it carries (a BLAKE3 root it does not): never a link without xt
+    if (!t.hashes.emptyButBlake3()) o.insert(QStringLiteral("magnet"), t.hashes.toMagnet(t.name, t.size));
     o.insert(QStringLiteral("diagnosis"), t.diagnosis.isEmpty() ? QJsonValue(QJsonValue::Null) : QJsonValue(t.diagnosis));
     o.insert(QStringLiteral("sequential"), t.sequential);
     o.insert(QStringLiteral("firstLastFirst"), t.firstLastFirst);

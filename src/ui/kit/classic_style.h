@@ -12,6 +12,12 @@ class QStyleOptionMenuItem;
 
 namespace mx::ui {
 
+// [lang-5] tests only (mx_langfit --taller-boxes): every check box and radio button `px` pixels taller than the style
+// measures it. macOS gives the same check box a 20-px row where Linux and Windows give 18 (its font's ascent and
+// descent are larger at the same line spacing): the windows whose height holds only by a few pixels show on Linux
+// with 2. 0 = off; call before the first window.
+void setTallerIndicatorRowsForTests(int px);
+
 class ClassicStyle : public QProxyStyle {
     Q_OBJECT
 public:

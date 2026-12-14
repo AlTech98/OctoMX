@@ -92,6 +92,8 @@ qint64 sizeInLink(const QString &link)
 {
     if (link.startsWith(QLatin1String("ed2k://|file|"), Qt::CaseInsensitive))
         return qMax<qint64>(0, link.section(QLatin1Char('|'), 3, 3).toLongLong());
+    if (link.startsWith(QLatin1String("ed3k:file?"), Qt::CaseInsensitive))   // [ed3k-1]
+        return qMax<qint64>(0, QUrlQuery(link.section(QLatin1Char('?'), 1)).queryItemValue(QStringLiteral("sz")).toLongLong());
     if (link.startsWith(QLatin1String("magnet:"), Qt::CaseInsensitive))
         return qMax<qint64>(0, QUrlQuery(link.section(QLatin1Char('?'), 1)).queryItemValue(QStringLiteral("xl")).toLongLong());
     return 0;

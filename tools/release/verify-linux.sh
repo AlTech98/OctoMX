@@ -138,7 +138,7 @@ PR=$W/p-real; mkdir -p "$PR/incoming"
 cat > "$PR/settings.json" <<EOF
 { "connection/tcpPort": 47101, "connection/udpPort": 47102, "bt/listenPort": 47103,
   "ed2k/tcpPort": 47104, "ed2k/udpPort": 47105, "kad/udpPort": 47105, "gnutella/port": 47106,
-  "rats/listenPort": 47107, "connection/upnp": false, "connection/natpmp": false,
+  "rats/listenPort": 47107, "ed3k/port": 47108, "connection/upnp": false, "connection/natpmp": false,
   "updates/mode": "off", "updates/checkAtStart": false,
   "transfers/incomingDir": "$PR/incoming", "misc/logLevel": "debug" }
 EOF

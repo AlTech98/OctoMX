@@ -22,6 +22,8 @@
 //            takes the room the program gives it on such a screen at first (1024x689 design px, never more than
 //            the screen's work area less a title bar and borders), and the scale is never more than the screen
 //            allows (applyUiScale), as in the program. "1280x800 at 150 %" is a laptop the fit run under wine found
+// --taller-boxes <px>  [lang-5] every check box and radio button that many pixels taller: macOS measures their rows
+//            20 px where Linux has 18, so 2 finds on Linux the windows whose height holds only by a few pixels
 // --outline  [mac-fit] the font drawn as macOS draws it: its outlines without hinting at 100 % too (Linux and
 //            Windows use its 11-px bitmaps there)
 // --markup   [lang-1, iss-13] every translation of the run is replaced by markup ("<img src=...>", "<a href=...>",
@@ -53,6 +55,7 @@
 #include <QtWidgets/QLabel>
 #include <QtWidgets/QLineEdit>
 #include <QtWidgets/QMenu>
+#include <QtWidgets/QMessageBox>
 #include <QtWidgets/QWizard>
 
 #include "mock/mock_core.h"
@@ -79,6 +82,7 @@
 #include "ui/dialogs/simple_dialogs.h"
 #include "ui/dialogs/trackers_dialog.h"
 #include "ui/dialogs/user_windows.h"
+#include "ui/kit/classic_style.h"
 #include "ui/kit/colors.h"
 #include "ui/kit/fit_check.h"
 #include "ui/kit/list_view.h"
@@ -87,6 +91,7 @@
 #include "ui/kit/session.h"
 #include "ui/kit/theme.h"
 #include "ui/kit/translation.h"
+#include "ui/kit/widgets.h"
 #include "ui/main_window.h"
 #include "ui/pages/page.h"
 #include "ui/pages/search_page.h"
@@ -417,6 +422,64 @@ void inspectInsideMenus(Core *core, MainWindow *mw)
     closeOthers(mw);
 }
 
+// [lang-4] the ed3k surfaces the walk does not meet otherwise: the Search networks menu (its ed3k entry is there
+// while ed3k is on) and a download with ed3k sources in the plugin's longest states (the demo core has no ed3k)
+void inspectEd3k(Core *core, MainWindow *mw)
+{
+    mw->showPage(QStringLiteral("search"));
+    settle(60);
+    if (auto *b = mw->findChild<MenuButton *>(QStringLiteral("searchNetworks")))
+        inspectMenu(b->menu(), QStringLiteral("menu-search-networks"));
+    closeOthers(mw);
+    TransferInfo t;
+    t.id = QStringLiteral("langfit-ed3k");
+    t.name = QStringLiteral("ubuntu-24.04-desktop-amd64.iso");
+    t.size = Q_INT64_C(6114656256);
+    t.done = Q_INT64_C(1500000000);
+    t.state = TransferState::Transferring;
+    t.networks = {Net::Ed3k};
+    const QList<TypedText> states = {
+        MX_TT("Different size: this download is %1 bytes, this user has %2 bytes").num(t.size).num(Q_INT64_C(6114656000)),
+        MX_TT("Waiting: another download asks this user first"),
+        MX_TT("Waiting: another download of this user has the turn"),
+        MX_TT("Ready (another download of this user has the turn)"),
+        MX_TT("This user is busy sending hash values, asks again in %1").arg(MX_TT("%1 min").num(3)),
+        MX_TT("Not used: its hash values were for another size"),
+        MX_TT("Remotely Queued (%1)").num(12),
+        MX_TT("Transferring"),
+    };
+    for (int i = 0; i < states.size(); ++i) {
+        TransferSource src;
+        src.net = Net::Ed3k;
+        src.user.net = Net::Ed3k;
+        src.user.id = QStringLiteral("198.51.100.%1:4662").arg(20 + i);
+        src.user.name = src.user.id;
+        src.statusText = states.at(i);
+        src.id = src.user.id;
+        src.client = QStringLiteral("OctoMX 6.02");
+        src.connection = QStringLiteral("QUIC");
+        t.sources << src;
+    }
+    t.sourcesTotal = t.sources.size();
+    t.sourcesActive = 1;
+    mockInsertDownload(core, t);
+    mw->showPage(QStringLiteral("transfers"));
+    settle(100);
+    if (auto *tp = mw->findChild<TransfersPage *>()) {
+        MxListView *l = tp->downloadList();
+        auto *m = qobject_cast<TransferModel *>(l->model());
+        for (int r = 0; m && r < m->rowCount(); ++r)
+            if (m->transferAt(r).id == t.id) {
+                const QModelIndex vi = l->mapFromSource(m->index(r, 0));
+                l->expand(vi);
+                l->scrollTo(vi, QAbstractItemView::PositionAtTop);
+            }
+        settle(100);
+        inspect(mw, QStringLiteral("main-transfers-ed3k"));
+    }
+    closeOthers(mw);
+}
+
 TransferInfo firstDownload(Core *core)
 {
     const QList<TransferInfo> l = core->transfers()->downloads();
@@ -465,6 +528,7 @@ void runAll(Core *core, MainWindow *mw)
     mw->setHotlistVisible(false);
     closeOthers(mw);
     inspectInsideMenus(core, mw);   // [bundle-1]
+    inspectEd3k(core, mw);          // [lang-4]
 
     // ---- the menus of the window
     inspectMenu(mw->helpMenu(), QStringLiteral("menu-help"));
@@ -684,6 +748,27 @@ void runAll(Core *core, MainWindow *mw)
     dialog(new ServerMessagesWindow(core, Net::ED2K, QString(), mw), QStringLiteral("win-server-messages"));
     dialog(new ConnectionTestDialog(core, mw), QStringLiteral("dlg-connection-test"));
     dialog(new ProblemReportDialog(core, false, QDateTime::currentDateTime(), mw), QStringLiteral("dlg-problem-report"));
+    // [lang-4] the question an ed3k:nodes link asks (a message box the main window exec()s): a timer inspects and
+    // cancels it from inside that loop
+    {
+        bool done = false, seen = false;
+        QTimer::singleShot(80, qApp, [&done, &seen] {
+            if (auto *b = qobject_cast<QMessageBox *>(QApplication::activeModalWidget())) {
+                seen = true;
+                inspect(b, QStringLiteral("box-ed3k-node-lists"));
+                b->reject();
+            }
+            done = true;
+        });
+        mw->askEd3kNodeSource(QStringLiteral("ed3k:nodes?url=https%3A%2F%2Fnodes.example%2Flist&key=") + QString(51, QLatin1Char('b')) +
+                              QLatin1Char('a'));
+        QElapsedTimer t;
+        t.start();
+        while (!done && t.elapsed() < 2000)
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
+        if (!seen)
+            fprintf(stderr, "box-ed3k-node-lists: the question did not show\n");
+    }
     closeOthers(mw);
 }
 
@@ -705,9 +790,11 @@ int main(int argc, char **argv)
     const QCommandLineOption oKnown(QStringLiteral("known"), QStringLiteral("accepted findings"), QStringLiteral("file"));
     const QCommandLineOption oMarkup(QStringLiteral("markup"), QStringLiteral("every translation is markup before its text"));
     const QCommandLineOption oOutline(QStringLiteral("outline"), QStringLiteral("outlines without hinting, as macOS"));
+    const QCommandLineOption oTaller(QStringLiteral("taller-boxes"), QStringLiteral("check box and radio button rows that many px taller"),
+                                     QStringLiteral("px"), QStringLiteral("0"));
     const QCommandLineOption oWider(QStringLiteral("wider"), QStringLiteral("glyph width in percent"), QStringLiteral("pct"), QStringLiteral("100"));
     const QCommandLineOption oScreen(QStringLiteral("screen"), QStringLiteral("screen size"), QStringLiteral("WxH"), QStringLiteral("2560x1600"));
-    cl.addOptions({oLang, oScale, oShots, oReport, oStrict, oOnly, oStrictU, oKnown, oMarkup, oWider, oOutline, oScreen});
+    cl.addOptions({oLang, oScale, oShots, oReport, oStrict, oOnly, oStrictU, oKnown, oMarkup, oWider, oOutline, oScreen, oTaller});
     cl.parse(rawArgs);
     g.lang = cl.value(oLang);
     g.scale = cl.value(oScale).toInt();
@@ -721,6 +808,7 @@ int main(int argc, char **argv)
     }
     setGlyphWidthForTests(cl.value(oWider).toInt());   // [mac-fit] before the first font is made
     setOutlineGlyphsForTests(cl.isSet(oOutline));
+    setTallerIndicatorRowsForTests(cl.value(oTaller).toInt());   // [lang-5]
     MarkupWatch watch;   // counts only in a --markup run (no other name holds its mark)
     qputenv("MX_UI_SCALE", QByteArray::number(g.scale));
     qputenv("MX_DEMO_FROZEN", "1");

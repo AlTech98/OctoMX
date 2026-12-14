@@ -407,6 +407,8 @@ void SearchTab::buildControls()
     m_networks->addChoice(tr("Kad"), netName(Net::Kad));
     m_networks->addChoice(tr("Gnutella"), netName(Net::Gnutella));
     m_networks->addChoice(tr("Soulseek"), netName(Net::Soulseek));   // [slsk-1]
+    if (st->b(keys::ed3k::Enabled))                                   // [ed3k-1] only while it is on
+        m_networks->addChoice(tr("ed3k (preview)"), netName(Net::Ed3k));
     m_networks->addChoice(tr("Web Torrent Indexes"), netName(Net::Web));
     m_networks->setCurrentData(st->s(keys::ui::SearchNetworkFilter));
     m_networks->setToolTip(tr("Which network the next search asks: all networks that are online, or only one of them"));
@@ -1501,7 +1503,7 @@ void SearchTab::showContextMenu(const QModelIndex &viewIndex, const QPoint &glob
     // [ui-e] links and name for the clipboard ([iss-3] of every result, one per line); a result that is
     // already on this computer opens
     menu->addSeparator();
-    QStringList magnets, ed2ks, names, magnetKeys, ed2kKeys;
+    QStringList magnets, ed2ks, ed3ks, names, magnetKeys, ed2kKeys, ed3kKeys;
     for (const SearchHit &x : std::as_const(hits)) {
         names << x.fileName;
         if (const QString m = magnetLinkOf(x); !m.isEmpty()) {
@@ -1512,11 +1514,20 @@ void SearchTab::showContextMenu(const QModelIndex &viewIndex, const QPoint &glob
             ed2ks << e;
             ed2kKeys << x.key;
         }
+        if (const QString e = ed3kLinkOf(x); !e.isEmpty()) {   // [ed3k-1]
+            ed3ks << e;
+            ed3kKeys << x.key;
+        }
     }
     auto copy = [](const QStringList &lines) { QGuiApplication::clipboard()->setText(lines.join(QLatin1Char('\n'))); };
     QAction *cm = menu->addAction(tr("Copy Magnet Link"), this, [copy, magnets] { copy(magnets); });
     cm->setEnabled(!magnets.isEmpty());
     selmenu::targets(cm, magnetKeys);
+    if (m_core->settings()->b(keys::ed3k::Enabled)) {   // [ed3k-1] only while ed3k is on
+        QAction *c3 = menu->addAction(tr("Copy ed3k Link"), this, [copy, ed3ks] { copy(ed3ks); });
+        c3->setEnabled(!ed3ks.isEmpty());
+        selmenu::targets(c3, ed3kKeys);
+    }
     QAction *ce = menu->addAction(tr("Copy ed2k Link"), this, [copy, ed2ks] { copy(ed2ks); });
     ce->setEnabled(!ed2ks.isEmpty());
     selmenu::targets(ce, ed2kKeys);

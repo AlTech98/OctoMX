@@ -5,6 +5,7 @@
 # a technical word Brazilian Portuguese uses as it is, or a word that is the same in Portuguese.
 
 # names of networks, protocols, programs and their states
+ed3k (QUIC)
 OctoMX
 BitTorrent
 BitTorrent (DHT)
@@ -149,6 +150,7 @@ virtual
 
 # counted words whose plural is the English plural (a plural text: its English plural form; tst_lang reads
 # these for the counted nouns, check_ts.py for every plural text)
+%n relays
 %n bytes
 %1 bytes
 %n ok

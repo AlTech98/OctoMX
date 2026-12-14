@@ -154,6 +154,35 @@ SetupWizard::SetupWizard(mx::Core *core, QWidget *parent) : QWizard(parent), m_c
             fit::fitWindow(this);
         });
     });
+    // [lang-5] after the fitter (its width decides how many lines a text wraps onto): the height a page needs
+    connect(this, &QWizard::currentIdChanged, this, [this] {
+        QTimer::singleShot(0, this, [this] { fitHeight(); });
+    });
+}
+
+void SetupWizard::showEvent(QShowEvent *e)
+{
+    QWizard::showEvent(e);
+    QTimer::singleShot(0, this, [this] { fitHeight(); });
+}
+
+// [lang-5] the window keeps its design size (520 x 372) unless the page shown needs more height than it gets:
+// another system's metrics (macOS: every check box of the networks page 2 px taller squeezed its first text to one
+// line), a translation that wraps onto more lines, the note of another program holding the links. Then the window
+// grows by what is missing, so a wrapped text is never squeezed; it never shrinks.
+void SetupWizard::fitHeight()
+{
+    QWizardPage *p = currentPage();
+    QLayout *l = p ? p->layout() : nullptr;
+    if (!l || !isVisible())
+        return;
+    l->activate();
+    const int need = l->hasHeightForWidth() ? l->totalHeightForWidth(p->width()) : l->totalSizeHint().height();
+    const int missing = need - p->height();
+    if (missing <= 0)
+        return;
+    setFixedHeight(height() + missing);
+    move(x(), y() - missing / 2);
 }
 
 bool SetupWizard::recommended() const
@@ -491,7 +520,9 @@ QWizardPage *SetupWizard::makeNetworks()
     QWizardPage *p = makePage(tr("Networks"), QString());
     p->setObjectName(QStringLiteral("wizNetworks"));
     auto *lay = static_cast<QVBoxLayout *>(p->layout());
-    lay->setSpacing(S(1));
+    // [lang-5] the check boxes one under the other without a gap (18 px apart, as the classic dialogs place them):
+    // the page holds ten networks, and the text above them keeps the lines it needs on every system
+    lay->setSpacing(0);
     lay->addWidget(wrapped(tr("OctoMX searches and downloads on all of these networks at once. Leave them all on unless "
                               "you have a reason.")));
     lay->addSpacing(S(4));
@@ -505,6 +536,7 @@ QWizardPage *SetupWizard::makeNetworks()
         {http::Enabled, QT_TR_NOOP("HTTP and FTP web sources")},
         {web::Enabled, QT_TR_NOOP("Web torrent indexes")},
         {rats::Enabled, QT_TR_NOOP("rats-search torrent network")},
+        {ed3k::Enabled, QT_TR_NOOP("ed3k (preview, its rules can still change)")},   // [ed3k-1]
     };
     for (const auto &n : nets) {
         auto *c = new QCheckBox(tr(n.t));

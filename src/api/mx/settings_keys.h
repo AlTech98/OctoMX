@@ -268,6 +268,18 @@ inline constexpr K Server{"soulseek/server"};             // host:port
 inline constexpr K Confirmed{"soulseek/confirmed"};       // hidden: the account Log In was pressed for (mx/soulseek_account.h)
 }
 
+// [ed3k-1] the ed3k network (a preview in 6.02: its specification is a draft)
+namespace ed3k {
+inline constexpr K Enabled{"ed3k/enabled"};
+inline constexpr K Port{"ed3k/port"};               // [ed3k-12] 0 = the number of the eD2k TCP port (Protocol.md 14.1)
+inline constexpr K Nodes{"ed3k/nodes"};             // first nodes: ed3k:node links
+inline constexpr K NodeSources{"ed3k/nodeSources"}; // [ed3k-12] ed3k:nodes links the user said yes to (bootstrap.md 3)
+inline constexpr K SeedFromEd2k{"ed3k/seedFromEd2k"};   // [ed3k-12] eD2k peers with a derived user hash seed Kad (bootstrap.md 1 source 4)
+inline constexpr K IndexNode{"ed3k/indexNode"};     // keep an index for other users
+inline constexpr K Router{"ed3k/router"};           // act as a Kad router while reachable from outside
+inline constexpr K DeclineKinds{"ed3k/declineKinds"};   // hidden: record kinds a router declines whole (10.3), none by default
+}
+
 namespace http {
 inline constexpr K Enabled{"http/enabled"};
 inline constexpr K MaxConnectionsPerServer{"http/maxConnectionsPerServer"};

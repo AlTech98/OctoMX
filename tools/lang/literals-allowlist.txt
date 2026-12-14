@@ -287,6 +287,7 @@ src/ui/kit/tips.cpp	Open Containing Folder
 src/ui/kit/tips.cpp	Open Folder
 src/ui/kit/tips.cpp	Copy Magnet Link
 src/ui/kit/tips.cpp	Copy ed2k Link
+src/ui/kit/tips.cpp	Copy ed3k Link
 src/ui/kit/tips.cpp	Copy Name
 src/ui/kit/tips.cpp	Browse
 src/ui/kit/tips.cpp	Send Message

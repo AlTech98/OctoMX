@@ -1,0 +1,58 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# ed3k module tests. The vectors are those of the ed3k specification (tests/vectors-v1.md, public domain).
+add_executable(tst_ed3k_vectors tst_ed3k_vectors.cpp)
+target_link_libraries(tst_ed3k_vectors PRIVATE mxnet_ed3k Qt6::Test)
+add_test(NAME ed3k_vectors COMMAND tst_ed3k_vectors)
+set_tests_properties(ed3k_vectors PROPERTIES TIMEOUT 300)
+
+add_executable(tst_ed3k_transport tst_ed3k_transport.cpp)
+target_link_libraries(tst_ed3k_transport PRIVATE mxnet_ed3k Qt6::Test Qt6::Network)
+add_test(NAME ed3k_transport COMMAND tst_ed3k_transport)
+set_tests_properties(ed3k_transport PROPERTIES TIMEOUT 300)
+
+add_executable(tst_ed3k_network tst_ed3k_network.cpp ed3k_test_util.h)
+target_link_libraries(tst_ed3k_network PRIVATE mxnet_ed3k Qt6::Test Qt6::Network)
+add_test(NAME ed3k_network COMMAND tst_ed3k_network)
+set_tests_properties(ed3k_network PROPERTIES TIMEOUT 300)
+
+add_executable(tst_ed3k_router tst_ed3k_router.cpp ed3k_test_util.h)
+target_link_libraries(tst_ed3k_router PRIVATE mxnet_ed3k Qt6::Test Qt6::Network)
+add_test(NAME ed3k_router COMMAND tst_ed3k_router)
+set_tests_properties(ed3k_router PROPERTIES TIMEOUT 900)
+
+add_executable(tst_ed3k_kinds tst_ed3k_kinds.cpp ed3k_test_util.h)
+target_link_libraries(tst_ed3k_kinds PRIVATE mxnet_ed3k Qt6::Test Qt6::Network)
+add_test(NAME ed3k_kinds COMMAND tst_ed3k_kinds)
+set_tests_properties(ed3k_kinds PROPERTIES TIMEOUT 300)
+
+add_executable(tst_ed3k_queue tst_ed3k_queue.cpp ed3k_test_util.h ed3k_fake_up.h)
+# mxui: a source state shown in Italian as the Sources panel shows it (ui/kit/core_text.h)
+target_link_libraries(tst_ed3k_queue PRIVATE mxnet_ed3k mxui Qt6::Test Qt6::Network)
+add_test(NAME ed3k_queue COMMAND tst_ed3k_queue)
+set_tests_properties(ed3k_queue PROPERTIES TIMEOUT 600)
+
+if(TARGET mxcore)
+    find_package(OpenSSL REQUIRED)
+    # [ed3k-12] the first contact of a fresh profile: shipped list, eD2k peers, fetched lists, the defaults
+    add_executable(tst_ed3k_join tst_ed3k_join.cpp ed3k_test_util.h)
+    target_link_libraries(tst_ed3k_join PRIVATE mxnet_ed3k mxnet_ed2k mxcore Qt6::Test Qt6::Network OpenSSL::SSL OpenSSL::Crypto)
+    add_test(NAME ed3k_join COMMAND tst_ed3k_join)
+    set_tests_properties(ed3k_join PROPERTIES TIMEOUT 300
+        ENVIRONMENT "MX_PORT_MAPPING=0;QT_QPA_PLATFORM=offscreen;HOME=${CMAKE_BINARY_DIR}/test-home;XDG_CONFIG_HOME=${CMAKE_BINARY_DIR}/test-home/.config;XDG_DATA_HOME=${CMAKE_BINARY_DIR}/test-home/.local/share;MX_OS_ROOT=${CMAKE_BINARY_DIR}/os-root")
+    add_executable(tst_ed3k_core tst_ed3k_core.cpp ed3k_fake_up.h ${CMAKE_SOURCE_DIR}/tests/engine/engine_fakes.h
+                   ${CMAKE_SOURCE_DIR}/tests/core/fake_plugin.h)
+    target_link_libraries(tst_ed3k_core PRIVATE mxnet_ed3k mxcore Qt6::Test)
+    target_include_directories(tst_ed3k_core PRIVATE ${CMAKE_SOURCE_DIR}/tests/engine ${CMAKE_SOURCE_DIR}/tests/core)
+    add_test(NAME ed3k_core COMMAND tst_ed3k_core)
+    # 39 functions, most of them engine downloads that wait out a size trial: 330 s alone on a loaded machine
+    set_tests_properties(ed3k_core PROPERTIES TIMEOUT 900
+        ENVIRONMENT "MX_PORT_MAPPING=0;QT_QPA_PLATFORM=offscreen;HOME=${CMAKE_BINARY_DIR}/test-home;XDG_DOWNLOAD_DIR=${CMAKE_BINARY_DIR}/test-home/Downloads;XDG_CONFIG_HOME=${CMAKE_BINARY_DIR}/test-home/.config;XDG_DATA_HOME=${CMAKE_BINARY_DIR}/test-home/.local/share;MX_OS_ROOT=${CMAKE_BINARY_DIR}/os-root")
+endif()
+
+# ed3k_probe: a light look at the public ed3k network (needs a node list file); not a test
+add_executable(ed3k_probe ed3k_probe.cpp)
+target_link_libraries(ed3k_probe PRIVATE mxnet_ed3k Qt6::Network)
+
+# [ed3k-12] the check of a shipped node list (tools/release/refresh-ed3k-nodes.sh); not a test of its own
+add_executable(ed3k_nodelist_check ed3k_nodelist_check.cpp)
+target_link_libraries(ed3k_nodelist_check PRIVATE mxnet_ed3k Qt6::Core)

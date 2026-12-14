@@ -86,6 +86,9 @@
 #ifdef MX_HAVE_GNUTELLA
 #include "gnutella_plugin.h"
 #endif
+#ifdef MX_HAVE_ED3K   // [ed3k-1]
+#include "ed3k_plugin.h"
+#endif
 #ifdef MX_HAVE_HTTP
 #include "http_plugin.h"
 #endif
@@ -204,6 +207,9 @@ mx::Core *createCore(const QString &profile, bool demo, bool frozen)
 #endif
 #ifdef MX_HAVE_GNUTELLA
         plugins << mx::createGnutellaPlugin();
+#endif
+#ifdef MX_HAVE_ED3K
+        plugins << mx::createEd3kPlugin();
 #endif
 #ifdef MX_HAVE_HTTP
         plugins << mx::createHttpPlugin();
@@ -480,7 +486,7 @@ int main(int argc, char **argv)
                                        QStringLiteral("code"));
     for (const auto *o : {&oProfile, &oDemo, &oFrozen, &oPage, &oSize, &oShot, &oDelay, &oScript, &oMin, &oIcons, &oNoWizard, &oTheme, &oLanguage})
         cl.addOption(*o);
-    cl.addPositionalArgument(QStringLiteral("links"), QStringLiteral("magnet:, ed2k://, http(s):// links or .torrent files."));
+    cl.addPositionalArgument(QStringLiteral("links"), QStringLiteral("magnet:, ed2k://, ed3k:file, http(s):// links or .torrent files."));
     cl.process(app);
 
     if (cl.isSet(oIcons))

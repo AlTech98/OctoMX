@@ -25,6 +25,7 @@
 #include <QtWidgets/QAbstractItemView>
 #include <QtWidgets/QApplication>
 #include <QtWidgets/QMessageBox>
+#include <QtWidgets/QPushButton>
 #include <QtWidgets/QSplitter>
 #include <QtWidgets/QStackedWidget>
 #include <QtWidgets/QSystemTrayIcon>
@@ -33,6 +34,7 @@
 #include "mx/log_text.h"
 #include "mx/services.h"
 #include "mx/settings_keys.h"
+#include "mx/ed3k_links.h"
 #include "ui/dialogs/about_dialog.h"
 #include "ui/dialogs/legal_notice.h"
 #include "ui/dialogs/problem_report_dialog.h"
@@ -73,6 +75,8 @@ bool isLink(const QString &s)
 {
     return s.startsWith(QLatin1String("magnet:"), Qt::CaseInsensitive) ||
            s.startsWith(QLatin1String("ed2k://"), Qt::CaseInsensitive) ||
+           s.startsWith(QLatin1String("ed3k:file?"), Qt::CaseInsensitive) ||   // [ed3k-1]
+           s.startsWith(QLatin1String("ed3k:node"), Qt::CaseInsensitive) ||    // [ed3k-12] ed3k:node and ed3k:nodes
            s.startsWith(QLatin1String("http://"), Qt::CaseInsensitive) ||
            s.startsWith(QLatin1String("https://"), Qt::CaseInsensitive) ||
            s.endsWith(QLatin1String(".torrent"), Qt::CaseInsensitive);
@@ -939,6 +943,15 @@ void MainWindow::addLinks(const QStringList &uris, const QString &saveDir, int i
             QTimer::singleShot(0, this, [this, u] { askInstallTheme(this, u); });
             continue;
         }
+        // [ed3k-12] node links are no downloads: a node to start from, or a source of node lists (asked first)
+        if (u.startsWith(QLatin1String("ed3k:nodes?"), Qt::CaseInsensitive)) {
+            QTimer::singleShot(0, this, [this, u] { askEd3kNodeSource(u); });
+            continue;
+        }
+        if (u.startsWith(QLatin1String("ed3k:node?"), Qt::CaseInsensitive)) {
+            addEd3kNodeLink(u);
+            continue;
+        }
         // [ui-e] a dropped / pasted file must be a .torrent (other files are not downloads)
         if (!isLink(u) && !(QFileInfo(u).isFile() && u.endsWith(QLatin1String(".torrent"), Qt::CaseInsensitive))) {
             skipped << QFileInfo(u).fileName().left(60);
@@ -969,6 +982,75 @@ void MainWindow::addLinks(const QStringList &uris, const QString &saveDir, int i
         showNotice(tr("Not a link or .torrent file OctoMX can download: %1").arg(skipped.join(QStringLiteral(", "))));
     else if (ids.size() > 1)
         showNotice(tr("%n download(s) started.", nullptr, int(ids.size())));
+}
+
+std::function<bool(const QString &host)> MainWindow::s_nodeSourceHook;
+
+namespace {
+// [ed3k-12] review 2, Low 1: a link echoed in a notice: no control, format (bidi, zero width) or unassigned
+// characters and no line breaks, at most 100 characters
+QString shownLink(const QString &link)
+{
+    QString out;
+    for (const char32_t c : link.toUcs4()) {
+        const QChar::Category k = QChar::category(c);
+        if (k == QChar::Other_Control || k == QChar::Other_Format || k == QChar::Other_NotAssigned || k == QChar::Other_Surrogate
+            || k == QChar::Other_PrivateUse || k == QChar::Separator_Line || k == QChar::Separator_Paragraph)
+            continue;
+        out += QString::fromUcs4(&c, 1);
+        if (out.size() >= 100) break;
+    }
+    return out;
+}
+} // namespace
+
+void MainWindow::addEd3kNodeLink(const QString &link)
+{
+    const QString l = link.trimmed();
+    if (!isEd3kNodeLink(l)) {
+        showNotice(tr("Not an ed3k node link OctoMX can use: %1").arg(shownLink(l)));
+        return;
+    }
+    QStringList nodes = m_core->settings()->value(keys::ed3k::Nodes).toStringList();
+    if (!nodes.contains(l)) {
+        nodes << l;
+        m_core->settings()->setValue(keys::ed3k::Nodes, nodes);
+    }
+    showNotice(tr("ed3k node added to your first nodes: %1").arg(shownLink(l)));
+}
+
+void MainWindow::askEd3kNodeSource(const QString &link)
+{
+    const QString l = link.trimmed();
+    QString url;
+    QByteArray key;
+    if (!parseEd3kNodesLink(l, &url, &key)) {
+        showNotice(tr("Not an ed3k node list link OctoMX can use: %1").arg(shownLink(l)));
+        return;
+    }
+    const QString host = QUrl(url).host();
+    bool yes = false;
+    if (s_nodeSourceHook) {
+        yes = s_nodeSourceHook(host);
+    } else {
+        QMessageBox box(QMessageBox::Question, tr("ed3k Node Lists"),
+                        tr("Fetch ed3k node lists from %1 when ed3k finds too few nodes?").arg(host), QMessageBox::NoButton, this);
+        box.setInformativeText(tr("Accept only if you trust whoever gave you this link: these lists choose the first ed3k users "
+                                  "OctoMX connects to. You can remove the source in Settings > ed3k."));
+        QPushButton *use = box.addButton(tr("Use This Source"), QMessageBox::AcceptRole);
+        box.addButton(QMessageBox::Cancel);
+        box.exec();
+        yes = box.clickedButton() == use;
+    }
+    if (!yes)
+        return;
+    const QString canonical = formatEd3kNodesLink(url, key);
+    QStringList sources = m_core->settings()->value(keys::ed3k::NodeSources).toStringList();
+    if (!sources.contains(canonical)) {
+        sources << canonical;
+        m_core->settings()->setValue(keys::ed3k::NodeSources, sources);
+    }
+    showNotice(tr("ed3k node list source added: %1").arg(host));
 }
 
 void MainWindow::dragEnterEvent(QDragEnterEvent *e)

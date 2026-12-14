@@ -1,0 +1,5 @@
+<!DOCTYPE RCC><RCC version="1.0">
+<qresource prefix="/mx/ed3k">
+    <file alias="nodes.ed3knod">res/nodes.ed3knod</file>
+</qresource>
+</RCC>

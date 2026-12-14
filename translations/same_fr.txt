@@ -8,6 +8,7 @@
 OctoMX
 BitTorrent
 BitTorrent (DHT)
+ed3k (QUIC)
 Kad
 Gnutella
 Soulseek

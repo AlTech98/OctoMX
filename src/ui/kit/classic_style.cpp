@@ -31,6 +31,15 @@ namespace mx::ui {
 
 using namespace chrome;
 
+namespace {
+int g_tallerIndicatorRows = 0;   // [lang-5] setTallerIndicatorRowsForTests()
+} // namespace
+
+void setTallerIndicatorRowsForTests(int px)
+{
+    g_tallerIndicatorRows = qBound(0, px, 8);
+}
+
 ClassicStyle::ClassicStyle() : QProxyStyle(QStyleFactory::create(QStringLiteral("Windows")))
 {
     setObjectName(QStringLiteral("mxclassic"));
@@ -709,6 +718,12 @@ void ClassicStyle::drawComplexControl(ComplexControl cc, const QStyleOptionCompl
 QSize ClassicStyle::sizeFromContents(ContentsType ct, const QStyleOption *opt, const QSize &size, const QWidget *w) const
 {
     switch (ct) {
+    case CT_CheckBox:
+    case CT_RadioButton: {
+        QSize s = QProxyStyle::sizeFromContents(ct, opt, size, w);
+        s.rheight() += g_tallerIndicatorRows;   // [lang-5] tests only, 0 in the program
+        return s;
+    }
     case CT_HeaderSection: {
         QSize s = QProxyStyle::sizeFromContents(ct, opt, size, w);
         s.setHeight(S(17));

@@ -112,6 +112,22 @@ per chi traduce sono in [docs/TRANSLATING.md](../docs/TRANSLATING.md).
 | Follow system (tema) | Come il sistema |
 | rename, Rename... | rinominare, Rinomina... ("%1 ora si chiama %2.") |
 
+## Parole della rete ed3k (6.02)
+
+| Inglese | Italiano | Note |
+|---|---|---|
+| preview (lo stato di ed3k: le sue regole sono ancora una bozza) | in anteprima | sempre la locuzione: "ed3k (in anteprima)", "ed3k è in anteprima", "Attiva ed3k (in anteprima)"; mai "anteprima" da sola, che nel programma è l'anteprima di un file; "in anteprima" è la forma italiana abituale per una funzione o un servizio in prova; "versione preliminare" no (ed3k è una rete, non una versione), "sperimentale" no (direbbe che il programma è instabile, mentre è la specifica che può cambiare) |
+| node (ed3k) | nodo, nodi | come nei testi Kad e DHT ("Nodi Kad", "%n nodi") |
+| index node | nodo indice, nodi indice | un nodo che tiene i nomi pubblicati e risponde alle ricerche, come un server eD2k; "indice" resta invariato: "%n nodi indice" |
+| router (ed3k: un nodo che porta la rete per gli altri) | nodo router | "Fai da nodo router ed3k"; "nodo" dice che è un ruolo del computer nella rete e non l'apparecchio di casa, che resta "router" da solo ("Dietro un router senza una porta aperta"); "nodo di instradamento" è troppo tecnico e dice solo una parte del lavoro (tiene anche l'indice e prova le porte) |
+| relay (ed3k: inoltra le richieste di connessione per chi non è raggiungibile) | relay | invariabile ("%n relay"), come "Fai da relay per altri utenti" della rete peer OctoMX |
+| first nodes (link ed3k:node) | nodi di avvio | come "Nodi di avvio DHT" e i nodi di avvio di Kad |
+| node list (file .ed3knod) | lista di nodi, liste di nodi | come "lista server", "Liste di server" |
+| node list source (link ed3k:nodes) | fonte delle liste di nodi | l'indirizzo web da cui si scaricano; "Usa questa fonte"; "fonte" come in "Fonti web HTTP e FTP" |
+| specification, draft, wire version | specifica, bozza, versione del protocollo | riga "Specifica" del test di connessione: "bozza %1, versione del protocollo %2" |
+| user hash | hash utente | come nei testi eD2k |
+| hash values (di un file ed3k) | hash | "Nessun hash", "Hash sbagliati"; il "set di hash" resta quello di eD2k |
+
 Nota: i comandi della chat (`/msg <user> <text>`) restano in inglese, come il server li vuole; si traduce solo la
 spiegazione. I nomi delle pagine di Windows e macOS si scrivono come li mostra il sistema in italiano
 ("Protezione firewall e della rete", "Privacy e sicurezza").

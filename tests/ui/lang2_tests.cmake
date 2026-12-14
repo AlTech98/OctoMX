@@ -27,3 +27,12 @@ add_test(NAME ui_langfit_es_100_outline COMMAND mx_langfit --lang es --scale 100
 set_tests_properties(ui_langfit_es_100_outline PROPERTIES
     ENVIRONMENT "LC_ALL=C.UTF-8;MX_DEMO_FROZEN=1;MX_PORT_MAPPING=0;MX_OVERLAY_DISCOVERY=0;MX_OS_ROOT=${CMAKE_BINARY_DIR}/os-root"
     TIMEOUT 300)
+
+# [lang-5] the fit detector with the check boxes and radio buttons of macOS: rows of 20 px where Linux has 18. The
+# wizard's networks page of 6.02 held its first text on two lines here and squeezed it to one on the Mac (ten
+# networks); with 2 px more per row the same finding shows on Linux. German at 100 % (the longest texts)
+add_test(NAME ui_langfit_de_100_macrows COMMAND mx_langfit --lang de --scale 100 --strict --taller-boxes 2
+         --known ${CMAKE_CURRENT_SOURCE_DIR}/langfit-known.txt)
+set_tests_properties(ui_langfit_de_100_macrows PROPERTIES
+    ENVIRONMENT "LC_ALL=C.UTF-8;MX_DEMO_FROZEN=1;MX_PORT_MAPPING=0;MX_OVERLAY_DISCOVERY=0;MX_OS_ROOT=${CMAKE_BINARY_DIR}/os-root"
+    TIMEOUT 300)

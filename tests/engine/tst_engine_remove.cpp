@@ -7,6 +7,7 @@
 // in-memory torrent backend; every file is created by the test below its own folder.
 #include <QtCore/QDir>
 #include <QtCore/QDirIterator>
+#include <QtCore/QJsonDocument>
 #include <QtTest/QTest>
 
 #include "engine_env.h"
@@ -73,6 +74,7 @@ private slots:
     void deleteForGoodOnlyWhenAllowed();
     void trashNamesWithPercent_data();   // [iss-13]
     void trashNamesWithPercent();
+    void keptLinksAsBefore();
 };
 
 void TstEngineRemove::initTestCase()
@@ -519,6 +521,49 @@ void TstEngineRemove::trashNamesWithPercent()
     QFile f(where2);
     QVERIFY(f.open(QIODevice::ReadOnly));
     QCOMPARE(f.readAll(), QByteArray("second"));
+}
+
+// [ed3k-1] Load Incomplete offers the link of before ed3k for a kept download with its hashes (a BLAKE3 root
+// beside them changes nothing: sha1, aich and md5 stay in the magnet); only one known by its root alone, which
+// had no link, gets the ed3k:file link
+void TstEngineRemove::keptLinksAsBefore()
+{
+    Env env(QStringLiteral("rm-kept-links"));
+    FileHashes both, root;
+    both.sha1 = randomBytes(20, 91);
+    both.aich = randomBytes(20, 92);
+    both.md5 = randomBytes(16, 93);
+    both.blake3 = randomBytes(32, 94);
+    root.blake3 = randomBytes(32, 95);
+    QVariantList kept;
+    int n = 0;
+    for (const FileHashes &h : {both, root}) {
+        const QString path = env.root + QStringLiteral("/kept%1.part").arg(++n);
+        QFile f(path);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write(QByteArray(1000, 'k'));
+        f.close();
+        const QVariantMap rec{{QStringLiteral("id"), QStringLiteral("kept%1").arg(n)},
+                              {QStringLiteral("name"), QStringLiteral("kept%1.bin").arg(n)},
+                              {QStringLiteral("size"), 5000},
+                              {QStringLiteral("hashes"), h.toVariant()}};
+        kept << QVariantMap{{QStringLiteral("record"), rec}, {QStringLiteral("paths"), QStringList{path}}, {QStringLiteral("held"), 1000},
+                            {QStringLiteral("keptAt"), QDateTime::currentDateTime().toString(Qt::ISODate)}};
+    }
+    QFile json(env.root + QStringLiteral("/kept-downloads.json"));
+    QVERIFY(json.open(QIODevice::WriteOnly));
+    json.write(QJsonDocument::fromVariant(QVariantMap{{QStringLiteral("kept"), kept}}).toJson());
+    json.close();
+    env.engineUp();
+    QHash<QString, QString> links;
+    for (const PartialFile &pf : env.engine->partialFiles())
+        if (pf.kept) links.insert(pf.name, pf.link);
+    QCOMPARE(links.size(), 2);
+    const QString magnet = links.value(QStringLiteral("kept1.bin"));
+    QCOMPARE(magnet, both.toMagnet(QStringLiteral("kept1.bin"), 5000));
+    QVERIFY(magnet.contains(QStringLiteral("xt=urn:sha1:")) && magnet.contains(QStringLiteral("xt=urn:aich:"))
+            && magnet.contains(QStringLiteral("xt=urn:md5:")));
+    QCOMPARE(links.value(QStringLiteral("kept2.bin")), root.toEd3kLink(QStringLiteral("kept2.bin"), 5000));
 }
 
 QTEST_GUILESS_MAIN(TstEngineRemove)

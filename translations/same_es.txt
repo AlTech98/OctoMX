@@ -30,6 +30,7 @@ Router (UPnP)
 Router (NAT-PMP)
 Router (UPnP / NAT-PMP)
 PPP / VPN
+ed3k (QUIC)
 
 # kinds of Internet line (names and speeds)
 DSL
@@ -147,6 +148,7 @@ Asia
 %n torrents
 %n trackers
 %n ultrapeers
+%n relays
 (%n bytes)
 %n bytes
 %1 bytes

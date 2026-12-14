@@ -180,7 +180,9 @@ QString ServerModel::networkRowText(const NetworkStatus &s, bool enabled)
         status = s.state == ConnState::Connected ? QObject::tr("Ready")
                : s.state == ConnState::Connecting ? QObject::tr("Connecting...")
                                                   : QObject::tr("Not connected");
-    return QStringLiteral("[%1]  %2").arg(netName(s.net), status);
+    // [ed3k-12] ed3k is a preview in 6.02: its row says so
+    const QString name = s.net == Net::Ed3k ? QObject::tr("ed3k (preview)") : netName(s.net);
+    return QStringLiteral("[%1]  %2").arg(name, status);
 }
 
 static QColor stateColor(ConnState s)

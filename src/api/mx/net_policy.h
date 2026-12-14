@@ -67,11 +67,15 @@ struct Policy {
     Proxy proxy;
     QString bind;      // connection/bindInterface, trimmed
     bool ipv6 = true;  // connection/ipv6
+    bool i2pOnly = false;   // [ed3k-12] i2pOnly(): ed3k off (not in fingerprint(): no other network restarts for it)
     bool bindWanted() const { return !bind.isEmpty(); }
     QString fingerprint() const;
 };
 
 Policy fromSettings(const Settings *s);
+// [ed3k-12] review 2, Medium 2: "Only over I2P" chosen for new torrents or for the OctoMX network. ed3k, an open
+// network that shows the user's address, is off while it holds: no socket, no dial, no fetch (ed3k_fetch.cpp)
+bool i2pOnly(const Settings *s);
 
 // The adapter connection/bindInterface names, looked up now (cached for a second).
 Adapter resolveAdapter(const QString &wanted);

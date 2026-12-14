@@ -218,6 +218,22 @@ generales para traductores están en [docs/TRANSLATING.md](../docs/TRANSLATING.m
 | software updates (del sistema) | actualizaciones de software del sistema |
 | in a terminal | en una terminal |
 
+## ed3k (6.02)
+
+| Inglés | Español |
+|---|---|
+| ed3k | ed3k (nombre de la red, en minúsculas, sin traducir; también `ed3k:node`, `ed3k:nodes`, `ed3k:file`, `.ed3knod`, QUIC) |
+| preview (estado de la red) | preliminar en las etiquetas: "ed3k (preliminar)", "Activar ed3k (preliminar)"; "versión preliminar" en las frases. "Vista previa" queda solo para ver un archivo antes de que termine |
+| draft / wire version | borrador / versión del protocolo |
+| specification | especificación |
+| node | nodo, como en Kad ("nodos de arranque") |
+| index node | nodo índice (guarda nombres y direcciones publicados y responde a búsquedas, como un servidor eD2k) |
+| router (nodo de ed3k) | nodo enrutador: "Hacer de nodo enrutador de ed3k"; "router" sigue siendo el aparato de casa |
+| relay | relay, relays (como "Hacer de relay para otros usuarios") |
+| node list / node list source | lista de nodos / origen de listas de nodos ("fuente" es la de una descarga); "Usar este origen" |
+| first nodes | primeros nodos |
+| hash values (de un usuario) | valores hash |
+
 Nota: las órdenes del chat (`/msg <user> <text>`) se quedan en inglés, como las quiere el servidor; solo
 se traduce la explicación. Los nombres de las páginas de Windows y macOS se escriben como los muestra el
 sistema en español ("Firewall y protección de red", "Privacidad y seguridad").

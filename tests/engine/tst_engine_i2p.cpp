@@ -48,9 +48,12 @@ void TstEngineI2p::defaultModeAndNoOtherNetwork()
     const QByteArray data = randomBytes(600000, 11);
     TestPlugin *ed2k = env.addPlugin(Net::ED2K, NetworkPlugin::CanFindSources | NetworkPlugin::CanFetchRanges | NetworkPlugin::CanSearch | NetworkPlugin::CanHashLinks);
     TestPlugin *http = env.addPlugin(Net::Http, NetworkPlugin::CanFetchRanges);
+    // [ed3k-12] ed3k, on by default from 6.02: a clear-net network like the others, so nothing of it either
+    TestPlugin *ed3k = env.addPlugin(Net::Ed3k, NetworkPlugin::CanFindSources | NetworkPlugin::CanFetchRanges | NetworkPlugin::CanSearch);
     SourceConfig c;
     c.data = data;
     ed2k->onFind = {ed2k->addSource(QStringLiteral("ed2k-peer"), c)};
+    ed3k->onFind = {ed3k->addSource(QStringLiteral("ed3k-peer"), c)};
     I2pBackend be;
     const QString tid = be.makeTorrent(QStringLiteral("big_buck_bunny.bin"), {{QStringLiteral("big_buck_bunny.bin"), data}}, 32768);
     env.settings.setValue(QString(keys::i2p::TorrentMode), QStringLiteral("only"));
@@ -68,13 +71,14 @@ void TstEngineI2p::defaultModeAndNoOtherNetwork()
     QTRY_VERIFY(be.active.value(tid).metadata);
     // everything that brings sources or links later
     ed2k->emitSources(id, ed2k->onFind);
+    ed3k->emitSources(id, ed3k->onFind);
     ed2k->emitHashLinks(req.hashes, req.hashes, data.size());
     env.engine->findMoreSources(id);
     env.engine->retry(id);
     QTest::qWait(1500);
     auto nothing = [&] {
-        QCOMPARE(ed2k->findCalls.size(), 0);
-        QCOMPARE(ed2k->stats.size() + http->stats.size(), 0);
+        QCOMPARE(ed2k->findCalls.size() + ed3k->findCalls.size(), 0);
+        QCOMPARE(ed2k->stats.size() + http->stats.size() + ed3k->stats.size(), 0);
         QCOMPARE(be.openAdds, QStringList());
         QVERIFY(env.info(id).sources.isEmpty() || env.info(id).sources.first().net == Net::BitTorrent);
     };

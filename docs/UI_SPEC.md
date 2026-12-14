@@ -1567,7 +1567,7 @@ Fidelity checks must treat these as intentional (the classic forms stay reachabl
 * **Transfers**: the "Speed" column is "Network" (`BT+eD2k` on file rows, `eD2k, VDSL` on source rows);
   file rows count users from `sourcesTotal` (network / channel / "+ N more" rows are not users);
   completed downloads have "Open File" (default, = double-click; a bundle opens its folder) and
-  "Open Containing Folder" at the top of the menu; "Copy Link" is "Copy Magnet Link" / "Copy ed2k Link"
+  "Open Containing Folder" at the top of the menu; "Copy Link" is "Copy Magnet Link" / "Copy ed3k Link" / "Copy ed2k Link"
   / "Copy Name" (also in Search and Shared Files).
 * **Every list**: header right-click = column chooser + "Reset Columns"; columns stretch with the
   window (File takes the slack) until a column is resized by hand, then the layout keeps its
@@ -1786,6 +1786,24 @@ Fidelity checks must treat these as intentional (the classic forms stay reachabl
   visit:"); the demo data uses our own names (room `OctoMX Help`, bots `HelpBot` / `NewsBot`, links to the
   project page). Functional endpoints the user can change stay (eD2k server.met / nodes.dat sources,
   GWebCaches, trackers, DHT routers, the port checker named in the Connection Test).
+* **ed3k (preview)** [ed3k-1, ed3k-12] (issue 1; not in 3.53): Settings ▸ `ed3k (preview)`, one group
+  `ed3k Network (preview)` with a line that says it is a preview whose rules are a draft, `Enable ed3k (preview)`
+  (ed3k/enabled, on by default from 6.02; a value the user stored is kept), `UDP port` with
+  `(0 = same as the eD2k TCP port)` (ed3k/port, 0 by default), `Your own first nodes (ed3k:node links,
+  separated by ;)` (ed3k/nodes), `Node list sources (ed3k:nodes links, separated by ;)` (ed3k/nodeSources: the
+  ed3k:nodes links the user accepted), `Find nodes through eD2k users who also run ed3k` (ed3k/seedFromEd2k, on),
+  `Act as an ed3k router`
+  (ed3k/router, on; it takes effect only while the node is reachable from outside, and then keeps part of the
+  network's index, relays for users behind routers and probes their ports, within limits on memory and
+  bandwidth) and `Keep an index for other ed3k users` (ed3k/indexNode, off). The network appears as
+  `ed3k (preview)` on the Networks page, in the search's network menu, in results and transfers as `ed3k`,
+  and as the box `ed3k (preview, its rules can still change)` in the Setup Wizard, which `Recommended settings
+  (everything on)` ticks like the others. Networks ▸ Import .MET also reads an ed3k node list (`.ed3knod`;
+  filter `Server and node lists`). Its row says `Looking for nodes...` until a node answers; the Connection
+  Test's row `Nodes` says why (no notice, no dialog). A pasted, dropped or opened `ed3k:node` link joins the
+  first nodes (status bar); an `ed3k:nodes` link opens the question `ed3k Node Lists` ("Fetch ed3k node lists
+  from <host> when ed3k finds too few nodes?", buttons `Use This Source` and Cancel) and is kept only after
+  `Use This Source`; the local API and the command line without a window refuse both.
 * **Gnutella encryption** [enc-1] (owner: "encryption/obfuscation ... must be actived by default ...";
   later narrowed to "just Gnutella could be a good idea to add encryption"): Settings ▸ Gnutella, group
   Gnutella Network, a combo `Encryption` (`Prefer encryption` default / `Require encryption` / `Disable

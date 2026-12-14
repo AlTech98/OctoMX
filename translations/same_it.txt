@@ -10,6 +10,7 @@ BitTorrent
 BitTorrent (DHT)
 BitTorrent %1 (%2 per torrent), eD2k %3
 Kad
+ed3k (QUIC)
 Gnutella
 Soulseek
 I2P

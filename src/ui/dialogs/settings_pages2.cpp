@@ -618,7 +618,7 @@ void buildSearchPages(SettingsDialog *d)
         PageKit k(d, d->addPage(QStringLiteral("search/networks"), QObject::tr("Search Networks"), QStringLiteral("search")));
         Form f(k);
         f.edit(search::Networks, QObject::tr("Networks to search (empty = all enabled; separated by ;)"));
-        f.text(QObject::tr("Names: Overlay, BitTorrent, eD2k, Kad, Gnutella, Soulseek, HTTP, Web, Rats."), 2);
+        f.text(QObject::tr("Names: Overlay, BitTorrent, eD2k, Kad, Gnutella, Soulseek, HTTP, Web, Rats, ed3k."), 2);
         f.edit(search::BlockedExtensions, QObject::tr("Hide results with these extensions (separated by ;)"));
         f.editRow(search::MinCandidateSize, QObject::tr("Match by name and size above (bytes)"), 190);
         f.text(QObject::tr("Files of the same name and size above this limit are grouped as one file and verified by "

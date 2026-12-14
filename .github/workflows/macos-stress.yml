@@ -95,12 +95,10 @@ jobs:
 
       - name: Test machine set-up (more loopback addresses, no App Nap)
         run: |
-          sudo ifconfig lo0 alias 127.0.0.2 up
-          # tst_soulseek_review hK and hM: hundreds of users, each at an address of his own (127.1.0.1 on, 1000 of them;
-          # 127.2.0.1 on, 160; gF, hJ: 127.0.9.1; hN: 127.0.0.16 to 21). macOS has only the addresses added to lo0; without them those tests are skipped
-          sudo sh -c 'for i in $(seq 0 999); do n=$((i + 1)); ifconfig lo0 alias 127.1.$((n / 256)).$((n % 256)) up; done;
-                      for n in $(seq 1 160); do ifconfig lo0 alias 127.2.0.$n up; done;
-                      for n in $(seq 16 21); do ifconfig lo0 alias 127.0.0.$n up; done; ifconfig lo0 alias 127.0.9.1 up'
+          # the addresses of every part and of the part with setup=loopback (Soulseek and ed3k tests): tools/mac/loopback.sh
+          sudo tools/mac/loopback.sh add base
+          sudo tools/mac/loopback.sh add extra
+          echo "$(tools/mac/loopback.sh count) loopback addresses"
           defaults write NSGlobalDomain NSAppSleepDisabled -bool YES
 
       - name: Repeat the tests

@@ -147,6 +147,7 @@ userPathsIn(err)  # error of the BitTorrent backend, the home and program folder
 userValuesIn(why, {m_keepName, m_rec.name})  # program: why the name a promoted download keeps waits, the names marked
 
 [src/core/engine/download.cpp]
+to  # number: the size a download starts again with (ed3k-12)
 before  # number: the indexes of the files it wanted before a widening (bundle-1)
 fresh  # number: the indexes of the files a widening adds (bundle-1)
 m_rec.id  # id
@@ -228,6 +229,9 @@ m_rec.id  # id
 m_rec.id  # id
 
 [src/core/engine/engine.cpp]
+old->id()  # id
+size  # number
+no  # program: why a download does not change its size (Download::sizeSwitchRefused, no values)
 id.left(8)  # id
 f.hashes.ed2k.toHex().left(8)  # id
 f.hashes.sha1.toHex().left(8)  # id
@@ -771,3 +775,14 @@ userPathsIn(error)  # program: an update error, the folders marked
 userPathsIn(rec.error)  # program: the update journal's error, the folders marked
 userPathsIn(err)  # program: an install error, the folders marked
 lay.systemPackage.manager  # program: the manager line of the package's marker system-package.txt ("apt", written by tools/release/pack-deb.sh)
+
+[src/net/ed3k/ed3k_fetch.cpp]
+no  # marked where built: NodeListFetch::refusal, a text of the program or netpolicy's logReason (values marked)
+why  # program: why a fetched list is not used (a reason of NodeListFetch, the network error's number)
+
+[src/net/ed3k/ed3k_plugin.cpp]
+v.logReason  # marked where built: netpolicy's Verdict::logReason (the adapter's name marked)
+l  # marked where built: the lines of NodeListFetch, the host marked
+
+[src/net/ed3k/ed3k_share.cpp]
+skipped  # number: lines of roots.txt skipped

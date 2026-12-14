@@ -490,6 +490,8 @@ void TstEngineSources::autoEnterQueuePerDownload()
     QCOMPARE(env.info(id).autoEnterQueue, 5);
     QTRY_VERIFY2_WITH_TIMEOUT(rowStatus(env.info(id), QStringLiteral("queue")).startsWith(QLatin1String("Remote queue too long (7 > 5), retry in")), qPrintable(dump(env.info(id))),
                               3000);
+    // [ed3k-1] the plugin is told by a code, not by the text shown
+    QCOMPARE(ed->source(q.uri)->closeCode, RangeSource::closeLeftQueue());
     // a looser limit takes it back
     env.engine->setAutoEnterQueue(id, 10);
     QTRY_VERIFY2_WITH_TIMEOUT(rowStatus(env.info(id), QStringLiteral("queue")) == QLatin1String("Remotely Queued 7"), qPrintable(dump(env.info(id))), 3000);
@@ -497,6 +499,7 @@ void TstEngineSources::autoEnterQueuePerDownload()
     env.engine->setAutoEnterQueue(id, 0);
     QTRY_VERIFY2_WITH_TIMEOUT(rowStatus(env.info(id), QStringLiteral("queue")).startsWith(QLatin1String("Not entering remote queues")),
                               qPrintable(dump(env.info(id))), 3000);
+    QCOMPARE(ed->source(q.uri)->closeCode, RangeSource::closeLeftQueue());
     // ... but "Enter Queue" does, and it stays
     env.engine->enterQueue(id);
     QTRY_VERIFY2_WITH_TIMEOUT(rowStatus(env.info(id), QStringLiteral("queue")) == QLatin1String("Remotely Queued 7"), qPrintable(dump(env.info(id))), 3000);

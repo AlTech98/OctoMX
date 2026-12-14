@@ -12,6 +12,8 @@
 # 3. check_current.py: lupdate on a copy of each .ts brings nothing new, unfinished or obsolete
 # 4. check_literals.py: no interface text without tr(), no tr() in a lower layer
 # 5. check_core_sinks.py: no status / error / diagnosis text of a lower layer reaches the screen without coreText()
+# 6. check_contexts.py: [lang-4] every context of the .ts files is one the program looks texts up in (a QT_TR_NOOP
+#    in a table read with QObject::tr() is filed under the namespace: translated, never shown)
 # The fix for 1 and 3 is tools/lang-update.sh. mx_langdump: ninja -C <a build tree> mx_langdump.
 set -uo pipefail
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
@@ -57,5 +59,6 @@ else
 fi
 run literals python3 "$ROOT/tools/lang/check_literals.py" --root "$ROOT" --self-test
 run sinks python3 "$ROOT/tools/lang/check_core_sinks.py" --root "$ROOT" --self-test
+run contexts python3 "$ROOT/tools/lang/check_contexts.py" --root "$ROOT" --self-test
 [ $fail = 0 ] && echo "check_all.sh: every translation check passed" || echo "check_all.sh: a translation check failed (see above)"
 exit $fail

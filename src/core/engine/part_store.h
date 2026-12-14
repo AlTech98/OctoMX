@@ -92,7 +92,7 @@ public:
     };
     // [ver-1] the unit of the block hashes a finished file keeps: 256 KiB or more, at most 4096 blocks
     static qint64 keptBlockUnit(qint64 size);
-    void finalCheck(std::function<void(const FinalResult &)> done);
+    void finalCheck(std::function<void(const FinalResult &)> done, bool blake3 = false);   // [ed3k-1] BLAKE3 too
     // Close the file and move it to dir/name (collision-safe "name (1).ext"). done(ok, path, error).
     // [dl-1] allowCopy = false: only a rename (same volume); fails while another program keeps the file
     // open without delete sharing (a preview player on Windows) instead of copying it

@@ -119,6 +119,13 @@ inline const Proof kProofs[] = {
     {"soulseek/port", "test", "tests/soulseek/tst_soulseek.cpp", "portAndObfuscationSettings", ""},
     {"soulseek/obfuscation", "test", "tests/soulseek/tst_soulseek.cpp", "portAndObfuscationSettings", ""},
     {"soulseek/server", "test", "tests/soulseek/tst_soulseek.cpp", "serverSetting", ""},
+    {"ed3k/enabled", "test", "tests/ed3k/tst_ed3k_core.cpp", "everySettingHasItsEffect", ""},   // [ed3k-1]
+    {"ed3k/port", "test", "tests/ed3k/tst_ed3k_core.cpp", "everySettingHasItsEffect", ""},
+    {"ed3k/nodes", "test", "tests/ed3k/tst_ed3k_core.cpp", "everySettingHasItsEffect", ""},
+    {"ed3k/nodeSources", "test", "tests/ed3k/tst_ed3k_join.cpp", "fetchFromAcceptedSource", ""},   // [ed3k-12]
+    {"ed3k/seedFromEd2k", "test", "tests/ed3k/tst_ed3k_join.cpp", "ed2kPeerDialled", ""},
+    {"ed3k/indexNode", "test", "tests/ed3k/tst_ed3k_core.cpp", "everySettingHasItsEffect", ""},
+    {"ed3k/router", "test", "tests/ed3k/tst_ed3k_core.cpp", "everySettingHasItsEffect", ""},
     {"gnutella/enabled", "test", "tests/core/tst_network.cpp", "lifecycle", ""},
     {"gnutella/port", "test", "tests/netpolicy/tst_netsettings.cpp", "gnutellaPortUltrapeersAndCaches", ""},   // [net-2]
     {"gnutella/maxUltrapeers", "test", "tests/netpolicy/tst_netsettings_p2p.cpp", "gnutellaUltrapeerCount", ""},   // [net-3]

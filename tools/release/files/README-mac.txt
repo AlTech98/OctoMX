@@ -3,7 +3,7 @@ OctoMX @VERSION@ for macOS (Apple Silicon and Intel)
 
 OctoMX is a file-sharing client with the classic WinMX-style interface:
 the gray window of the 90s file-sharing clients, black lists with coloured text, chat rooms,
-hotlist and transfers, working on today's networks (BitTorrent, eD2k/Kad, Gnutella, Soulseek, HTTP,
+hotlist and transfers, working on today's networks (BitTorrent, eD2k/Kad, ed3k, Gnutella, Soulseek, HTTP,
 torrent index sites and its own OctoMX network).
 
 OctoMX is an independent open-source program. It is not affiliated with, endorsed by or derived
@@ -73,7 +73,12 @@ Ports (defaults; change them in Settings or in the wizard)
   eD2k               TCP 4662, UDP 4672 (Kad shares UDP 4672)
   Gnutella           TCP+UDP 6346
   Soulseek           TCP 2234, 2235
+  ed3k (preview)     UDP, the same number as the eD2k TCP port (4662 by default; 4680 if that
+                     UDP port is taken)
   rats-search        port 4444 (+ a random UDP DHT port)
+ed3k, a new serverless network by eMule developers over encrypted QUIC, is a preview that is
+on by default: its specification is a draft and can still change. Settings > ed3k (preview)
+turns it off.
 Downloading works without open ports. To be reachable by others, allow OctoMX in the macOS
 firewall and leave UPnP / NAT-PMP on (or forward the ports on your router).
 

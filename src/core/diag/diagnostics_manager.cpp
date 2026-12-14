@@ -97,7 +97,7 @@ QString probeKind(Net n, const QString &proto)
 {
     if (proto != QLatin1String("UDP")) return QString();
     if (n == Net::BitTorrent) return QStringLiteral("dht");
-    if (n == Net::ED2K || n == Net::Kad || n == Net::Gnutella) return QStringLiteral("datagram");
+    if (n == Net::ED2K || n == Net::Kad || n == Net::Gnutella || n == Net::Ed3k) return QStringLiteral("datagram");
     return QStringLiteral("none");
 }
 } // namespace
@@ -361,6 +361,7 @@ QList<DiagnosticsManager::NetFacts> DiagnosticsManager::gatherNets() const
         n.enabled = m_network->isEnabled(p->net());
         n.running = m_network->isRunning(p->net());
         n.st = p->status();
+        n.kept = m_network->status(p->net());
         if (n.running) n.d = p->diagnostics();
         out << n;
     }
@@ -761,6 +762,13 @@ DiagGroup DiagnosticsManager::networkGroup(const NetFacts &n) const
         g.result = MX_TT("Switched off");
         g.items << item(p + QStringLiteral(".state"), MX_TT("State"), DiagLevel::Off, MX_TT("Switched off"),
                         TypedText(), MX_TT("This network is disabled on the Networks page."));
+        return g;
+    }
+    // [ed3k-12] kept off by a rule of the connection settings (a proxy, the adapter, "Only over I2P" for ed3k): why
+    if (!n.running && n.kept.state == ConnState::Error && !n.kept.statusText.isEmpty()) {
+        g.level = DiagLevel::Off;
+        g.result = MX_TT("Off");
+        g.items << item(p + QStringLiteral(".state"), MX_TT("State"), DiagLevel::Off, MX_TT("Off"), n.kept.statusText);
         return g;
     }
     if (!n.running) {

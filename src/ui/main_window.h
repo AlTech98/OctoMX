@@ -91,6 +91,11 @@ public:
     void startSearch(const QString &text, const QString &text2 = QString());
     // magnet:/ed2k:/http(s):/.torrent -> downloads; [ui-l] saveDir: the folder for them (empty = incoming)
     void addLinks(const QStringList &uris, const QString &saveDir = QString(), int i2pMode = -1);   // [i2p-1] DownloadRequest::i2pMode
+    // [ed3k-12] ed3k:node links join the user's first nodes; an ed3k:nodes link (a node list source) is used only
+    // after the user said yes (bootstrap.md 3 "MUST ask"). Tests answer through the hook (host shown -> yes)
+    void addEd3kNodeLink(const QString &link);
+    void askEd3kNodeSource(const QString &link);
+    static std::function<bool(const QString &host)> s_nodeSourceHook;
     void openHelp();                           // About / help window
     void openProblemReport();                  // [crash-1] Help, Problem Report...
     // [post-1] the Help button's menu (About OctoMX... / Check for Updates...), the Settings button's

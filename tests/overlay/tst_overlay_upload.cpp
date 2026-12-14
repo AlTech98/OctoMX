@@ -326,7 +326,9 @@ private slots:
         const QList<QPair<QString, QString>> cases{{QStringLiteral("done"), QStringLiteral("Finished")},
                                                    {QStringLiteral("paused"), QStringLiteral("Cancelled by remote (download paused)")},
                                                    {QStringLiteral("cancelled"), QStringLiteral("Cancelled by remote (download cancelled)")},
-                                                   {QStringLiteral("quit"), QStringLiteral("Cancelled by remote (program closed)")}};
+                                                   {QStringLiteral("quit"), QStringLiteral("Cancelled by remote (program closed)")},
+                                                   // [ed3k-1] left the queue (Auto Enter Queue): "dropped" on the wire
+                                                   {mx::RangeSource::closeLeftQueue(), QStringLiteral("Cancelled by remote")}};
         for (const auto &c : cases) {
             mx::FileHashes h;
             h.sha1 = whole.hashes.sha1;

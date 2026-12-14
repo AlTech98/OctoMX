@@ -53,7 +53,7 @@ FileHashes sanitized(const FileHashes &h)
     FileHashes o = h;
     auto chk = [](QByteArray &b, int n) { if (!b.isEmpty() && b.size() != n) b.clear(); };
     chk(o.btih, 20); chk(o.btFileRoot, 32); chk(o.ed2k, 16); chk(o.aich, 20); chk(o.sha1, 20);
-    chk(o.tth, 24); chk(o.sha256, 32); chk(o.md5, 16);
+    chk(o.tth, 24); chk(o.sha256, 32); chk(o.md5, 16); chk(o.blake3, 32);
     if (o.btFileIndex < -1 || o.btFileIndex > 1000000) o.btFileIndex = -1;
     return o;
 }
@@ -61,7 +61,8 @@ FileHashes sanitized(const FileHashes &h)
 int kindCount(const FileHashes &h)
 {
     return int(!h.btih.isEmpty()) + int(!h.ed2k.isEmpty()) + int(!h.aich.isEmpty()) + int(!h.sha1.isEmpty())
-           + int(!h.tth.isEmpty()) + int(!h.sha256.isEmpty()) + int(!h.md5.isEmpty());
+           + int(!h.tth.isEmpty()) + int(!h.sha256.isEmpty()) + int(!h.md5.isEmpty())
+           + int(!h.blake3.isEmpty());
 }
 
 // kinds present in `more` but not in `base`
@@ -75,6 +76,7 @@ FileHashes newKinds(const FileHashes &base, const FileHashes &more)
     if (base.tth.isEmpty()) n.tth = more.tth;
     if (base.sha256.isEmpty()) n.sha256 = more.sha256;
     if (base.md5.isEmpty()) n.md5 = more.md5;
+    if (base.blake3.isEmpty()) n.blake3 = more.blake3;
     return n;
 }
 
@@ -104,6 +106,7 @@ TypedText stateTypedOf(RangeSource *rs)
 // and is asked for them (findSources); such an entry is nothing anyone can connect to.
 bool isPlaceholder(const SearchSource &s)
 {
+    if (s.net == Net::Ed3k) return s.user.id.isEmpty();   // [ed3k-1]
     if (s.net != Net::ED2K && s.net != Net::Kad) return false;
     if (!s.user.address.isEmpty() || !s.user.id.isEmpty()) return false;
     return s.uri.isEmpty() || s.uri.startsWith(QLatin1String("ed2k://"), Qt::CaseInsensitive);
@@ -235,6 +238,20 @@ void Download::restoreState(const QByteArray &blob)
     m_copyMixed = m.value(QStringLiteral("copyMixed")).toBool();
     m_partNoSum = m.value(QStringLiteral("partNoSum")).toBool();
     m_wholeFileFailures = m.value(QStringLiteral("wholeFails")).toInt();
+    // [ed3k-1] the link's size and hashes while another size is tried, and what is settled about the size
+    m_linkSize = m.value(QStringLiteral("linkSize")).toLongLong();
+    if (m.contains(QStringLiteral("linkHashes"))) m_linkHashes = FileHashes::fromVariant(m.value(QStringLiteral("linkHashes")).toMap());
+    m_sizeTried = m.value(QStringLiteral("sizeTried")).toBool();
+    m_linkConfirmed = m.value(QStringLiteral("linkConfirmed")).toBool();
+    m_sizeProven = m.value(QStringLiteral("sizeProven")).toBool();
+    m_trialAt = m.value(QStringLiteral("trialAt")).toLongLong();
+    if (m_sizeTried && m_rec.size != linkSize() && !isFinished()) {
+        // [ed3k-12] what is left of the trial: a program that crashes or is restarted again and again does not
+        // extend it (review Low 2). A clock set back gives at most one whole trial again
+        const qint64 now = QDateTime::currentMSecsSinceEpoch(), trial = m_host->tuning().sizeTrialMs;
+        if (m_trialAt <= 0 || m_trialAt > now) m_trialAt = now;
+        QTimer::singleShot(qMax<qint64>(0, trial - (now - m_trialAt)), this, &Download::sizeTrialOver);
+    }
     m_trackers = m.value(QStringLiteral("trackers")).toStringList();
     const QVariantMap te = m.value(QStringLiteral("trackerEdit")).toMap();   // [trk-1]
     m_trackerEdit = TrackerEdit::fromVariant(te);
@@ -364,6 +381,12 @@ QByteArray Download::saveState() const
     if (m_copyMixed) m.insert(QStringLiteral("copyMixed"), true);
     if (m_partNoSum) m.insert(QStringLiteral("partNoSum"), true);
     if (m_wholeFileFailures) m.insert(QStringLiteral("wholeFails"), m_wholeFileFailures);
+    if (m_linkSize > 0 && m_linkSize != m_rec.size) m.insert(QStringLiteral("linkSize"), m_linkSize);   // [ed3k-1]
+    if (!m_linkHashes.isEmpty()) m.insert(QStringLiteral("linkHashes"), m_linkHashes.toVariant());
+    if (m_sizeTried) m.insert(QStringLiteral("sizeTried"), true);
+    if (m_sizeTried && m_trialAt > 0) m.insert(QStringLiteral("trialAt"), m_trialAt);
+    if (m_linkConfirmed) m.insert(QStringLiteral("linkConfirmed"), true);
+    if (m_sizeProven) m.insert(QStringLiteral("sizeProven"), true);
     if (!m_trackers.isEmpty()) m.insert(QStringLiteral("trackers"), m_trackers);
     if (!m_trackerEdit.isEmpty()) m.insert(QStringLiteral("trackerEdit"), trackerEditState(m_trackerPending));   // [trk-1]
     saveRenameState(m);   // [iss-12]
@@ -1487,6 +1510,7 @@ void Download::learnHashes(const FileHashes &moreIn, bool trusted, const QString
         if (!m_rec.hashes.aich.isEmpty()) m_hinted.aich.clear();
         if (!m_rec.hashes.sha256.isEmpty()) m_hinted.sha256.clear();
         if (!m_rec.hashes.md5.isEmpty()) m_hinted.md5.clear();
+        if (!m_rec.hashes.blake3.isEmpty()) m_hinted.blake3.clear();
     }
     qCInfo(lcEngine) << m_rec.id << "learned" << fresh.toVariant().keys() << "from" << why;
     if (m_ed2kProvisional && !fresh.ed2k.isEmpty()) {
@@ -1902,10 +1926,13 @@ void Download::addSources(const QList<SearchSource> &sources, NetworkPlugin *fro
         if (SourceSlot *s = known) {
             // [slsk-1] a Soulseek source may name another path: noted and stored, used once nothing is held (openSlot)
             const QVariant path = s->desc.extra.value(QStringLiteral("path"));
+            const QVariantMap before = s->desc.extra;
             for (auto it = src.extra.constBegin(); it != src.extra.constEnd(); ++it) s->desc.extra.insert(it.key(), it.value());
+            if (s->desc.extra != before) s->descUnsaved = true;   // [ed3k-1] stored once it works (onSourceState)
             if (s->desc.net == Net::Soulseek && s->desc.extra.value(QStringLiteral("path")) != path) {
                 if (!src.extra.contains(QStringLiteral("latin1"))) s->desc.extra.remove(QStringLiteral("latin1"));
                 if (recordDao()) recordDao()->addSources(m_rec.id, {s->desc});
+                s->descUnsaved = false;
             }
             if (s->failures > 0 && !s->rs) s->retryAtMs = qMin(s->retryAtMs, nowMs() + 5000);
             continue;
@@ -2034,6 +2061,9 @@ bool Download::slotUsable(const SourceSlot *s) const
         if (!m_part && !m_torrent) return false;
     }
     if (s->aeqParked && s->retryAtMs > nowMs()) return false;   // [engine-4] queue longer than AEQ
+    // [ed3k-1] another size on trial: the other networks' sources were found by the link's hashes, of the link's
+    // size, and nothing checks their data before the whole file: they wait for the proof or the way back
+    if (s->desc.net != Net::Ed3k && sizeOnTrial()) return false;
     return true;
 }
 
@@ -2163,13 +2193,13 @@ void Download::connectSource(SourceSlot *s)
     });
 }
 
-void Download::closeSlot(SourceSlot *s, bool failed, const TypedText &why)
+void Download::closeSlot(SourceSlot *s, bool failed, const TypedText &why, const QString &code)
 {
     if (s->rs) {
         RangeSource *rs = s->rs;
         QObject::disconnect(rs, nullptr, this, nullptr);
         s->rs = nullptr;
-        rs->setCloseReason(s->banned ? QStringLiteral("banned") : QStringLiteral("dropped"), why.english());   // [up-1] told to the uploader
+        rs->setCloseReason(!code.isEmpty() ? code : s->banned ? RangeSource::closeBanned() : QStringLiteral("dropped"), why.english());   // [up-1] told to the uploader
         rs->close();
         rs->deleteLater();
     }
@@ -2205,9 +2235,21 @@ void Download::onSourceState(SourceSlot *s)
     RangeSource *rs = s->rs;
     if (!rs) return;
     const RangeSource::State st = rs->state();
+    // [ed3k-1] the size an ed3k source has the file at (its FileStatus, 12.3), read only of sources opened
+    // through the plugin of Net::Ed3k: the key means nothing coming from any other plugin
+    const bool ed3k = s->desc.net == Net::Ed3k;
+    const qint64 fileSize = ed3k ? rs->descriptor().extra.value(QStringLiteral("fileSize")).toLongLong() : 0;
+    // ... and the size the plugin proved: the final block checked under the root with that size
+    if (ed3k && !m_sizeProven && m_rec.size > 0 && rs->descriptor().extra.value(QStringLiteral("sizeProven")).toLongLong() == m_rec.size) {
+        m_sizeProven = true;
+        m_dirtyBlob = true;
+        qCInfo(lcEngine) << m_rec.id << "size" << m_rec.size << "proven by" << userText(s->key);
+        persist(true);
+    }
     if (st == RangeSource::Failed || st == RangeSource::Closed) {
         closeSlot(s, true, stateTypedOf(rs));
         markDirty();
+        if (fileSize > 0) noteSize(s, fileSize);
         return;
     }
     if (st == RangeSource::Queued) {   // [engine-4] Auto Enter Queue
@@ -2221,9 +2263,18 @@ void Download::onSourceState(SourceSlot *s)
         const SearchSource d = rs->descriptor();
         if (d.extra != s->desc.extra && !d.extra.isEmpty()) {
             const bool slsk = s->desc.net == Net::Soulseek;   // [slsk-1] the path it was opened with is not news
+            const QVariantMap before = s->desc.extra;
             for (auto it = d.extra.constBegin(); it != d.extra.constEnd(); ++it)
-                if (!slsk || (it.key() != QLatin1String("path") && it.key() != QLatin1String("latin1"))) s->desc.extra.insert(it.key(), it.value());
-            if (recordDao()) recordDao()->addSources(m_rec.id, {s->desc});   // etag & co survive a restart [str-1]
+                if ((!slsk || (it.key() != QLatin1String("path") && it.key() != QLatin1String("latin1")))
+                    && it.key() != QLatin1String("fileSize") && it.key() != QLatin1String("sizeProven"))
+                    s->desc.extra.insert(it.key(), it.value());   // [ed3k-1] what a connection said is of it only
+            if (s->desc.extra != before) s->descUnsaved = true;
+        }
+        // etag & co survive a restart [str-1]; [ed3k-1] written when something is not stored yet: what this
+        // connection said, or what a search merged into a known source meanwhile (our reviewer's Low 2)
+        if (s->descUnsaved && recordDao()) {
+            recordDao()->addSources(m_rec.id, {s->desc});
+            s->descUnsaved = false;
         }
         // unknown size / name from an HTTP-like source (http plugin contract)
         if (m_part && !m_torrent) {
@@ -2274,6 +2325,7 @@ void Download::onSourceState(SourceSlot *s)
         if (s->failures > 0 && s->bytes > 0) s->failures = 0;
         emit needsSchedule();
     }
+    if (fileSize > 0) noteSize(s, fileSize);
     markDirty();
 }
 
@@ -3259,6 +3311,7 @@ void Download::finalizePart()
         cmp(t.sha1, r.hashes.sha1, cc.sha1, "sha1");
         cmp(t.sha256, r.hashes.sha256, cc.sha256, "sha256");
         cmp(t.md5, r.hashes.md5, cc.md5, "md5");
+        cmp(t.blake3, r.hashes.blake3, cc.blake3, "blake3");
         cmp(t.tth, r.hashes.tth, cc.tth, "tth");
         cmp(t.aich, r.hashes.aich, cc.aich, "aich");
         // the judge's kinds all agree: a disagreeing kind of another network is that copy's fault
@@ -3302,12 +3355,12 @@ void Download::finalizePart()
         // whatever arrived); one that had: the block hashes of the checked file are kept for Verify File
         const FileHashes &id = m_rec.hashes;
         const bool hadSum = !id.ed2k.isEmpty() || !id.sha1.isEmpty() || !id.sha256.isEmpty() || !id.md5.isEmpty()
-                            || !id.tth.isEmpty() || !id.aich.isEmpty();
+                            || !id.tth.isEmpty() || !id.aich.isEmpty() || !id.blake3.isEmpty();
         if (!hadSum) m_noChecksum = true;
         else if (!m_rec.hashes.conflicts(r.hashes)) keepBlockHashes(r.tthUnit, r.tthLevel, r.ed2kParts, r.hashes);
         setCheckFirst(false);   // [safe-1] every byte was just checked
         finishPart(r.hashes, r.ed2kParts, r.aichParts, true);
-    });
+    }, !m_rec.hashes.blake3.isEmpty());
 }
 
 void Download::wholeFileFailed(const QStringList &mismatch)
@@ -3691,6 +3744,7 @@ void Download::onFileHashed(const SharedFile &f)
                 diff(m_rec.hashes.aich, h.aich, "aich");
                 diff(m_rec.hashes.sha256, h.sha256, "sha256");
                 diff(m_rec.hashes.md5, h.md5, "md5");
+                diff(m_rec.hashes.blake3, h.blake3, "blake3");
                 m_completionNote = disagreementNote(kinds);
                 qCWarning(lcEngine).noquote() << m_rec.id << "torrent complete, but" << m_completionNote;
                 forgetKinds(kinds);
@@ -3763,7 +3817,8 @@ void Download::fallBackToPart()
     // only matched by name and size, their hashes judge the part file now and the torrent becomes the
     // copy to check (its piece must match our data before it is taken)
     const FileHashes &t = m_rec.hashes;
-    if (t.ed2k.isEmpty() && t.sha1.isEmpty() && t.tth.isEmpty() && t.sha256.isEmpty() && t.md5.isEmpty() && t.aich.isEmpty()) {
+    if (t.ed2k.isEmpty() && t.sha1.isEmpty() && t.tth.isEmpty() && t.sha256.isEmpty() && t.md5.isEmpty() && t.aich.isEmpty()
+        && t.blake3.isEmpty()) {
         FileHashes claim = m_candidateHints;
         if (claim.isEmpty()) {
             QList<QPair<FileHashes, int>> claims;
@@ -4492,7 +4547,8 @@ void Download::updateStatus()
         // [engine-4] what source discovery is doing right now, so a waiting download is not a mystery
         const TypedText disc = discoveryText(now);
         const bool btihOnly = !m_rec.hashes.btih.isEmpty() && m_rec.hashes.ed2k.isEmpty() && m_rec.hashes.sha1.isEmpty()
-                              && m_rec.hashes.tth.isEmpty() && m_rec.hashes.sha256.isEmpty() && m_rec.hashes.md5.isEmpty();
+                              && m_rec.hashes.tth.isEmpty() && m_rec.hashes.sha256.isEmpty() && m_rec.hashes.md5.isEmpty()
+                              && m_rec.hashes.blake3.isEmpty();
         // [lang-1] review 2: whole sentences, the discovery part a text of ours (discoveryText); the English is
         // the classic one ("<state> - <what discovery does>", as discoveryText began with "- ")
         if (waiting > 0)
@@ -5327,7 +5383,7 @@ void Download::enforceQueueLimit(SourceSlot *s)
     const TypedText why = aeq > 0 ? MX_TT("Remote queue too long (%1 > %2)").num(rank).num(aeq)
                                   : MX_TT("Not entering remote queues (Auto Enter Queue: Never)");
     qCInfo(lcEngine) << m_rec.id << "leaving the remote queue of" << userText(s->key) << ":" << why.logged();
-    closeSlot(s, false, why);
+    closeSlot(s, false, why, RangeSource::closeLeftQueue());   // [ed3k-1] the plugin knows it is not opened soon
     s->aeqParked = true;
     s->lastError = why;
     s->retryAtMs = now + qint64(afs > 0 ? afs : 30) * m_host->tuning().afsMinuteMs;
@@ -5447,7 +5503,7 @@ QString Download::judgeText() const
     if (!t.ed2k.isEmpty() && !m_confirmedClaims.ed2k.size()) return MX_TR("the eD2k file hash (part hashes not there yet)");
     if (!t.sha1.isEmpty() && !m_confirmedClaims.sha1.size()) return MX_TR("the whole-file SHA-1");
     if (!t.btih.isEmpty()) return MX_TR("BitTorrent piece hashes, once the torrent's file list is there");
-    if (!t.sha256.isEmpty() || !t.md5.isEmpty() || !t.tth.isEmpty()) return MX_TR("the whole-file hash");
+    if (!t.sha256.isEmpty() || !t.md5.isEmpty() || !t.tth.isEmpty() || !t.blake3.isEmpty()) return MX_TR("the whole-file hash");
     return MX_TR("nothing yet (no hash known)");
 }
 
@@ -5477,6 +5533,7 @@ void Download::forgetKinds(const QStringList &kinds)
         else if (k == QLatin1String("aich")) { r.aich = m_rec.hashes.aich; m_rec.hashes.aich.clear(); }
         else if (k == QLatin1String("sha256")) { r.sha256 = m_rec.hashes.sha256; m_rec.hashes.sha256.clear(); }
         else if (k == QLatin1String("md5")) { r.md5 = m_rec.hashes.md5; m_rec.hashes.md5.clear(); }
+        else if (k == QLatin1String("blake3")) { r.blake3 = m_rec.hashes.blake3; m_rec.hashes.blake3.clear(); }
     }
     if (!r.isEmpty()) m_rejected << r;
     for (const QString &k : kinds) {
@@ -5675,7 +5732,8 @@ void Download::considerProvisional(qint64 now)
     // the whole-file check must be able to decide: a trusted whole-file hash is required (a torrent
     // identity alone cannot check a part file: its pieces need the metadata)
     const FileHashes &t = m_rec.hashes;
-    if (t.ed2k.isEmpty() && t.sha1.isEmpty() && t.sha256.isEmpty() && t.md5.isEmpty() && t.tth.isEmpty() && t.aich.isEmpty()) return;
+    if (t.ed2k.isEmpty() && t.sha1.isEmpty() && t.sha256.isEmpty() && t.md5.isEmpty() && t.tth.isEmpty() && t.aich.isEmpty()
+        && t.blake3.isEmpty()) return;
     if (m_lastTrustedDataMs > m_activatedMs && now - m_lastTrustedDataMs < 30000) return;   // something verifiable flows
     QList<QPair<FileHashes, int>> claims;
     for (const auto &sp : m_slots) {
@@ -6117,7 +6175,7 @@ TypedText Download::sourceStatus(const SourceSlot *s, qint64 now, int *rank) con
         *rank = 6;
         if (m_provisional) return MX_TT("Not used: claims a different file");
         if (!m_rec.hashes.btih.isEmpty() && m_rec.hashes.ed2k.isEmpty() && m_rec.hashes.sha1.isEmpty() && m_rec.hashes.tth.isEmpty()
-            && m_rec.hashes.sha256.isEmpty() && m_rec.hashes.md5.isEmpty())
+            && m_rec.hashes.sha256.isEmpty() && m_rec.hashes.md5.isEmpty() && m_rec.hashes.blake3.isEmpty())
             return MX_TT("Not used yet: unverified (waiting for the torrent's file list to check it)");
         return MX_TT("Not used yet: unverified (needs a part hash set)");
     }
@@ -6668,7 +6726,8 @@ namespace {
 QString quotedName(const QString &n) { return QStringLiteral("'%1'").arg(n); }
 bool anyChecksum(const FileHashes &h)
 {
-    return !h.ed2k.isEmpty() || !h.sha1.isEmpty() || !h.sha256.isEmpty() || !h.md5.isEmpty() || !h.tth.isEmpty() || !h.aich.isEmpty();
+    return !h.ed2k.isEmpty() || !h.sha1.isEmpty() || !h.sha256.isEmpty() || !h.md5.isEmpty() || !h.tth.isEmpty() || !h.aich.isEmpty()
+           || !h.blake3.isEmpty();
 }
 } // namespace
 
@@ -7481,9 +7540,9 @@ DownloadRecord Download::restartRecord() const
     DownloadRecord r;
     r.id = m_rec.id;
     r.name = m_rec.name;
-    r.size = m_rec.size;
+    r.size = linkSize();   // [ed3k-1] the link's size again, whatever size was tried
     // the hashes of a file that had no checksum came from that data: not trusted
-    r.hashes = m_noChecksum ? FileHashes() : m_rec.hashes;
+    r.hashes = m_noChecksum ? FileHashes() : linkHashes();
     r.uri = m_rec.uri;
     r.saveDir = m_rec.saveDir;
     r.wantedFiles = m_rec.wantedFiles;
@@ -7573,15 +7632,25 @@ TorrentTrackers Download::plannedTrackers() const
     return r;
 }
 
-QByteArray Download::restartBlob(bool keepTorrent) const
+QByteArray Download::restartBlob(bool keepTorrent, bool newSize) const
 {
     QVariantMap m;
     m.insert(QStringLiteral("v"), 1);
     const bool torrent = torrentData(m_torrent != nullptr, m_part != nullptr, m_partPath, m_torrentId);
     m.insert(QStringLiteral("store"), torrent ? QStringLiteral("torrent") : QStringLiteral("part"));
     if (torrent && keepTorrent && !m_torrentId.isEmpty()) m.insert(QStringLiteral("torrentId"), m_torrentId);
-    // what is known about the file (not about the data): the trusted block hashes, proven-wrong claims
-    if (!m_noChecksum) {
+    // [ed3k-1] another size (noteSize): the link's size and hashes go with it, the other size counts as tried and
+    // a source that had the link's size stays a fact. The user's Restart Download is a fresh start: none of it
+    if (newSize) {
+        m.insert(QStringLiteral("linkSize"), linkSize());
+        m.insert(QStringLiteral("linkHashes"), linkHashes().toVariant());
+        m.insert(QStringLiteral("sizeTried"), true);
+        m.insert(QStringLiteral("trialAt"), QDateTime::currentMSecsSinceEpoch());   // the trial starts now
+        if (m_linkConfirmed) m.insert(QStringLiteral("linkConfirmed"), true);
+    }
+    // what is known about the file (not about the data): the trusted block hashes, proven-wrong claims; none of
+    // a file of another size than the one started with
+    if (!m_noChecksum && !newSize && m_rec.size == linkSize()) {
         QVariantList parts, leaves;
         if (!m_ed2kProvisional)
             for (const QByteArray &b : m_ed2kParts) parts << b;
@@ -7643,6 +7712,120 @@ void Download::stopForRestart(bool keepTorrent)
     if (m_part) m_part->close();
     QFile::remove(PartStore::moveMarkerPath(partPath()));   // [safe-1] a move of the old data is history now
     dropPreview();
+}
+
+// [ed3k-1] the authors' answer 3, Protocol.md 12.3: a size that is not proven "retries with another size
+// (preferring the link or record size if not yet tried)". The ed3k plugin's sources say what size they have the
+// file at (descriptor().extra "fileSize", every FileStatus answer, the download's size or another). Each is a
+// vote. The download tries another size Y once, from zero, when at least two sources have Y, more than half of
+// all that answered, no source ever had the link's size, nothing is held and no source is ready, transferring
+// or queued. It goes back to the link's size, for good, as soon as a source has the link's size or when no final
+// block proved Y within Tuning::sizeTrialMs. Only the download's own part file, of one file, by a root
+QString Download::sizeSwitchRefused(qint64 size) const
+{
+    if (size <= 0 || size == m_rec.size) return QStringLiteral("that is the size in use");
+    if (isFinished()) return QStringLiteral("it is finished");
+    if (!m_part || m_torrent || streamRestricts() || m_rec.isBundle || m_rec.hashes.blake3.isEmpty())
+        return QStringLiteral("not one file by its root in a part file");
+    if (!m_repairPath.isEmpty() || m_notOwned || !ownPartFile(m_part->path())) return QStringLiteral("its file is not its own part file");
+    if (m_restartPending || m_completing || m_verify.running || !m_movingTo.isEmpty() || m_userPaused)
+        return QStringLiteral("not now");
+    const qint64 link = linkSize();
+    if (m_rec.size != link) {                        // another size on trial: only back, until it is proven
+        if (size != link) return QStringLiteral("only back to the link's size");
+        if (sizeProven()) return QStringLiteral("a final block proved the size in use");
+        bool had = false;
+        for (const qint64 v : m_sizeVotes) had = had || v == link;
+        if (!had && !m_trialOver) return QStringLiteral("no source has the link's size");
+        return QString();
+    }
+    if (m_sizeTried) return QStringLiteral("another size was tried");
+    if (m_linkConfirmed) return QStringLiteral("a source had the link's size");
+    if (!m_active) return QStringLiteral("not running");
+    if (m_part->heldBytes() > 0) return QStringLiteral("it holds data");
+    int votes = 0;
+    for (const qint64 v : m_sizeVotes) votes += v == size;
+    if (votes < 2 || 2 * votes <= int(m_sizeVotes.size())) return QStringLiteral("not two sources and more than half");
+    for (const auto &o : m_slots)
+        if (o->rs) {
+            const RangeSource::State st = o->rs->state();
+            if (st == RangeSource::Ready || st == RangeSource::Busy || st == RangeSource::Queued) return QStringLiteral("a source is in use");
+        }
+    return QString();
+}
+
+static TypedText minutesText(qint64 ms)
+{
+    return ms >= 120000 ? MX_TT("%1 min").num((ms + 59999) / 60000) : MX_TT("%1 s").num((ms + 999) / 1000);
+}
+
+void Download::noteSize(SourceSlot *s, qint64 size)
+{
+    if (size <= 0 || isFinished()) return;
+    m_sizeVotes.insert(s->key, size);
+    const qint64 link = linkSize();
+    if (size == link && !m_linkConfirmed) {
+        m_linkConfirmed = true;
+        m_dirtyBlob = true;
+        persist(true);
+    }
+    if (m_sizeSwitching) return;
+    qint64 to = -1;
+    Sentence text;
+    if (m_rec.size != link) {
+        to = link;
+        text = Sentence(MX_TR("'%1': a source has the file at the link's size, %2 bytes. It starts again with that size and keeps it."))
+                   .user(m_rec.name)
+                   .arg(link);
+    } else {
+        QHash<qint64, int> n;
+        for (const qint64 v : std::as_const(m_sizeVotes)) ++n[v];
+        int most = 0;
+        for (auto it = n.constBegin(); it != n.constEnd(); ++it)
+            if (it.key() != link && (it.value() > most || (it.value() == most && it.key() < to))) {
+                most = it.value();
+                to = it.key();
+            }
+        const TypedText trial = minutesText(m_host->tuning().sizeTrialMs);
+        text = Sentence(MX_TR("'%1': the link says %2 bytes, the sources that answered have %3 bytes (%4 of %5). It starts again with that "
+                              "size; what it gets is checked against the file's hash. It goes back to the link's size if a source has "
+                              "that size or nothing proves the other one within %6."))
+                   .user(m_rec.name)
+                   .arg(qint64(link))
+                   .arg(qint64(to))
+                   .arg(qint64(most))
+                   .arg(qint64(m_sizeVotes.size()))
+                   .arg(trial);
+    }
+    if (to <= 0 || !sizeSwitchRefused(to).isEmpty()) return;
+    m_sizeSwitching = true;
+    qCInfo(lcEngine).noquote() << m_rec.id << "size" << m_rec.size << "->" << to;
+    QTimer::singleShot(0, this, [this, to, text] {
+        m_sizeSwitching = false;
+        m_host->restartWithSize(this, to, text);
+    });
+}
+
+void Download::sizeTrialOver()
+{
+    if (isFinished() || m_rec.size == linkSize() || sizeProven()) return;
+    m_trialOver = true;
+    if (!sizeSwitchRefused(linkSize()).isEmpty() || m_sizeSwitching) {   // paused, busy: when that is over
+        QTimer::singleShot(qMax(1000, m_host->tuning().sizeTrialMs / 4), this, &Download::sizeTrialOver);
+        return;
+    }
+    const qint64 to = linkSize();
+    const TypedText trial = minutesText(m_host->tuning().sizeTrialMs);
+    const Sentence text = Sentence(MX_TR("'%1': nothing proved %2 bytes within %3. It starts again with the link's size, %4 bytes, and keeps it."))
+                              .user(m_rec.name)
+                              .arg(qint64(m_rec.size))
+                              .arg(trial)
+                              .arg(to);
+    m_sizeSwitching = true;
+    QTimer::singleShot(0, this, [this, to, text] {
+        m_sizeSwitching = false;
+        m_host->restartWithSize(this, to, text);
+    });
 }
 
 void Download::setRestartPending(bool on)

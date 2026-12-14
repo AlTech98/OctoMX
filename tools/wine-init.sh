@@ -1,10 +1,18 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Create / repair the 64-bit wine prefix at $WINEPREFIX (toolchain/wineprefix) without
-# any GUI prompt (no Mono/Gecko installers). Idempotent.
-#   tools/wine-init.sh
+# Create / repair the 64-bit wine prefix at $WINEPREFIX without any GUI prompt (no Mono/Gecko
+# installers). Idempotent.
+#   tools/wine-init.sh                          the shared prefix toolchain/wineprefix
+#   WINEPREFIX=<dir> tools/wine-init.sh         [ed3k-pkg] the caller's own prefix (a test's private one):
+#                                               env.sh sets WINEPREFIX to the shared prefix, so the
+#                                               caller's value is kept across sourcing it
 set -euo pipefail
+__caller_wineprefix=${WINEPREFIX:-}
 source "$(dirname "${BASH_SOURCE[0]}")/../toolchain/env.sh"
+if [ -n "$__caller_wineprefix" ]; then
+  export WINEPREFIX=$__caller_wineprefix
+fi
+unset __caller_wineprefix
 export WINEDLLOVERRIDES="mscoree,mshtml=;winemenubuilder.exe=d"
 if [ ! -f "$WINEPREFIX/system.reg" ]; then
   echo "initialising $WINEPREFIX"

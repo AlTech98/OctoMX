@@ -62,6 +62,9 @@ struct Tuning {
     // when no peer gave the metadata after this long (three times as long while peers are connected);
     // the metadata search goes on and the part file becomes the torrent when it comes
     int     webSeedMetadataWaitMs = 5000;
+    // [ed3k-1] a download that tries another size than its link's goes back to the link's size when no final
+    // block proved the other size within this time (Download::noteSize; below deadEndMs)
+    int     sizeTrialMs = 4 * 60 * 1000;
 };
 
 // [merge-1] eD2k and Kad serve the same copy (one hash family); every other network is its own
@@ -76,6 +79,7 @@ inline bool netUsesHashOf(Net n, const FileHashes &h)
     case Net::Kad:        return !h.ed2k.isEmpty();
     case Net::Gnutella:   return !h.sha1.isEmpty() || !h.tth.isEmpty();
     case Net::BitTorrent: return !h.btih.isEmpty();
+    case Net::Ed3k:       return !h.blake3.isEmpty();   // [ed3k-1]
     case Net::Overlay:    // libraries are indexed by file hashes; a btih alone finds nothing there
         return !h.ed2k.isEmpty() || !h.sha1.isEmpty() || !h.tth.isEmpty() || !h.sha256.isEmpty()
                || !h.md5.isEmpty() || !h.aich.isEmpty();
@@ -144,6 +148,7 @@ struct SourceSlot {
     bool         wasCandidate = false;      // [merge-1] matched only by name and size (shown until confirmed)
     bool         ignoreHashSets = false;    // [up-1] it sent a hash set that proved wrong: never use its sets again
     int          orderedPicks = 0;         // [dl-1] requests chosen by the download order (rare-part protection)
+    bool         descUnsaved = false;      // [ed3k-1] desc.extra grew in memory (a known source found again), not stored yet
     bool         sequentialOnly() const;
     bool         isOpen() const { return !rs.isNull(); }
     RangeSet     inflight() const;

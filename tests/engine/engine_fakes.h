@@ -51,6 +51,7 @@ struct SourceConfig {
     bool   sequentialOnly = false;           // extra supportsRanges = false; only request(0, ...) works
     bool   unknownLength = false;            // available() empty, no size; serves to EOF
     QVariantMap extra;                       // merged into descriptor().extra once Ready
+    bool   extraWhenFailed = false;          // [ed3k-1] and when Failed (a source that answered, then failed)
     int    queuedMs = 0;                     // state Queued for this long first (rank 7)
     bool   misbehave = false;                // first chunk of every request at a wrong offset
     bool   stallAfterBytes = false;          // stop sending after `stallAt` bytes (never finishes)
@@ -94,7 +95,7 @@ public:
     SearchSource descriptor() const override
     {
         SearchSource s = m_desc;
-        if (m_state == Ready || m_state == Busy)
+        if (m_state == Ready || m_state == Busy || (cfg.extraWhenFailed && m_state == Failed))
             for (auto it = cfg.extra.constBegin(); it != cfg.extra.constEnd(); ++it) s.extra.insert(it.key(), it.value());
         if (cfg.sequentialOnly) s.extra.insert(QStringLiteral("supportsRanges"), false);
         if (m_state == Queued) s.extra.insert(QStringLiteral("queueRank"), 7);

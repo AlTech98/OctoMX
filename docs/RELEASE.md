@@ -52,8 +52,9 @@ asset matching `^OctoMX-[0-9.]+-<platform>\.(zip|tar\.xz)$` (v5.15.0
 `src/api/update_download.cpp:80-88`, `src/api/update_install.cpp:645-651`); it then installs only an
 archive that holds exactly one folder `OctoMX-<major>.<minor>-<platform>` with plain numbers
 (v5.15.0 `src/api/update_install.cpp:637-643` and `:827-847`). So `OctoMX-6.00-win64.zip` holds
-`OctoMX-6.0-win64/`, and 6.1.0 will be `OctoMX-6.01-win64.zip` holding `OctoMX-6.1-win64/`: a 5.x
-copy may update straight to any later release. 6.00 and later accept both spellings of the folder
+`OctoMX-6.0-win64/`, 6.1.0 is `OctoMX-6.01-win64.zip` holding `OctoMX-6.1-win64/` and 6.2.0
+`OctoMX-6.02-win64.zip` holding `OctoMX-6.2-win64/`: a 5.x copy may update straight to any later
+release. 6.00 and later accept both spellings of the folder
 (`checkStagedTree()`), so the rule can only be dropped once no 5.x has to be served. Because the 5.x
 takes the first matching asset, `tools/release.sh` checks (`tools/release/check-assets.py`, step
 "release assets") that exactly one asset per platform matches that pattern and holds that folder with
@@ -268,6 +269,18 @@ A new key: ship it in one release's `octomx.sources` while the old one still sig
 hold both keys, one block after the other), then sign with the new one.
 
 ### Steps of a release, in order
+
+Before the first step, while the source can still change [ed3k-12]: the ed3k node list built into the
+program (ed3k bootstrap.md 1 source 5). Take the newest `data/config/nodes.ed3knod` eMuleQt published
+(their node list: NOTICE says where it comes from) and run
+`tools/release/refresh-ed3k-nodes.sh <that file>` (the script reads only that file and fetches nothing;
+it builds `ed3k_nodelist_check` in `build/linux`, or `--build <dir>`): it checks the list with the program's
+own reader (signature by the key in the file, the public network, made at most 1 hour in the future, at
+least one node the program would dial), prints for the old and the new list its size, the date it was
+made, its age in days and its number of entries, and replaces `src/net/ed3k/res/nodes.ed3knod` only when
+the new one passes; a list that does not pass leaves the built-in one as it is and the script ends with 1.
+Commit the file when it changed; the release builds compile it in.
+A list is never refused for its age, so an old one still works, but a fresh one finds more nodes.
 
 1. `tools/release.sh` (with `tools/release/files/deb/octomx-archive-keyring.asc` in the checkout,
    or `MX_APT_KEYRING=<file>`): `dist/` has the `.deb`, `SHA256SUMS` lists it, `SHA256SUMS.sig` signs it.

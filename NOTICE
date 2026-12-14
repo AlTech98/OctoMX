@@ -73,6 +73,16 @@ Other credits
 * The user-interface font "OctoMX Tahoma" is derived from Wine's Tahoma (LGPL-2.1-or-later);
   see src/ui/res/fonts/ and third_party/fonts/.
 
+* BLAKE3 (src/hash/blake3): the portable C code of the BLAKE3 team, version 1.8.2, unchanged, under
+  CC0 1.0. Used by the ed3k network.
+* ed3k: written from its public-domain specification (https://github.com/ed3k-protocol/ed3k-spec); no
+  code of another client is used.
+* The ed3k node list built into the program (src/net/ed3k/res/nodes.ed3knod) is the node list eMuleQt
+  publishes with its releases (data/config/nodes.ed3knod of eMuleQt 0.8.17, commit 6a60a44): data, the
+  addresses of ed3k nodes signed by the node that wrote the list, refreshed before each OctoMX release
+  (tools/release/refresh-ed3k-nodes.sh). eMuleQt's documentation was read to learn its defaults and limits;
+  none of its code is used.
+
 Third-party libraries (Qt, libtorrent-rasterbar, OpenSSL, Boost, zlib, librats, i2pd, ...) keep their
 own licences. They are not part of this source tree (the build scripts download them), and the
 binary packages list them in THIRD-PARTY-NOTICES.txt with their licence texts.

@@ -58,6 +58,7 @@ public:
     QString renameMarkerDir() const override { return m_real->renameMarkerDir(); }
     bool pathUsedByOther(const Download *self, const QString &p) const override { return m_real->pathUsedByOther(self, p); }
     QStringList torrentNamesIn(const Download *self, const QString &dir) const override { return m_real->torrentNamesIn(self, dir); }
+    void restartWithSize(Download *d, qint64 size, const Sentence &text) override { m_real->restartWithSize(d, size, text); }
 
 private:
     // ---- TorrentBackend

@@ -23,6 +23,10 @@
 #   download  [safe-1] an HTTP download (local, throttled) runs while the update downloads and Restart
 #             Now installs it: A closes safely (every download saved), B waits for A to be gone,
 #             continues the download where A left it and finishes it with the right SHA-256
+# [ed3k-pkg] [rel-602b] The profile is one of a version without ed3k: no ed3k key at all. When B has the ed3k
+# network (on by default from 6.02), B starts it after restart and later in that profile (log, its identity key in
+# the profile, the profile does not turn it off; its port is the eD2k TCP port's number, 47384, as eD2k is off).
+# In the namespace it can reach no node: it only listens.
 # Logs, the server request logs and screenshots (100 % and 200 %) go to <work> and <shots>.
 # Prints OK / FAIL lines and "E2E OK" at the end; exit 1 on any FAIL.
 set -uo pipefail
@@ -132,7 +136,8 @@ settings() { # <profile dir> <scale> <url> [more JSON entries]
   "http/enabled": false, "overlay/enabled": false, "web/enabled": false, "rats/enabled": false,
   "connection/upnp": false, "connection/natpmp": false, "connection/tcpPort": 47381, "connection/udpPort": 47382,
   "bt/listenPort": 47383, "ed2k/tcpPort": 47384, "ed2k/udpPort": 47385, "kad/udpPort": 47385,
-  "gnutella/port": 47386, "rats/listenPort": 47387, "misc/logLevel": "debug", "ui/scale": "$2",
+  "gnutella/port": 47386, "rats/listenPort": 47387,
+  "misc/logLevel": "debug", "ui/scale": "$2",
   "updates/url": "$3", "internal/wizardDone": true, "internal/termsAccepted": 1${4:+, $4} }
 EOF
 }
@@ -161,6 +166,19 @@ tree_is() { # <package dir> <version x.y.z> <tag>: every file of its MANIFEST.tx
   [ -z "$bad_" ] && ok "$t: the program folder is exactly $v: all $n files of its MANIFEST.txt match" || bad "$t: $bad_"
   local left; left=$(cd "$p" && ls -A | grep -E '^\.(old|new|update)-' | tr '\n' ' ')
   [ -z "$left" ] && ok "$t: no .old-*, .new-* or .update-* left" || info "$t: left in the folder: $left"
+}
+# [ed3k-pkg] <tag> <log file> <profile dir> <B's program file>: B with the ed3k network runs it in the old profile
+ed3k_after() {
+  local t=$1 log=$2 prof=$3 prog=$4
+  if ! grep -aq 'ed3k/enabled' "$prog"; then info "$t: B has no ed3k network (nothing to check)"; return; fi
+  grep -aq 'init plugin "ed3k"' "$log" && ok "$t: B loaded the ed3k network" || bad "$t: B did not load the ed3k network"
+  grep -aq 'starting "ed3k"' "$log" && ok "$t: B started ed3k in the profile A used" || bad "$t: B did not start ed3k: $(grep -aE '"ed3k"|ed3k: ' "$log" | tr -d '\r' | tail -n 3 | tr '\n' ' ' | cut -c1-300)"
+  [ -s "$prof/ed3k/identity.key" ] && ok "$t: ed3k made its identity key in the profile (ed3k/identity.key)" || bad "$t: no ed3k/identity.key in the profile"
+  grep -q '"ed3k/enabled": false' "$prof/settings.json" && bad "$t: the profile turns ed3k off" \
+    || ok "$t: the profile does not turn ed3k off (on by default: $(grep -o '"ed3k/enabled": [a-z]*' "$prof/settings.json" || echo 'no ed3k/enabled key'))"
+  info "$t: B's ed3k lines: $(grep -aE '"ed3k"|ed3k: ' "$log" | tr -d '\r' | sed -E 's/^[^ ]+ [^ ]+ //' | head -n 6 | tr '\n' '|' | cut -c1-600)"
+  local w; w=$(grep -aE '"ed3k"|ed3k: ' "$log" | grep -aiE ' W |warning|error|fail|cannot' | tr -d '\r' | head -n 3)
+  [ -z "$w" ] && ok "$t: no ed3k warning in the log" || bad "$t: ed3k in the log: $w"
 }
 wait_gone() { # <pattern> <seconds>
   for _ in $(seq 1 $(( $2 * 2 ))); do pgrep -f -- "$1" > /dev/null || return 0; sleep 0.5; done
@@ -221,6 +239,7 @@ JSON
     restart|later)
       tree_is "$P" "$VBFULL" "linux $name"
       user_files_intact "$P" "linux $name"
+      ed3k_after "linux $name" "$PR/logs/octomx.log" "$PR" "$P/bin/octomx"
       local ver; ver=$(env -i PATH=/usr/bin:/bin LANG=C.UTF-8 QT_QPA_PLATFORM=offscreen "$P/bin/octomx" --version 2>/dev/null | head -n1)
       grep -q "$VB" <<<"$ver" && ok "linux $name: bin/octomx --version: $ver" || bad "linux $name: --version says '$ver'"
       grep -m1 "replaced $VAFULL" "$PR/logs/octomx.log" > /dev/null && ok "linux $name: log: $(grep -m1 "replaced $VAFULL" "$PR/logs/octomx.log" | cut -c25-220)" \
@@ -361,6 +380,7 @@ wine_scenario() { # <name> <server mode> <scale>
     restart|later)
       tree_is "$P" "$VBFULL" "wine $name"
       user_files_intact "$P" "wine $name"
+      ed3k_after "wine $name" "$LOGF" "$PR" "$P/octomx.exe"
       local fv; fv=$(strings -el "$P/octomx.exe" | grep -A1 -x FileVersion | tail -n1)
       [[ "$fv" == "$VBFULL"* ]] && ok "wine $name: octomx.exe FileVersion $fv" || bad "wine $name: octomx.exe FileVersion '$fv'"
       grep -aq "replaced $VAFULL" "$LOGF" && ok "wine $name: log: $(grep -am1 "replaced $VAFULL" "$LOGF" | tr -d '\r' | cut -c25-220)" || bad "wine $name: no 'replaced' line"
@@ -432,7 +452,12 @@ fi
 if [ $DO_WINE = 1 ]; then
   [ -n "$WIN_A" ] || bad "no Windows archive"
   WPFX=$WORK/wineprefix
-  [ -d "$WPFX/drive_c" ] || cp -a "$ROOT/toolchain/wineprefix" "$WPFX"
+  # a private copy of the checkout's prefix, or [ed3k-pkg] where the checkout has none (a worktree without the
+  # shared prefix) a new one made by tools/wine-init.sh, which keeps the WINEPREFIX given to it
+  if [ ! -d "$WPFX/drive_c" ]; then
+    if [ -d "$ROOT/toolchain/wineprefix/drive_c" ]; then cp -a "$ROOT/toolchain/wineprefix" "$WPFX"
+    else WINEPREFIX=$WPFX "$ROOT/tools/wine-init.sh" > "$WORK/wine-init.log" 2>&1 || bad "wine-init.sh: $(tail -n 2 "$WORK/wine-init.log")"; fi
+  fi
   if [ -z "$XN" ]; then for n in 80 81 82 83 84 85 86 88 89; do [ -e "/tmp/.X$n-lock" ] || [ -e "/tmp/.X11-unix/X$n" ] || { XN=$n; break; }; done; fi
   if ! [ -S "/tmp/.X11-unix/X$XN" ]; then   # our own Xvnc, large enough for 200 %
     Xvnc ":$XN" -geometry 2600x1700 -depth 24 -localhost -rfbport $((5900 + XN)) -nolisten tcp -ac -desktop octomx-e2e > "$WORK/xvnc.log" 2>&1 &

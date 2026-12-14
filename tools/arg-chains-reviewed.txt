@@ -52,6 +52,7 @@ src/core/engine/download.cpp|it.value()
 src/core/engine/download.cpp|m_rec.id
 src/core/engine/download.cpp|netName(Net(it.key()))
 src/core/engine/download.cpp|netShortName(Net(it.key()))
+src/core/engine/download.cpp|trial
 src/core/engine/engine.cpp|QCoreApplication::applicationPid()
 src/core/network_manager.cpp|primary
 src/core/network_manager.cpp|s.networksEnabled

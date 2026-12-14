@@ -83,6 +83,7 @@ int seriesOfNet(Net n, bool incoming)
     case Net::ED2K:
     case Net::Gnutella:
     case Net::Soulseek:   // [slsk-1]
+    case Net::Ed3k:   // [ed3k-1]
     case Net::Web:
     case Net::Rats: return Server;
     default: return Other;

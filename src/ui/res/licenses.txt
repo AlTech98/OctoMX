@@ -19,6 +19,8 @@ Boost 1.92 (header-only libraries)
   Boost Software License 1.0.
 zlib 1.3
   Jean-loup Gailly and Mark Adler. zlib licence.
+BLAKE3 1.8 (C code)
+  Jack O'Connor and Samuel Neves. CC0 1.0.
 SQLite (through the Qt SQLite driver)
   Public domain.
 ICU (Linux package, shipped with Qt)

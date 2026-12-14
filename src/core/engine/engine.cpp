@@ -486,12 +486,25 @@ struct DownloadEngine::Private : public engine::EngineHost {
     struct Disposal {
         QStringList trashed, deleted, failed, errors;
     };
-    void restart(Download *old)
+    // [ed3k-1] another size (Download::noteSize), every condition asked again now. Only the download's own part
+    // file goes, for good; another size than the link's keeps the root only (the other hashes named a file of
+    // the link's size), the link's size gets the link's hashes back
+    void restartWithSize(Download *old, qint64 size, const Sentence &text) override
+    {
+        if (byId.value(old->id()) != old) return;
+        const QString no = old->sizeSwitchRefused(size);
+        if (!no.isEmpty()) {
+            qCInfo(lcEngine) << old->id() << "no size change to" << size << ":" << no;
+            return;
+        }
+        restart(old, size, text);
+    }
+    void restart(Download *old, qint64 newSize = -1, const Sentence &text = Sentence())
     {
         const QString id = old->id();
         const int idx = int(list.indexOf(old));
         QStringList prune;
-        const DownloadDiskInfo di = old->diskInfo(&prune);
+        DownloadDiskInfo di = old->diskInfo(&prune);
         TorrentBackend *be = ctx.torrents;
         const QString tid = old->torrentId();
         // a torrent leaves the session (libtorrent lets go of its files), its files go, then the same
@@ -500,7 +513,15 @@ struct DownloadEngine::Private : public engine::EngineHost {
         if (inBackend) removingTorrents.insert(tid);
         old->stopForRestart(false);
         DownloadRecord r = old->restartRecord();
-        r.engineState = old->restartBlob(false);
+        r.engineState = old->restartBlob(false, newSize > 0);
+        if (newSize > 0) {
+            r.size = newSize;
+            if (newSize != old->linkSize()) {
+                FileHashes root;
+                root.blake3 = r.hashes.blake3;
+                r.hashes = root;
+            }
+        }
         auto *n = new Download(this, r, q);
         n->restoreState(r.engineState);
         list[idx] = n;
@@ -513,8 +534,15 @@ struct DownloadEngine::Private : public engine::EngineHost {
             for (const SourceRecord &s : daoPtr->sources(id)) srcs << s.source;
         n->addSources(srcs, nullptr, true);
         old->deleteLater();
+        if (newSize > 0) {   // [ed3k-1] the download's own part file and nothing else
+            QStringList own;
+            for (const QString &p : std::as_const(di.paths))
+                if (old->ownPart(p)) own << p;
+            di.paths = own;
+            prune.clear();
+        }
         qCInfo(lcEngine) << "restart" << id << userText(r.name) << ": disposing of" << userText(di.paths) << (inBackend ? "(once the torrent left the session)" : "");
-        const bool forGood = !di.trash;   // the question said "deleted for good" where there is no trash
+        const bool forGood = !di.trash || newSize > 0;   // the question said "deleted for good" where there is no trash
         if (inBackend) {
             n->setRestartPending(true);
             pendingDeletes << PendingDelete{id, r.name, tid, di.paths, prune, forGood, true};
@@ -525,7 +553,12 @@ struct DownloadEngine::Private : public engine::EngineHost {
             for (const QString &dir : prune)
                 if (QFileInfo(dir).isDir() && !QFileInfo(dir).isSymLink()) QDir().rmdir(dir);
             if (ctx.library && (!res.trashed.isEmpty() || !res.deleted.isEmpty())) ctx.library->forgetPaths(res.trashed + res.deleted);
-            restartNotice(n, Disposal{res.trashed, res.deleted, res.failed, res.errors});
+            if (newSize > 0) {
+                qCInfo(lcEngine).noquote() << id << text.logged();
+                notice(n, text.shown());
+            } else {
+                restartNotice(n, Disposal{res.trashed, res.deleted, res.failed, res.errors});
+            }
         }
         emitNow(n, true);
         updatePartials();
@@ -1239,7 +1272,8 @@ struct DownloadEngine::Private : public engine::EngineHost {
                 // for them: provisional (a hint, its tree kept aside) until the whole-file check
                 // against the trusted kinds confirms or refutes them; a liar is banned then, the
                 // download goes on. Other networks' hashes are bound to the hash they were asked by.
-                const bool provisional = pp && pp->net() == Net::Gnutella;
+                // [ed3k-1] an eD2k hash from an ed3k uploader is a claim too
+                const bool provisional = pp && (pp->net() == Net::Gnutella || pp->net() == Net::Ed3k);
                 if (Download *d = byId.value(id); d && !d->isFinished())
                     d->learnHashes(h, !provisional, pp ? netName(pp->net()) : QStringLiteral("plugin"));
             });
@@ -1803,7 +1837,7 @@ QString DownloadEngine::download(const DownloadRequest &reqIn)
         // a link of the web can lead to a torrent: nothing is fetched to find out. With the hash of the
         // file itself it is a file (and stays one, see HostView::addTorrent)
         const FileHashes &h = req.hashes;
-        const bool file = !torrentFile && !(h.ed2k + h.sha1 + h.tth + h.sha256 + h.md5 + h.aich).isEmpty();
+        const bool file = !torrentFile && !(h.ed2k + h.sha1 + h.tth + h.sha256 + h.md5 + h.aich + h.blake3 /* [ed3k-1] */).isEmpty();
         if (h.btih.isEmpty() && !file) {
             emit downloadNotStarted(link, MX_TR("Torrents are only used over I2P, and this link may be one: fetching it would show your address. "
                                                          "Use a magnet link or a .torrent file, or choose \"Normal\" in Add Link."));
@@ -1978,6 +2012,7 @@ QString DownloadEngine::downloadHitRequest(const SearchHit &hit, const QString &
     // only real links are a download URI; the sources keep their descriptors
     const QString u = r.uri.trimmed().toLower();
     const bool link = u.startsWith(QLatin1String("magnet:")) || u.startsWith(QLatin1String("ed2k:"))
+                      || u.startsWith(QLatin1String("ed3k:file?"))   // [ed3k-1]
                       || u.startsWith(QLatin1String("http://")) || u.startsWith(QLatin1String("https://"))
                       || u.startsWith(QLatin1String("ftp://"));
     if (!link) {
@@ -1985,7 +2020,8 @@ QString DownloadEngine::downloadHitRequest(const SearchHit &hit, const QString &
         for (const SearchSource &s : hit.sources) {
             const QString su = s.uri.trimmed().toLower();
             if (s.extra.value(QStringLiteral("candidate")).toBool()) continue;
-            if (su.startsWith(QLatin1String("magnet:")) || su.startsWith(QLatin1String("ed2k:"))) { r.uri = s.uri; break; }
+            if (su.startsWith(QLatin1String("magnet:")) || su.startsWith(QLatin1String("ed2k:"))
+                || su.startsWith(QLatin1String("ed3k:file?"))) { r.uri = s.uri; break; }   // [ed3k-1]
         }
     }
     return download(r);
@@ -2396,11 +2432,17 @@ QList<PartialFile> DownloadEngine::partialFiles() const
         pf->held = k.held;
         pf->total = k.rec.size;
         const QString uri = k.rec.uri.trimmed();
-        if (uri.startsWith(QLatin1String("magnet:"), Qt::CaseInsensitive) || uri.startsWith(QLatin1String("ed2k:"), Qt::CaseInsensitive))
+        if (uri.startsWith(QLatin1String("magnet:"), Qt::CaseInsensitive) || uri.startsWith(QLatin1String("ed2k:"), Qt::CaseInsensitive)
+            || uri.startsWith(QLatin1String("ed3k:file?"), Qt::CaseInsensitive))   // [ed3k-1]
             pf->link = uri;
-        else if (!k.rec.hashes.btih.isEmpty() || k.rec.hashes.ed2k.isEmpty())
-            pf->link = k.rec.hashes.isEmpty() ? QString() : k.rec.hashes.toMagnet(k.rec.name, k.rec.isBundle ? -1 : k.rec.size);
-        else
+        else if (!k.rec.hashes.btih.isEmpty() || k.rec.hashes.ed2k.isEmpty()) {
+            // [ed3k-1] the link of before ed3k; a download known by its BLAKE3 root alone, which had none, the
+            // ed3k:file link (13.2)
+            if (!k.rec.hashes.emptyButBlake3())
+                pf->link = k.rec.hashes.toMagnet(k.rec.name, k.rec.isBundle ? -1 : k.rec.size);
+            else if (!k.rec.isBundle)
+                pf->link = k.rec.hashes.toEd3kLink(k.rec.name, k.rec.size);
+        } else
             pf->link = hash::formatEd2kLink(k.rec.name, k.rec.size, k.rec.hashes);
     }
     return out;

@@ -142,7 +142,7 @@
       <li class="feat">
         <span class="ico">{{PX:search:32}}</span>
         <h3>One search, every network</h3>
-        <p>BitTorrent, eD2k and Kad, Gnutella, Soulseek, HTTP(S) mirrors, torrent indexes, the rats-search network and OctoMX's own peer network answer the same query, merged into one result list. The same file found on several networks is one row.</p>
+        <p>BitTorrent, eD2k and Kad, ed3k, Gnutella, Soulseek, HTTP(S) mirrors, torrent indexes, the rats-search network and OctoMX's own peer network answer the same query, merged into one result list. The same file found on several networks is one row.</p>
       </li>
       <li class="feat">
         <span class="ico">{{PX:transfers:32}}</span>
@@ -207,7 +207,7 @@
   <div class="wrap net-in">
     <div class="net-copy">
       <p class="kicker">Networks</p>
-      <h2 id="networks-title">Nine networks.<br><span class="dim">One window.</span></h2>
+      <h2 id="networks-title">Ten networks.<br><span class="dim">One window.</span></h2>
       <p>Each network can be switched on and off on the Networks page and in the settings. Downloading and searching work without any open port; with UPnP / NAT-PMP on (the default, if your router supports it) others can reach you too.</p>
       <p class="small">Also there, optional and off by default: I2P. Torrents work fully over it; the OctoMX network over I2P is chat only; the length and number of its tunnels can be set. A proxy or a network adapter (for example a VPN) set in the settings applies to the whole program, and it fails closed.</p>
       <p class="small"><a href="https://github.com/robtacconelli/OctoMX#networks">The networks in the manual</a></p>
@@ -222,6 +222,7 @@
           <tr><th scope="row">Kad</th><td>The eMule Kademlia DHT: serverless keyword search and source finding for eD2k files.</td></tr>
           <tr><th scope="row">Gnutella</th><td>A Gnutella 0.6 leaf: connects to ultrapeers, searches, downloads, serves files and browses a user's files.</td></tr>
           <tr><th scope="row">Soulseek</th><td>Searches, downloads, uploads, browsing a user's files and private messages. It needs a user name and a password of your choice and does nothing before.</td></tr>
+          <tr><th scope="row">ed3k (preview)</th><td>A new serverless network by eMule developers over encrypted QUIC: searches, downloads (every block checked before it is used) and serves files. On by default; its specification is a draft and can still change.</td></tr>
           <tr><th scope="row">HTTP</th><td>Downloads from http(s):// links and from web mirrors found by the other networks, in parallel ranges.</td></tr>
           <tr><th scope="row">Web</th><td>Searches public torrent index sites and the Internet Archive over HTTPS (search only).</td></tr>
           <tr><th scope="row">Rats</th><td>The rats-search P2P torrent search network (search only).</td></tr>
@@ -247,6 +248,7 @@
           <tr><th scope="row">Kad</th><td class="y">Yes</td><td class="y">Yes: sources for eD2k files</td><td class="y">Yes; firewalled only once a buddy is found</td><td class="n">No</td><td class="n">No</td></tr>
           <tr><th scope="row">Gnutella</th><td class="y">Yes</td><td class="y">Yes</td><td class="y">Yes</td><td class="n">No</td><td class="y">Yes</td></tr>
           <tr><th scope="row">Soulseek</th><td class="y">Yes, with an account of your choice</td><td class="y">Yes</td><td class="y">Yes</td><td>Private messages, no rooms</td><td class="y">Yes</td></tr>
+          <tr><th scope="row">ed3k (preview)</th><td class="y">Yes</td><td class="y">Yes</td><td class="y">Yes; not partly downloaded files</td><td class="n">No</td><td class="n">No</td></tr>
           <tr><th scope="row">HTTP</th><td class="n">No</td><td class="y">Yes: http(s) links and web mirrors</td><td class="n">No</td><td class="n">No</td><td class="n">No</td></tr>
           <tr><th scope="row">Web (torrent index sites, Internet Archive)</th><td class="y">Yes</td><td>Through BitTorrent and HTTP</td><td class="n">No</td><td class="n">No</td><td class="n">No</td></tr>
           <tr><th scope="row">Rats (rats-search network)</th><td class="y">Yes</td><td>Through BitTorrent</td><td class="n">No</td><td class="n">No</td><td class="n">No</td></tr>
@@ -276,7 +278,7 @@
             <tr><th scope="row">Rename</th><td>Downloads, finished files and torrents, also while they seed; a torrent keeps its info-hash.</td></tr>
             <tr><th scope="row">Links and torrents</th><td>magnet:, ed2k:// and http(s):// links and .torrent files; Add Torrent... and Add Link... buttons; Select Files and Edit Trackers for torrents; Other Files Of This Torrent... takes more files of a torrent into the download of one of its files.</td></tr>
             <tr><th scope="row">Downloads at once</th><td>40 by default (1 to 500); torrents: 5 active by default (1 to 100).</td></tr>
-            <tr><th scope="row">Upload slots</th><td>3 by default for the OctoMX network, eD2k, Gnutella and Soulseek together; BitTorrent has its own, 40 by default.</td></tr>
+            <tr><th scope="row">Upload slots</th><td>3 by default for the OctoMX network, eD2k, Gnutella, Soulseek and ed3k together; BitTorrent has its own, 40 by default.</td></tr>
             <tr><th scope="row">Bandwidth limits</th><td>One download and one upload limit for the whole program, and a weekly schedule with other limits; no limit per network.</td></tr>
           </tbody>
         </table>
@@ -286,10 +288,10 @@
           <caption>Sharing</caption>
           <tbody>
             <tr><th scope="row">What is shared</th><td>Nothing until you add shared folders, except completed downloads (shared by default, can be turned off).</td></tr>
-            <tr><th scope="row">Where</th><td>The OctoMX network, eD2k, Kad, Gnutella and Soulseek. BitTorrent seeds your torrents.</td></tr>
+            <tr><th scope="row">Where</th><td>The OctoMX network, eD2k, Kad, Gnutella, Soulseek and ed3k. BitTorrent seeds your torrents.</td></tr>
             <tr><th scope="row">Torrents seeding at once</th><td>50 of your finished torrents by default (0 to 500); shared files offered as torrents are not counted and seed for as long as they are shared.</td></tr>
             <tr><th scope="row">Who may browse your files</th><td>Everyone (default), your hotlist, or nobody. On Gnutella the hotlist choice means nobody.</td></tr>
-            <tr><th scope="row">Without an open port</th><td>Searching and downloading work. On eD2k and Kad only users with an open port can download from you; Kad publishes your files only once a buddy is found.</td></tr>
+            <tr><th scope="row">Without an open port</th><td>Searching and downloading work. On eD2k and Kad only users with an open port can download from you; Kad publishes your files only once a buddy is found. ed3k reaches users without an open port through its routers (hole punching).</td></tr>
           </tbody>
         </table>
       </div>
@@ -297,10 +299,10 @@
         <table class="lv-table facts-table">
           <caption>Privacy and safety</caption>
           <tbody>
-            <tr><th scope="row">I2P</th><td>Optional, off by default. Torrents work fully over it; the OctoMX network over I2P is chat only. Tunnel length and number can be set. Slow.</td></tr>
+            <tr><th scope="row">I2P</th><td>Optional, off by default. Torrents work fully over it; the OctoMX network over I2P is chat only. Tunnel length and number can be set. Slow. ed3k is off while Only over I2P is chosen for new torrents or for the OctoMX network.</td></tr>
             <tr><th scope="row">Proxy</th><td>SOCKS5 or HTTP for the whole program; what cannot go through it does not run while it is set. No SOCKS4.</td></tr>
             <tr><th scope="row">Network adapter (VPN)</th><td>Every network keeps to the chosen adapter and stops within about two seconds when it goes away.</td></tr>
-            <tr><th scope="row">Encryption</th><td>BitTorrent and Gnutella (TLS) when the other side can, eD2k obfuscation (on by default), Kad with known contacts, the OctoMX network always; its private messages end to end. None of it hides your address.</td></tr>
+            <tr><th scope="row">Encryption</th><td>BitTorrent and Gnutella (TLS) when the other side can, eD2k obfuscation (on by default), Kad with known contacts, the OctoMX network and ed3k (QUIC with TLS 1.3) always; the OctoMX network's private messages end to end. None of it hides your address.</td></tr>
             <tr><th scope="row">Text from other users</th><td>Names and messages from other users are always shown as plain text.</td></tr>
             <tr><th scope="row">Problem report</th><td>Never sent by the program. You see and change the whole text; log lines only if you tick them, with every user value replaced.</td></tr>
             <tr><th scope="row">Updates</th><td>Installed only when the Ed25519 signature of the checksum list and the SHA-256 of the package match.</td></tr>
@@ -347,7 +349,7 @@
             <tr><th scope="row">Licence</th><td>GNU General Public License v3.0 or later; the source is on GitHub.</td></tr>
             <tr><th scope="row">Cost</th><td>Free, no ads.</td></tr>
             <tr><th scope="row">Telemetry</th><td>None: no usage statistics, no crash uploads.</td></tr>
-            <tr><th scope="row">What it contacts on its own</th><td>GitHub for the update check (at most once a day, can be turned off); for the networks that are on, their server lists, host caches, DHT routers and public STUN servers; the web index sites once at start (can be turned off).</td></tr>
+            <tr><th scope="row">What it contacts on its own</th><td>GitHub for the update check (at most once a day, can be turned off); for the networks that are on, their server lists, host caches, DHT routers, the ed3k nodes of the list built into OctoMX and public STUN servers; the web index sites once at start (can be turned off).</td></tr>
           </tbody>
         </table>
       </div>

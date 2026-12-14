@@ -16,6 +16,7 @@ I2P: %1
 Rats Search
 DHT: %1
 DHT: %1, %2
+ed3k (QUIC)
 HTTP
 HTTP %1
 HTTP %1 %2

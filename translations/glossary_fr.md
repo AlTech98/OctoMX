@@ -129,7 +129,14 @@ pour les traducteurs sont dans [docs/TRANSLATING.md](../docs/TRANSLATING.md).
 | encryption, obfuscation, plain | chiffrement, obfuscation, en clair | jamais "cryptage" |
 | timeout, timed out | délai d'attente, expiré | |
 | network adapter, default gateway | carte réseau, passerelle par défaut | |
-| relay | relais | |
+| relay | relais | ed3k aussi : l'utilisateur qui transmet les demandes de connexion ; "%n relais" (invariable) |
+| ed3k | ed3k | nom du réseau, jamais traduit ni en majuscule ; liens ed3k:node, ed3k:nodes, ed3k:file et .ed3knod inchangés |
+| preview (ed3k : réseau dont les règles sont un brouillon) | préversion | "ed3k (préversion)" ; pas "aperçu", qui désigne l'aperçu d'un fichier |
+| node (ed3k, Kad, DHT) | nœud | "Nœuds ed3k", "%n nœud" / "%n nœuds" |
+| index node (ed3k) | nœud d'index | garde les noms publiés et répond aux recherches, comme un serveur eD2k |
+| router (ed3k : nœud qui fait fonctionner le réseau pour les autres) | nœud de routage | "Servir de nœud de routage ed3k" ; "routeur" reste l'appareil du réseau domestique |
+| node list / node list source (ed3k) | liste de nœuds / source de listes de nœuds | |
+| draft (d'une spécification) / wire version | brouillon / version du protocole | "brouillon %1, version du protocole %2" |
 | buddy, ultrapeer, leaf, web seed, handshake | inchangés | termes des protocoles |
 | slot | slot | le slot, les slots : "slots d'envoi" |
 | trash / Recycle Bin / Trash (macOS) | corbeille / Corbeille / Corbeille | féminin partout : "déplacé dans la %1" |

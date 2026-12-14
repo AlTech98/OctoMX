@@ -39,7 +39,7 @@ QString OpenEventFilter::linkOf(const QString &file, const QString &url)
         return opens(file) ? QFileInfo(file).absoluteFilePath() : QString();
     const QUrl u(url);
     const QString s = u.scheme().toLower();
-    if (s == QLatin1String("magnet") || s == QLatin1String("ed2k"))
+    if (s == QLatin1String("magnet") || s == QLatin1String("ed2k") || s == QLatin1String("ed3k"))   // [ed3k-1]
         return url;
     if (u.isLocalFile() && opens(u.toLocalFile()))
         return u.toLocalFile();

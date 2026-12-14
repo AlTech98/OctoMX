@@ -36,6 +36,7 @@ cp "$TP/boost-1.92.0/LICENSE_1_0.txt" "$L/Boost-BSL-1.0.txt"
 cp "$TP/openssl-3.5.9/LICENSE.txt" "$L/OpenSSL-Apache-2.0.txt"
 cp "$TP/zlib-1.3.2/LICENSE" "$L/zlib-LICENSE.txt"
 cp "$ROOT/third_party/i2pd/LICENSE" "$L/i2pd-BSD-3-Clause.txt"   # [i2p-1] (tools/build-i2pd.sh)
+cp "$ROOT/src/hash/blake3/LICENSE" "$L/BLAKE3-CC0-1.0.txt"   # [ed3k-1]
 mkdir -p "$L/librats"
 cp "$TP/librats/LICENSE" "$L/librats/LICENSE.txt"
 cp "$TP/librats/THIRD_PARTY_NOTICES.md" "$L/librats/THIRD_PARTY_NOTICES.md"
@@ -123,8 +124,9 @@ cat <<EOF
    Licence: Boost Software License 1.0. licenses/Boost-BSL-1.0.txt.
 
 4. OpenSSL 3.5.9  (The OpenSSL Project Authors)
-   Licence: Apache License 2.0, statically linked (used by libtorrent for SHA/TLS and by the
-   OctoMX network for Ed25519 / X25519 / ChaCha20-Poly1305). licenses/OpenSSL-Apache-2.0.txt.
+   Licence: Apache License 2.0, statically linked (used by libtorrent for SHA/TLS, by the
+   OctoMX network for Ed25519 / X25519 / ChaCha20-Poly1305 and by the ed3k network for QUIC with
+   TLS 1.3 and Ed25519). licenses/OpenSSL-Apache-2.0.txt.
 EOF
 if [ "$PLAT" = linux ]; then cat <<'EOF'
    Qt's TLS backend (plugins/tls/libqopensslbackend.so) loads the system's own libssl.so.3 /
@@ -141,6 +143,9 @@ cat <<'EOF'
 
 5. zlib 1.3.2  (Copyright (C) 1995-2026 Jean-loup Gailly and Mark Adler)
    Licence: zlib licence, statically linked. licenses/zlib-LICENSE.txt.
+
+   BLAKE3 1.8.2 (C code by Jack O'Connor and Samuel Neves, https://github.com/BLAKE3-team/BLAKE3)
+   Licence: CC0 1.0, statically linked (its source is in src/hash/blake3). licenses/BLAKE3-CC0-1.0.txt.
 
 6. librats (pinned commit 9eefd0a9d9b7b0ccc3c692d6e8f80224723aed49, version 3.0.6)
    Copyright (c) 2026 librats contributors. Licence: MIT, statically linked.

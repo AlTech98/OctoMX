@@ -124,6 +124,15 @@ instruções gerais para tradutores estão em [docs/TRANSLATING.md](../docs/TRAN
 | system package | pacote do sistema | "instalado por um pacote do sistema" (um .deb, por exemplo) |
 | package manager | gerenciador de pacotes | |
 | software updates (do sistema) | atualizações de software | "Use as atualizações de software do sistema" |
+| preview (uma rede em versão inicial) | prévia | "ed3k (prévia)", "O ed3k é uma prévia"; "visualizar / visualização" fica para os arquivos |
+| node (ed3k, Kad) | nó | "nós ed3k", como "nós Kad" |
+| index node | nó de índice | guarda o índice de pesquisa para os outros, como um servidor eD2k |
+| router (ed3k) | nó roteador | um nó que carrega a rede para os outros; "roteador" sozinho é o aparelho de casa |
+| relay (ed3k) | relay | como na rede OctoMX; "%n relay / %n relays" |
+| node list, node list source | lista de nós, origem de listas de nós | "origem" para não confundir com as fontes de um download |
+| draft, wire version (especificação) | rascunho, versão do protocolo | |
+| user hash | hash de usuário | |
+| ed3k | ed3k | "o ed3k", masculino como "o eD2k"; os links ed3k:node, ed3k:nodes, ed3k:file e .ed3knod ficam |
 | theme.ini, [theme], [fonts], name, variant, dark/light, bold/italic, tile/stretch/center | ficam como estão | são nomes de seções, chaves e valores escritos no arquivo do tema |
 
 ## Gênero dos nomes

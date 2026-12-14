@@ -3,7 +3,7 @@
 # Modules are picked up automatically when their directory contains a CMakeLists.txt, so workers
 # never need to edit this file: just create src/<module>/CMakeLists.txt and tests/<module>/CMakeLists.txt.
 cmake_minimum_required(VERSION 3.21)
-project(OctoMX VERSION 6.1.0 LANGUAGES C CXX)
+project(OctoMX VERSION 6.2.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -24,7 +24,7 @@ find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets Network Sql Concurrent Tes
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     add_compile_options(-Wall -Wextra -Wno-unused-parameter)
 endif()
-# [post-1] the one version number: MX_VERSION_FULL "6.1.0" and MX_VERSION_STRING "6.01" (title bar,
+# [post-1] the one version number: MX_VERSION_FULL "6.2.0" and MX_VERSION_STRING "6.02" (title bar,
 # About, user agents, update check) come from project() above.
 # [ver-1] The shown version: <major>.<minor>, from 6 on with at least two digits in the minor (6.0.0 ->
 # "6.00", 6.1.0 -> "6.01", 6.12.0 -> "6.12"); 5.x kept its names ("5.15", "5.9"). The patch is not part
@@ -55,10 +55,10 @@ endif()
 #   hash      mxhash          MD4/eD2k/AICH/SHA-1/Tiger-tree hashing (Qt Core only; usable by plugins)
 #   core      mxcore          settings, database, hashing, part files, download engine, services
 #   mock      mxmock          canned-data Core for --demo and UI work
-#   net/*     mxnet_<name>    protocol plugins (bt, ed2k, gnutella, soulseek, http, overlay, web)
+#   net/*     mxnet_<name>    protocol plugins (bt, ed2k, gnutella, soulseek, ed3k, http, overlay, web)
 #   ui        mxui            the classic WinMX-style look (Qt Widgets); depends on mxapi only
 #   app       octomx          the executable
-set(MX_MODULES api hash core mock net/bt net/ed2k net/gnutella net/soulseek net/http net/overlay net/web ui app)
+set(MX_MODULES api hash core mock net/bt net/ed2k net/gnutella net/soulseek net/ed3k net/http net/overlay net/web ui app)
 # [ui-a] MX_UI_ONLY=ON: build only api + mock + ui + app (demo core), skipping core and the
 # network plugins, so the UI can be built while those modules are in flux.
 option(MX_UI_ONLY "Build only the UI with the demo core" OFF)

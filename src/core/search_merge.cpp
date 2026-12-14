@@ -166,7 +166,7 @@ bool SearchMerger::sharesHashKind(const FileHashes &a, const FileHashes &b)
 {
     auto both = [](const QByteArray &x, const QByteArray &y) { return !x.isEmpty() && !y.isEmpty(); };
     return both(a.ed2k, b.ed2k) || both(a.sha1, b.sha1) || both(a.tth, b.tth) || both(a.aich, b.aich)
-        || both(a.sha256, b.sha256) || both(a.md5, b.md5) || both(a.btFileRoot, b.btFileRoot)
+        || both(a.blake3, b.blake3) || both(a.sha256, b.sha256) || both(a.md5, b.md5) || both(a.btFileRoot, b.btFileRoot)
         || (both(a.btih, b.btih) && a.btih == b.btih && a.btFileIndex >= 0 && b.btFileIndex >= 0);
 }
 
@@ -193,6 +193,7 @@ QStringList SearchMerger::hashKeys(const FileHashes &h) const
     add("t:", h.tth);
     add("a:", h.aich);
     add("2:", h.sha256);
+    add("3:", h.blake3);
     add("m:", h.md5);
     add("r:", h.btFileRoot);
     add("b:", h.btih);

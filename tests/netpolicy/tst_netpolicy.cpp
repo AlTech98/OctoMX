@@ -190,7 +190,7 @@ void TstNetPolicy::verdictsPerNetwork()
     np::Adapter a;
     np::Routes r;
     // nothing chosen: everything runs
-    for (Net n : {Net::BitTorrent, Net::ED2K, Net::Kad, Net::Gnutella, Net::Http, Net::Overlay, Net::Web, Net::Rats})
+    for (Net n : {Net::BitTorrent, Net::ED2K, Net::Kad, Net::Gnutella, Net::Http, Net::Overlay, Net::Web, Net::Rats, Net::Ed3k})
         QVERIFY(np::verdictFor(n, p, a, r).allowed);
     // proxy: the UDP / librats networks are off, the others run through it
     p.proxy.kind = np::Proxy::Socks5;
@@ -199,6 +199,9 @@ void TstNetPolicy::verdictsPerNetwork()
     QVERIFY(np::verdictFor(Net::Kad, p, a, r).reason.contains(QLatin1String("Kad works over UDP only")));
     QVERIFY(np::verdictFor(Net::Overlay, p, a, r).reason.contains(QLatin1String("cannot run through a proxy")));
     QVERIFY(!np::verdictFor(Net::Rats, p, a, r).allowed);
+    // [ed3k-12] ed3k (on by default from 6.02): UDP only, so off while a proxy is set, as Kad
+    QVERIFY(!np::verdictFor(Net::Ed3k, p, a, r).allowed);
+    QVERIFY(np::verdictFor(Net::Ed3k, p, a, r).reason.contains(QLatin1String("ed3k works over UDP only")));
     for (Net n : {Net::BitTorrent, Net::ED2K, Net::Gnutella, Net::Http, Net::Web, Net::Unknown})
         QVERIFY(np::verdictFor(n, p, a, r).allowed);
     // adapter missing: everything off, the reason names it
@@ -206,7 +209,7 @@ void TstNetPolicy::verdictsPerNetwork()
     p.bind = QStringLiteral("tun7");
     a.wanted = p.bind;
     a.present = false;
-    for (Net n : {Net::BitTorrent, Net::ED2K, Net::Kad, Net::Gnutella, Net::Http, Net::Overlay, Net::Web, Net::Rats, Net::Unknown}) {
+    for (Net n : {Net::BitTorrent, Net::ED2K, Net::Kad, Net::Gnutella, Net::Http, Net::Overlay, Net::Web, Net::Rats, Net::Ed3k, Net::Unknown}) {
         const np::Verdict v = np::verdictFor(n, p, a, r);
         QVERIFY(!v.allowed);
         QVERIFY(v.reason.contains(QLatin1String("Waiting for the network adapter \"tun7\"")));
@@ -216,6 +219,7 @@ void TstNetPolicy::verdictsPerNetwork()
     a.addresses = {QHostAddress(QStringLiteral("2001:db8::5"))};
     QVERIFY(!np::verdictFor(Net::ED2K, p, a, r).allowed);
     QVERIFY(!np::verdictFor(Net::Gnutella, p, a, r).allowed);
+    QVERIFY(!np::verdictFor(Net::Ed3k, p, a, r).allowed);   // [ed3k-12] IPv4 only
     QVERIFY(np::verdictFor(Net::BitTorrent, p, a, r).allowed);
     // the librats networks: only while the internet route is the adapter's
     a.addresses = {QHostAddress(QStringLiteral("10.8.0.2"))};
@@ -223,6 +227,7 @@ void TstNetPolicy::verdictsPerNetwork()
     QVERIFY(np::verdictFor(Net::Overlay, p, a, r).reason.contains(QLatin1String("internet route")));
     QVERIFY(!np::verdictFor(Net::Rats, p, a, r).allowed);
     QVERIFY(np::verdictFor(Net::ED2K, p, a, r).allowed);   // its sockets are bound themselves
+    QVERIFY(np::verdictFor(Net::Ed3k, p, a, r).allowed);   // [ed3k-12] its UDP socket is bound to the adapter
     r.internetViaAdapter = true;
     QVERIFY(np::verdictFor(Net::Overlay, p, a, r).allowed);
     // proxy and adapter: the proxy must be reached through the adapter

@@ -65,6 +65,7 @@ private:
     struct NetFacts {
         NetworkPlugin *plugin = nullptr;
         NetworkStatus st;
+        NetworkStatus kept;   // [ed3k-12] as the Networks page shows it: Error with the reason a rule keeps it off
         PluginDiagnostics d;
         bool enabled = false, running = false;
     };

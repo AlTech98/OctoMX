@@ -28,6 +28,7 @@ settings-launching	UNTRANSLATED	launchTitle item
 settings-library	UNTRANSLATED	libraryTypeTable
 settings-search	UNTRANSLATED	set_search_typeButton
 settings-appearance-channel	UNTRANSLATED	color_channel_21 text "DSL"
-# Qt's own wizard buttons: translated by Qt's qtbase_<lang>.qm, which the pseudo-language does not have
+# Qt's own wizard and message box buttons: translated by Qt's qtbase_<lang>.qm, which the pseudo-language does not have
+box-ed3k-node-lists	UNTRANSLATED	qt_msgbox_buttonbox/QPushButton text "Cancel"
 wizard-welcome	UNTRANSLATED	QWidget/wiz
 wizard-wizScreenName	UNTRANSLATED	QWidget/wizBack

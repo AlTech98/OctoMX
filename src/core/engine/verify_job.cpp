@@ -86,7 +86,8 @@ void VerifyJob::checkWhole(const FileHashes &expect, qint64 tthUnit)
     auto cancel = m_cancel;
     m_io.run([this, path, cancel, expect, tthUnit] {
         Whole w;
-        hash::MultiHasher h(hash::MultiHasher::Default | hash::MultiHasher::Md5);
+        hash::MultiHasher h(hash::MultiHasher::Default | hash::MultiHasher::Md5
+                            | (expect.blake3.isEmpty() ? 0 : int(hash::MultiHasher::Blake)));   // [ed3k-1]
         // progress is posted at most every ~8 MiB by hashFile
         auto prog = [this](qint64 n) {
             IoQueue::post(this, [this, n] {
@@ -108,6 +109,7 @@ void VerifyJob::checkWhole(const FileHashes &expect, qint64 tthUnit)
             cmp(expect.sha1, w.hashes.sha1, "sha1");
             cmp(expect.sha256, w.hashes.sha256, "sha256");
             cmp(expect.md5, w.hashes.md5, "md5");
+            cmp(expect.blake3, w.hashes.blake3, "blake3");
             cmp(expect.tth, w.hashes.tth, "tth");
             cmp(expect.aich, w.hashes.aich, "aich");
         }

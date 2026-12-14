@@ -233,10 +233,33 @@ nur die Erklärung. Seiten von Windows und macOS heißen so, wie das System sie 
 („Windows-Sicherheit ▸ Firewall- & Netzwerkschutz ▸ Zugriff von App durch Firewall zulassen“,
 „Datenschutz & Sicherheit“, „Systemeinstellungen“).
 
+## ed3k (6.02)
+
+| Englisch | Deutsch | Anmerkungen |
+|---|---|---|
+| ed3k | ed3k | Name, klein wie eD2k; Komposita mit Bindestrich: „ed3k-Netzwerk“, „ed3k-Knoten“, „ed3k-Link“ |
+| preview (ed3k) | Vorabversion | „ed3k (Vorabversion)“; „Vorschau“ ist die Dateivorschau (Vorschau-Player) und bleibt ihr vorbehalten |
+| node | Knoten | wie „Kad-Knoten“, „Einstiegsknoten“ |
+| first nodes (eigene Startknoten) | Einstiegsknoten | wie bootstrap node |
+| index node | Indexknoten | Plural gleich: „%n Indexknoten“ |
+| router (ed3k-Rolle) | Routing-Knoten | „Als ed3k-Routing-Knoten dienen“; „Router“ bleibt das Gerät im Heimnetz („Hinter einem Router ohne offenen Port“) |
+| relay | Relay / Relays | wie im Glossar (buddy, relay ...) |
+| node list / node list source | Knotenliste / Knotenlisten-Quelle | Bindestrich zur Lesbarkeit; „Knotenlisten-Datei (.ed3knod)“ |
+| node link | Knotenlink; „ed3k:node-Links“, „ed3k:nodes-Links“ | die Linknamen bleiben unverändert, Bindestrich davor |
+| specification / draft / wire version | Spezifikation / Entwurf / Protokollversion | |
+| hash values | Hashwerte | „Keine Hashwerte“, „Falsche Hashwerte“ |
+| identity key | Identitätsschlüssel | |
+| record kinds | Eintragsarten | Betreibereinstellung |
+| keep an index | einen Index führen | |
+| has the turn (Quelle) | ist an der Reihe | „ein anderer Download bei diesem Benutzer ist an der Reihe“ |
+| asks again in %1 / later | fragt in %1 erneut / fragt später erneut | |
+| ed3k (QUIC) | ed3k (QUIC) | in same_de.txt |
+
 ## Namen, die nicht übersetzt werden
 
-OctoMX, WinMX, BitTorrent, eD2k, eMule, Kad, Gnutella, OpenNap, Soulseek, I2P, DHT, UPnP, NAT-PMP, HTTP, TLS,
-SOCKS, Tor, Big Buck Bunny, Ubuntu, Debian und Programmnamen (VLC, Windows Media Player, Finder).
+OctoMX, WinMX, BitTorrent, eD2k, ed3k, eMule, Kad, Gnutella, OpenNap, Soulseek, I2P, DHT, UPnP, NAT-PMP, HTTP, TLS,
+SOCKS, Tor, QUIC, Big Buck Bunny, Ubuntu, Debian und Programmnamen (VLC, Windows Media Player, Finder); die Links
+`ed3k:node`, `ed3k:nodes`, `ed3k:file` und die Endung `.ed3knod`.
 
 ## Pluralformen
 

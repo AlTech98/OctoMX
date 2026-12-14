@@ -28,6 +28,7 @@
 #include "mx/settings_keys.h"
 #include "mx/ui_text.h"
 #include "ui/dialogs/settings_dialog.h"
+#include "ui/dialogs/settings_pages.h"
 #include "ui/dialogs/setup_wizard.h"
 #include "ui/kit/theme.h"
 #include "ui/kit/colors.h"
@@ -37,6 +38,7 @@
 #include "ui/kit/format.h"
 #include "ui/kit/translation.h"
 #include "ui/kit/widgets.h"
+#include "ui/models/server_model.h"
 #include "ui/restart.h"
 #include "ui/script_driver.h"
 #include "ui/update_ui.h"
@@ -247,6 +249,70 @@ private slots:
     // from coreText() in every shipped language: each text and noun is in the language's file, a translation
     // equal to the English only when translations/same_<lang>.txt lists it, and a template filled with values
     // of each kind of place comes back whole (its own words translated, the values where the template has them)
+    // [lang-4] every hand-written tool tip of a setting is found translated in every shipped language. The seven ed3k
+    // tips of 6.02 were marked QT_TR_NOOP in a table that is read with QObject::tr(): lupdate filed them under the
+    // context "mx::ui", the translators translated them there, and no language ever showed them
+    void everySettingTipTranslatesInEveryLanguage()
+    {
+        const QStringList keys = settingTipKeys();
+        QVERIFY(keys.size() > 100);
+        translation::setLanguage(QStringLiteral("en"));
+        QHash<QString, QString> english;
+        for (const QString &k : keys)
+            english.insert(k, settingTip(k));
+        QStringList bad;
+        for (const translation::Language &l : translation::shippedLanguages()) {
+            if (l.code == QLatin1String("en"))
+                continue;
+            QVERIFY(translation::setLanguage(l.code));
+            for (const QString &k : keys)   // the default and the restart note after the text are translated anyway
+                if (settingTip(k).startsWith(english.value(k).left(30)))
+                    bad << QStringLiteral("%1 %2: \"%3\"").arg(l.code, k, english.value(k).left(70));
+        }
+        translation::setLanguage(QStringLiteral("en"));
+        QVERIFY2(bad.isEmpty(), qPrintable(QString::number(bad.size()) + QStringLiteral(" tips shown in English:\n") + bad.join(QLatin1Char('\n'))));
+    }
+
+    // [lang-4] the ed3k texts the demo core never shows, through the code that shows them: the Networks row
+    // (ServerModel), the plugin's status, Connection Test rows and source states (coreText of its typed texts)
+    void ed3kRowsAndStatesAreTranslated()
+    {
+        NetworkStatus st;
+        st.net = Net::Ed3k;
+        st.state = ConnState::Connected;
+        st.statusText = MX_TT("Connected (%1, %2)").arg(typedNoun(14, MX_TR("node"))).arg(typedNoun(1, MX_TR("index node")));
+        const QList<TypedText> texts = {
+            MX_TT("Looking for nodes..."),                                               // the Networks row
+            MX_TT("in touch with the ed3k network"),                                     // Connection Test
+            MX_TT("ed3k is a preview: a later draft may need a newer OctoMX."),
+            MX_TT("draft %1, wire version %2").user(QStringLiteral("00")).num(1),
+            MX_TT("Waiting: another download asks this user first"),                     // Transfers sources
+            MX_TT("Different size: this download is %1 bytes, this user has %2 bytes").num(Q_INT64_C(6114656256)).num(Q_INT64_C(6114656000)),
+        };
+        translation::setLanguage(QStringLiteral("en"));
+        coretext::clearCache();
+        const QString rowEn = ServerModel::networkRowText(st, true);
+        QStringList en;
+        for (const TypedText &t : texts)
+            en << coreText(t);
+        QCOMPARE(rowEn, QStringLiteral("[ed3k (preview)]  Connected (14 nodes, 1 index node)"));
+        for (const char *c : {"it", "ru", "fr"}) {
+            const QString code = QString::fromLatin1(c);
+            QVERIFY(translation::setLanguage(code));
+            coretext::clearCache();
+            const QString row = ServerModel::networkRowText(st, true);
+            qInfo().noquote() << code << "Networks row:" << row;
+            QVERIFY2(row != rowEn && !row.contains(QLatin1String("preview")) && !row.contains(QLatin1String("Connected")), qPrintable(row));
+            for (int i = 0; i < texts.size(); ++i) {
+                const QString t = coreText(texts.at(i));
+                qInfo().noquote() << code << ":" << t;
+                QVERIFY2(t != en.at(i), qPrintable(t));
+            }
+        }
+        translation::setLanguage(QStringLiteral("en"));
+        coretext::clearCache();
+    }
+
     void everyCoreTextTranslatesInEveryLanguage()
     {
         const QStringList texts = coretext::templates();

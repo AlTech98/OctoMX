@@ -7,6 +7,7 @@
 #include "ed2k_server.h"
 #include "ed2k_source.h"
 #include "ed2k_upload.h"
+#include "mx/ed3k_links.h"
 
 #include <QtCore/QDateTime>
 #include <QtCore/QDir>
@@ -58,6 +59,10 @@ void Ed2kCore::init(const mx::PluginContext &ctx)
     m_userHash = fromHex(m_cfg.str(QStringLiteral("ed2k/userHash"), QString()), 16);
     QFile f(QDir(m_dataDir).filePath(QStringLiteral("userhash.dat")));
     if (m_userHash.size() != 16 && f.open(QIODevice::ReadOnly)) { m_userHash = f.read(16); f.close(); }
+    // [ed3k-12] a new profile with ed3k on: the hash derived from its ed3k node ID (Protocol.md 14.2), so that eD2k
+    // users who also run ed3k find it there; an existing hash stays (credits)
+    if (m_userHash.size() != 16 && m_cfg.b(QStringLiteral("ed3k/enabled"), false))
+        m_userHash = ed3kjoin::derivedUserHash(ctx.profileDir);
     if (m_userHash.size() != 16) m_userHash = generateUserHash();
     if (!f.exists()) {
         QSaveFile out(f.fileName());

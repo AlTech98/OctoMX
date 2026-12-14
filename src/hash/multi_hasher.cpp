@@ -2,6 +2,7 @@
 #include "mxhash/multi_hasher.h"
 
 #include "mxhash/aich.h"
+#include "mxhash/blake3.h"
 #include "mxhash/bt_pieces.h"
 #include "mxhash/ed2k.h"
 #include "mxhash/hasher.h"
@@ -32,6 +33,7 @@ void MultiHasher::reset()
     m_sha1.reset((m_kinds & Sha1) ? new CryptoHasher(QCryptographicHash::Sha1) : nullptr);
     m_sha256.reset((m_kinds & Sha256) ? new CryptoHasher(QCryptographicHash::Sha256) : nullptr);
     m_md5.reset((m_kinds & Md5) ? new CryptoHasher(QCryptographicHash::Md5) : nullptr);
+    m_blake3.reset((m_kinds & Blake) ? new Blake3 : nullptr);
     m_bt.reset((m_kinds & BtPieces) ? new BtPieceHasher(m_btPieceLength) : nullptr);
 }
 
@@ -45,6 +47,7 @@ void MultiHasher::update(const char *data, qint64 len)
     if (m_sha1) m_sha1->update(data, len);
     if (m_sha256) m_sha256->update(data, len);
     if (m_md5) m_md5->update(data, len);
+    if (m_blake3) m_blake3->add(QByteArrayView(data, len));
     if (m_bt) m_bt->update(data, len);
 }
 
@@ -58,6 +61,7 @@ void MultiHasher::finish()
     if (m_sha1) m_result.sha1 = m_sha1->finish();
     if (m_sha256) m_result.sha256 = m_sha256->finish();
     if (m_md5) m_result.md5 = m_md5->finish();
+    if (m_blake3) m_result.blake3 = m_blake3->finish();
     if (m_bt) m_bt->finish();
 }
 

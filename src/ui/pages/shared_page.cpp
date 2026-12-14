@@ -410,23 +410,32 @@ void SharedPage::showContextMenu(const QModelIndex &vi, const QPoint &globalPos)
         selmenu::oneRow(show, n);
         menu->addSeparator();
         // [iss-3] the links and names of every selected file, one per line
-        QStringList magnets, ed2ks, names, magnetKeys, ed2kKeys;
+        QStringList magnets, ed2ks, ed3ks, names, magnetKeys, ed2kKeys, ed3kKeys;
         for (const QModelIndex &s : rows)
             if (const SharedFile *sf = m_model->fileAt(s)) {
                 names << sf->name;
-                if (!sf->hashes.isEmpty()) {
-                    magnets << sf->hashes.toMagnet(sf->name, sf->size);
+                if (const QString m = magnetLink(sf->name, sf->size, sf->hashes); !m.isEmpty()) {   // [ed3k-1] ui/kit/links.h
+                    magnets << m;
                     magnetKeys << sf->path;
                 }
                 if (!sf->hashes.ed2k.isEmpty()) {
                     ed2ks << ed2kLink(sf->name, sf->size, sf->hashes);
                     ed2kKeys << sf->path;
                 }
+                if (const QString e = ed3kLink(sf->name, sf->size, sf->hashes); !e.isEmpty()) {   // [ed3k-1]
+                    ed3ks << e;
+                    ed3kKeys << sf->path;
+                }
             }
         auto copy = [](const QStringList &lines) { QGuiApplication::clipboard()->setText(lines.join(QLatin1Char('\n'))); };
         QAction *cm = menu->addAction(tr("Copy Magnet Link"), this, [copy, magnets] { copy(magnets); });
         cm->setEnabled(!magnets.isEmpty());
         selmenu::targets(cm, magnetKeys);
+        if (core()->settings()->b(keys::ed3k::Enabled)) {   // [ed3k-1] only while ed3k is on
+            QAction *c3 = menu->addAction(tr("Copy ed3k Link"), this, [copy, ed3ks] { copy(ed3ks); });
+            c3->setEnabled(!ed3ks.isEmpty());
+            selmenu::targets(c3, ed3kKeys);
+        }
         QAction *ce = menu->addAction(tr("Copy ed2k Link"), this, [copy, ed2ks] { copy(ed2ks); });
         ce->setEnabled(!ed2ks.isEmpty());
         selmenu::targets(ce, ed2kKeys);

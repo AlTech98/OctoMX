@@ -38,7 +38,7 @@ profile() { # <dir> <port base>: own ports, no port mapping, no update check, in
     cat > "$1/settings.json" <<EOF
 { "connection/tcpPort": $2, "connection/udpPort": $(($2 + 1)), "bt/listenPort": $(($2 + 2)),
   "ed2k/tcpPort": $(($2 + 3)), "ed2k/udpPort": $(($2 + 4)), "kad/udpPort": $(($2 + 4)), "gnutella/port": $(($2 + 5)),
-  "rats/listenPort": $(($2 + 6)), "connection/upnp": false, "connection/natpmp": false,
+  "rats/listenPort": $(($2 + 6)), "ed3k/port": $(($2 + 7)), "connection/upnp": false, "connection/natpmp": false,
   "updates/mode": "off", "updates/checkAtStart": false,
   "transfers/incomingDir": "$1/incoming", "misc/logLevel": "debug" }
 EOF

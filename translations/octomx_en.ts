@@ -588,6 +588,10 @@
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>%1 tried</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>%1: %2</source>
         <translation type="unfinished"></translation>
     </message>
@@ -621,6 +625,18 @@
     </message>
     <message>
         <source>&apos;%1&apos; starts again from zero: its old data went to the %2.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>&apos;%1&apos;: a source has the file at the link&apos;s size, %2 bytes. It starts again with that size and keeps it.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>&apos;%1&apos;: nothing proved %2 bytes within %3. It starts again with the link&apos;s size, %4 bytes, and keeps it.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>&apos;%1&apos;: the link says %2 bytes, the sources that answered have %3 bytes (%4 of %5). It starts again with that size; what it gets is checked against the file&apos;s hash. It goes back to the link&apos;s size if a source has that size or nothing proves the other one within %6.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -1036,6 +1052,10 @@
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>Connected (%1, %2)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Connected (complete source)</source>
         <translation type="unfinished"></translation>
     </message>
@@ -1204,6 +1224,10 @@
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>Different size: this download is %1 bytes, this user has %2 bytes</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Direct connect failed, waiting for push...</source>
         <translation type="unfinished"></translation>
     </message>
@@ -1365,6 +1389,10 @@
     </message>
     <message>
         <source>File not readable: %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>File not shared any more</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -1706,6 +1734,10 @@
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>Looking for nodes...</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Looking for peers to get the torrent details from: no tracker or DHT answer yet.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -1778,6 +1810,10 @@
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>Network is off</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>No</source>
         <translation type="unfinished"></translation>
     </message>
@@ -1818,11 +1854,19 @@
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>No hash values</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>No info-hash</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
         <source>No list of I2P routers could be fetched, trying again in a minute</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>No longer shared</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -1898,11 +1942,19 @@
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>Nodes</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>None</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
         <source>None (0.0.0.0)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>None yet</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -1974,6 +2026,10 @@
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>Not reachable now</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Not reported yet</source>
         <translation type="unfinished"></translation>
     </message>
@@ -2010,7 +2066,19 @@
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>Not used: it has the file at another size</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Not used: it is another copy</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Not used: it sent wrong data</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Not used: its hash values were for another size</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -2082,7 +2150,15 @@
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>Off while &quot;Only over I2P&quot; is chosen: ed3k is an open network and would show your address</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Off while a proxy is set: Kad works over UDP only, which cannot go through the proxy</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Off while a proxy is set: ed3k works over UDP only, which cannot go through the proxy</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -2262,11 +2338,23 @@
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>Protocol error</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Proxy</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
         <source>Published</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Queue is full</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Queue is full, asks again later</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -2314,6 +2402,10 @@
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>Ready (another download of this user has the turn)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Ready (your own router)</source>
         <translation type="unfinished"></translation>
     </message>
@@ -2323,6 +2415,10 @@
     </message>
     <message>
         <source>Recycle Bin</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Refused</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -2438,6 +2534,10 @@
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>Sent wrong data</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Shared files on the server</source>
         <translation type="unfinished"></translation>
     </message>
@@ -2470,6 +2570,10 @@
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>Specification</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Starting</source>
         <translation type="unfinished"></translation>
     </message>
@@ -2487,6 +2591,10 @@
     </message>
     <message>
         <source>Still fetching the torrent file from %1: the site may be slow or blocked.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Stopped</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -2872,6 +2980,10 @@
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>This user is busy sending hash values, asks again in %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Through %1</source>
         <translation type="unfinished"></translation>
     </message>
@@ -2961,6 +3073,10 @@
     </message>
     <message>
         <source>Ultrapeer, connected %1 min, %2</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Unable to connect</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -3076,8 +3192,86 @@
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>Waiting for its turn at this user</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Waiting: another download asks this user first</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Waiting: another download of this user has the turn</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Wrong hash values</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>draft %1, wire version %2</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>ed3k (QUIC)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>ed3k is a preview: a later draft may need a newer OctoMX.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>ed3k needs an IPv4 address</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>ed3k node links are not downloads: paste them into the OctoMX window</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>ed3k nodes</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>ed3k nodes reached this port without being asked to</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>ed3k starts from a list of nodes built into OctoMX, from eD2k users who also run ed3k and from the node links in Settings &gt; ed3k. None of them has answered yet: the list may be out of date, or this network may block UDP. ed3k keeps trying; the other networks are not affected.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>in touch with the ed3k network</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>no identity key</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>not confirmed from outside yet; for now through %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>not enough ed3k nodes have reported yet</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>timed out, treated as firewalled</source>
         <translation type="unfinished"></translation>
+    </message>
+    <message numerus="yes">
+        <source>%n index node(s)</source>
+        <translation>
+            <numerusform>%n index node</numerusform>
+            <numerusform>%n index nodes</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n relay(s)</source>
+        <translation>
+            <numerusform>%n relay</numerusform>
+            <numerusform>%n relays</numerusform>
+        </translation>
     </message>
     <message numerus="yes">
         <source>%1 of %n files offered</source>
@@ -7914,6 +8108,10 @@
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>Copy an ed3k link of this file, to paste in a message or another program</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Copy an ed2k link of this file, to paste in a message or another program</source>
         <translation type="unfinished"></translation>
     </message>
@@ -8109,6 +8307,34 @@
 </context>
 <context>
     <name>QObject</name>
+    <message>
+        <source>Search, download and share on ed3k too. A preview: its specification is a draft and can still change.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The UDP port other ed3k users connect to. With 0 it is the number of the eD2k TCP port, where eD2k users who also run ed3k look for you. A change reconnects ed3k at once.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>ed3k starts from a list of nodes built into OctoMX. Add here ed3k:node links of nodes you know; separate several with ;. A node list file (.ed3knod) is imported on the Networks page, Import .MET.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Web addresses ed3k fetches signed node lists from when it finds fewer than 10 nodes, at most every 6 hours: the ed3k:nodes links you said yes to. Separate several with ;.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>While ed3k knows few nodes, eD2k users whose user hash shows that they also run ed3k are asked over ed3k for more.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Help carry the ed3k network: while other users can reach you from outside (an open port), you keep part of its search index, pass on their connection requests and test their ports. It takes some memory and bandwidth, with limits. Behind a router without an open port it does nothing.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Keep the names and addresses other ed3k users publish to you and answer their searches, as an eD2k server does. Never their files.</source>
+        <translation type="unfinished"></translation>
+    </message>
     <message>
         <source>Preview...</source>
         <translation type="unfinished"></translation>
@@ -9753,6 +9979,46 @@ Now: %2</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>ed3k (preview)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>ed3k Network (preview)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>A new network by eMule developers. This is a preview: its rules are a draft and can still change, and OctoMX may then need an update to stay in touch.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Enable ed3k (preview)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>(0 = same as the eD2k TCP port)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Your own first nodes (ed3k:node links, separated by ;)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Node list sources (ed3k:nodes links, separated by ;)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Find nodes through eD2k users who also run ed3k</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Act as an ed3k router</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Keep an index for other ed3k users</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>HTTP / Web Sources</source>
         <translation type="unfinished"></translation>
     </message>
@@ -10245,7 +10511,7 @@ Now: %2</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Names: Overlay, BitTorrent, eD2k, Kad, Gnutella, Soulseek, HTTP, Web, Rats.</source>
+        <source>Names: Overlay, BitTorrent, eD2k, Kad, Gnutella, Soulseek, HTTP, Web, Rats, ed3k.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -14077,6 +14343,38 @@ Close it and start it again to see the new language.</source>
     </message>
     <message>
         <source>Soulseek account the user logged in with</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Enable the ed3k network (preview)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>ed3k port (UDP; 0 = the number of the eD2k TCP port)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>ed3k first nodes (ed3k:node links)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>ed3k node list sources (ed3k:nodes links)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Find ed3k nodes through eD2k users who also run ed3k</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Keep an ed3k index for other users</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Act as an ed3k router (only while reachable from outside)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>ed3k record kinds a router declines (numbers; operator setting)</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -18119,6 +18417,38 @@ Resume continues this download from its data (its link is known).</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>Not an ed3k node link OctoMX can use: %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>ed3k node added to your first nodes: %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Not an ed3k node list link OctoMX can use: %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>ed3k Node Lists</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Fetch ed3k node lists from %1 when ed3k finds too few nodes?</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Accept only if you trust whoever gave you this link: these lists choose the first ed3k users OctoMX connects to. You can remove the source in Settings &gt; ed3k.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Use This Source</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>ed3k node list source added: %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Offline</source>
         <translation type="unfinished"></translation>
     </message>
@@ -18493,10 +18823,6 @@ Resume continues this download from its data (its link is known).</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Server lists (*.met *.met.gz *.txt *.dat);;All files (*)</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>%1 is not a server list OctoMX can read.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -18523,6 +18849,21 @@ Resume continues this download from its data (its link is known).</source>
         <translation>
             <numerusform>%n Incoming Secondary Connection</numerusform>
             <numerusform>%n Incoming Secondary Connections</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Server and node lists (*.met *.met.gz *.txt *.dat *.ed3knod);;All files (*)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>%1 is not an ed3k node list OctoMX can use.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message numerus="yes">
+        <source>%n ed3k node(s) imported.</source>
+        <translation>
+            <numerusform>%n ed3k node imported.</numerusform>
+            <numerusform>%n ed3k nodes imported.</numerusform>
         </translation>
     </message>
     <message numerus="yes">
@@ -19344,6 +19685,10 @@ Use the name &quot;%2&quot; instead?</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>ed3k (preview)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Web Torrent Indexes</source>
         <translation type="unfinished"></translation>
     </message>
@@ -19607,6 +19952,10 @@ The file is larger than the download, cannot be read, or is already used by anot
     </message>
     <message>
         <source>Copy Magnet Link</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Copy ed3k Link</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -20002,6 +20351,10 @@ The file is larger than the download, cannot be read, or is already used by anot
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>ed3k (preview, its rules can still change)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Search, download and share on this network too. Untick it to leave it out completely; its page in Settings can turn it on again.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -20338,6 +20691,10 @@ Incoming files:  %6</source>
     </message>
     <message>
         <source>Copy Magnet Link</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Copy ed3k Link</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -21231,6 +21588,10 @@ Everything is then downloaded again from zero, with the same sources, folder, na
     </message>
     <message>
         <source>Copy Magnet Link</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Copy ed3k Link</source>
         <translation type="unfinished"></translation>
     </message>
     <message>

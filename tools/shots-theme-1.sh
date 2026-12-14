@@ -26,12 +26,12 @@ cat > "$WORK/offscreen.json" <<'EOF'
                  "logicalDpi": 96, "logicalBaseDpi": 96, "dpr": 1 } ] }
 EOF
 cat > "$WORK/release.json" <<'EOF'
-{"tag_name":"v6.2.0","name":"OctoMX 6.02","draft":false,"prerelease":false,
- "html_url":"https://github.com/robtacconelli/OctoMX/releases/tag/v6.2.0",
+{"tag_name":"v6.3.0","name":"OctoMX 6.03","draft":false,"prerelease":false,
+ "html_url":"https://github.com/robtacconelli/OctoMX/releases/tag/v6.3.0",
  "body":"## What's new\n\n* Themes\n* Columns that always fill the list",
- "assets":[{"name":"OctoMX-6.02-linux-x86_64.tar.xz","browser_download_url":"https://github.com/robtacconelli/OctoMX/releases/download/v6.2.0/OctoMX-6.02-linux-x86_64.tar.xz","size":30000000},
-           {"name":"SHA256SUMS","browser_download_url":"https://github.com/robtacconelli/OctoMX/releases/download/v6.2.0/SHA256SUMS","size":200},
-           {"name":"SHA256SUMS.sig","browser_download_url":"https://github.com/robtacconelli/OctoMX/releases/download/v6.2.0/SHA256SUMS.sig","size":140}]}
+ "assets":[{"name":"OctoMX-6.03-linux-x86_64.tar.xz","browser_download_url":"https://github.com/robtacconelli/OctoMX/releases/download/v6.3.0/OctoMX-6.03-linux-x86_64.tar.xz","size":30000000},
+           {"name":"SHA256SUMS","browser_download_url":"https://github.com/robtacconelli/OctoMX/releases/download/v6.3.0/SHA256SUMS","size":200},
+           {"name":"SHA256SUMS.sig","browser_download_url":"https://github.com/robtacconelli/OctoMX/releases/download/v6.3.0/SHA256SUMS.sig","size":140}]}
 EOF
 export LC_ALL=C.UTF-8 MX_DIGIT_GROUPING=space MX_OS_INTEGRATION=fake MX_FAKE_TRAY=1 MX_OVERLAY_DISCOVERY=0 MX_PORT_MAPPING=0
 export MX_UI_SCALE=$SCALE MX_OS_ROOT=$WORK/osroot XDG_RUNTIME_DIR=$WORK HOME=$WORK/home

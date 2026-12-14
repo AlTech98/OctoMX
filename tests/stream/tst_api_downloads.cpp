@@ -969,6 +969,17 @@ void TstApiDownloads::windowDownloadsAndChanges()
     // removed in the window: gone from the API (404: the API did not remove it)
     env.core->engine()->removeDownload(id, FileRemoval::Keep);
     QCOMPARE(env.api("GET", "/api/v1/downloads/" + id.toLatin1()).status, 404);
+    // [ed3k-1] a download known by its BLAKE3 root alone: no magnet (it would carry no xt), the root in `hashes`
+    DownloadRequest b3;
+    b3.name = QStringLiteral("Big Buck Bunny root.mkv");
+    b3.size = mine.size();
+    b3.hashes.blake3 = randomBytes(32, 672);
+    b3.sources = {src2};
+    const QString rid = env.core->engine()->download(b3);
+    QVERIFY(!rid.isEmpty());
+    const QJsonObject ro = getDl(env, rid);
+    QVERIFY(ro.value(QStringLiteral("hashes")).toObject().contains(QStringLiteral("blake3")));
+    QVERIFY(!ro.contains(QStringLiteral("magnet")));
 }
 
 // ---------------------------------------------------------------- streams and downloads

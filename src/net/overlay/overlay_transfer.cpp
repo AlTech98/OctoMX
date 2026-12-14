@@ -331,7 +331,8 @@ void OverlaySource::close()
 
 void OverlaySource::setCloseReason(const QString &code, const QString &text)
 {
-    m_closeCode = code.left(16);
+    // [ed3k-1] uploaders of 5.12 and older know no "queue" (and would show "Finished"): to them it is "dropped"
+    m_closeCode = code == RangeSource::closeLeftQueue() ? QStringLiteral("dropped") : code.left(16);
     m_closeText = text;
 }
 

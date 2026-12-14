@@ -336,20 +336,16 @@ jobs:
 
       # every part: the second loopback address (several tests use 127.0.0.2) and no App Nap (the test programs are
       # background processes: App Nap would slow their timers; the program itself opts out, main.cpp
-      # keepRunningInBackground, the test executables do not). The 1,167 extra addresses only in the part marked
-      # setup=loopback (tools/mac/test-parts.txt)
+      # keepRunningInBackground, the test executables do not). The 1,217 extra addresses (Soulseek and [ed3k-pkg] ed3k
+      # tests, tools/mac/loopback.sh) only in the part marked setup=loopback (tools/mac/test-parts.txt)
       - name: Test machine set-up
         if: ${{ steps.unpack.outcome == 'success' }}
         run: |
-          sudo ifconfig lo0 alias 127.0.0.2 up
+          sudo tools/mac/loopback.sh add base
           defaults write NSGlobalDomain NSAppSleepDisabled -bool YES
           if [ "${{ steps.part.outputs.setup }}" = loopback ]; then
-            # tst_soulseek_review hK and hM: hundreds of users, each at an address of his own (127.1.0.1 on, 1000 of them;
-            # 127.2.0.1 on, 160; gF, hJ: 127.0.9.1; hN: 127.0.0.16 to 21). macOS has only the addresses added to lo0; without them those tests are skipped
-            sudo sh -c 'for i in $(seq 0 999); do n=$((i + 1)); ifconfig lo0 alias 127.1.$((n / 256)).$((n % 256)) up; done;
-                        for n in $(seq 1 160); do ifconfig lo0 alias 127.2.0.$n up; done;
-                        for n in $(seq 16 21); do ifconfig lo0 alias 127.0.0.$n up; done; ifconfig lo0 alias 127.0.9.1 up'
-            echo "$(ifconfig lo0 | grep -c 'inet 127\.') loopback addresses"
+            sudo tools/mac/loopback.sh add extra
+            echo "$(tools/mac/loopback.sh count) loopback addresses"
           fi
 
       - name: Test (offscreen)
@@ -357,14 +353,13 @@ jobs:
         if: ${{ !cancelled() && steps.unpack.outcome == 'success' && steps.part.outputs.offscreen == 'true' }}
         run: tools/mac/test.sh build/mac build/out/tests
 
-      # the 1167 extra loopback addresses are only for the Soulseek tests above: with them the system resolver of the
-      # arm64 runners stops answering (every name, localhost too), so the uploads below would fail
+      # the 1,217 extra loopback addresses are only for the Soulseek and ed3k tests above: with them the system resolver
+      # of the arm64 runners stops answering (every name, localhost too), so the uploads below would fail
       - name: Remove the extra loopback addresses
         if: ${{ always() && steps.part.outputs.setup == 'loopback' }}
         run: |
-          sudo sh -c 'for i in $(seq 0 999); do n=$((i + 1)); ifconfig lo0 -alias 127.1.$((n / 256)).$((n % 256)) 2>/dev/null; done;
-                      for n in $(seq 1 160); do ifconfig lo0 -alias 127.2.0.$n 2>/dev/null; done;
-                      for n in $(seq 16 21); do ifconfig lo0 -alias 127.0.0.$n 2>/dev/null; done; ifconfig lo0 -alias 127.0.9.1 2>/dev/null; true'
+          sudo tools/mac/loopback.sh remove extra
+          echo "$(tools/mac/loopback.sh count) loopback addresses"
           sudo killall -HUP mDNSResponder 2>/dev/null || true
           for h in localhost archive.org github.com; do
             perl -MTime::HiRes=time -MSocket -e '$t=time; @a=gethostbyname($ARGV[0]); printf("resolver: %s %s in %.1f s\n", $ARGV[0], (@a ? "found" : "NOT FOUND"), time-$t)' "$h"

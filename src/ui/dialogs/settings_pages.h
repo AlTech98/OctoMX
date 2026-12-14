@@ -94,6 +94,7 @@ QString settingLabel(const QString &key);   // schema label (with "(seconds)" et
 // [ui-h] the tool tip of a setting (settings_tips.cpp): what it does and its default
 QString settingTip(const QString &key);
 bool hasSettingTip(const QString &key);   // a hand-written entry exists (tests)
+QStringList settingTipKeys();   // [lang-4] the keys with a hand-written text (tests: each is found translated)
 
 // builders (called by SettingsDialog in tree order)
 void buildAppearancePages(SettingsDialog *d);

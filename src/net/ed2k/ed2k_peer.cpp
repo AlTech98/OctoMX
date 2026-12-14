@@ -8,10 +8,12 @@
 #include "ed2k_opcodes.h"
 #include "ed2k_tags.h"
 #include "ed2k_upload.h"
+#include "mx/ed3k_links.h"
 #include "mx/log_text.h"
 #include "mx/ui_text.h"
 
 #include <QtCore/QTimer>
+#include <QtNetwork/QHostAddress>
 
 namespace mx::ed2k {
 
@@ -331,6 +333,9 @@ void PeerConnection::finishHandshake()
     if (m_info.userHash == m_core->userHash()) { close(MX_TR("connected to ourselves")); return; }
     m_handshakeDone = true;
     m_handshakeTimeout.stop();
+    // [ed3k-12] ed3k bootstrap.md 1 source 4: a HighID peer, maybe an ed3k node too (its user hash tells, 14.2)
+    if (m_info.clientId >= 0x1000000 && ip())
+        ed3kjoin::offer(m_info.userHash, QHostAddress(ipToString(ip())), m_info.tcpPort);
     // A sink that was attached before the handshake (our own outgoing download connection) is told
     // here; one attached by Ed2kCore in response to handshakeComplete() gets peerReady() from attach().
     const bool hadSink = m_sinkOwner && m_sink;

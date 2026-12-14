@@ -588,6 +588,10 @@
         <translation>&quot;%1&quot; fa ora parte del download di &quot;%2&quot;, che è in pausa: riprendilo per scaricare.</translation>
     </message>
     <message>
+        <source>%1 tried</source>
+        <translation>provato con %1</translation>
+    </message>
+    <message>
         <source>%1: %2</source>
         <translation>%1: %2</translation>
     </message>
@@ -622,6 +626,18 @@
     <message>
         <source>&apos;%1&apos; starts again from zero: its old data went to the %2.</source>
         <translation>&apos;%1&apos; riparte da zero: i vecchi dati sono stati spostati nel %2.</translation>
+    </message>
+    <message>
+        <source>&apos;%1&apos;: a source has the file at the link&apos;s size, %2 bytes. It starts again with that size and keeps it.</source>
+        <translation>&apos;%1&apos;: una fonte ha il file della dimensione indicata dal link, %2 byte. Riparte con questa dimensione e la mantiene.</translation>
+    </message>
+    <message>
+        <source>&apos;%1&apos;: nothing proved %2 bytes within %3. It starts again with the link&apos;s size, %4 bytes, and keeps it.</source>
+        <translation>&apos;%1&apos;: niente ha confermato la dimensione di %2 byte entro %3. Riparte con la dimensione del link, %4 byte, e la mantiene.</translation>
+    </message>
+    <message>
+        <source>&apos;%1&apos;: the link says %2 bytes, the sources that answered have %3 bytes (%4 of %5). It starts again with that size; what it gets is checked against the file&apos;s hash. It goes back to the link&apos;s size if a source has that size or nothing proves the other one within %6.</source>
+        <translation>&apos;%1&apos;: il link indica %2 byte, le fonti che hanno risposto hanno %3 byte (%4 di %5). Riparte con questa dimensione; quello che riceve viene controllato con l&apos;hash del file. Torna alla dimensione del link se una fonte ha quella dimensione o se niente conferma l&apos;altra entro %6.</translation>
     </message>
     <message>
         <source>, all slow</source>
@@ -1036,6 +1052,10 @@
         <translation>Connesso</translation>
     </message>
     <message>
+        <source>Connected (%1, %2)</source>
+        <translation>Connesso (%1, %2)</translation>
+    </message>
+    <message>
         <source>Connected (complete source)</source>
         <translation>Connesso (fonte completa)</translation>
     </message>
@@ -1204,6 +1224,10 @@
         <translation>Non corrispondeva: un blocco non ha superato il controllo</translation>
     </message>
     <message>
+        <source>Different size: this download is %1 bytes, this user has %2 bytes</source>
+        <translation>Dimensione diversa: questo download è di %1 byte, questo utente ha %2 byte</translation>
+    </message>
+    <message>
         <source>Direct connect failed, waiting for push...</source>
         <translation>Connessione diretta non riuscita, in attesa del push...</translation>
     </message>
@@ -1366,6 +1390,10 @@
     <message>
         <source>File not readable: %1</source>
         <translation>File non leggibile: %1</translation>
+    </message>
+    <message>
+        <source>File not shared any more</source>
+        <translation>File non più condiviso</translation>
     </message>
     <message>
         <source>File/User Unavailable</source>
@@ -1706,6 +1734,10 @@
         <translation>In coda locale</translation>
     </message>
     <message>
+        <source>Looking for nodes...</source>
+        <translation>Ricerca nodi in corso...</translation>
+    </message>
+    <message>
         <source>Looking for peers to get the torrent details from: no tracker or DHT answer yet.</source>
         <translation>Ricerca di peer da cui avere i dettagli del torrent: ancora nessuna risposta da tracker o DHT.</translation>
     </message>
@@ -1778,6 +1810,10 @@
         <translation>Risoluzione nomi (DNS)</translation>
     </message>
     <message>
+        <source>Network is off</source>
+        <translation>Rete disattivata</translation>
+    </message>
+    <message>
         <source>No</source>
         <translation>No</translation>
     </message>
@@ -1818,12 +1854,20 @@
         <translation>Non si sa ancora se %1 può raggiungerti via %2. Premi Prova ora o Controlla porte online.</translation>
     </message>
     <message>
+        <source>No hash values</source>
+        <translation>Nessun hash</translation>
+    </message>
+    <message>
         <source>No info-hash</source>
         <translation>Nessun info-hash</translation>
     </message>
     <message>
         <source>No list of I2P routers could be fetched, trying again in a minute</source>
         <translation>Impossibile scaricare l&apos;elenco dei router I2P, nuovo tentativo tra un minuto</translation>
+    </message>
+    <message>
+        <source>No longer shared</source>
+        <translation>Non più condiviso</translation>
     </message>
     <message>
         <source>No message of the day is set.</source>
@@ -1898,12 +1942,20 @@
         <translation>Nessun servizio Whois disponibile per questo utente.</translation>
     </message>
     <message>
+        <source>Nodes</source>
+        <translation>Nodi</translation>
+    </message>
+    <message>
         <source>None</source>
         <translation>Nessuno</translation>
     </message>
     <message>
         <source>None (0.0.0.0)</source>
         <translation>Nessuno (0.0.0.0)</translation>
+    </message>
+    <message>
+        <source>None yet</source>
+        <translation>Nessuno finora</translation>
     </message>
     <message>
         <source>Not asked</source>
@@ -1974,6 +2026,10 @@
         <translation>Non raggiungibile (%1)</translation>
     </message>
     <message>
+        <source>Not reachable now</source>
+        <translation>Non raggiungibile ora</translation>
+    </message>
+    <message>
         <source>Not reported yet</source>
         <translation>Non ancora segnalato</translation>
     </message>
@@ -2010,8 +2066,20 @@
         <translation>Non usato: dichiara un file diverso</translation>
     </message>
     <message>
+        <source>Not used: it has the file at another size</source>
+        <translation>Non usato: ha il file con un&apos;altra dimensione</translation>
+    </message>
+    <message>
         <source>Not used: it is another copy</source>
         <translation>Non usato: è un&apos;altra copia</translation>
+    </message>
+    <message>
+        <source>Not used: it sent wrong data</source>
+        <translation>Non usato: ha inviato dati sbagliati</translation>
+    </message>
+    <message>
+        <source>Not used: its hash values were for another size</source>
+        <translation>Non usato: i suoi hash indicavano una dimensione falsa</translation>
     </message>
     <message>
         <source>Not used: the file comes from one user (no hash tells whether two copies are the same)</source>
@@ -2082,8 +2150,16 @@
         <translation>Disattivato</translation>
     </message>
     <message>
+        <source>Off while &quot;Only over I2P&quot; is chosen: ed3k is an open network and would show your address</source>
+        <translation>Disattivato con &quot;Solo su I2P&quot;: ed3k è una rete aperta e mostrerebbe il tuo indirizzo</translation>
+    </message>
+    <message>
         <source>Off while a proxy is set: Kad works over UDP only, which cannot go through the proxy</source>
         <translation>Disattivato con un proxy: Kad funziona solo via UDP, che non può passare dal proxy</translation>
+    </message>
+    <message>
+        <source>Off while a proxy is set: ed3k works over UDP only, which cannot go through the proxy</source>
+        <translation>Disattivato con un proxy: ed3k funziona solo via UDP, che non può passare dal proxy</translation>
     </message>
     <message>
         <source>Off while a proxy is set: the OctoMX network cannot run through a proxy</source>
@@ -2262,12 +2338,24 @@
         <translation>Problema con %1: vedi le righe rosse qui sotto.</translation>
     </message>
     <message>
+        <source>Protocol error</source>
+        <translation>Errore di protocollo</translation>
+    </message>
+    <message>
         <source>Proxy</source>
         <translation>Proxy</translation>
     </message>
     <message>
         <source>Published</source>
         <translation>Pubblicati</translation>
+    </message>
+    <message>
+        <source>Queue is full</source>
+        <translation>Coda piena</translation>
+    </message>
+    <message>
+        <source>Queue is full, asks again later</source>
+        <translation>Coda piena, nuova richiesta più tardi</translation>
     </message>
     <message>
         <source>Queued</source>
@@ -2314,6 +2402,10 @@
         <translation>Pronto (%1, %2) High ID</translation>
     </message>
     <message>
+        <source>Ready (another download of this user has the turn)</source>
+        <translation>Pronto (tocca a un altro download da questo utente)</translation>
+    </message>
+    <message>
         <source>Ready (your own router)</source>
         <translation>Pronto (il tuo router)</translation>
     </message>
@@ -2324,6 +2416,10 @@
     <message>
         <source>Recycle Bin</source>
         <translation>Cestino</translation>
+    </message>
+    <message>
+        <source>Refused</source>
+        <translation>Rifiutato</translation>
     </message>
     <message>
         <source>Refused the login: &quot;%1&quot;</source>
@@ -2438,6 +2534,10 @@
         <translation>Visto da Internet come</translation>
     </message>
     <message>
+        <source>Sent wrong data</source>
+        <translation>Ha inviato dati sbagliati</translation>
+    </message>
+    <message>
         <source>Shared files on the server</source>
         <translation>File condivisi sul server</translation>
     </message>
@@ -2470,6 +2570,10 @@
         <translation>Errori delle fonti</translation>
     </message>
     <message>
+        <source>Specification</source>
+        <translation>Specifica</translation>
+    </message>
+    <message>
         <source>Starting</source>
         <translation>Avvio</translation>
     </message>
@@ -2488,6 +2592,10 @@
     <message>
         <source>Still fetching the torrent file from %1: the site may be slow or blocked.</source>
         <translation>Ancora in scaricamento del file torrent da %1: il sito potrebbe essere lento o bloccato.</translation>
+    </message>
+    <message>
+        <source>Stopped</source>
+        <translation>Fermato</translation>
     </message>
     <message>
         <source>Stopped (Idle)</source>
@@ -2874,6 +2982,10 @@
         <translation>Questo tracker non ha risposto, gli altri sì: probabilmente è fuori servizio.</translation>
     </message>
     <message>
+        <source>This user is busy sending hash values, asks again in %1</source>
+        <translation>Hash: utente occupato, nuova richiesta tra %1</translation>
+    </message>
+    <message>
         <source>Through %1</source>
         <translation>Tramite %1</translation>
     </message>
@@ -2964,6 +3076,10 @@
     <message>
         <source>Ultrapeer, connected %1 min, %2</source>
         <translation>Ultrapeer, connesso da %1 min, %2</translation>
+    </message>
+    <message>
+        <source>Unable to connect</source>
+        <translation>Impossibile connettersi</translation>
     </message>
     <message>
         <source>Unavailable (%1 is offline)</source>
@@ -3078,8 +3194,86 @@
         <translation>Verifica %1%...</translation>
     </message>
     <message>
+        <source>Waiting for its turn at this user</source>
+        <translation>In attesa del suo turno da questo utente</translation>
+    </message>
+    <message>
+        <source>Waiting: another download asks this user first</source>
+        <translation>In attesa: un altro download chiede prima a questo utente</translation>
+    </message>
+    <message>
+        <source>Waiting: another download of this user has the turn</source>
+        <translation>In attesa: tocca a un altro download da questo utente</translation>
+    </message>
+    <message>
+        <source>Wrong hash values</source>
+        <translation>Hash sbagliati</translation>
+    </message>
+    <message>
+        <source>draft %1, wire version %2</source>
+        <translation>bozza %1, versione del protocollo %2</translation>
+    </message>
+    <message>
+        <source>ed3k (QUIC)</source>
+        <translation>ed3k (QUIC)</translation>
+    </message>
+    <message>
+        <source>ed3k is a preview: a later draft may need a newer OctoMX.</source>
+        <translation>ed3k è in anteprima: una bozza successiva potrebbe richiedere di aggiornare OctoMX.</translation>
+    </message>
+    <message>
+        <source>ed3k needs an IPv4 address</source>
+        <translation>ed3k richiede un indirizzo IPv4</translation>
+    </message>
+    <message>
+        <source>ed3k node links are not downloads: paste them into the OctoMX window</source>
+        <translation>I link di nodi ed3k non sono download: incollali nella finestra di OctoMX</translation>
+    </message>
+    <message>
+        <source>ed3k nodes</source>
+        <translation>Nodi ed3k</translation>
+    </message>
+    <message>
+        <source>ed3k nodes reached this port without being asked to</source>
+        <translation>alcuni nodi ed3k hanno raggiunto questa porta di loro iniziativa</translation>
+    </message>
+    <message>
+        <source>ed3k starts from a list of nodes built into OctoMX, from eD2k users who also run ed3k and from the node links in Settings &gt; ed3k. None of them has answered yet: the list may be out of date, or this network may block UDP. ed3k keeps trying; the other networks are not affected.</source>
+        <translation>ed3k parte da una lista di nodi inclusa in OctoMX, dagli utenti eD2k che usano anche ed3k e dai link di nodi in Impostazioni &gt; ed3k. Nessuno ha ancora risposto: la lista potrebbe essere vecchia, oppure questa rete potrebbe bloccare UDP. ed3k continua a provare; le altre reti non ne risentono.</translation>
+    </message>
+    <message>
+        <source>in touch with the ed3k network</source>
+        <translation>in contatto con la rete ed3k</translation>
+    </message>
+    <message>
+        <source>no identity key</source>
+        <translation>nessuna chiave di identità</translation>
+    </message>
+    <message>
+        <source>not confirmed from outside yet; for now through %1</source>
+        <translation>non ancora verificato dall&apos;esterno; intanto tramite %1</translation>
+    </message>
+    <message>
+        <source>not enough ed3k nodes have reported yet</source>
+        <translation>ancora troppo pochi riscontri dai nodi ed3k</translation>
+    </message>
+    <message>
         <source>timed out, treated as firewalled</source>
         <translation>tempo scaduto, considerata dietro firewall</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n index node(s)</source>
+        <translation>
+            <numerusform>%n nodo indice</numerusform>
+            <numerusform>%n nodi indice</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n relay(s)</source>
+        <translation>
+            <numerusform>%n relay</numerusform>
+            <numerusform>%n relay</numerusform>
+        </translation>
     </message>
     <message numerus="yes">
         <source>%1 of %n files offered</source>
@@ -7917,6 +8111,10 @@
         <translation>Copia un link magnet di questo file, da incollare in un messaggio o in un altro programma</translation>
     </message>
     <message>
+        <source>Copy an ed3k link of this file, to paste in a message or another program</source>
+        <translation>Copia un link ed3k di questo file, da incollare in un messaggio o in un altro programma</translation>
+    </message>
+    <message>
         <source>Copy an ed2k link of this file, to paste in a message or another program</source>
         <translation>Copia un link ed2k di questo file, da incollare in un messaggio o in un altro programma</translation>
     </message>
@@ -8112,6 +8310,34 @@
 </context>
 <context>
     <name>QObject</name>
+    <message>
+        <source>Search, download and share on ed3k too. A preview: its specification is a draft and can still change.</source>
+        <translation>Cerca, scarica e condividi anche su ed3k. In anteprima: la sua specifica è una bozza e può ancora cambiare.</translation>
+    </message>
+    <message>
+        <source>The UDP port other ed3k users connect to. With 0 it is the number of the eD2k TCP port, where eD2k users who also run ed3k look for you. A change reconnects ed3k at once.</source>
+        <translation>La porta UDP a cui si connettono gli altri utenti ed3k. Con 0 ha lo stesso numero della porta TCP eD2k, dove ti cercano gli utenti eD2k che usano anche ed3k. Se la cambi, ed3k si riconnette subito.</translation>
+    </message>
+    <message>
+        <source>ed3k starts from a list of nodes built into OctoMX. Add here ed3k:node links of nodes you know; separate several with ;. A node list file (.ed3knod) is imported on the Networks page, Import .MET.</source>
+        <translation>ed3k parte da una lista di nodi inclusa in OctoMX. Aggiungi qui i link ed3k:node dei nodi che conosci; separali con ;. Un file di lista di nodi (.ed3knod) si importa nella pagina Reti, Importa .MET.</translation>
+    </message>
+    <message>
+        <source>Web addresses ed3k fetches signed node lists from when it finds fewer than 10 nodes, at most every 6 hours: the ed3k:nodes links you said yes to. Separate several with ;.</source>
+        <translation>Indirizzi web da cui ed3k scarica liste di nodi firmate quando trova meno di 10 nodi, al massimo ogni 6 ore: i link ed3k:nodes che hai accettato. Separali con ;.</translation>
+    </message>
+    <message>
+        <source>While ed3k knows few nodes, eD2k users whose user hash shows that they also run ed3k are asked over ed3k for more.</source>
+        <translation>Finché ed3k conosce pochi nodi, ne chiede altri, via ed3k, agli utenti eD2k il cui hash utente mostra che usano anche ed3k.</translation>
+    </message>
+    <message>
+        <source>Help carry the ed3k network: while other users can reach you from outside (an open port), you keep part of its search index, pass on their connection requests and test their ports. It takes some memory and bandwidth, with limits. Behind a router without an open port it does nothing.</source>
+        <translation>Aiuta a sostenere la rete ed3k: finché gli altri utenti possono raggiungerti da fuori (una porta aperta), tieni una parte del suo indice di ricerca, inoltri le loro richieste di connessione e verifichi le loro porte. Usa un po&apos; di memoria e di banda, entro dei limiti. Dietro un router senza una porta aperta non fa nulla.</translation>
+    </message>
+    <message>
+        <source>Keep the names and addresses other ed3k users publish to you and answer their searches, as an eD2k server does. Never their files.</source>
+        <translation>Conserva i nomi e gli indirizzi che gli altri utenti ed3k pubblicano presso di te e rispondi alle loro ricerche, come fa un server eD2k. Mai i loro file.</translation>
+    </message>
     <message>
         <source>Preview...</source>
         <translation>Anteprima...</translation>
@@ -9781,6 +10007,46 @@ Attuale: %2</translation>
         <translation>Usa connessioni offuscate se entrambi i lati possono</translation>
     </message>
     <message>
+        <source>ed3k (preview)</source>
+        <translation>ed3k (in anteprima)</translation>
+    </message>
+    <message>
+        <source>ed3k Network (preview)</source>
+        <translation>Rete ed3k (in anteprima)</translation>
+    </message>
+    <message>
+        <source>A new network by eMule developers. This is a preview: its rules are a draft and can still change, and OctoMX may then need an update to stay in touch.</source>
+        <translation>Una nuova rete degli sviluppatori di eMule. È in anteprima: le sue regole sono una bozza e possono ancora cambiare, e allora OctoMX potrebbe dover essere aggiornato per restare in contatto.</translation>
+    </message>
+    <message>
+        <source>Enable ed3k (preview)</source>
+        <translation>Attiva ed3k (in anteprima)</translation>
+    </message>
+    <message>
+        <source>(0 = same as the eD2k TCP port)</source>
+        <translation>(0 = come la porta TCP eD2k)</translation>
+    </message>
+    <message>
+        <source>Your own first nodes (ed3k:node links, separated by ;)</source>
+        <translation>I tuoi nodi di avvio (link ed3k:node, separati da ;)</translation>
+    </message>
+    <message>
+        <source>Node list sources (ed3k:nodes links, separated by ;)</source>
+        <translation>Fonti delle liste di nodi (link ed3k:nodes, separati da ;)</translation>
+    </message>
+    <message>
+        <source>Find nodes through eD2k users who also run ed3k</source>
+        <translation>Trova nodi tramite gli utenti eD2k che usano anche ed3k</translation>
+    </message>
+    <message>
+        <source>Act as an ed3k router</source>
+        <translation>Fai da nodo router ed3k</translation>
+    </message>
+    <message>
+        <source>Keep an index for other ed3k users</source>
+        <translation>Tieni un indice per gli altri utenti ed3k</translation>
+    </message>
+    <message>
         <source>HTTP / Web Sources</source>
         <translation>HTTP / fonti web</translation>
     </message>
@@ -10273,8 +10539,8 @@ Attuale: %2</translation>
         <translation>Reti in cui cercare (vuoto = tutte le attive; separate da ;)</translation>
     </message>
     <message>
-        <source>Names: Overlay, BitTorrent, eD2k, Kad, Gnutella, Soulseek, HTTP, Web, Rats.</source>
-        <translation>Nomi: Overlay, BitTorrent, eD2k, Kad, Gnutella, Soulseek, HTTP, Web, Rats.</translation>
+        <source>Names: Overlay, BitTorrent, eD2k, Kad, Gnutella, Soulseek, HTTP, Web, Rats, ed3k.</source>
+        <translation>Nomi: Overlay, BitTorrent, eD2k, Kad, Gnutella, Soulseek, HTTP, Web, Rats, ed3k.</translation>
     </message>
     <message>
         <source>Hide results with these extensions (separated by ;)</source>
@@ -14126,6 +14392,38 @@ Chiudilo e avvialo di nuovo per vedere la nuova lingua.</translation>
     <message>
         <source>Soulseek account the user logged in with</source>
         <translation>Account Soulseek con cui hai effettuato l&apos;accesso</translation>
+    </message>
+    <message>
+        <source>Enable the ed3k network (preview)</source>
+        <translation>Attiva la rete ed3k (in anteprima)</translation>
+    </message>
+    <message>
+        <source>ed3k port (UDP; 0 = the number of the eD2k TCP port)</source>
+        <translation>Porta ed3k (UDP; 0 = come la porta TCP eD2k)</translation>
+    </message>
+    <message>
+        <source>ed3k first nodes (ed3k:node links)</source>
+        <translation>Nodi di avvio ed3k (link ed3k:node)</translation>
+    </message>
+    <message>
+        <source>ed3k node list sources (ed3k:nodes links)</source>
+        <translation>Fonti delle liste di nodi ed3k (link ed3k:nodes)</translation>
+    </message>
+    <message>
+        <source>Find ed3k nodes through eD2k users who also run ed3k</source>
+        <translation>Trova nodi ed3k tramite gli utenti eD2k che usano anche ed3k</translation>
+    </message>
+    <message>
+        <source>Keep an ed3k index for other users</source>
+        <translation>Tieni un indice ed3k per gli altri utenti</translation>
+    </message>
+    <message>
+        <source>Act as an ed3k router (only while reachable from outside)</source>
+        <translation>Fai da nodo router ed3k (solo se raggiungibile da fuori)</translation>
+    </message>
+    <message>
+        <source>ed3k record kinds a router declines (numbers; operator setting)</source>
+        <translation>Tipi di record ed3k che un nodo router rifiuta (numeri; per gestori di nodi)</translation>
     </message>
     <message>
         <source>Enable HTTP/FTP sources</source>
@@ -18191,6 +18489,38 @@ Riprendi continua questo download dai suoi dati (il suo link è noto).</translat
         <translation>Connessione in corso...</translation>
     </message>
     <message>
+        <source>Not an ed3k node link OctoMX can use: %1</source>
+        <translation>Non è un link di nodo ed3k che OctoMX può usare: %1</translation>
+    </message>
+    <message>
+        <source>ed3k node added to your first nodes: %1</source>
+        <translation>Nodo ed3k aggiunto ai tuoi nodi di avvio: %1</translation>
+    </message>
+    <message>
+        <source>Not an ed3k node list link OctoMX can use: %1</source>
+        <translation>Non è un link di lista di nodi ed3k che OctoMX può usare: %1</translation>
+    </message>
+    <message>
+        <source>ed3k Node Lists</source>
+        <translation>Liste di nodi ed3k</translation>
+    </message>
+    <message>
+        <source>Fetch ed3k node lists from %1 when ed3k finds too few nodes?</source>
+        <translation>Scaricare liste di nodi ed3k da %1 quando ed3k trova troppo pochi nodi?</translation>
+    </message>
+    <message>
+        <source>Accept only if you trust whoever gave you this link: these lists choose the first ed3k users OctoMX connects to. You can remove the source in Settings &gt; ed3k.</source>
+        <translation>Accetta solo se ti fidi di chi ti ha dato questo link: queste liste scelgono i primi utenti ed3k a cui OctoMX si connette. Puoi rimuovere la fonte in Impostazioni &gt; ed3k.</translation>
+    </message>
+    <message>
+        <source>Use This Source</source>
+        <translation>Usa questa fonte</translation>
+    </message>
+    <message>
+        <source>ed3k node list source added: %1</source>
+        <translation>Fonte di liste di nodi ed3k aggiunta: %1</translation>
+    </message>
+    <message>
         <source>Offline</source>
         <translation>Offline</translation>
     </message>
@@ -18565,10 +18895,6 @@ Riprendi continua questo download dai suoi dati (il suo link è noto).</translat
         <translation>Scarica la lista dei server eD2k da questo indirizzo:</translation>
     </message>
     <message>
-        <source>Server lists (*.met *.met.gz *.txt *.dat);;All files (*)</source>
-        <translation>Liste di server (*.met *.met.gz *.txt *.dat);;Tutti i file (*)</translation>
-    </message>
-    <message>
         <source>%1 is not a server list OctoMX can read.</source>
         <translation>%1 non è una lista di server che OctoMX sa leggere.</translation>
     </message>
@@ -18595,6 +18921,21 @@ Riprendi continua questo download dai suoi dati (il suo link è noto).</translat
         <translation>
             <numerusform>%n connessione secondaria in entrata</numerusform>
             <numerusform>%n connessioni secondarie in entrata</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Server and node lists (*.met *.met.gz *.txt *.dat *.ed3knod);;All files (*)</source>
+        <translation>Liste di server e di nodi (*.met *.met.gz *.txt *.dat *.ed3knod);;Tutti i file (*)</translation>
+    </message>
+    <message>
+        <source>%1 is not an ed3k node list OctoMX can use.</source>
+        <translation>%1 non è una lista di nodi ed3k che OctoMX può usare.</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n ed3k node(s) imported.</source>
+        <translation>
+            <numerusform>%n nodo ed3k importato.</numerusform>
+            <numerusform>%n nodi ed3k importati.</numerusform>
         </translation>
     </message>
     <message numerus="yes">
@@ -19419,6 +19760,10 @@ Usare invece il nome &quot;%2&quot;?</translation>
         <translation>Soulseek</translation>
     </message>
     <message>
+        <source>ed3k (preview)</source>
+        <translation>ed3k (in anteprima)</translation>
+    </message>
+    <message>
         <source>Web Torrent Indexes</source>
         <translation>Indici torrent web</translation>
     </message>
@@ -19704,6 +20049,10 @@ Il file è più grande del download, non si può leggere o è già usato da un a
     <message>
         <source>Copy Magnet Link</source>
         <translation>Copia link magnet</translation>
+    </message>
+    <message>
+        <source>Copy ed3k Link</source>
+        <translation>Copia link ed3k</translation>
     </message>
     <message>
         <source>Copy ed2k Link</source>
@@ -20100,6 +20449,10 @@ Il file è più grande del download, non si può leggere o è già usato da un a
         <translation>Rete torrent rats-search</translation>
     </message>
     <message>
+        <source>ed3k (preview, its rules can still change)</source>
+        <translation>ed3k (in anteprima, le regole possono ancora cambiare)</translation>
+    </message>
+    <message>
         <source>Search, download and share on this network too. Untick it to leave it out completely; its page in Settings can turn it on again.</source>
         <translation>Cerca, scarica e condividi anche su questa rete. Togli la spunta per escluderla del tutto; la sua pagina nelle Impostazioni può riattivarla.</translation>
     </message>
@@ -20443,6 +20796,10 @@ File in arrivo:  %6</translation>
     <message>
         <source>Copy Magnet Link</source>
         <translation>Copia link magnet</translation>
+    </message>
+    <message>
+        <source>Copy ed3k Link</source>
+        <translation>Copia link ed3k</translation>
     </message>
     <message>
         <source>Copy ed2k Link</source>
@@ -21352,6 +21709,10 @@ Poi tutto viene scaricato di nuovo da zero, con le stesse fonti, cartella, nome 
     <message>
         <source>Copy Magnet Link</source>
         <translation>Copia link magnet</translation>
+    </message>
+    <message>
+        <source>Copy ed3k Link</source>
+        <translation>Copia link ed3k</translation>
     </message>
     <message>
         <source>Copy ed2k Link</source>

@@ -18,10 +18,10 @@
 // [post-1] defined by the top-level CMakeLists.txt from project(OctoMX VERSION ...); these
 // fallbacks only serve a build without it
 #ifndef MX_VERSION_FULL
-#define MX_VERSION_FULL "6.1.0"
+#define MX_VERSION_FULL "6.2.0"
 #endif
 #ifndef MX_VERSION_STRING
-#define MX_VERSION_STRING "6.01"
+#define MX_VERSION_STRING "6.02"
 #endif
 
 namespace mx {
@@ -41,10 +41,11 @@ enum class Net : int {
     Web,          // web torrent index sites (search only)
     Rats,         // rats-search P2P network: other people's DHT torrent indexes (search only)
     Soulseek = 9, // [slsk-1] Soulseek: one server for login and searches, transfers between the users
+    Ed3k = 10,    // [ed3k-1] the experimental ed3k network (9 is Soulseek)
 };
 // [slsk-1] the last one: for loops over all networks. A new network changes it here
-inline constexpr Net LastNet = Net::Soulseek;
-QString netName(Net n);        // "BitTorrent", "eD2k", "Kad", "Gnutella", "HTTP", "OctoMX", "Web", "Rats", "Soulseek"
+inline constexpr Net LastNet = Net::Ed3k;   // [ed3k-1]
+QString netName(Net n);        // "BitTorrent", "eD2k", "Kad", "Gnutella", "HTTP", "OctoMX", "Web", "Rats", "Soulseek", "ed3k"
 QString netShortName(Net n);   // "BT", "ed2k", "Kad", "Gnut", "HTTP", "MX", "Web"
 Net netFromName(const QString &name);
 
@@ -60,8 +61,10 @@ struct FileHashes {
     QByteArray tth;           // 24 bytes: Tiger tree root (Gnutella/DC)
     QByteArray sha256;        // 32 bytes: whole-file SHA-256
     QByteArray md5;           // 16 bytes
+    QByteArray blake3;        // [ed3k-1] 32 bytes: BLAKE3 of the whole file (the ed3k root)
 
     bool isEmpty() const;
+    bool emptyButBlake3() const;                   // [ed3k-1] isEmpty() as before ed3k: no hash a magnet carries
     // true if both sides carry at least one hash of the same kind and it is equal (same file)
     bool matches(const FileHashes &o) const;
     // true if some hash kind is present on both sides and DIFFERENT (definitely not the same file)
@@ -70,8 +73,11 @@ struct FileHashes {
     void mergeFrom(const FileHashes &o);
     QVariantMap toVariant() const;                 // hex strings, for persistence / JSON
     static FileHashes fromVariant(const QVariantMap &m);
-    // "magnet:?xt=urn:btih:..&xt=urn:ed2k:..&xt=urn:sha1:..&xl=<size>&dn=<name>"
+    // "magnet:?xt=urn:btih:..&xt=urn:ed2k:..&xt=urn:sha1:..&xl=<size>&dn=<name>"; a BLAKE3 root is not written
+    // into a magnet (ed3k: the ed3k:file link is the form for it, toEd3kLink)
     QString toMagnet(const QString &name, qint64 size) const;
+    // [ed3k-1] "ed3k:file?b3=<root>&sz=<size>[&dn=][&ed2k=]" (ed3k Protocol.md 13.2); empty without a root or size
+    QString toEd3kLink(const QString &name, qint64 size) const;
 };
 
 enum class MediaType : int { Any = 0, Audio, Video, Image, Document, Software, Archive, Other };

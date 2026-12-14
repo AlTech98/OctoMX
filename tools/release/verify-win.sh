@@ -132,7 +132,7 @@ PRW=$(winp "$PR"); PRJ=${PRW//\\/\\\\}
 cat > "$PR/settings.json" <<EOF
 { "connection/tcpPort": 47201, "connection/udpPort": 47202, "bt/listenPort": 47203,
   "ed2k/tcpPort": 47204, "ed2k/udpPort": 47205, "kad/udpPort": 47205, "gnutella/port": 47206,
-  "rats/listenPort": 47207, "connection/upnp": false, "connection/natpmp": false,
+  "rats/listenPort": 47207, "ed3k/port": 47208, "connection/upnp": false, "connection/natpmp": false,
   "updates/mode": "off", "updates/checkAtStart": false,
   "transfers/incomingDir": "$PRJ\\\\incoming", "misc/logLevel": "debug" }
 EOF

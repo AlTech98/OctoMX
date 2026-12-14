@@ -67,6 +67,9 @@ public:
     void accept() override;
     int nextId() const override;
 
+protected:
+    void showEvent(QShowEvent *e) override;
+
 private:
     QWizardPage *makeWelcome();
     QWizardPage *makeScreenName();
@@ -78,6 +81,7 @@ private:
     void runPortTest(bool udp);
     void refreshFolders();
     void updateSummary();
+    void fitHeight();   // [lang-5]
 
     mx::Core *m_core;
     QRadioButton *m_recommended = nullptr;

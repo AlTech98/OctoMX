@@ -82,6 +82,9 @@ add_library(mxapi STATIC
     # [iss-12] the names a download can be renamed to (Rename..., issue #43)
     mx/file_names.h
     file_names.cpp
+    # [ed3k-12] ed3k:node and ed3k:nodes links (no downloads)
+    mx/ed3k_links.h
+    ed3k_links.cpp
 )
 target_include_directories(mxapi PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 # [iss-11] L-d the crash handler's pthread_create wrapper (Linux) is left out of sanitizer builds (their runtime

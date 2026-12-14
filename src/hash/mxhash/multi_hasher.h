@@ -18,10 +18,12 @@ class AichHasher;
 class TigerTree;
 class BtPieceHasher;
 class CryptoHasher;
+class Blake3;
 
 class MultiHasher {
 public:
     enum Kind { Ed2k = 0x01, Aich = 0x02, Sha1 = 0x04, Tth = 0x08, Sha256 = 0x10, Md5 = 0x20, BtPieces = 0x40,
+                Blake = 0x80,   // [ed3k-1] BLAKE3, only where a file is known by it
                 Default = Ed2k | Aich | Sha1 | Tth | Sha256 };   // what the library computes
     explicit MultiHasher(int kinds = Default, qint64 btPieceLength = 0);
     ~MultiHasher();
@@ -56,6 +58,7 @@ private:
     std::unique_ptr<TigerTree> m_tth;
     std::unique_ptr<CryptoHasher> m_sha1, m_sha256, m_md5;
     std::unique_ptr<BtPieceHasher> m_bt;
+    std::unique_ptr<Blake3> m_blake3;
     mx::FileHashes m_result;
 };
 

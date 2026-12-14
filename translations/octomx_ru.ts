@@ -5778,6 +5778,10 @@
         <translation>через ретранслятор: %1</translation>
     </message>
     <message>
+        <source>%1 tried</source>
+        <translation>опрошено: %1</translation>
+    </message>
+    <message>
         <source>%1, relayed</source>
         <translation>%1, через ретранслятор</translation>
     </message>
@@ -5812,6 +5816,18 @@
     <message>
         <source>%1: you do not have access to this command in this channel</source>
         <translation>%1: у вас нет доступа к этой команде в этом канале</translation>
+    </message>
+    <message>
+        <source>&apos;%1&apos;: a source has the file at the link&apos;s size, %2 bytes. It starts again with that size and keeps it.</source>
+        <translation>«%1»: у источника есть файл с размером из ссылки, %2 Б. Загрузка начинается заново с этим размером и больше его не меняет.</translation>
+    </message>
+    <message>
+        <source>&apos;%1&apos;: nothing proved %2 bytes within %3. It starts again with the link&apos;s size, %4 bytes, and keeps it.</source>
+        <translation>«%1»: за %3 ничто не подтвердило размер %2 Б. Загрузка начинается заново с размером из ссылки, %4 Б, и больше его не меняет.</translation>
+    </message>
+    <message>
+        <source>&apos;%1&apos;: the link says %2 bytes, the sources that answered have %3 bytes (%4 of %5). It starts again with that size; what it gets is checked against the file&apos;s hash. It goes back to the link&apos;s size if a source has that size or nothing proves the other one within %6.</source>
+        <translation>«%1»: в ссылке указано %2 Б, у ответивших источников %3 Б (%4 из %5). Загрузка начинается заново с этим размером; полученные данные проверяются по хешу файла. Размер из ссылки вернется, если он найдется у какого-нибудь источника или если за %6 ничто не подтвердит другой.</translation>
     </message>
     <message>
         <source>10 Gbit+</source>
@@ -5942,6 +5958,10 @@
         <translation>Завершено, проверено: без повреждений</translation>
     </message>
     <message>
+        <source>Connected (%1, %2)</source>
+        <translation>Подключено (%1, %2)</translation>
+    </message>
+    <message>
         <source>Connected (no other OctoMX users found yet)</source>
         <translation>Подключено (других пользователей OctoMX пока не найдено)</translation>
     </message>
@@ -6014,6 +6034,10 @@
         <translation>Отказано: отдача только пользователям из избранного</translation>
     </message>
     <message>
+        <source>Different size: this download is %1 bytes, this user has %2 bytes</source>
+        <translation>Другой размер: у загрузки %1 Б, у этого пользователя %2 Б</translation>
+    </message>
+    <message>
         <source>Encryption (TLS)</source>
         <translation>Шифрование (TLS)</translation>
     </message>
@@ -6060,6 +6084,10 @@
     <message>
         <source>File not shared</source>
         <translation>Файл не в общем доступе</translation>
+    </message>
+    <message>
+        <source>File not shared any more</source>
+        <translation>Файл больше не в общем доступе</translation>
     </message>
     <message>
         <source>Finished (the user has it already)</source>
@@ -6190,6 +6218,10 @@
         <translation>Вход...</translation>
     </message>
     <message>
+        <source>Looking for nodes...</source>
+        <translation>Поиск узлов...</translation>
+    </message>
+    <message>
         <source>LowID peer and we are LowID / offline</source>
         <translation>Пир с LowID, а мы тоже с LowID / не в сети</translation>
     </message>
@@ -6206,8 +6238,20 @@
         <translation>Нужны имя пользователя и пароль (Настройки, Soulseek)</translation>
     </message>
     <message>
+        <source>Network is off</source>
+        <translation>Сеть выключена</translation>
+    </message>
+    <message>
+        <source>No hash values</source>
+        <translation>Нет хешей</translation>
+    </message>
+    <message>
         <source>No identity (no profile directory)</source>
         <translation>Нет идентификационных данных (нет папки профиля)</translation>
+    </message>
+    <message>
+        <source>No longer shared</source>
+        <translation>Больше не в общем доступе</translation>
     </message>
     <message>
         <source>No needed parts</source>
@@ -6258,6 +6302,14 @@
         <translation>Нет слотов отдачи</translation>
     </message>
     <message>
+        <source>Nodes</source>
+        <translation>Узлы</translation>
+    </message>
+    <message>
+        <source>None yet</source>
+        <translation>Пока нет</translation>
+    </message>
+    <message>
         <source>Not a OctoMX user.</source>
         <translation>Не пользователь OctoMX.</translation>
     </message>
@@ -6278,8 +6330,24 @@
         <translation>Сейчас не нужен (остальное приходит от других)</translation>
     </message>
     <message>
+        <source>Not reachable now</source>
+        <translation>Сейчас недоступен</translation>
+    </message>
+    <message>
         <source>Not ready</source>
         <translation>Не готово</translation>
+    </message>
+    <message>
+        <source>Not used: it has the file at another size</source>
+        <translation>Не используется: у него файл другого размера</translation>
+    </message>
+    <message>
+        <source>Not used: it sent wrong data</source>
+        <translation>Не используется: прислал неверные данные</translation>
+    </message>
+    <message>
+        <source>Not used: its hash values were for another size</source>
+        <translation>Не используется: его хеши рассчитаны на другой размер</translation>
     </message>
     <message>
         <source>Obfuscation</source>
@@ -6318,6 +6386,14 @@
         <translation>Подключенные пользователи OctoMX</translation>
     </message>
     <message>
+        <source>Off while &quot;Only over I2P&quot; is chosen: ed3k is an open network and would show your address</source>
+        <translation>Выключено, пока выбрано «Только через I2P»: в открытой сети ed3k ваш адрес был бы виден</translation>
+    </message>
+    <message>
+        <source>Off while a proxy is set: ed3k works over UDP only, which cannot go through the proxy</source>
+        <translation>Выключено, пока задан прокси: ed3k работает только по UDP, а UDP не проходит через прокси</translation>
+    </message>
+    <message>
         <source>Offline (%1)</source>
         <translation>Не в сети (%1)</translation>
     </message>
@@ -6334,6 +6410,10 @@
         <translation>Нажмите «Войти» (Настройки, Soulseek), чтобы использовать новые имя пользователя и пароль</translation>
     </message>
     <message>
+        <source>Protocol error</source>
+        <translation>Ошибка протокола</translation>
+    </message>
+    <message>
         <source>Proxy error: %1</source>
         <translation>Ошибка прокси: %1</translation>
     </message>
@@ -6342,12 +6422,24 @@
         <translation>Очередь заполнена</translation>
     </message>
     <message>
+        <source>Queue is full</source>
+        <translation>Очередь заполнена</translation>
+    </message>
+    <message>
+        <source>Queue is full, asks again later</source>
+        <translation>Очередь заполнена, повторный запрос позже</translation>
+    </message>
+    <message>
         <source>Queued (%1)</source>
         <translation>В очереди (%1)</translation>
     </message>
     <message>
         <source>Queued (position %1 of %2)</source>
         <translation>В очереди (место %1 из %2)</translation>
+    </message>
+    <message>
+        <source>Ready (another download of this user has the turn)</source>
+        <translation>Готово (у этого пользователя сейчас очередь другой загрузки)</translation>
     </message>
     <message>
         <source>Ready (no range support)</source>
@@ -6360,6 +6452,10 @@
     <message>
         <source>Redirect without a Location header</source>
         <translation>Перенаправление без заголовка Location</translation>
+    </message>
+    <message>
+        <source>Refused</source>
+        <translation>Отклонено</translation>
     </message>
     <message>
         <source>Refused by the user</source>
@@ -6380,6 +6476,10 @@
     <message>
         <source>Requesting hashset...</source>
         <translation>Запрос набора хешей...</translation>
+    </message>
+    <message>
+        <source>Sent wrong data</source>
+        <translation>Прислал неверные данные</translation>
     </message>
     <message>
         <source>Server busy for too long</source>
@@ -6438,8 +6538,16 @@
         <translation>Источник не готов (%1)</translation>
     </message>
     <message>
+        <source>Specification</source>
+        <translation>Спецификация</translation>
+    </message>
+    <message>
         <source>Stalled: no data for %1 s</source>
         <translation>Застой: нет данных %1 с</translation>
+    </message>
+    <message>
+        <source>Stopped</source>
+        <translation>Остановлено</translation>
     </message>
     <message>
         <source>Stopped by the other side: %1</source>
@@ -6602,6 +6710,10 @@
         <translation>Этот торрент уже есть в списке, только через I2P</translation>
     </message>
     <message>
+        <source>This user is busy sending hash values, asks again in %1</source>
+        <translation>Пользователь занят выдачей хешей, повторный запрос через %1</translation>
+    </message>
+    <message>
         <source>Timed Out (Waiting for Network Reply) - %1</source>
         <translation>Время ожидания истекло (нет ответа сети): %1</translation>
     </message>
@@ -6644,6 +6756,10 @@
     <message>
         <source>UDP connect-back received</source>
         <translation>Получено обратное UDP-подключение</translation>
+    </message>
+    <message>
+        <source>Unable to connect</source>
+        <translation>Не удалось подключиться</translation>
     </message>
     <message>
         <source>Unexpected HTTP %1</source>
@@ -6694,8 +6810,20 @@
         <translation>Ожидание обратного подключения...</translation>
     </message>
     <message>
+        <source>Waiting for its turn at this user</source>
+        <translation>Ожидание своей очереди у этого пользователя</translation>
+    </message>
+    <message>
         <source>Waiting until %1, so that your two identities are not seen to follow each other</source>
         <translation>Ожидание до %1, чтобы две ваши личности не появлялись в сети одна за другой</translation>
+    </message>
+    <message>
+        <source>Waiting: another download asks this user first</source>
+        <translation>Ожидание: другая загрузка обращается к этому пользователю первой</translation>
+    </message>
+    <message>
+        <source>Waiting: another download of this user has the turn</source>
+        <translation>Ожидание: у этого пользователя сейчас очередь другой загрузки</translation>
     </message>
     <message>
         <source>Welcome to your new room</source>
@@ -6704,6 +6832,10 @@
     <message>
         <source>Works, one index does not answer</source>
         <translation>Работает, один индекс не отвечает</translation>
+    </message>
+    <message>
+        <source>Wrong hash values</source>
+        <translation>Неверные хеши</translation>
     </message>
     <message>
         <source>Wrong password: this user name belongs to somebody already</source>
@@ -6918,6 +7050,10 @@
         <translation>тайм-аут загрузки</translation>
     </message>
     <message>
+        <source>draft %1, wire version %2</source>
+        <translation>черновик %1, версия протокола %2</translation>
+    </message>
+    <message>
         <source>eD2k client UDP and Kad</source>
         <translation>UDP клиента eD2k и Kad</translation>
     </message>
@@ -6932,6 +7068,34 @@
     <message>
         <source>eMule protocol obfuscation hides the content of eD2k connections from simple filtering by a provider. Servers without an obfuscation port and peers whose user hash is unknown are reached plain unless obfuscation is required. It does not hide your IP address and it is not anonymity.</source>
         <translation>Маскировка протокола eMule скрывает содержимое соединений eD2k от простой фильтрации у провайдера. К серверам без порта маскировки и к пирам с неизвестным хешем пользователя подключение идет без шифрования, если маскировка не обязательна. Она не скрывает ваш IP-адрес и не дает анонимности.</translation>
+    </message>
+    <message>
+        <source>ed3k (QUIC)</source>
+        <translation>ed3k (QUIC)</translation>
+    </message>
+    <message>
+        <source>ed3k is a preview: a later draft may need a newer OctoMX.</source>
+        <translation>ed3k пока в предварительной версии: для более позднего черновика может понадобиться более новая версия OctoMX.</translation>
+    </message>
+    <message>
+        <source>ed3k needs an IPv4 address</source>
+        <translation>Для ed3k нужен IPv4-адрес</translation>
+    </message>
+    <message>
+        <source>ed3k node links are not downloads: paste them into the OctoMX window</source>
+        <translation>Ссылки на узлы ed3k не являются загрузками: вставьте их в окно OctoMX</translation>
+    </message>
+    <message>
+        <source>ed3k nodes</source>
+        <translation>Узлы ed3k</translation>
+    </message>
+    <message>
+        <source>ed3k nodes reached this port without being asked to</source>
+        <translation>Узлы ed3k обратились к этому порту без запроса</translation>
+    </message>
+    <message>
+        <source>ed3k starts from a list of nodes built into OctoMX, from eD2k users who also run ed3k and from the node links in Settings &gt; ed3k. None of them has answered yet: the list may be out of date, or this network may block UDP. ed3k keeps trying; the other networks are not affected.</source>
+        <translation>ed3k начинает работу со списка узлов, встроенного в OctoMX, с пользователей eD2k, у которых тоже работает ed3k, и со ссылок на узлы в разделе «Настройки» &gt; «ed3k». Пока никто из них не ответил: возможно, список устарел или эта сеть блокирует UDP. ed3k продолжает попытки; на другие сети это не влияет.</translation>
     </message>
     <message>
         <source>empty query</source>
@@ -7020,6 +7184,10 @@
     <message>
         <source>in</source>
         <translation>вх.</translation>
+    </message>
+    <message>
+        <source>in touch with the ed3k network</source>
+        <translation>есть связь с сетью ed3k</translation>
     </message>
     <message>
         <source>incoming connection (%1)</source>
@@ -7154,6 +7322,10 @@
         <translation>нет хеша eD2k</translation>
     </message>
     <message>
+        <source>no identity key</source>
+        <translation>нет ключа идентификации</translation>
+    </message>
+    <message>
         <source>no keyword of at least 3 characters</source>
         <translation>нет ключевого слова длиной от 3 символов</translation>
     </message>
@@ -7206,12 +7378,20 @@
         <translation>не привязан</translation>
     </message>
     <message>
+        <source>not confirmed from outside yet; for now through %1</source>
+        <translation>извне пока не подтвержден; сейчас через: %1</translation>
+    </message>
+    <message>
         <source>not connected: %1</source>
         <translation>не подключено: %1</translation>
     </message>
     <message>
         <source>not connected: not this computer (MX_LOOPBACK_ONLY)</source>
         <translation>не подключено: не этот компьютер (MX_LOOPBACK_ONLY)</translation>
+    </message>
+    <message>
+        <source>not enough ed3k nodes have reported yet</source>
+        <translation>отчиталось еще недостаточно узлов ed3k</translation>
     </message>
     <message>
         <source>not listening</source>
@@ -7592,6 +7772,22 @@
     <message>
         <source>you are not connected to the OctoMX network</source>
         <translation>вы не подключены к сети OctoMX</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n index node(s)</source>
+        <translation>
+            <numerusform>%n индексный узел</numerusform>
+            <numerusform>%n индексных узла</numerusform>
+            <numerusform>%n индексных узлов</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n relay(s)</source>
+        <translation>
+            <numerusform>%n ретранслятор</numerusform>
+            <numerusform>%n ретранслятора</numerusform>
+            <numerusform>%n ретрансляторов</numerusform>
+        </translation>
     </message>
     <message numerus="yes">
         <source>%1 of %n files offered</source>
@@ -8063,6 +8259,10 @@
         <translation>Скопировать magnet-ссылку на этот файл, чтобы вставить ее в сообщение или другую программу</translation>
     </message>
     <message>
+        <source>Copy an ed3k link of this file, to paste in a message or another program</source>
+        <translation>Скопировать ed3k-ссылку на этот файл, чтобы вставить ее в сообщение или другую программу</translation>
+    </message>
+    <message>
         <source>Copy an ed2k link of this file, to paste in a message or another program</source>
         <translation>Скопировать ed2k-ссылку на этот файл, чтобы вставить ее в сообщение или другую программу</translation>
     </message>
@@ -8259,6 +8459,34 @@
 </context>
 <context>
     <name>QObject</name>
+    <message>
+        <source>Search, download and share on ed3k too. A preview: its specification is a draft and can still change.</source>
+        <translation>Искать, скачивать и открывать доступ к файлам также в ed3k. Предварительная версия: спецификация пока черновая и может измениться.</translation>
+    </message>
+    <message>
+        <source>The UDP port other ed3k users connect to. With 0 it is the number of the eD2k TCP port, where eD2k users who also run ed3k look for you. A change reconnects ed3k at once.</source>
+        <translation>UDP-порт, к которому подключаются другие пользователи ed3k. При 0 используется номер TCP-порта eD2k: там вас ищут пользователи eD2k, у которых тоже работает ed3k. После изменения ed3k сразу переподключается.</translation>
+    </message>
+    <message>
+        <source>ed3k starts from a list of nodes built into OctoMX. Add here ed3k:node links of nodes you know; separate several with ;. A node list file (.ed3knod) is imported on the Networks page, Import .MET.</source>
+        <translation>ed3k начинает работу со списка узлов, встроенного в OctoMX. Добавьте здесь ссылки ed3k:node на известные вам узлы; несколько ссылок разделяйте символом ;. Файл списка узлов (.ed3knod) импортируется на странице «Сети» кнопкой «Импорт .MET».</translation>
+    </message>
+    <message>
+        <source>Web addresses ed3k fetches signed node lists from when it finds fewer than 10 nodes, at most every 6 hours: the ed3k:nodes links you said yes to. Separate several with ;.</source>
+        <translation>Веб-адреса, с которых ed3k получает подписанные списки узлов, когда находит меньше 10 узлов, не чаще раза в 6 часов: ссылки ed3k:nodes, которые вы одобрили. Несколько адресов разделяйте символом ;.</translation>
+    </message>
+    <message>
+        <source>While ed3k knows few nodes, eD2k users whose user hash shows that they also run ed3k are asked over ed3k for more.</source>
+        <translation>Пока ed3k знает мало узлов, у пользователей eD2k, хеш пользователя которых показывает, что у них тоже работает ed3k, через ed3k запрашиваются новые узлы.</translation>
+    </message>
+    <message>
+        <source>Help carry the ed3k network: while other users can reach you from outside (an open port), you keep part of its search index, pass on their connection requests and test their ports. It takes some memory and bandwidth, with limits. Behind a router without an open port it does nothing.</source>
+        <translation>Помогать работе сети ed3k: пока другие пользователи могут связаться с вами извне (открытый порт), вы храните часть ее поискового индекса, передаете их запросы на подключение и проверяете их порты. Это требует немного памяти и трафика, в пределах ограничений. За маршрутизатором без открытого порта этот режим ничего не делает.</translation>
+    </message>
+    <message>
+        <source>Keep the names and addresses other ed3k users publish to you and answer their searches, as an eD2k server does. Never their files.</source>
+        <translation>Хранить имена и адреса, которые публикуют у вас другие пользователи ed3k, и отвечать на их поиски, как это делает сервер eD2k. Сами файлы никогда не хранятся.</translation>
+    </message>
     <message>
         <source>Preview...</source>
         <translation>Предпросмотр...</translation>
@@ -9930,6 +10158,46 @@ Now: %2</source>
         <translation>Маскировать соединения, если обе стороны это поддерживают</translation>
     </message>
     <message>
+        <source>ed3k (preview)</source>
+        <translation>ed3k (предварительная версия)</translation>
+    </message>
+    <message>
+        <source>ed3k Network (preview)</source>
+        <translation>Сеть ed3k (предварительная версия)</translation>
+    </message>
+    <message>
+        <source>A new network by eMule developers. This is a preview: its rules are a draft and can still change, and OctoMX may then need an update to stay in touch.</source>
+        <translation>Новая сеть от разработчиков eMule. Это предварительная версия: правила сети пока черновые и могут измениться, и тогда OctoMX может понадобиться обновление, чтобы оставаться на связи.</translation>
+    </message>
+    <message>
+        <source>Enable ed3k (preview)</source>
+        <translation>Включить ed3k (предварительная версия)</translation>
+    </message>
+    <message>
+        <source>(0 = same as the eD2k TCP port)</source>
+        <translation>(0 = номер TCP-порта eD2k)</translation>
+    </message>
+    <message>
+        <source>Your own first nodes (ed3k:node links, separated by ;)</source>
+        <translation>Свои начальные узлы (ссылки ed3k:node, через ;)</translation>
+    </message>
+    <message>
+        <source>Node list sources (ed3k:nodes links, separated by ;)</source>
+        <translation>Источники списков узлов (ссылки ed3k:nodes, через ;)</translation>
+    </message>
+    <message>
+        <source>Find nodes through eD2k users who also run ed3k</source>
+        <translation>Искать узлы через пользователей eD2k, у которых тоже работает ed3k</translation>
+    </message>
+    <message>
+        <source>Act as an ed3k router</source>
+        <translation>Работать опорным узлом ed3k</translation>
+    </message>
+    <message>
+        <source>Keep an index for other ed3k users</source>
+        <translation>Вести индекс для других пользователей ed3k</translation>
+    </message>
+    <message>
         <source>HTTP / Web Sources</source>
         <translation>HTTP и веб-источники</translation>
     </message>
@@ -10422,8 +10690,8 @@ Now: %2</source>
         <translation>Сети для поиска (пусто = все включенные; через ;)</translation>
     </message>
     <message>
-        <source>Names: Overlay, BitTorrent, eD2k, Kad, Gnutella, Soulseek, HTTP, Web, Rats.</source>
-        <translation>Имена: Overlay, BitTorrent, eD2k, Kad, Gnutella, Soulseek, HTTP, Web, Rats.</translation>
+        <source>Names: Overlay, BitTorrent, eD2k, Kad, Gnutella, Soulseek, HTTP, Web, Rats, ed3k.</source>
+        <translation>Названия: Overlay, BitTorrent, eD2k, Kad, Gnutella, Soulseek, HTTP, Web, Rats, ed3k.</translation>
     </message>
     <message>
         <source>Hide results with these extensions (separated by ;)</source>
@@ -14303,6 +14571,38 @@ Close it and start it again to see the new language.</source>
     <message>
         <source>Soulseek account the user logged in with</source>
         <translation>Учетная запись Soulseek, под которой выполнен вход</translation>
+    </message>
+    <message>
+        <source>Enable the ed3k network (preview)</source>
+        <translation>Включить сеть ed3k (предварительная версия)</translation>
+    </message>
+    <message>
+        <source>ed3k port (UDP; 0 = the number of the eD2k TCP port)</source>
+        <translation>Порт ed3k (UDP; 0 = номер TCP-порта eD2k)</translation>
+    </message>
+    <message>
+        <source>ed3k first nodes (ed3k:node links)</source>
+        <translation>Начальные узлы ed3k (ссылки ed3k:node)</translation>
+    </message>
+    <message>
+        <source>ed3k node list sources (ed3k:nodes links)</source>
+        <translation>Источники списков узлов ed3k (ссылки ed3k:nodes)</translation>
+    </message>
+    <message>
+        <source>Find ed3k nodes through eD2k users who also run ed3k</source>
+        <translation>Искать узлы ed3k через пользователей eD2k, у которых тоже работает ed3k</translation>
+    </message>
+    <message>
+        <source>Keep an ed3k index for other users</source>
+        <translation>Вести индекс ed3k для других пользователей</translation>
+    </message>
+    <message>
+        <source>Act as an ed3k router (only while reachable from outside)</source>
+        <translation>Работать опорным узлом ed3k (только при доступности извне)</translation>
+    </message>
+    <message>
+        <source>ed3k record kinds a router declines (numbers; operator setting)</source>
+        <translation>Типы записей ed3k, которые отклоняет опорный узел (номера; настройка оператора)</translation>
     </message>
     <message>
         <source>Enable HTTP/FTP sources</source>
@@ -18389,6 +18689,38 @@ Resume continues this download from its data (its link is known).</source>
         <translation>Подключение...</translation>
     </message>
     <message>
+        <source>Not an ed3k node link OctoMX can use: %1</source>
+        <translation>Эту ссылку на узел ed3k OctoMX использовать не может: %1</translation>
+    </message>
+    <message>
+        <source>ed3k node added to your first nodes: %1</source>
+        <translation>Узел ed3k добавлен в ваши начальные узлы: %1</translation>
+    </message>
+    <message>
+        <source>Not an ed3k node list link OctoMX can use: %1</source>
+        <translation>Эту ссылку на список узлов ed3k OctoMX использовать не может: %1</translation>
+    </message>
+    <message>
+        <source>ed3k Node Lists</source>
+        <translation>Списки узлов ed3k</translation>
+    </message>
+    <message>
+        <source>Fetch ed3k node lists from %1 when ed3k finds too few nodes?</source>
+        <translation>Получать списки узлов ed3k с %1, когда ed3k находит слишком мало узлов?</translation>
+    </message>
+    <message>
+        <source>Accept only if you trust whoever gave you this link: these lists choose the first ed3k users OctoMX connects to. You can remove the source in Settings &gt; ed3k.</source>
+        <translation>Соглашайтесь, только если доверяете тому, кто дал вам эту ссылку: эти списки определяют первых пользователей ed3k, к которым подключается OctoMX. Удалить источник можно в разделе «Настройки» &gt; «ed3k».</translation>
+    </message>
+    <message>
+        <source>Use This Source</source>
+        <translation>Использовать этот источник</translation>
+    </message>
+    <message>
+        <source>ed3k node list source added: %1</source>
+        <translation>Источник списков узлов ed3k добавлен: %1</translation>
+    </message>
+    <message>
         <source>Offline</source>
         <translation>Не в сети</translation>
     </message>
@@ -18767,10 +19099,6 @@ Resume continues this download from its data (its link is known).</source>
         <translation>Скачать список серверов eD2k по этому адресу:</translation>
     </message>
     <message>
-        <source>Server lists (*.met *.met.gz *.txt *.dat);;All files (*)</source>
-        <translation>Списки серверов (*.met *.met.gz *.txt *.dat);;Все файлы (*)</translation>
-    </message>
-    <message>
         <source>%1 is not a server list OctoMX can read.</source>
         <translation>%1 не является списком серверов, который OctoMX может прочитать.</translation>
     </message>
@@ -18800,6 +19128,22 @@ Resume continues this download from its data (its link is known).</source>
             <numerusform>%n входящее вторичное подключение</numerusform>
             <numerusform>%n входящих вторичных подключения</numerusform>
             <numerusform>%n входящих вторичных подключений</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Server and node lists (*.met *.met.gz *.txt *.dat *.ed3knod);;All files (*)</source>
+        <translation>Списки серверов и узлов (*.met *.met.gz *.txt *.dat *.ed3knod);;Все файлы (*)</translation>
+    </message>
+    <message>
+        <source>%1 is not an ed3k node list OctoMX can use.</source>
+        <translation>%1 не является списком узлов ed3k, который OctoMX может использовать.</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n ed3k node(s) imported.</source>
+        <translation>
+            <numerusform>Импортирован %n узел ed3k.</numerusform>
+            <numerusform>Импортированы %n узла ed3k.</numerusform>
+            <numerusform>Импортировано %n узлов ed3k.</numerusform>
         </translation>
     </message>
     <message numerus="yes">
@@ -19626,6 +19970,10 @@ Use the name &quot;%2&quot; instead?</source>
         <translation>Soulseek</translation>
     </message>
     <message>
+        <source>ed3k (preview)</source>
+        <translation>ed3k (предварительная версия)</translation>
+    </message>
+    <message>
         <source>Web Torrent Indexes</source>
         <translation>Веб-индексы торрентов</translation>
     </message>
@@ -19914,6 +20262,10 @@ The file is larger than the download, cannot be read, or is already used by anot
     <message>
         <source>Copy Magnet Link</source>
         <translation>Копировать magnet-ссылку</translation>
+    </message>
+    <message>
+        <source>Copy ed3k Link</source>
+        <translation>Копировать ed3k-ссылку</translation>
     </message>
     <message>
         <source>Copy ed2k Link</source>
@@ -20315,6 +20667,10 @@ The file is larger than the download, cannot be read, or is already used by anot
         <translation>Торрент-сеть rats-search</translation>
     </message>
     <message>
+        <source>ed3k (preview, its rules can still change)</source>
+        <translation>ed3k (предварительная версия, правила еще могут измениться)</translation>
+    </message>
+    <message>
         <source>Search, download and share on this network too. Untick it to leave it out completely; its page in Settings can turn it on again.</source>
         <translation>Использовать и эту сеть для поиска, загрузок и общего доступа. Снимите флажок, чтобы полностью отказаться от нее; снова включить ее можно на ее странице в настройках.</translation>
     </message>
@@ -20660,6 +21016,10 @@ Incoming files:  %6</source>
     <message>
         <source>Copy Magnet Link</source>
         <translation>Копировать magnet-ссылку</translation>
+    </message>
+    <message>
+        <source>Copy ed3k Link</source>
+        <translation>Копировать ed3k-ссылку</translation>
     </message>
     <message>
         <source>Copy ed2k Link</source>
@@ -21587,6 +21947,10 @@ Everything is then downloaded again from zero, with the same sources, folder, na
     <message>
         <source>Copy Magnet Link</source>
         <translation>Копировать magnet-ссылку</translation>
+    </message>
+    <message>
+        <source>Copy ed3k Link</source>
+        <translation>Копировать ed3k-ссылку</translation>
     </message>
     <message>
         <source>Copy ed2k Link</source>

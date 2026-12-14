@@ -80,6 +80,7 @@ const Entry kEntries[] = {
     {"Open Containing Folder", QT_TRANSLATE_NOOP("MenuTips", "Show the file in its folder in the file manager")},
     {"Open Folder", QT_TRANSLATE_NOOP("MenuTips", "Show this folder in the file manager")},
     {"Copy Magnet Link", QT_TRANSLATE_NOOP("MenuTips", "Copy a magnet link of this file, to paste in a message or another program")},
+    {"Copy ed3k Link", QT_TRANSLATE_NOOP("MenuTips", "Copy an ed3k link of this file, to paste in a message or another program")},
     {"Copy ed2k Link", QT_TRANSLATE_NOOP("MenuTips", "Copy an ed2k link of this file, to paste in a message or another program")},
     {"Copy Name", QT_TRANSLATE_NOOP("MenuTips", "Copy the name of this row to the clipboard")},
     // users (every list with users)

@@ -79,7 +79,7 @@ They are shown translated; the log, the problem report, the local API and mxcli 
 reports from every user can be read. A message that comes from outside the program (a server's, a peer's or
 a tracker's text, an error of the operating system) is shown as it arrived, so it may appear in English, and a
 line that holds such a message may stay partly or wholly English when the program cannot tell its own words
-from the message's: this is accepted for now (6.00 and 6.01). The windows, menus, Settings, the Setup Wizard, the dialogs
+from the message's: this is accepted for now (6.00 to 6.02). The windows, menus, Settings, the Setup Wizard, the dialogs
 and the program's own status words and counts are always in your language. The context `Settings` holds the names of the settings (the Advanced
 page, the restart notice). The context `Format` holds units and short time words.
 

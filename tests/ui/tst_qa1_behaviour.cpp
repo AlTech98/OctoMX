@@ -9,6 +9,7 @@
 #include <QtWidgets/QMessageBox>
 
 #include "mx/services.h"
+#include "mx/settings_keys.h"
 #include "ui/hotlist_pane.h"
 #include "ui/kit/list_view.h"
 #include "ui/kit/widgets.h"
@@ -258,6 +259,98 @@ private slots:
         QCOMPARE(d.autoFindSourcesMin, 30);
         QCOMPARE(d.autoEnterQueue, 5);
         QTRY_VERIFY(l->model()->index(0, 1).data().toString().endsWith(QStringLiteral("30m - 5")));
+    }
+
+    // [ed3k-1] with ed3k off nothing of it shows: no "Copy ed3k Link" in the download and search menus, no ed3k in
+    // the networks a new search tab offers; with it on, both are there
+    void ed3kItemsOnlyWhileOn()
+    {
+        Settings *st = m_app.core->settings();
+        MainWindow *mw = m_app.mw;
+        const auto downloadMenu = [&] {
+            mw->showPage(QStringLiteral("transfers"));
+            auto *tp = qobject_cast<TransfersPage *>(mw->page(QStringLiteral("transfers")));
+            MxListView *l = tp->downloadList();
+            const QModelIndex first = l->model()->index(0, 0);
+            l->selectionModel()->select(first, QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
+            tp->showDownloadMenu(first, QPoint(5, 5));
+            QTest::qWait(10);
+            QMenu *menu = uib::openMenu();
+            const bool magnet = uib::menuAction(menu, QStringLiteral("Copy Magnet Link")), ed3k = uib::menuAction(menu, QStringLiteral("Copy ed3k Link"));
+            uib::closeMenus();
+            return magnet ? (ed3k ? 2 : 1) : 0;
+        };
+        const auto searchMenu = [&] {
+            SearchTab *t = searchArtist();
+            t->showContextMenu(t->list()->model()->index(0, 0), QPoint(5, 5));
+            QTest::qWait(10);
+            QMenu *menu = uib::openMenu();
+            const bool magnet = uib::menuAction(menu, QStringLiteral("Copy Magnet Link")), ed3k = uib::menuAction(menu, QStringLiteral("Copy ed3k Link"));
+            uib::closeMenus();
+            return magnet ? (ed3k ? 2 : 1) : 0;
+        };
+        const auto tabOffersEd3k = [&] {
+            mw->showPage(QStringLiteral("search"));
+            auto *sp = qobject_cast<SearchPage *>(mw->page(QStringLiteral("search")));
+            SearchTab *t = sp->newTab();
+            auto *b = t->findChild<MenuButton *>(QStringLiteral("searchNetworks"));
+            bool found = false;
+            for (QAction *a : b->menu()->actions()) found = found || a->text().contains(QStringLiteral("ed3k"));
+            sp->closeTab(t);
+            return found;
+        };
+        QVERIFY(st->b(keys::ed3k::Enabled));                // [ed3k-12] on by default
+        st->setValue(keys::ed3k::Enabled, false);
+        QCOMPARE(downloadMenu(), 1);
+        QCOMPARE(searchMenu(), 1);
+        QVERIFY(!tabOffersEd3k());
+        st->setValue(keys::ed3k::Enabled, true);
+        QCOMPARE(downloadMenu(), 2);
+        QCOMPARE(searchMenu(), 2);
+        QVERIFY(tabOffersEd3k());
+    }
+
+    // [ed3k-12] ed3k bootstrap.md 3 "MUST ask": an ed3k:nodes link is used only after the user accepted it, with the
+    // host shown; an ed3k:node link joins the first nodes; neither starts a download
+    void ed3kNodeLinksAsk()
+    {
+        MainWindow *mw = m_app.mw;
+        Settings *st = m_app.core->settings();
+        st->setValue(keys::ed3k::NodeSources, QStringList());
+        st->setValue(keys::ed3k::Nodes, QStringList());
+        const QString key = QString(51, QLatin1Char('b')) + QLatin1Char('a');   // the spare bits 0
+        const QString link = QStringLiteral("ed3k:nodes?url=https%3A%2F%2Fnodes.example%2Flist&key=") + key;
+        QStringList asked;
+        bool answer = false;
+        MainWindow::s_nodeSourceHook = [&](const QString &host) {
+            asked << host;
+            return answer;
+        };
+        const int rows = mw->findChild<TransfersPage *>() ? mw->findChild<TransfersPage *>()->downloadList()->model()->rowCount() : -1;
+        mw->addLinks({link});
+        QTRY_COMPARE(asked, QStringList{QStringLiteral("nodes.example")});
+        QVERIFY(st->sl(keys::ed3k::NodeSources).isEmpty());   // Cancel: nothing kept
+        answer = true;
+        mw->addLinks({link});
+        QTRY_COMPARE(asked.size(), 2);
+        QCOMPARE(st->sl(keys::ed3k::NodeSources), QStringList{QStringLiteral("ed3k:nodes?url=https%3A%2F%2Fnodes.example%2Flist&key=") + key});
+        QVERIFY(mw->notice().contains(QStringLiteral("nodes.example")));
+        mw->addLinks({QStringLiteral("ed3k:nodes?url=http%3A%2F%2Fnodes.example%2Flist&key=") + key});   // not HTTPS: not asked
+        QTest::qWait(50);
+        QCOMPARE(asked.size(), 2);
+        const QString node = QStringLiteral("ed3k:node?id=00112233445566778899aabbccddeeff&ep=192.0.2.1:4662");
+        mw->addLinks({node});
+        QCOMPARE(st->sl(keys::ed3k::Nodes), QStringList{node});
+        if (rows >= 0) QCOMPARE(mw->findChild<TransfersPage *>()->downloadList()->model()->rowCount(), rows);
+        // review 2, Low 1: a link that does not parse is shown without control, bidi or zero-width characters
+        const QString hostile = QStringLiteral("ed3k:node?id=zz\u202Egpj.exe\u200B\u2066x\ny\u0007z");
+        mw->addEd3kNodeLink(hostile);
+        QVERIFY2(mw->notice().endsWith(QStringLiteral("ed3k:node?id=zzgpj.exexyz")), qPrintable(mw->notice()));
+        mw->askEd3kNodeSource(QStringLiteral("ed3k:nodes?url=\u202Ehttps"));
+        QVERIFY2(mw->notice().endsWith(QStringLiteral("ed3k:nodes?url=https")), qPrintable(mw->notice()));
+        MainWindow::s_nodeSourceHook = nullptr;
+        st->setValue(keys::ed3k::NodeSources, QStringList());
+        st->setValue(keys::ed3k::Nodes, QStringList());
     }
 
     void floatAndDockBack()

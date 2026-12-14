@@ -489,7 +489,8 @@ Fields:
   out. An index that is not in the list: `400 file`.
 * `link` instead of `search` and `result`: a `magnet:?` link, an `ed2k://` link or an `http://` /
   `https://` link (a web server, or a `.torrent` file there). Nothing else: no local file, no `file:`,
-  no `ftp:` (`400 link`). `files` cannot go with a link (the file list is not known yet): change the
+  no `ftp:`, no `ed3k:node` or `ed3k:nodes` link (`400 link`; a source of ed3k node lists is taken only in
+  the window, after the user accepted it [ed3k-12]). `files` cannot go with a link (the file list is not known yet): change the
   wanted files later with `POST /api/v1/downloads/<id>`.
 * `paused`: `true` = it is added paused (nothing is fetched until `resume`).
 * `priority`: `-1` low, `0` normal (default), `1` high.

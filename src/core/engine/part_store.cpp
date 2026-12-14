@@ -513,18 +513,18 @@ qint64 PartStore::keptBlockUnit(qint64 size)
     return u;
 }
 
-void PartStore::finalCheck(std::function<void(const FinalResult &)> done)
+void PartStore::finalCheck(std::function<void(const FinalResult &)> done, bool blake3)
 {
     auto sh = m_sh;
     const std::atomic<bool> *cancel = m_io.cancelFlag();
-    m_io.run([this, sh, cancel, done] {
+    m_io.run([this, sh, cancel, done, blake3] {
         testHold(QStringLiteral("final check"), cancel);
         FinalResult r;
         {   // [safe-1] the file is on the disk before it is checked and announced
             QMutexLocker l(&sh->mutex);
             if (sh->file && durable::syncFile(*sh->file)) durable::noteSynced(sh->path);
         }
-        hash::MultiHasher h(hash::MultiHasher::Default | hash::MultiHasher::Md5);
+        hash::MultiHasher h(hash::MultiHasher::Default | hash::MultiHasher::Md5 | (blake3 ? int(hash::MultiHasher::Blake) : 0));
         r.ok = hash::MultiHasher::hashFile(sh->path, h, cancel, {}, &r.error);
         if (r.ok) {
             r.hashes = h.hashes();

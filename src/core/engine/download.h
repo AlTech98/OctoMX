@@ -18,6 +18,7 @@
 #include "core/engine/torrent_store.h"
 #include "core/engine/verify_job.h"
 #include "mx/i2p.h"
+#include "mx/log_text.h"
 
 namespace mx {
 class Settings;
@@ -67,6 +68,9 @@ public:
     // [iss-12] the names in a folder that torrents of either session have or will write, not self's (a completion
     // there takes the next free name)
     virtual QStringList torrentNamesIn(const class Download *self, const QString &dir) const { Q_UNUSED(self) Q_UNUSED(dir) return {}; }
+    // [ed3k-1] start the download again from zero with another size (Download::noteSize); the host asks
+    // Download::sizeSwitchRefused() again when it acts; `text` is the notice to the user
+    virtual void restartWithSize(class Download *d, qint64 size, const Sentence &text) { Q_UNUSED(d) Q_UNUSED(size) Q_UNUSED(text) }
 };
 
 class HostView;
@@ -270,7 +274,19 @@ public:
     // the record and the engine-state blob the restarted download starts from: identity, place,
     // priority, wanted files, per-download options and the trusted block hashes; nothing of its data
     DownloadRecord restartRecord() const;
-    QByteArray restartBlob(bool keepTorrent) const;
+    // newSize: for a start with another size (noteSize): no block hashes; the link's size and hashes, the
+    // other size tried and the link's size confirmed go with it
+    QByteArray restartBlob(bool keepTorrent, bool newSize = false) const;
+    // [ed3k-1] the size of the link (or record) the download was made with, for its whole life; the hashes
+    // that came with it
+    qint64 linkSize() const { return m_linkSize > 0 ? m_linkSize : m_rec.size; }
+    FileHashes linkHashes() const { return m_linkHashes.isEmpty() ? m_rec.hashes : m_linkHashes; }
+    // why the download may not start again with `size` now (empty: it may); asked by noteSize and again by
+    // the host when it acts
+    QString sizeSwitchRefused(qint64 size) const;
+    bool sizeTried() const { return m_sizeTried; }
+    bool linkSizeConfirmed() const { return m_linkConfirmed; }
+    bool ownPart(const QString &path) const { return ownPartFile(path); }
     // stop everything for a restart: sources, checks, the part file (closed, pending writes dropped);
     // keepTorrent: the torrent stays in the backend, paused (its files are disposed of, then rechecked)
     void stopForRestart(bool keepTorrent);
@@ -440,10 +456,16 @@ private:
     SourceSlot *slotFor(const QString &key) const;
     void openMoreSources();
     void openSlot(SourceSlot *s);
-    void closeSlot(SourceSlot *s, bool failed, const TypedText &why);
+    void closeSlot(SourceSlot *s, bool failed, const TypedText &why, const QString &code = QString());   // code: banned / dropped by default
     void closeAllSources(const QString &code = QStringLiteral("dropped"));   // [up-1] code: RangeSource::setCloseReason
     void connectSource(SourceSlot *s);
     void onSourceState(SourceSlot *s);
+    // [ed3k-1] a source of the ed3k plugin said what size it has the file at (descriptor().extra "fileSize")
+    void noteSize(SourceSlot *s, qint64 size);
+    void sizeTrialOver();
+    bool sizeProven() const { return m_sizeProven; }
+    // another size than the link's, not proven yet: only ed3k sources, which pass on checked blocks only, are used
+    bool sizeOnTrial() const { return m_rec.size != linkSize() && !m_sizeProven; }
     void onSourceData(SourceSlot *s, qint64 off, const QByteArray &bytes);
     void onSourceFinished(SourceSlot *s, qint64 off, qint64 len, bool ok, const QString &err);
     void strike(SourceSlot *s, const TypedText &why);
@@ -586,6 +608,18 @@ private:
     bool m_repairWhole = false;                // ... the repair of damage only the whole-file checksum shows (persisted)
     qint64 m_awaitSetsUntil = 0;               // ... it waits for block hashes from the networks until then
     bool m_restartPending = false;             // restarted torrent: its old files go first (persisted)
+    // [ed3k-1] Protocol.md 12.3, a size not proven: the link's size and hashes (persisted while another size
+    // is tried); every ed3k source's size (source key -> size, this run); the other size was tried (never
+    // again; persisted); a source had the link's size (never another size; persisted); a switch is on its way;
+    // the time for the other size to be proven is over
+    qint64 m_linkSize = 0;
+    FileHashes m_linkHashes;
+    QHash<QString, qint64> m_sizeVotes;
+    bool m_sizeTried = false, m_linkConfirmed = false, m_sizeSwitching = false, m_trialOver = false;
+    qint64 m_trialAt = 0;   // [ed3k-12] when the size on trial was started (ms since 1970, saved): a restart does not extend it
+    // [ed3k-1] the ed3k plugin checked the final block under the root with the size in use (12.3): descriptor()
+    // extra "sizeProven" of an ed3k source (persisted)
+    bool m_sizeProven = false;
     std::unique_ptr<TorrentStore> m_torrent;
     QString m_torrentId;
     QString m_pendingTorrentUrl;

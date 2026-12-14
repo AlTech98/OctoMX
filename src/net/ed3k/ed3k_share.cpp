@@ -1,0 +1,1336 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "ed3k_share.h"
+
+#include <QtCore/QCoreApplication>
+#include <QtCore/QDateTime>
+#include <QtCore/QDir>
+#include <QtCore/QElapsedTimer>
+#include <QtCore/QFile>
+#include <QtCore/QFileInfo>
+#include <QtCore/QRandomGenerator>
+#include <QtCore/QSaveFile>
+#include <cctype>
+
+#include "ed3k_words.h"
+#include "mx/background.h"
+#include "mx/upload_slots.h"
+#include "mxhash/blake3.h"
+
+namespace mx::ed3k {
+
+namespace {
+constexpr qint64 kSec = 1000, kMin = 60 * kSec, kHour = 60 * kMin;
+
+// FileRequest.have: LSB first, missing bits 0; the complete file has every piece's bit
+bool complete(const QByteArray &have, qint64 size)
+{
+    const qint64 pieces = (size + kPiece - 1) / kPiece;
+    if (pieces <= 0 || have.size() * 8 < pieces) return false;
+    for (qint64 p = 0; p < pieces; ++p)
+        if (!(quint8(have[p / 8]) & (1 << (p % 8)))) return false;
+    return true;
+}
+
+constexpr int kMaxOutstanding = 16;
+} // namespace
+
+// ---------------------------------------------------------------- the trees of shared files
+ShareIndex::ShareIndex(LibraryAccess *lib, const QString &dir, QObject *parent)
+    : QObject(parent), m_lib(lib), m_dir(dir), m_stop(std::make_shared<std::atomic_bool>(false))
+{
+    m_pool.setMaxThreadCount(2);
+    m_hashPool.setMaxThreadCount(1);
+    m_changeSoon.setSingleShot(true);
+    m_changeSoon.setInterval(1000);
+    connect(&m_changeSoon, &QTimer::timeout, this, &ShareIndex::changed);
+    if (m_lib) m_gate = m_lib->hashGate();
+    QDir().mkpath(QDir(m_dir).filePath(QStringLiteral("trees")));
+    QFile f(QDir(m_dir).filePath(QStringLiteral("roots.txt")));
+    if (!f.open(QIODevice::ReadOnly)) return;
+    // review 2, Low 6: a root is 64 hex digits, nothing else (QByteArray::fromHex would skip what is not one); a torn
+    // or damaged line is skipped, and the file read again in full at the next start
+    const auto hex = [](const QByteArray &h) {
+        for (const char c : h)
+            if (!std::isxdigit(static_cast<unsigned char>(c))) return false;
+        return h.size() == 64;
+    };
+    int skipped = 0;
+    while (!f.atEnd()) {
+        const QByteArray line = f.readLine(512).trimmed();
+        const QList<QByteArray> w = line.split(' ');
+        if (w.size() == 2 && !w[0].isEmpty() && hex(w[1])) m_roots.insert(w[0], QByteArray::fromHex(w[1]));
+        else if (!line.isEmpty()) ++skipped;
+    }
+    if (skipped) qDebug("ed3k: %d lines of roots.txt skipped (not a size, a hash and a root)", skipped);
+}
+
+ShareIndex::~ShareIndex()
+{
+    *m_stop = true;
+    if (m_gate) m_gate->cancel(*m_job);
+    m_pool.clear();
+    m_hashPool.clear();
+    m_pool.waitForDone();
+    m_hashPool.waitForDone();
+}
+
+// the same content has the same key, wherever the file is
+QByteArray ShareIndex::keyOf(const SharedFile &f)
+{
+    const QByteArray h = !f.hashes.sha1.isEmpty() ? f.hashes.sha1 : f.hashes.ed2k;
+    return h.isEmpty() ? QByteArray() : QByteArray::number(f.size) + '-' + h.toHex();
+}
+
+QString ShareIndex::treeFile(const QByteArray &root) const
+{
+    return QDir(m_dir).filePath(QStringLiteral("trees/") + QString::fromLatin1(root.toHex()));
+}
+
+void ShareIndex::setFiles(const QList<SharedFile> &files)
+{
+    m_files.clear();
+    m_queue.clear();
+    bool reading = false;                                      // the file read now is still in the list
+    for (const SharedFile &f : files) {
+        const QByteArray key = keyOf(f);
+        if (key.isEmpty() || f.size <= 0) continue;            // not hashed by the library yet
+        const QByteArray root = m_roots.value(key);
+        if (m_busy && !keyOf(m_reading).isEmpty() && key == keyOf(m_reading) && f.path == m_reading.path) reading = true;   // not read twice
+        else if (root.isEmpty() || (f.size > kBlock && !QFile::exists(treeFile(root)))) m_queue << f;
+        else m_files.insert(root, {root, f});
+    }
+    // review 2, Medium 1: a file no longer shared (unshared, or its torrent now only over I2P) is not read to its
+    // end, and what was read of it is not taken
+    if (m_busy && !reading && !keyOf(m_reading).isEmpty()) {
+        ++*m_readGen;
+        m_reading = {};                                        // shared again later: read again from the start
+    }
+    next();
+    emit changed();
+}
+
+// review 2, Medium 1: as the library shares it now, at the same path, size and modification time as it was read from
+// the disk; a file read through the library (no file at its path: mtime not valid) as long as the library still
+// gives its bytes (as each block's read did)
+bool ShareIndex::stillShared(const SharedFile &f, const QDateTime &mtime) const
+{
+    if (!m_lib) return false;
+    SharedFile now;
+    if (m_lib->findByHash(f.hashes, &now))
+        return now.path == f.path && now.size == f.size && (!mtime.isValid() || QFileInfo(f.path).lastModified() == mtime);
+    return !mtime.isValid() && m_lib->read(f.hashes, 0, 1).size() == 1;
+}
+
+const SharedRoot *ShareIndex::find(const QByteArray &root) const
+{
+    const auto it = m_files.constFind(root);
+    return it == m_files.constEnd() ? nullptr : &*it;
+}
+
+void ShareIndex::next()
+{
+    if (m_busy || m_queue.isEmpty() || !m_lib) return;
+    m_busy = true;
+    const SharedFile f = m_reading = m_queue.takeFirst();
+    const QPointer<ShareIndex> self(this);
+    const quint64 mine = *m_readGen;
+    m_hashPool.start([self, f, lib = m_lib, stop = m_stop, gate = m_gate, job = m_job, gen = m_readGen, mine] {
+        const auto over = [&] { return *stop || *gen != mine; };   // the program ends, or the file is not shared
+        // [ed3k-12] as the library reads the shares: the thread at idle priority for the CPU and the disk, the
+        // library's gate between two blocks, the disk cache left to other programs (background::Reader)
+        background::lowerThread(background::Level::Idle);
+        QByteArray root, values;
+        bool ok = !gate || !gate->mustWait(*job) || gate->wait(*job);
+        // the file the library shares under these hashes, read straight with the reader that leaves the disk
+        // cache alone; without a file on the disk (tests) through the library
+        SharedFile now;
+        const QString path = ok && lib->findByHash(f.hashes, &now) && now.path == f.path ? f.path : QString();
+        const QFileInfo before(path);
+        QDateTime mtime;                                         // of the file read from the disk
+        if (ok && !path.isEmpty() && before.size() == f.size) {
+            mtime = before.lastModified();
+            background::Reader in(kBlock);
+            QByteArray buf(kBlock, Qt::Uninitialized), pending;
+            QElapsedTimer clock;
+            ok = in.open(path);
+            clock.start();
+            qint64 at = 0;
+            hash::Blake3 one;
+            while (ok && !over()) {
+                if (gate && gate->mustWait(*job)) {             // paused: the file is not held open meanwhile
+                    const qint64 from = in.offset();
+                    in.close();
+                    ok = gate->wait(*job) && in.open(path, from);
+                    clock.start();
+                    if (!ok) break;
+                }
+                const qint64 got = in.read(buf.data());
+                const qint64 readUs = clock.nsecsElapsed() / 1000;
+                if (got < 0) { ok = false; break; }
+                if (got) pending.append(buf.constData(), got);
+                // whole blocks, the last one shorter
+                while (pending.size() >= kBlock || (got == 0 && !pending.isEmpty())) {
+                    const QByteArrayView d = QByteArrayView(pending).first(qMin<qsizetype>(kBlock, pending.size()));
+                    ++ShareIndex::s_reads;
+                    if (f.size > kBlock) values += hash::Blake3::subtreeCv(d, quint64(at / 1024));
+                    else one.add(d);
+                    at += d.size();
+                    pending.remove(0, d.size());
+                }
+                if (got == 0) break;
+                if (gate && !gate->pace(*job, got, clock.nsecsElapsed() / 1000, readUs)) { ok = false; break; }
+                clock.start();
+            }
+            in.close();
+            const QFileInfo after(path);
+            ok = ok && !over() && at == f.size && after.size() == f.size && after.lastModified() == before.lastModified();
+            // a file of two blocks and more: the root is the tree's (one pass over the data, not two)
+            if (ok) root = f.size > kBlock ? HashTree(values).root() : one.finish();
+        } else if (ok) {
+            hash::Blake3 all;
+            for (qint64 at = 0; at < f.size && ok; at += kBlock) {
+                const qint64 n = qMin(kBlock, f.size - at);
+                const QByteArray d = over() ? QByteArray() : lib->read(f.hashes, at, n);
+                ok = d.size() == n;
+                ++ShareIndex::s_reads;
+                all.add(d);
+                if (ok && f.size > kBlock) values += hash::Blake3::subtreeCv(d, quint64(at / 1024));
+            }
+            if (ok) root = all.finish();
+        }
+        if (!ok) values.clear();
+        if (*stop) return;
+        QMetaObject::invokeMethod(qApp, [self, f, root, values, gen, mine, mtime] {
+            if (!self) return;
+            self->m_busy = false;
+            self->m_reading = {};
+            if (!root.isEmpty() && *gen == mine && self->stillShared(f, mtime)) {
+                bool saved = values.isEmpty();
+                if (!saved) {
+                    QSaveFile t(self->treeFile(root));
+                    saved = t.open(QIODevice::WriteOnly) && t.write(values) == values.size() && t.commit();
+                }
+                if (saved) {
+                    self->m_roots.insert(keyOf(f), root);
+                    QFile r(QDir(self->m_dir).filePath(QStringLiteral("roots.txt")));
+                    if (r.open(QIODevice::Append)) r.write(keyOf(f) + ' ' + root.toHex() + '\n');
+                    self->m_files.insert(root, {root, f});
+                    ++self->m_hashedNow;
+                    // the last one of the queue at once (tests, a single new file), else at most once a second
+                    if (self->m_queue.isEmpty()) {
+                        self->m_changeSoon.stop();
+                        emit self->changed();
+                    } else if (!self->m_changeSoon.isActive()) {
+                        self->m_changeSoon.start();
+                    }
+                }
+            }
+            self->next();
+        });
+    });
+}
+
+std::shared_ptr<HashTree> ShareIndex::tree(const QByteArray &root)
+{
+    if (const auto t = m_trees.value(root)) return t;
+    const SharedRoot *s = find(root);
+    if (!s || s->file.size <= kBlock) return {};
+    QFile f(treeFile(root));
+    if (!f.open(QIODevice::ReadOnly)) return {};
+    auto t = std::make_shared<HashTree>(f.readAll());
+    if (t->blocks() != blockCount(s->file.size) || t->root() != root) return {};
+    if (m_trees.size() >= 16) m_trees.clear();
+    m_trees.insert(root, t);
+    return t;
+}
+
+void ShareIndex::forget(const QByteArray &root)
+{
+    m_files.remove(root);
+    m_trees.remove(root);
+    QFile::remove(treeFile(root));                             // hashed again when the library lists it again
+    emit changed();
+}
+
+// ---------------------------------------------------------------- publishing
+Publisher::Publisher(Node *n, ShareIndex *s, QObject *parent) : QObject(parent), m_node(n), m_share(s)
+{
+    m_start = Node::now();
+    connect(&m_timer, &QTimer::timeout, this, &Publisher::tick);
+    connect(s, &ShareIndex::changed, this, &Publisher::filesChanged);
+    connect(n, &Node::addressChanged, this, &Publisher::addressChanged);
+}
+
+void Publisher::filesChanged()
+{
+    QHash<QByteArray, Item> had;
+    for (const Item &i : std::as_const(m_sources)) had.insert(i.target, i);
+    for (const Item &i : std::as_const(m_words)) had.insert(i.target + char(i.part), i);
+    m_sources.clear();
+    m_words.clear();
+    QHash<QString, int> words;
+    QHash<QByteArray, QStringList> wordsOf;
+    for (const SharedRoot &f : m_share->files()) {
+        const QByteArray target = fileTarget(f.root);
+        Item i = had.value(target);
+        if (!had.contains(target) && s_startSpread > 0 && Node::now() < m_start + s_startSpread) {
+            i.due = m_start + qint64(QRandomGenerator::global()->bounded(quint64(s_startSpread)));   // no burst
+            i.spread = true;
+        }
+        i.target = target;
+        i.root = f.root;
+        m_sources << i;
+        const auto known = m_wordsOf.constFind(wordsKey(f));
+        const QStringList l = known != m_wordsOf.constEnd() ? *known : publishKeywords(f.file.name);
+        wordsOf.insert(wordsKey(f), l);
+        for (const QString &w : l) ++words[w];
+    }
+    m_wordsOf = wordsOf;
+    for (auto it = words.cbegin(); it != words.cend(); ++it) {
+        const QByteArray target = keywordTarget(it.key());
+        for (int part = 0; part * 256 < it.value() && part < 64; ++part) {
+            Item i = had.value(target + char(part));
+            const bool grown = !i.word.isEmpty() && i.root != QByteArray::number(it.value());
+            i.target = target;
+            i.part = part;
+            i.word = it.key();
+            i.root = QByteArray::number(it.value());           // the number of files under this word
+            if (grown) i.due = qMin(i.due, Node::now() + kMin);
+            m_words << i;
+        }
+    }
+    std::sort(m_sources.begin(), m_sources.end(), [](const Item &a, const Item &b) { return a.target < b.target; });
+    RecordStore *own = m_node->options().indexNode ? m_node->kad()->records() : nullptr;
+    if (own) {                                                 // an index node finds its own files too
+        const qint64 t = QDateTime::currentSecsSinceEpoch();
+        const Endpoint self = m_node->ownEndpoint();
+        if (self.isValid()) {
+            PeerRec p = m_node->ownAddr().rec();
+            for (const Item &i : std::as_const(m_sources)) own->putSource(i.target, m_node->id(), p, {}, self, t);
+            for (const Item &i : std::as_const(m_words)) {
+                const auto l = signedFor(i.word, i.target, i.part);
+                for (const SignedMsg &s : l) own->putKeyword(i.target, 0, s, m_node->quic()->identity().publicKey(), self, t);
+            }
+        }
+    }
+}
+
+void Publisher::addressChanged()
+{
+    // every source record names our address: store them again, at once the first time, then at most
+    // every 10 minutes, doubling up to 4 hours
+    const qint64 t = Node::now();
+    if (m_lastRestore && t - m_lastRestore > 4 * kHour) m_restoreWait = 0;
+    const qint64 at = qMax(t, m_lastRestore + m_restoreWait);
+    m_restoreWait = qBound(10 * kMin, m_restoreWait * 2, 4 * kHour);
+    m_lastRestore = at;
+    for (Item &i : m_sources)
+        if (!i.spread) i.due = qMin(i.due, at);               // the first deadlines of a start stay spread
+}
+
+qint64 Publisher::unixNow() { return QDateTime::currentSecsSinceEpoch() + s_clockShift; }
+
+qint64 Publisher::keywordDueIn(const QString &word) const
+{
+    for (const Item &i : m_words)
+        if (i.word == word) return i.due - Node::now();
+    return -1;
+}
+
+qint64 Publisher::sourceDueIn(const QByteArray &root) const
+{
+    for (const Item &i : m_sources)
+        if (i.root == root) return i.due - Node::now();
+    return -1;
+}
+
+QList<QByteArray> Publisher::rootsFor(const QString &word, int part) const
+{
+    QList<QByteArray> roots;                                   // in the order of their roots, so parts stay apart
+    for (const SharedRoot &f : m_share->files())
+        if (m_wordsOf.value(wordsKey(f)).contains(word)) roots << f.root;
+    std::sort(roots.begin(), roots.end());
+    return roots.mid(qsizetype(part) * 256, 256);
+}
+
+QList<SignedMsg> Publisher::signedFor(const QString &word, const QByteArray &target, int part) const
+{
+    QList<SignedMsg> l;
+    const auto roots = rootsFor(word, part);
+    for (const QByteArray &root : roots) {
+        const SignedMsg s = recordFor(root, target);
+        if (!s.body.isEmpty()) l << s;
+    }
+    return l;
+}
+
+SignedMsg Publisher::recordFor(const QByteArray &root, const QByteArray &target) const
+{
+    {
+        const SharedRoot *found = m_share->find(root);
+        if (!found) return {};
+        const SharedRoot &f = *found;
+        RecordMsg r;
+        const qint64 now = unixNow();
+        r.expires = quint64(now + signedLifeAt(now));        // 24 h, from 2026-12-20 7 days (10.3)
+        r.file.emplace();
+        r.file->root = f.root;
+        r.file->size = quint64(f.file.size);
+        r.file->name = f.file.name;
+        r.file->ed2k = f.file.hashes.ed2k;                     // computed by the library over the complete file
+        r.file->sources = 1;
+        r.file->duration = f.file.durationSec > 0 ? quint32(f.file.durationSec) : 0;
+        r.file->bitrate = f.file.bitrateKbps > 0 ? quint32(f.file.bitrateKbps) : 0;
+        SignedMsg s;
+        s.body = r.encode();
+        s.sigs = {{1, m_node->quic()->identity().sign(signedInput(Kind::Keyword, target, s.body))}};
+        if (r.file->name.toUtf8().size() <= 255 && signedSize(s) <= 1024) return s;
+    }
+    return {};
+}
+
+void Publisher::tick()
+{
+    if (m_busy || !m_node->kad()->canStore()) return;
+    const qint64 t = Node::now();
+    const auto first = [t](const QList<Item> &l) {
+        int best = -1;
+        for (int i = 0; i < l.size(); ++i)
+            if (l[i].due <= t && (best < 0 || l[i].due < l[best].due)) best = i;
+        return best;
+    };
+    const int s = m_node->sourceReachable() ? first(m_sources) : -1, w = first(m_words);
+    if (s >= 0 && (w < 0 || m_sources[s].due <= m_words[w].due)) storeSource(s);
+    else if (w >= 0) storeKeyword(w);
+}
+
+void Publisher::storeSource(int i)
+{
+    m_busy = true;
+    m_sources[i].spread = false;
+    const QByteArray target = m_sources[i].target;
+    KadRequestMsg op;
+    op.target = target;
+    op.kind = int(Kind::Source);
+    op.store.emplace();
+    op.store->source = m_node->ownAddr().rec();
+    const SharedRoot *f = m_share->find(m_sources[i].root);
+    if (f && f->file.name.toUtf8().size() <= 255) op.store->fileNames << f->file.name;
+    const auto done = [this](const QByteArray &t, bool ok) {
+        for (Item &x : m_sources) {
+            if (x.target != t) continue;
+            x.due = Node::now() + (ok ? 4 * kHour - 10 * kMin : 10 * kMin);
+            x.out = x.out || ok;
+        }
+        m_published = 0;
+        for (const Item &x : std::as_const(m_sources)) m_published += x.out;
+    };
+    m_node->kad()->lookup(op, {}, [this, op, target, done](const Kad::Result &r) {
+        m_busy = false;
+        // stored once a responsible node answered other than BUSY or DECLINED, REJECTED and OLDER included, or
+        // 4 distinct nodes declined it (10.4 "Deadline"); else (no answer, BUSY only, fewer declining) again in 10 min
+        done(target, r.settled());
+        // the files whose place is close to this one go along with it, in one request to every node, and to the
+        // one index node logged in to (11: one, not every one connected; second audit, 10)
+        QList<Contact> to = r.closest;
+        const auto index = m_node->kad()->indexNodes().mid(0, 1);
+        QByteArray furthest;
+        for (const Contact &c : r.closest)
+            furthest = qMax(furthest, distance(routingId(c.id, c.ep, m_node->named()), target));
+        KadRequestMsg more = op;
+        more.want = 0;
+        more.store->also.clear();
+        for (const Contact &c : index)
+            if (!to.contains(c)) to << c;
+        const bool onlyIndex = r.closest.isEmpty();
+        const qint64 soon = Node::now() + 2 * kHour;
+        while (more.store->fileNames.size() < 1) more.store->fileNames << QString();
+        for (const Item &x : std::as_const(m_sources)) {
+            if (x.target == target || x.due > soon || more.store->also.size() >= 256 * 16) continue;
+            if (!onlyIndex && !(distance(x.target, target) < furthest)) continue;
+            more.store->also += x.target;
+            const SharedRoot *g = m_share->find(x.root);
+            more.store->fileNames << (g && g->file.name.toUtf8().size() <= 255 ? g->file.name : QString());
+        }
+        if (more.store->also.isEmpty()) return;
+        const auto counts = std::make_shared<QHash<QByteArray, int>>();
+        const int need = qMin<int>(4, int(to.size()));
+        for (const Contact &c : std::as_const(to)) {
+            QuicConn *conn = m_node->connectionTo(c.id);
+            if (!conn) continue;
+            m_node->request(conn, Msg::KadRequest, more.encode(), 10000,
+                            [counts, need, done, also = more.store->also](int type, const QByteArray &b) {
+                KadAnswerMsg a;
+                if (type != int(Msg::KadAnswer) || !a.parse(b) || !a.responsible) return;
+                for (qsizetype k = 0; k < also.size() / 16; ++k) {
+                    const QByteArray t = also.mid(k * 16, 16);
+                    const quint64 v = a.results.value(k + 1, 0);    // missing entries read STORED
+                    const bool told = v == quint64(Stored) || v == quint64(Rejected) || v == quint64(Older);
+                    if (told && ++(*counts)[t] == need) done(t, true);   // REJECTED, OLDER: any node would answer so
+                }
+            });
+        }
+    });
+}
+
+void Publisher::storeKeyword(int i)
+{
+    const QByteArray target = m_words[i].target;
+    KadRequestMsg op;
+    op.target = target;
+    op.kind = int(Kind::Keyword);
+    op.store.emplace();
+    const int part = m_words[i].part;
+    op.store->files = signedFor(m_words[i].word, target, part);
+    if (op.store->files.isEmpty()) {
+        m_words[i].due = Node::now() + 20 * kHour;
+        return;
+    }
+    m_busy = true;
+    const QString word = m_words[i].word;
+    // on Kad at level 0 only (10.8); at the index node by each file's level there (11, keyword-load.md 3)
+    m_node->kad()->lookup(op, {}, [this, target, part, word](const Kad::Result &r) {
+        const auto finish = [this, target, part](bool counted) {
+            m_busy = false;
+            for (Item &x : m_words)
+                // judged over the nodes not answering BUSY, DECLINED or REJECTED; none: again in 10 min (10.3
+                // "Publisher")
+                // again 2 h before the records end (10.3 "7-day switch": 22 h, from 2026-12-20 7 days less 2 h)
+                if (x.target == target && x.part == part)
+                    x.due = Node::now() + (counted ? (signedLifeAt(unixNow()) - kRestoreBeforeEnd) * 1000 : 10 * kMin);
+        };
+        // keyword-load.md 3: counted are STORED, OLDER and FULL; 4 distinct nodes answering DECLINED or REJECTED
+        // settle it too (next refresh); otherwise again in 10 min. REJECTED counts no more than that here, unlike
+        // for a SOURCE (10.8)
+        if (m_node->kad()->indexNodes().isEmpty()) return finish(r.settled());
+        storeAtIndex(word, rootsFor(word, part), [finish, judged = r.settled()](bool counted) { finish(judged || counted); });
+    }, false);
+}
+
+void Publisher::useIndexNode(const QByteArray &id)
+{
+    if (id == m_levelsAt) return;
+    m_levels.clear();
+    m_levelsAt = id;
+}
+
+void Publisher::storeAtIndex(const QString &word, const QList<QByteArray> &roots, const std::function<void(bool)> &done)
+{
+    if (const QList<Contact> index = m_node->kad()->indexNodes(); !index.isEmpty()) useIndexNode(index[0].id);
+    struct Job { int level; QList<QByteArray> roots; bool up; };
+    struct State { QList<Job> jobs; QSet<QByteArray> placed; bool counted = false; };
+    auto st = std::make_shared<State>();
+    QHash<int, QList<QByteArray>> up, here;
+    for (const QByteArray &r : roots) {
+        const int l = levelOf(word, r);
+        (l > 0 ? up[l - 1] : here[0]) << r;
+    }
+    for (auto it = up.cbegin(); it != up.cend(); ++it) st->jobs << Job{it.key(), it.value(), true};   // step 1
+    for (auto it = here.cbegin(); it != here.cend(); ++it) st->jobs << Job{it.key(), it.value(), false};
+    const QPointer<Publisher> self(this);
+    // the request on its way holds the next step; the step itself only a weak pointer, so nothing is left over
+    auto next = std::make_shared<std::function<void()>>();
+    *next = [self, st, word, done, weak = std::weak_ptr<std::function<void()>>(next)] {
+        const auto next = weak.lock();
+        if (!self || !next) return;
+        if (st->jobs.isEmpty()) return done(st->counted);
+        const Job job = st->jobs.takeFirst();
+        const QList<Contact> index = self->m_node->kad()->indexNodes();
+        QuicConn *conn = index.isEmpty() ? nullptr : self->m_node->connectionTo(index[0].id);
+        KadRequestMsg op;
+        op.kind = int(Kind::Keyword);
+        op.level = quint32(job.level);
+        op.target = keywordTarget(word, job.level);
+        op.store.emplace();
+        QList<QByteArray> sent;
+        for (const QByteArray &r : job.roots) {
+            const SignedMsg s = self->recordFor(r, op.target);
+            if (s.body.isEmpty()) continue;
+            op.store->files << s;
+            sent << r;
+        }
+        if (!conn || sent.isEmpty()) return (*next)();
+        self->m_node->request(conn, Msg::KadRequest, op.encode(), 10000, [self, st, word, job, sent, next](int type, const QByteArray &b) {
+            if (!self) return;
+            KadAnswerMsg a;
+            QList<QByteArray> full;
+            if (type == int(Msg::KadAnswer) && a.parse(b) && a.responsible) {
+                for (int k = 0; k < sent.size(); ++k) {
+                    const quint64 v = a.results.value(k, quint64(Stored));         // missing entries read STORED
+                    const QString key = word + '\n' + sent[k].toHex();
+                    if (v == quint64(Stored) || v == quint64(Older)) {             // placed: one node, so all of them
+                        st->counted = true;
+                        st->placed.insert(sent[k]);
+                        self->m_levels.insert(key, job.level);
+                        if (!job.level) self->m_levels.remove(key);
+                    } else if (v == quint64(Full)) {
+                        st->counted = true;
+                        full << sent[k];
+                    }
+                    // BUSY, REJECTED, DECLINED: the level stays, again at the next refresh
+                }
+            }
+            if (job.up) {                                      // not placed one level up: at its own level, step 2
+                QList<QByteArray> stay;
+                for (const QByteArray &r : job.roots)
+                    if (!st->placed.contains(r)) stay << r;
+                if (!stay.isEmpty()) st->jobs << Job{job.level + 1, stay, false};
+            } else if (!full.isEmpty() && job.level < 15) {    // step 3: a full level, one down
+                for (const QByteArray &r : std::as_const(full)) self->m_levels.insert(word + '\n' + r.toHex(), job.level + 1);
+                st->jobs << Job{job.level + 1, full, false};
+            }
+            (*next)();
+        });
+    };
+    (*next)();
+}
+
+// ---------------------------------------------------------------- uploads
+Uploads::Uploads(Node *n, ShareIndex *s, const PluginContext &ctx, QObject *parent) : QObject(parent), m_node(n), m_share(s), m_ctx(ctx)
+{
+    connect(&m_timer, &QTimer::timeout, this, &Uploads::tick);
+    m_timer.start(1000);
+    if (ctx.uploadSlots) connect(ctx.uploadSlots, &UploadSlots::slotsFreed, this, &Uploads::promote);
+}
+
+Uploads::~Uploads() { stopAll(); }
+
+Uploads::Up *Uploads::of(const QByteArray &peer)
+{
+    const auto it = m_ups.find(peer);
+    return it == m_ups.end() ? nullptr : &*it;
+}
+
+int Uploads::active() const
+{
+    int n = 0;
+    for (const Up &u : m_ups) n += u.slot;
+    return n;
+}
+
+int Uploads::waiting() const { return int(m_ups.size()) - active(); }
+
+int Uploads::rank(const Up &u) const
+{
+    int r = 1;
+    for (const Up &o : m_ups) r += !o.slot && (o.queued < u.queued || (o.queued == u.queued && o.id < u.id));
+    return u.slot ? 0 : r;
+}
+
+void Uploads::accept(Exchange *x, QuicConn *c, const QByteArray &body)
+{
+    FileRequestMsg m;
+    if (!m.parse(body) || m.root.size() != 32) return x->error(Err::Malformed);
+    // 12.1 (spec 334c62b): "While a HashRequest is unanswered on the stream, an uploader closing the stream with a
+    // file-level error MUST answer the pending HashRequest first or close with DENIED/MALFORMED (never bare
+    // NOT_FOUND/BUSY)". A HashRequest that came behind the FileRequest is unanswered: then DENIED (fifth fix round:
+    // only then, other frames behind it change nothing)
+    const auto hashPending = [x] {
+        if (x->stream()) x->reader.feed(x->stream()->readAll());
+        int type = 0;
+        QByteArray b;
+        while (x->reader.next(&type, &b) == FrameReader::Frame)
+            if (type == int(Msg::HashRequest)) return true;
+        return false;
+    };
+    const auto closing = [&](Err e, quint32 retryAfter = 0) { return hashPending() ? x->error(Err::Denied) : x->error(e, retryAfter); };
+    if (!m_share->find(m.root)) return closing(Err::NotFound);
+    const QByteArray peer = c->peerId();
+    Up *u = of(peer);
+    const bool known = u;
+    QPointer<Exchange> old;
+    if (!u) {
+        if (m_ups.size() >= maxQueue) return closing(Err::Busy, 1800);
+        Up n;
+        n.host = groupKey(c->remote(), Group::Host);
+        n.site = groupKey(c->remote(), Group::Site);
+        n.exempt = privateExempt && m_node->named() && isPrivate(c->remote());
+        // 12.5 (spec 334c62b): at most 16 entries per host and 64 per site, BUSY beyond
+        if (!n.exempt) {
+            int host = 0, site = 0;
+            for (const Up &o : std::as_const(m_ups)) {
+                host += o.host == n.host;
+                site += o.site == n.site;
+            }
+            // the queue's size is the uploader's (12.5 sets only the 16 and 64): one site stays under half of it,
+            // so two sites never fill it (fourth fix round, 9)
+            if (host >= entriesPerHost || site >= qMin(entriesPerSite, qMax(1, (maxQueue - 1) / 2))) return closing(Err::Busy, 60);
+        }
+        n.id = QStringLiteral("ed3k-%1").arg(m_next++);
+        n.peer = peer;
+        const Place pl = m_places.take(peer);
+        n.queued = pl.until > Node::now() ? pl.queued : Node::now();   // back within 30 min: the old place
+        u = &*m_ups.insert(peer, n);
+    } else if (u->x && u->x->stream()) {
+        old = u->x;                                            // another file: the new stream replaces the old one
+        QObject::disconnect(old->stream(), nullptr, this, nullptr);
+    }
+    const QByteArray unsent = u->block.mid(u->at);             // the block being sent is finished on the old stream
+    u->x = x;
+    u->c = c;
+    u->root = m.root;
+    u->want.clear();
+    u->block.clear();
+    u->sentAt.clear();
+    u->at = 0;
+    u->reading = false;
+    u->readToken = 0;
+    const qint64 held = u->holdUntil ? Node::now() - u->holdSince : 0;
+    u->holdUntil = 0;                                          // a held slot goes on (12.5)
+    u->mustAnswer = u->pinged = u->lateAnswer = false;
+    u->barrierMark = 0;
+    u->have = m.have.value_or(QByteArray());
+    // a slot holder that changes files (one stream per uploader: its downloads take turns) is not asking for
+    // anything by that: the slot goes when the peer as a whole asked nothing for 30 s. During a hold that rule
+    // does not run (12.5): the time held is not counted (second audit, 10: a new stream late in the hold)
+    if (!known || !u->slot) u->lastWant = Node::now();
+    else u->lastWant = qMin(Node::now(), u->lastWant + held);
+    u->lastPing = Node::now();
+    connect(x->stream(), &QuicStream::readyRead, this, [this, peer] { message(peer); });
+    connect(x->stream(), &QuicStream::drained, this, [this, peer] { pump(peer); });
+    connect(x->stream(), &QuicStream::failed, this, [this, peer, c = QPointer<QuicConn>(c)] {
+        streamEnded(peer, !c || c->isClosed());
+    });
+    status(u, true, m.brief);
+    if (old && old->stream()) {                                // closed only after the new one is answered
+        if (!unsent.isEmpty()) {                               // counted as finishBlock does (second fix round, N5)
+            old->stream()->write(unsent);
+            countWritten(*u, unsent.size());
+        }
+        old->holdFrames(false);
+        old->stream()->leave();
+    }
+    promote();
+    if ((u = of(peer))) message(peer);
+}
+
+void Uploads::status(Up *u, bool full, bool brief)
+{
+    const SharedRoot *f = m_share->find(u->root);
+    if (!u->x || !f) return;
+    FileStatusMsg s;
+    if (full) {
+        s.size = quint64(f->file.size);
+        s.have = QByteArray();                                 // missing bits are 1: the complete file
+        if (!brief) {
+            s.name = f->file.name.left(200);
+            s.ed2k = f->file.hashes.ed2k;
+        }
+    }
+    if (const auto h = haveOf(u->root, f->file.size)) s.have = h;
+    s.rank = quint32(rank(*u));
+    s.recheck = 0;                                             // who waits here stays connected
+    u->x->send(Msg::FileStatus, s.encode());
+    if (s.have && !s.have->isEmpty()) u->havePending = false;  // told now (L3)
+    report(*u);
+}
+
+void Uploads::message(const QByteArray &peer)
+{
+    Up *u = of(peer);
+    while (u && u->x && u->x->stream()) {
+        QuicStream *q = u->x->stream();
+        u->x->reader.feed(q->readAll());
+        int type = 0;
+        QByteArray body;
+        const auto r = u->x->reader.next(&type, &body);
+        if (r == FrameReader::NeedMore) {
+            if (q->atEnd()) streamEnded(peer, false);
+            return;
+        }
+        const auto refuse = [&](Err e) {                       // the place is kept 30 min (12.2)
+            u->x->error(e);
+            drop(peer, MX_TT("Protocol error"), true);
+        };
+        if (r == FrameReader::Unsupported) return refuse(Err::Unsupported);
+        if (r != FrameReader::Frame) return refuse(Err::Malformed);
+        const SharedRoot *f = m_share->find(u->root);
+        // no longer shared: DENIED, not NOT_FOUND, which answering a HashRequest would not close the stream (12.1,
+        // spec 334c62b: while one is unanswered, never a bare NOT_FOUND or BUSY that closes)
+        if (!f) return refuse(Err::Denied);
+        const qint64 size = f->file.size;
+        switch (Msg(type)) {
+        case Msg::FileRequest: {
+            FileRequestMsg m;
+            if (!m.parse(body)) return refuse(Err::Malformed);
+            u->pinged = false;
+            // 12.2 (spec 334c62b): only a FileRequest after the FileStatus taking the slot was acknowledged ends the
+            // barrier; one before may have crossed it (asked again by a ping, tick())
+            if (u->mustAnswer && !barrierAcked(*u)) u->lateAnswer = true;
+            else u->mustAnswer = u->lateAnswer = false;
+            if (m.have) u->have = *m.have;
+            // 12.5: the slot and the entry go when it arrives, no hold (fourth fix round, 10: not at the stream's end)
+            if (m.done) return drop(peer, MX_TT("Finished"), false);
+            if (m.wantSources) u->x->send(Msg::FileStatus, FileStatusMsg().encode());
+            break;
+        }
+        case Msg::BlockRequest: {
+            BlockRequestMsg m;
+            if (u->mustAnswer) break;                          // crossed the message that took the slot
+            if (!m.parse(body)) return refuse(Err::Malformed);
+            // the block being read or sent is outstanding too (12.2)
+            const int busy = u->reading || !u->block.isEmpty() ? 1 : 0;
+            if (!u->slot || u->want.size() + busy + m.offset.size() > kMaxOutstanding) return refuse(Err::Denied);
+            bool notHeld = false;
+            // third audit, L5 (12.2): a block named twice in the request, or the block being read or sent (outstanding
+            // too), is MALFORMED as well
+            qint64 current = -1;
+            if (u->reading && m_reads.contains(u->readToken)) current = m_reads.value(u->readToken).offset;
+            else if (!u->block.isEmpty()) current = qint64(u->blockOffset);
+            QSet<quint64> named;
+            for (int i = 0; i < m.offset.size(); ++i) {
+                const quint64 off = m.offset[i];
+                const QPair<quint64, quint32> w(off, quint32(m.length[i]));
+                if (off % quint64(kBlock) || off >= quint64(size) || m.length[i] != quint64(blockLength(size, qint64(off) / kBlock))
+                    || u->want.contains(w) || named.contains(off) || qint64(off) == current)
+                    return refuse(Err::Malformed);
+                named.insert(off);
+                if (held(u->root, off)) u->want << w;
+                else notHeld = true;                           // not sent, not outstanding; told by `have` at once
+            }
+            if (notHeld) {
+                FileStatusMsg s;
+                s.have = haveOf(u->root, size).value_or(QByteArray());
+                u->x->send(Msg::FileStatus, s.encode());
+            }
+            u->lastWant = Node::now();
+            pump(peer);
+            break;
+        }
+        case Msg::HashRequest: {
+            HashRequestMsg m;
+            const qint64 n = blockCount(size);
+            if (!m.parse(body) || n <= 1 || m.count == 0 || m.count > 32000 || m.first > quint64(n) || m.count > quint64(n) - m.first)
+                return refuse(Err::Malformed);
+            const qint64 sent = lastDay(m_valuesSent, peer + u->root);
+            const auto t = m_share->tree(u->root);
+            // third audit, H1 (spec d674522): a BUSY says when the request would fit (retry_after)
+            qint64 wait = 0;
+            if (t && sent + m.count > 2 * n) wait = dayWait(m_valuesSent, peer + u->root, sent + qint64(m.count) - 2 * n);
+            else if (t && !u->exempt) wait = valuesWait(u->host, u->site, qint64(m.count));
+            if (!t || wait) {
+                ErrorMsg e;
+                e.code = t ? Err::Busy : Err::NotFound;
+                e.retryAfter = quint32(qMin<qint64>(wait, 24 * 3600));
+                u->x->send(Msg::Error, e.encode());            // does not close the stream
+                break;
+            }
+            addNow(m_valuesSent, peer + u->root, m.count);
+            HashAnswerMsg a;
+            a.cvs = t->values(qint64(m.first), m.count);
+            a.proof = t->proof(qint64(m.first), m.count);
+            u->x->send(Msg::HashAnswer, a.encode());
+            break;
+        }
+        case Msg::BadBlock: {
+            BlockMsg m;                                        // the same first field: the offset; never answered
+            if (m.parse(body)) badBlock(peer, m.offset);
+            break;
+        }
+        case Msg::Error:
+            return drop(peer, MX_TT("Finished"));
+        default:
+            return refuse(Err::Unsupported);
+        }
+        u = of(peer);
+    }
+}
+
+void Uploads::pump(const QByteArray &peer)
+{
+    Up *u = of(peer);
+    if (!u || !u->x || !u->x->stream()) return;
+    QuicStream *q = u->x->stream();
+    while (q->pending() < 128 * 1024) {
+        if (u->block.isEmpty()) {
+            if (u->want.isEmpty() || u->reading) return;
+            const SharedRoot *f = m_share->find(u->root);
+            if (!f) return drop(peer, MX_TT("No longer shared"));
+            // the disk is read away from the main thread; the block comes back as it is sent
+            const auto w = u->want.takeFirst();
+            if (!held(u->root, w.first)) {                      // its piece became unreadable meanwhile: told now
+                tellHave(u, w.first);
+                if (!(u = of(peer)) || !u->x || !u->x->stream()) return;
+                continue;
+            }
+            u->reading = true;
+            const int token = ++m_nextRead;
+            u->readToken = token;
+            m_reads.insert(token, Read{u->root, qint64(w.first), peer});
+            const QPointer<Uploads> self(this);
+            const QPointer<Exchange> x = u->x;
+            // a hung disk: not read within 45 s of the read starting (not of its queueing behind hashing) counts
+            // as unreadable (12.2), also when the slot is held without a stream meanwhile (second audit, 7)
+            m_share->pool()->start([self, x, peer, w, token, root = u->root, lib = m_share->library(), h = f->file.hashes] {
+                QMetaObject::invokeMethod(qApp, [self, token] { if (self) self->readStarted(token); });
+                const QByteArray d = lib->read(h, qint64(w.first), w.second);
+                QMetaObject::invokeMethod(qApp, [self, x, peer, w, d, token, root] {
+                    if (!self || !self->m_reads.remove(token)) return;   // gone, or counted unreadable already
+                    Up *u = self->of(peer);
+                    if (u && u->readToken == token) u->reading = false;
+                    if (d.size() != qsizetype(w.second)) return self->unreadable(root, w.first, peer);
+                    if (!u || !x || u->x != x || u->readToken != token) return;
+                    BlockMsg b;
+                    b.offset = w.first;
+                    b.size = w.second;
+                    x->send(Msg::Block, b.encode());
+                    x->holdFrames(true);                       // its payload follows; other frames wait (5.1, 12.3)
+                    u->sentAt.insert(w.first, Node::now());
+                    u->block = d;
+                    u->blockOffset = w.first;
+                    u->at = 0;
+                    self->pump(peer);
+                });
+            });
+            return;
+        }
+        const qint64 n = qMin<qint64>(32 * 1024, u->block.size() - u->at);
+        RateLimiter *l = m_ctx.limiter;
+        const bool free = l && u->c && l->exempt(u->c->remote().address());
+        const qint64 may = !l || free ? n : l->acquireFor(RateLimiter::Up, Net::Ed3k, n);
+        if (may <= 0) {
+            QTimer::singleShot(50, this, [this, peer] { pump(peer); });
+            return;
+        }
+        if (l && free) l->accountExempt(RateLimiter::Up, Net::Ed3k, may, may);
+        else if (l) l->accountTraffic(RateLimiter::Up, Net::Ed3k, may, may);
+        emit fileBytes(may);
+        q->write(u->block.mid(u->at, may));
+        u->at += may;
+        u->slotBytes += may;
+        u->total += may;
+        u->lastWant = Node::now();
+        if (u->at == u->block.size()) {
+            u->block.clear();
+            u->x->holdFrames(false);                           // what waited goes out now, before the next Block
+            if (!u->x || !u->x->stream()) return;
+        }
+    }
+}
+
+void Uploads::promote()
+{
+    for (;;) {
+        Up *best = nullptr;
+        int waitingNow = 0;
+        for (Up &u : m_ups) {
+            if (u.slot || u.mustAnswer || !u.x) continue;
+            ++waitingNow;
+            if (!best || u.queued < best->queued) best = &u;
+        }
+        UploadSlots *s = m_ctx.uploadSlots;
+        if (s) s->setWaiting(Net::Ed3k, waitingNow, 5000);
+        if (!best || (s ? !s->acquire(Net::Ed3k, best->id) : active() >= 4)) return;
+        best->slot = true;
+        best->slotSince = best->lastWant = Node::now();
+        best->slotBytes = 0;
+        status(best, false, true);
+    }
+}
+
+void Uploads::takeSlot(Up *u, const QByteArray &)
+{
+    u->slot = false;
+    u->mustAnswer = true;
+    u->want.clear();
+    u->queued = Node::now();                                   // to the end of the queue
+    if (m_ctx.uploadSlots) m_ctx.uploadSlots->release(u->id);
+    status(u, false, true);
+    u->lateAnswer = false;
+    // fourth fix round, 1: a FileStatus that waits behind the rest of a Block ends where holdFrames(false) writes it
+    u->barrierMark = u->x ? u->x->markLast() : 0;
+    u->barrierAt = !u->barrierMark && u->x && u->x->stream() ? u->x->stream()->written() : 0;
+}
+
+// A Block being written is finished first (at most 256 KiB), so the frames that waited for it, an Error among them,
+// arrive as frames and not inside its payload (5.1). It goes at once, past the limiter's turn, but is counted as
+// upload like every other byte: traffic, file bytes and the slot's turn (fix round, 7b)
+void Uploads::finishBlock(Up &u)
+{
+    if (!u.x || !u.x->stream() || !u.x->holding() || u.block.isEmpty() || u.at >= u.block.size()) return;
+    const qint64 n = u.block.size() - u.at;
+    u.x->stream()->write(u.block.mid(u.at));
+    countWritten(u, n);
+    u.at += n;
+}
+
+void Uploads::countWritten(Up &u, qint64 n)
+{
+    RateLimiter *l = m_ctx.limiter;
+    if (l && u.c && l->exempt(u.c->remote().address())) l->accountExempt(RateLimiter::Up, Net::Ed3k, n, n);
+    else if (l) l->accountTraffic(RateLimiter::Up, Net::Ed3k, n, n);
+    emit fileBytes(n);
+    u.slotBytes += n;
+    u.total += n;
+}
+
+void Uploads::detach(Up *u)
+{
+    if (u->x && u->x->stream()) {
+        QObject::disconnect(u->x->stream(), nullptr, this, nullptr);
+        finishBlock(*u);
+        u->x->holdFrames(false);
+        u->x->stream()->leave();
+    }
+    u->x = nullptr;
+    u->want.clear();
+    u->block.clear();
+    u->at = 0;
+    u->reading = false;
+}
+
+// The downloader closed or reset its stream, or the connection is gone (12.5). A slot holder whose
+// connection lives keeps the slot 30 s for a new file stream; every other entry keeps its place 30 min.
+void Uploads::streamEnded(const QByteArray &peer, bool connectionLost)
+{
+    Up *u = of(peer);
+    if (!u) return;
+    // 12.5 (spec 334c62b): after a `have` showing the complete file, no hold and no entry kept (FileRequest{done} went
+    // at once)
+    const SharedRoot *f = m_share->find(u->root);
+    if (f && complete(u->have, f->file.size)) return drop(peer, MX_TT("Finished"), false);
+    if (u->slot && !connectionLost && u->c && u->c->isReady()) {
+        detach(u);
+        u->holdSince = Node::now();
+        u->holdUntil = u->holdSince + 30 * Node::second();
+        report(*u);
+        return;
+    }
+    drop(peer, connectionLost ? MX_TT("Connection closed") : MX_TT("Finished"), true);
+}
+
+bool Uploads::barrierAcked(Up &u)
+{
+    if (unackedForTests > 0) return !(unackedForTests-- > 0);
+    if (!u.x || !u.x->stream()) return true;
+    u.x->pruneMarks();
+    if (u.barrierMark) {
+        const qint64 end = u.x->markEnd(u.barrierMark);
+        if (end < 0) return false;                             // not even written: still behind the Block
+        u.barrierAt = end;
+        u.barrierMark = 0;
+    }
+    return u.x->stream()->acked() >= u.barrierAt;
+}
+
+qint64 Uploads::valuesOverall() const
+{
+    const int up = m_ctx.limiter ? m_ctx.limiter->limitBps(RateLimiter::Up) : 0;
+    if (up <= 0) return valuesAll;
+    return qBound<qint64>(qMin<qint64>(32000, valuesAll), qint64(up) * 60 / 4 / 32, valuesAll);
+}
+
+int Uploads::markEndsForTests(const QByteArray &peer) const
+{
+    const auto it = m_ups.constFind(peer);
+    return it == m_ups.constEnd() || !it->x ? -1 : it->x->markEndsForTests();
+}
+
+qint64 Uploads::valuesWaitForTests(const QByteArray &host, const QByteArray &site, qint64 n) { return valuesWait(host, site, n); }
+
+qint64 Uploads::valuesWait(const QByteArray &host, const QByteArray &site, qint64 n)
+{
+    const qint64 minuteLen = 60 * Node::second(), t = Node::now(), minute = t / minuteLen;
+    const QByteArray keys[3] = {"h" + host, "s" + site, "*"};
+    // fifth fix round: below the overall cap a host takes at most a quarter and a site half of it, so with a low
+    // upload limit one downloader cannot take the whole minute. Third audit, H1: never below 32,000, one full
+    // HashRequest, at any upload limit (the overall cap too, spec d674522), so a downloader that asks 32,000 at
+    // once is answered within the minute whenever the others left room
+    const qint64 all = valuesOverall();
+    const qint64 caps[3] = {qMin(valuesPerHost, qMax(valuesShareFloor, all / 4)), qMin(valuesPerSite, qMax(valuesShareFloor, all / 2)), all};
+    for (int i = 0; i < 3; ++i) {
+        auto &e = m_valuesMinute[keys[i]];
+        if (e.first != minute) e = {minute, 0};
+        if (e.second + n > caps[i]) return qMax<qint64>(1, ((minute + 1) * minuteLen - t + Node::second() - 1) / Node::second());
+    }
+    for (const QByteArray &k : keys) m_valuesMinute[k].second += n;
+    return 0;
+}
+
+bool Uploads::held(const QByteArray &root, quint64 offset) const
+{
+    const auto it = m_unreadable.constFind(root);
+    return it == m_unreadable.constEnd() || it->value(qint64(offset / quint64(kPiece)), 0) <= Node::now();
+}
+
+std::optional<QByteArray> Uploads::haveOf(const QByteArray &root, qint64 size) const
+{
+    const auto it = m_unreadable.constFind(root);
+    if (it == m_unreadable.constEnd()) return std::nullopt;
+    const qint64 pieces = (size + kPiece - 1) / kPiece;
+    QByteArray b;
+    for (auto p = it->constBegin(); p != it->constEnd(); ++p) {
+        if (p.value() <= Node::now() || p.key() >= pieces) continue;
+        if (b.size() <= p.key() / 8) b.append(QByteArray(int(p.key() / 8 + 1 - b.size()), char(0xff)));
+        b[p.key() / 8] = char(quint8(b[p.key() / 8]) & ~(1 << (p.key() % 8)));   // LSB first; missing bits are 1
+    }
+    if (b.isEmpty()) return std::nullopt;
+    return b;
+}
+
+// The piece is cleared from `have` for 10 min; every peer of that file is told at once and its ranges there are
+// dropped, not only the one whose read failed (second audit, 7)
+void Uploads::unreadable(const QByteArray &root, quint64 offset, const QByteArray &reader)
+{
+    const qint64 piece = qint64(offset / quint64(kPiece));
+    m_unreadable[root].insert(piece, Node::now() + 10 * 60 * Node::second());   // read again after 10 min
+    const auto peers = m_ups.keys();
+    for (const QByteArray &p : peers) {
+        Up *u = of(p);
+        if (!u || u->root != root || !u->x) continue;
+        // a peer with ranges of that piece outstanding is told at once (12.2: outside the limit), they are dropped;
+        // the others as 12.5 allows (third audit, L3)
+        bool asked = p == reader;                              // its block was being read
+        for (const auto &w : std::as_const(u->want)) asked = asked || qint64(w.first / quint64(kPiece)) == piece;
+        if (asked) tellHave(u, offset);
+        else haveChanged(u);
+        if (of(p)) pump(p);
+    }
+}
+
+void Uploads::haveChanged(Up *u)
+{
+    const qint64 t = Node::now();
+    if (!u->slot || (u->haveSentAt && t - u->haveSentAt < 5 * 60 * Node::second())) {
+        u->havePending = true;
+        return;
+    }
+    tellHave(u, -1);
+}
+
+void Uploads::readStarted(int token)
+{
+    if (!m_reads.contains(token)) return;
+    QTimer::singleShot(45 * Node::second(), this, [this, token] {
+        const auto it = m_reads.find(token);
+        if (it == m_reads.end()) return;                       // it came in time
+        const Read r = *it;
+        m_reads.erase(it);
+        if (Up *u = of(r.peer); u && u->readToken == token) u->reading = false;
+        unreadable(r.root, quint64(r.offset), r.peer);
+    });
+}
+
+// a FileStatus with what we hold now; the ranges of the piece of `offset` (-1: none) are dropped
+void Uploads::tellHave(Up *u, qint64 offset)
+{
+    if (offset >= 0) {
+        const qint64 piece = offset / kPiece;
+        u->want.removeIf([&](const QPair<quint64, quint32> &w) { return qint64(w.first / quint64(kPiece)) == piece; });
+    }
+    if (!u->x) return;
+    const SharedRoot *f = m_share->find(u->root);
+    FileStatusMsg s;
+    s.have = haveOf(u->root, f ? f->file.size : 0).value_or(QByteArray());
+    u->x->send(Msg::FileStatus, s.encode());
+    u->haveSentAt = Node::now();
+    u->havePending = false;
+}
+
+// 12.3: a downloader says a block we sent failed. Checked only for a block sent to it on this stream in the last
+// 10 min, once per block and hour, 16 per peer and day; read and hashed away from the main thread; not answered.
+void Uploads::badBlock(const QByteArray &peer, quint64 offset)
+{
+    Up *u = of(peer);
+    const SharedRoot *f = u ? m_share->find(u->root) : nullptr;
+    if (!f) return;
+    const qint64 size = f->file.size;
+    const qint64 sent = u->sentAt.value(offset, 0);
+    if (offset % quint64(kBlock) || offset >= quint64(size) || !sent || Node::now() - sent > 600 * Node::second()) return;
+    const QByteArray key = u->root + QByteArray::number(offset);
+    if (m_badChecked.contains(key) && Node::now() - m_badChecked.value(key) < 3600 * Node::second()) return;
+    if (lastDay(m_badReports, peer) >= 16) return;
+    addNow(m_badReports, peer, 1);
+    m_badChecked.insert(key, Node::now());
+    if (m_badChecked.size() > 10000) m_badChecked.clear();
+    ++m_badChecks;
+    const qint64 i = qint64(offset) / kBlock;
+    const auto t = m_share->tree(u->root);
+    const QPointer<Uploads> self(this);
+    m_share->pool()->start([self, root = u->root, size, i, lib = m_share->library(), h = f->file.hashes,
+                            cv = t ? t->values(i, 1) : QByteArray()] {
+        const QByteArray d = lib->read(h, i * kBlock, blockLength(size, i));
+        const bool ok = verifyBlock(root, size, i, d, cv);
+        QMetaObject::invokeMethod(qApp, [self, root, ok] {
+            if (self && !ok) self->m_share->forget(root);       // our copy changed: no longer shared
+        });
+    });
+}
+
+void Uploads::drop(const QByteArray &peer, const TypedText &text, bool keepPlace)
+{
+    Up *p = of(peer);
+    if (!p) return;
+    Up u = *p;
+    m_ups.remove(peer);
+    // a slot holder had its turn: back within 30 min it waits behind those who waited meanwhile (12.5)
+    if (keepPlace) m_places.insert(peer, Place{u.slot || u.holdUntil ? Node::now() : u.queued, Node::now() + 1800 * Node::second()});
+    if (u.x && u.x->stream()) {
+        QObject::disconnect(u.x->stream(), nullptr, this, nullptr);
+        finishBlock(u);                                        // as detach()
+        u.x->holdFrames(false);
+        u.x->stream()->leave();
+    }
+    if (u.slot && m_ctx.uploadSlots) m_ctx.uploadSlots->release(u.id);
+    report(u, text);
+    emit finished(u.id);
+    promote();
+}
+
+void Uploads::cancel(const QString &id)
+{
+    for (const Up &u : std::as_const(m_ups)) {
+        if (u.id != id) continue;
+        const QByteArray peer = u.peer;
+        if (u.x) u.x->error(Err::Denied);
+        drop(peer, MX_TT("Cancelled"));
+        return;
+    }
+}
+
+void Uploads::stopAll()
+{
+    const auto peers = m_ups.keys();
+    for (const QByteArray &p : peers) drop(p, MX_TT("Stopped"));
+}
+
+qint64 Uploads::lastDay(Hourly &h, const QByteArray &key)
+{
+    const auto it = h.find(key);
+    if (it == h.end()) return 0;
+    const qint64 hour = Node::now() / kHour;
+    it->removeIf([hour](const auto &e) { return e.key() <= hour - 24; });
+    qint64 n = 0;
+    for (qint64 v : std::as_const(*it)) n += v;
+    if (it->isEmpty()) h.erase(it);
+    return n;
+}
+
+void Uploads::addNow(Hourly &h, const QByteArray &key, qint64 n) { h[key][Node::now() / kHour] += n; }
+
+qint64 Uploads::dayWait(const Hourly &h, const QByteArray &key, qint64 over)
+{
+    // the seconds until `over` of what counts now has left the 24 h (an hour leaves 24 h after it began)
+    const qint64 t = Node::now();
+    const auto hours = h.value(key);
+    for (auto it = hours.constBegin(), end = hours.constEnd(); it != end; ++it) {
+        over -= it.value();
+        if (over <= 0) return qMax<qint64>(1, ((it.key() + 24) * kHour - t + kSec - 1) / kSec);
+    }
+    return 24 * 3600;
+}
+
+void Uploads::tick()
+{
+    const qint64 t = Node::now();
+    if (t - m_day > kHour) {                                   // counts of the last 24 h: nothing older kept
+        m_day = t;
+        for (Hourly *h : {&m_valuesSent, &m_badReports}) {
+            const auto keys = h->keys();
+            for (const QByteArray &k : keys) lastDay(*h, k);
+        }
+    }
+    m_places.removeIf([t](const auto &it) { return it.value().until <= t; });
+    const qint64 minute = t / (60 * Node::second());
+    m_valuesMinute.removeIf([minute](const auto &it) { return it.value().first != minute; });
+    QList<QByteArray> readable;                                // files with a piece readable again: told (bug 7)
+    for (auto it = m_unreadable.begin(); it != m_unreadable.end();) {
+        const qsizetype before = it->size();
+        it->removeIf([t](const auto &p) { return p.value() <= t; });
+        if (it->size() != before) readable << it.key();
+        it = it->isEmpty() ? m_unreadable.erase(it) : std::next(it);
+    }
+    for (Up &u : m_ups) {
+        if (readable.contains(u.root)) haveChanged(&u);
+        else if (u.havePending && u.slot && t - u.haveSentAt >= 5 * 60 * Node::second()) tellHave(&u, -1);
+        // only blocks of the last 10 min are checked when reported bad (12.3)
+        u.sentAt.removeIf([t](const auto &e) { return t - e.value() > 600 * Node::second(); });
+    }
+    const int queue = waiting();
+    const auto peers = m_ups.keys();
+    for (const QByteArray &p : peers) {
+        Up *u = of(p);
+        if (!u) continue;
+        if (u->markAt) u->rate = int((u->total - u->mark) * 1000 / qMax<qint64>(1, t - u->markAt));
+        u->mark = u->total;
+        u->markAt = t;
+        if (!u->x || !u->x->stream()) {
+            if (u->holdUntil > t && u->c && u->c->isReady()) continue;      // the slot waits for a new stream
+            drop(p, u->holdUntil ? MX_TT("Finished") : MX_TT("Connection closed"), true);
+            continue;
+        }
+        if (u->pinged && t - u->lastPing > 30 * kSec) {
+            drop(p, MX_TT("Timed out"), true);
+            continue;
+        }
+        if (u->mustAnswer && u->lateAnswer && !u->pinged && barrierAcked(*u)) {
+            FileStatusMsg s;                                   // 12.2: a FileRequest sent after the ack ends it
+            s.ping = true;
+            u->x->send(Msg::FileStatus, s.encode());
+            u->pinged = true;
+            u->lateAnswer = false;
+            u->lastPing = t;
+        }
+        const bool idle = u->want.isEmpty() && u->block.isEmpty() && !u->reading;
+        if (u->slot) {
+            const qint64 held = t - u->slotSince;
+            const bool turnOver = queue > 0 && ((u->slotBytes >= 16 * 1024 * 1024 && held >= kMin) || held >= kHour);
+            if (turnOver || (idle && t - u->lastWant > 30 * kSec)) takeSlot(u, {});
+        } else if (t - u->lastPing > 30 * kMin) {
+            FileStatusMsg s;
+            s.ping = true;
+            s.rank = quint32(rank(*u));
+            if (u->havePending) {                              // and its `have` if changed (L3)
+                const SharedRoot *f = m_share->find(u->root);
+                s.have = haveOf(u->root, f ? f->file.size : 0).value_or(QByteArray());
+                u->havePending = false;
+            }
+            u->x->send(Msg::FileStatus, s.encode());
+            u->pinged = true;
+            u->lastPing = t;
+        }
+        report(*u);
+    }
+    promote();
+}
+
+void Uploads::report(const Up &u, const TypedText &endText)
+{
+    const SharedRoot *f = m_share->find(u.root);
+    TransferInfo t;
+    t.id = u.id;
+    t.isUpload = true;
+    if (f) {
+        t.name = f->file.name;
+        t.savePath = f->file.path;
+        t.size = f->file.size;
+        t.hashes = f->file.hashes;
+    }
+    t.done = u.total;
+    t.rateUpBps = u.slot ? u.rate : 0;
+    const int r = rank(u);
+    t.state = !endText.isEmpty() ? TransferState::Completed : u.slot ? TransferState::Transferring : TransferState::Queued;
+    t.statusText = !endText.isEmpty() ? endText : u.slot ? MX_TT("Uploading") : MX_TT("Queued (position %1 of %2)").num(r).num(waiting());
+    t.queuePosition = u.slot || !endText.isEmpty() ? 0 : r;
+    t.networks = {Net::Ed3k};
+    t.peer.net = Net::Ed3k;
+    t.peer.id = QString::fromLatin1(u.peer.toHex());
+    const Node::Session *s = u.c ? m_node->session(u.c) : nullptr;
+    t.peer.name = s && !s->hello.nick.isEmpty() ? s->hello.nick : t.peer.id.left(12);
+    if (u.c) t.peer.address = u.c->remote().toString();
+    TransferSource src;
+    src.net = Net::Ed3k;
+    src.user = t.peer;
+    src.statusText = t.statusText;
+    src.bytes = u.total;
+    src.rateBps = t.rateUpBps;
+    src.connection = QStringLiteral("ed3k");
+    src.client = s ? s->hello.agent : QString();
+    t.sources = {src};
+    t.sourcesTotal = 1;
+    t.sourcesActive = u.slot ? 1 : 0;
+    t.added = QDateTime::currentDateTime().addMSecs(-(Node::now() - u.queued));
+    emit changed(t);
+}
+
+} // namespace mx::ed3k

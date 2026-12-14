@@ -1026,6 +1026,7 @@ void TransfersPage::pasteLinks()
     AddLinkDialog dlg(this, core()->settings());
     const QString clip = QGuiApplication::clipboard()->text().trimmed();
     if (clip.startsWith(QLatin1String("magnet:")) || clip.startsWith(QLatin1String("ed2k://")) ||
+        clip.startsWith(QLatin1String("ed3k:file?"), Qt::CaseInsensitive) ||   // [ed3k-1]
         clip.startsWith(QLatin1String("http")))
         dlg.setText(clip);
     // [dl-1] the order flags for the new downloads: the defaults, changeable here
@@ -1490,9 +1491,13 @@ void TransfersPage::showDownloadMenu(const QModelIndex &viewIndex, const QPoint 
     selmenu::targets(dest, unfinished);
     rename::addMenuEntry(menu, this, core(), sel, t);   // [iss-12] Rename... (F2)
     // [ui-e] Copy Magnet Link / Copy ed2k Link / Copy Name; [iss-3] of all, one per line
-    QStringList magnets, ed2ks, names, magnetIds, ed2kIds;
+    QStringList magnets, ed2ks, ed3ks, names, magnetIds, ed2kIds, ed3kIds;
     for (const TransferInfo &x : sel) {
         names << x.name;
+        if (const QString e = x.isBundle ? QString() : ed3kLink(x.name, x.size, x.hashes); !e.isEmpty()) {   // [ed3k-1]
+            ed3ks << e;
+            ed3kIds << x.id;
+        }
         if (const QString m = magnetLink(rename::linkName(x), x.size, x.hashes); !m.isEmpty()) {   // [iss-12] the torrent's own name
             magnets << m;
             magnetIds << x.id;
@@ -1506,6 +1511,11 @@ void TransfersPage::showDownloadMenu(const QModelIndex &viewIndex, const QPoint 
     QAction *cm = menu->addAction(tr("Copy Magnet Link"), this, [copy, magnets] { copy(magnets); });
     cm->setEnabled(!magnets.isEmpty());
     selmenu::targets(cm, magnetIds);
+    if (core()->settings()->b(keys::ed3k::Enabled)) {   // [ed3k-1] only while ed3k is on
+        QAction *c3 = menu->addAction(tr("Copy ed3k Link"), this, [copy, ed3ks] { copy(ed3ks); });
+        c3->setEnabled(!ed3ks.isEmpty());
+        selmenu::targets(c3, ed3kIds);
+    }
     QAction *ce = menu->addAction(tr("Copy ed2k Link"), this, [copy, ed2ks] { copy(ed2ks); });
     ce->setEnabled(!ed2ks.isEmpty());
     selmenu::targets(ce, ed2kIds);

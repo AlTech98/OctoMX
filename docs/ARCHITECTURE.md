@@ -34,6 +34,7 @@ networks are searched at once and a single download can pull bytes from several 
 | `src/net/ed2k` | `mxnet_ed2k` | mxapi, Qt Network | `mx::createEd2kPlugins()` → {ED2K plugin, Kad plugin} |
 | `src/net/gnutella` | `mxnet_gnutella` | mxapi, Qt Network | `mx::createGnutellaPlugin()` |
 | `src/net/soulseek` | `mxnet_soulseek` | mxapi, Qt Network | `mx::createSoulseekPlugin()`, also private messages (a ChatBackend without rooms) |
+| `src/net/ed3k` | `mxnet_ed3k` | mxapi, mxhash, OpenSSL | `mx::createEd3kPlugin()`, the experimental ed3k network (draft version in `ed3k_version.h`) |
 | `src/net/http` | `mxnet_http` | mxapi, Qt Network | `mx::createHttpPlugin()`, RangeSource for http(s) URLs |
 | `src/net/overlay` | `mxnet_overlay` | mxapi, ... | `mx::createOverlayPlugin()`, NetworkPlugin + ChatBackend |
 | `src/net/web` | `mxnet_web` | mxapi, Qt Network | `mx::createWebSearchPlugin()`, search-only |
@@ -80,6 +81,7 @@ octomx [--profile <dir>] [--demo] [--page <networks|shared|chat|search|hotlist|t
 <profile>/bt/                  libtorrent session state, DHT nodes, .fastresume + .torrent per torrent
 <profile>/ed2k/                server.met-like list, nodes.dat (Kad contacts), user hash, known files
 <profile>/gnutella/            host cache
+<profile>/ed3k/                identity key, known nodes, BLAKE3 trees of shared files
 <profile>/overlay/             identity keypair, known peers
 <profile>/web/                 local torrent index (FTS)
 <profile>/incomplete/          part files of non-torrent downloads (+ .part.met-like state in db)
