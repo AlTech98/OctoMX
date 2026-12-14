@@ -376,6 +376,7 @@ sharedWith  # program: "torrent " and an id, or a fixed text (whose file a torre
 
 [src/net/bt/bt_worker.cpp]
 t.id.left(8)  # id
+k  # number: pieces, the test seam MX_TEST_RESUME_MID_CHECK
 i  # number: a file index
 cfg.i2pTunnels.samOptions()  # program: the numbers of the tunnel settings
 qs(ec.message())  # error
@@ -483,6 +484,8 @@ err  # program (Kad search)
 tcp  # number
 v.logReason  # marked where built: netpolicy::verdictFor, the adapter's name marked
 reason  # program: a peer connection close reason (an opcode at most) or a socket error
+check.toHex().left(8)  # id: the first bytes of the buddy ID a relayed callback named
+file.toHex().left(8)  # id: the first bytes of the file hash a relayed callback named
 
 [src/net/ed2k/kad/kad_plugin.h]
 text  # marked: built by the callers of kadLog() in KadNode

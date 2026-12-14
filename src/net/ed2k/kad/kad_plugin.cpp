@@ -731,7 +731,7 @@ void KadPlugin::onKadTcp(PeerConnection *pc, quint8 opcode, const QByteArray &pa
         const quint16 tcp = r.u16();
         if (!r.ok() || !m_node->checkCallback(check, file)) {   // [kad-4] it was silent: say why nobody was called back
             emit logMessage(QStringLiteral("callback from the buddy dropped: %1").arg(!r.ok() ? QStringLiteral("too short")
-                            : QStringLiteral("not our buddy ID or not a shared file (check %1, file %2)").arg(QString::fromLatin1(check.toHex()), QString::fromLatin1(file.toHex()))));
+                            : QStringLiteral("not our buddy ID or not a shared file (check %1, file %2)").arg(QString::fromLatin1(check.toHex().left(8)), QString::fromLatin1(file.toHex().left(8)))));
             return;
         }
         const quint32 ed2kIp = kadIpToEd2k(ip);
