@@ -13,8 +13,12 @@
 //   selectedThenSame      Select Files with one file, finished; then the same file again: "here already"
 #include <QtTest/QTest>
 
+#include <functional>
+
 #include <QtCore/QDirIterator>
 #include <QtCore/QElapsedTimer>
+#include <QtCore/QMutex>
+#include <QtTest/QSignalSpy>
 
 #include <libtorrent/bencode.hpp>
 #include <libtorrent/create_torrent.hpp>
@@ -184,6 +188,74 @@ QString describe(Env &env, const Fixture &f)
     return l.join(QLatin1Char(' '));
 }
 
+// [widen-2] Waits for what libtorrent and the BitTorrent worker do on their own threads wait for that step, not for a
+// time: a loaded machine (builds beside the test, the macOS runners) makes any fixed wait too short.
+
+// The program's log as events, in the pattern of tests/bt/sync_waits.h (the test program watches what the threads of
+// the program do): a line is written by the thread that acts, at the moment it acts. Kept: the lines a wait asks for.
+namespace logwait {
+QMutex &mutex()
+{
+    static QMutex m;
+    return m;
+}
+QStringList &lines()
+{
+    static QStringList l;
+    return l;
+}
+QtMessageHandler g_prev = nullptr;
+void keep(QtMsgType type, const QMessageLogContext &ctx, const QString &msg)
+{
+    if (msg.contains(QLatin1String("names decided"))) {
+        QMutexLocker lock(&mutex());
+        lines() << msg;
+    }
+    if (g_prev) g_prev(type, ctx, msg);
+}
+int count(const QString &needle)
+{
+    QMutexLocker lock(&mutex());
+    int n = 0;
+    for (const QString &l : std::as_const(lines())) n += l.contains(needle) ? 1 : 0;
+    return n;
+}
+} // namespace logwait
+
+// A wait for an event: true when it came. It prints what it waited for, how long, and whether the event or the
+// limit ended it; the caller fails the test at the limit (QVERIFY2 with the same words), never falls through
+bool waitEvent(const QString &what, const std::function<bool()> &cond, int ms = 60000)
+{
+    QElapsedTimer t;
+    t.start();
+    bool ok = cond();
+    while (!ok && t.elapsed() < ms) {
+        QTest::qWait(20);
+        ok = cond();
+    }
+    qInfo("[wait] %s: %s after %lld ms", qPrintable(what), ok ? "event" : "LIMIT", t.elapsed());
+    return ok;
+}
+
+// the names of a torrent's files are decided and in effect (Worker::decideNames logs it, then namesApplied runs in the
+// same step when no file gets a free name): a wish for its files goes to libtorrent at once from then on, and a file
+// it makes wanted is one the worker made (before, the wish waits and comes with the names). seen = the lines for that
+// torrent before the node in question added it (a seeding node of the same torrent logs one too)
+bool waitNamesDecided(const QString &tid, int seen, int ms = 60000)
+{
+    const QString needle = QStringLiteral("torrent %1 names decided").arg(tid.left(8));
+    return waitEvent(QStringLiteral("names of %1 decided").arg(tid.left(8)), [&] { return logwait::count(needle) > seen; }, ms);
+}
+int namesDecidedSeen(const QString &tid) { return logwait::count(QStringLiteral("torrent %1 names decided").arg(tid.left(8))); }
+
+// the backend's wish for file i is in effect: the worker applied it (Worker::applyWanted sets the priorities the
+// snapshot reports, after it removed what goes; BtPlugin::setWantedFiles itself changes nothing in the snapshot)
+bool waitPriority(TorrentBackend *be, const QString &tid, int i, bool wanted, int ms = 60000)
+{
+    return waitEvent(QStringLiteral("file %1 %2 in the snapshot").arg(i).arg(wanted ? QStringLiteral("wanted") : QStringLiteral("not wanted")),
+                     [&] { return (be->snapshot(tid).files.value(i).priority > 0) == wanted; }, ms);
+}
+
 class Rig {
 public:
     Rig(const QString &name, bool limit = false, bool library = false) : env(name, library), a(env.root + QStringLiteral("/nodeA")), b(env.root + QStringLiteral("/nodeB"), limit)
@@ -227,6 +299,34 @@ public:
             }
         }
         return last;
+    }
+    // [widen-2] what was on its way when the row stopped is counted: A sends nothing more, every piece B verified since
+    // the spy started is in B's snapshot (which counts a piece only once it is written), and the row's count, B's
+    // and A's stand still for 15 polls (3 s) after that. The row's count; -1 when that does not come in 60 s
+    qint64 settledDone(const QString &id, const QSignalSpy &verified)
+    {
+        QElapsedTimer all;
+        all.start();
+        qint64 last[3] = {-1, -1, -1};
+        int still = 0;
+        while (all.elapsed() < 60000) {
+            const TorrentSnapshot sn = b.be->snapshot(f.tid);
+            bool written = true;
+            for (const QList<QVariant> &v : verified)
+                if (v.value(0).toString() == f.tid && !sn.have.testBit(v.value(1).toInt())) written = false;
+            const qint64 now[3] = {env.engine->transfer(id).done, sn.totalDone, uploadedByA()};
+            const bool same = written && now[0] == last[0] && now[1] == last[1] && now[2] == last[2];
+            still = same ? still + 1 : 0;
+            if (still >= 15) {
+                qInfo("[wait] pieces on their way at the pause counted: event after %lld ms (3000 of them standing still)", all.elapsed());
+                return now[0];
+            }
+            for (int k = 0; k < 3; ++k) last[k] = now[k];
+            QTest::qWait(200);
+        }
+        qInfo("[wait] pieces on their way at the pause counted: LIMIT after %lld ms", all.elapsed());
+        qWarning("not settled in 60 s: %s, B %lld, A sent %lld", qPrintable(describe(env, f)), b.be->snapshot(f.tid).totalDone, uploadedByA());
+        return -1;
     }
     QString fileOnDisk(int i) const { return inc + QLatin1Char('/') + kTorrentName + QLatin1Char('/') + kFiles.at(i); }
     bool whole(int i) const { return readFile(fileOnDisk(i)) == f.data.at(i); }
@@ -298,7 +398,11 @@ void checkWidened(Rig &r, const QString &id, const QList<int> &wanted, const QLi
 class TstEngineWiden : public QObject {
     Q_OBJECT
 private slots:
-    void initTestCase() { registerMetaTypes(); }
+    void initTestCase()
+    {
+        registerMetaTypes();
+        logwait::g_prev = qInstallMessageHandler(logwait::keep);   // after QTest's own: its output stays as it is
+    }
     void insideThenWhole_data();
     void insideThenWhole();
     void insideRunningThenWhole();
@@ -519,6 +623,12 @@ void TstEngineWiden::insideWithOtherNetworksThenWhole()
     SourceConfig c;
     c.data = r.f.data.at(0);
     c.bytesPerSec = 256 * 1024;
+    // [widen-2] the row must become the torrent's before the other networks complete file 0 (a promotion that comes
+    // after the completion finds no part file to check a piece in, and drops the torrent as "a different file"):
+    // together the two copies hold less than the file, so the rest waits for the promotion, not for a race with the
+    // metadata (seen once at a load of 22: the copies were faster)
+    c.stallAfterBytes = true;
+    c.stallAt = 1024 * 1024;
     SearchHit h = insideHit(r.f, 0);
     const QString edUri = QStringLiteral("ed2k://|file|%1|%2|%3|/").arg(kFiles.at(0)).arg(kSizes.at(0)).arg(QString::fromLatin1(h.hashes.ed2k.toHex()));
     h.sources << r.ed->addSource(edUri, c, QStringLiteral("eMuleVisitor"))
@@ -531,9 +641,17 @@ void TstEngineWiden::insideWithOtherNetworksThenWhole()
     qInfo("first file: eD2k served %lld, Gnutella %lld bytes", edBefore, gnBefore);
     const qint64 upBefore = r.settledUploadByA();   // also: the eD2k and Gnutella sources have been idle for 3 s and more
     r.b.ctl->setRateLimits(300 * 1000, 0);   // the rest takes a while: the row is seen while it downloads
+    QElapsedTimer sinceRequest;
+    sinceRequest.start();
     const QString id2 = r.env.engine->downloadHit(bundleHit(r.f));
     QCOMPARE(id2, id1);
-    QTest::qWait(2500);   // a source counts as active for 5 s after its last byte
+    // [widen-2] the row is the torrent's once the backend reports the widened wish (its size comes from there): an
+    // event; then the rest of 2.5 s, the product's own rule (a source counts as active for 5 s after its last byte)
+    QVERIFY2(waitEvent(QStringLiteral("row of the whole torrent"), [&] {
+        const TransferInfo t = r.env.engine->transfer(id1);
+        return t.isBundle && t.name == kTorrentName && t.size == r.f.total;
+    }), qPrintable(describe(r.env, r.f)));
+    if (sinceRequest.elapsed() < 2500) QTest::qWait(int(2500 - sinceRequest.elapsed()));
     const TransferInfo during = r.env.engine->transfer(id1);
     r.b.ctl->setRateLimits(0, 0);
     QStringList nets;
@@ -559,22 +677,33 @@ void TstEngineWiden::insideWithOtherNetworksThenWhole()
 // empty one); unticked again in Select Files before any of their data came, they must not stay on the disk
 void TstEngineWiden::widenThenUntick()
 {
-    Rig r(QStringLiteral("widen-untick"));
+    Rig r(QStringLiteral("widen-untick"), true);
     QVERIFY(r.up());
+    const int seen = namesDecidedSeen(r.f.tid);   // node A's
+    // [widen-2] slow until the untick: the row must still be downloading file 1 at the pause. A finished row's pause
+    // is a pause of its seeding, and the widening of a finished row resumes it, so file 2 would get data
+    r.b.ctl->setRateLimits(20 * 1000, 0);
     const QString id = r.env.engine->download(selectedRequest(r.f, {1}));
     QVERIFY(r.peer());
     QVERIFY2(QTest::qWaitFor([&] { return r.b.be->snapshot(r.f.tid).hasMetadata; }, 60000), qPrintable(describe(r.env, r.f)));
+    QVERIFY2(waitNamesDecided(r.f.tid, seen), "the names of the torrent were not decided");   // [widen-2] else the wish waits and comes with the names
+    // the pause and the wish go to the worker in this order (one queue): no byte of file 2 is asked for
     r.env.engine->pause(id);
-    QTest::qWait(500);
+    QVERIFY2(waitEvent(QStringLiteral("row paused"), [&] { return r.env.engine->transfer(id).state == TransferState::Paused; }), "the row did not pause");
+    QVERIFY2(r.env.engine->transfer(id).done < kSizes.at(1), qPrintable(describe(r.env, r.f)));   // paused while downloading
     r.env.engine->setWantedFiles(id, {1, 2});
-    QTest::qWait(2000);
-    const bool made = QFileInfo::exists(r.fileOnDisk(2));
+    // [widen-2] libtorrent makes the file when its disk job applies the priority: wait for that, not for a time (an
+    // untick that comes before that job finds nothing to remove, and the job makes the file afterwards)
+    const bool made = waitEvent(QStringLiteral("file 2 made by libtorrent"), [&] { return QFileInfo::exists(r.fileOnDisk(2)); });
     qInfo("widened while paused: file 2 on the disk: %s (%lld bytes); %s; disk: %s", made ? "yes" : "no", QFileInfo(r.fileOnDisk(2)).size(),
           qPrintable(describe(r.env, r.f)), qPrintable(filesUnder(r.inc).join(QStringLiteral(", "))));
+    QVERIFY2(made, "libtorrent did not make the newly wanted file");
+    QVERIFY2(waitPriority(r.b.be, r.f.tid, 2, true), "file 2 not wanted in the snapshot");   // the snapshot has the tick: priority 0 below is the untick's
     r.env.engine->setWantedFiles(id, {1});
-    QTest::qWait(2000);
+    QVERIFY2(waitPriority(r.b.be, r.f.tid, 2, false), "file 2 still wanted in the snapshot");   // the worker applied the untick (the removal comes first in it)
     qInfo("unticked: %s; disk: %s", qPrintable(describe(r.env, r.f)), qPrintable(filesUnder(r.inc).join(QStringLiteral(", "))));
     QVERIFY2(!QFileInfo::exists(r.fileOnDisk(2)), "an unwanted file that holds nothing stayed on the disk");
+    r.b.ctl->setRateLimits(0, 0);
     r.env.engine->resume(id);
     r.b.ctl->addPeer(r.f.tid, r.a.endpoint());
     QVERIFY2(QTest::qWaitFor([&] { return r.env.engine->transfer(id).state == TransferState::Completed && r.whole(1); }, 120000),
@@ -599,8 +728,7 @@ void TstEngineWiden::wantedBeforeMetadata()
     QVERIFY(QTest::qWaitFor([&] { return r.b.be->torrents().contains(r.f.tid); }, 30000));
     QVERIFY(!r.b.be->snapshot(r.f.tid).hasMetadata);
     r.env.engine->setWantedFiles(id, {1});
-    QTest::qWait(300);
-    QVERIFY(r.peer());
+    QVERIFY(r.peer());   // after the wish in the worker's queue (one queue): the metadata comes after it
     QVERIFY2(r.env.waitDone(id, 120000), qPrintable(describe(r.env, r.f)));
     QTest::qWait(1000);
     qInfo("after: %s; disk: %s", qPrintable(describe(r.env, r.f)), qPrintable(filesUnder(r.inc).join(QStringLiteral(", "))));
@@ -648,13 +776,16 @@ void TstEngineWiden::untickKeeps()
             const TorrentSnapshot s = c.be->snapshot(f.tid);
             return s.files.value(0).done == kSizes.at(0) && s.files.value(1).done >= kSizes.at(1) - kPiece;
         }, 30000), qPrintable(QStringLiteral("file 0 %1, file 1 %2").arg(c.be->snapshot(f.tid).files.value(0).done).arg(c.be->snapshot(f.tid).files.value(1).done)));
-    QTest::qWait(1000);
+    // [widen-2] in libtorrent's session (a .torrent added here has its names decided at the add, nothing is held): a
+    // wish before that waits and comes with the add, and the file it makes is not one the worker made wanted
+    QVERIFY2(waitEvent(QStringLiteral("torrent in the session"), [&] { return c.be->torrentDiagnostics(f.tid).valid; }), "the torrent is not in the session");
     const bool dirBefore = QFileInfo::exists(dir);
     if (kind != QLatin1String("seededInPlace")) {
         c.be->setWantedFiles(f.tid, {1, 2});   // the widening (or Select Files ticking file 2)
-        QVERIFY2(QTest::qWaitFor([&] { return QFileInfo::exists(file2); }, 10000), "libtorrent did not make the newly wanted file");
+        // [widen-2] libtorrent's disk job made the file (it opens it to write: the byte below goes in after that)
+        QVERIFY2(waitEvent(QStringLiteral("file 2 made by libtorrent"), [&] { return QFileInfo::exists(file2); }), "libtorrent did not make the newly wanted file");
+        QVERIFY2(waitPriority(c.be, f.tid, 2, true), "file 2 not wanted in the snapshot");
     }
-    QTest::qWait(1000);
     if (kind == QLatin1String("partialByte")) {   // one byte of a block in file 2's first piece, the piece not complete
         QFile w(file2);
         QVERIFY(w.open(QIODevice::ReadWrite));
@@ -667,7 +798,7 @@ void TstEngineWiden::untickKeeps()
           c.be->snapshot(f.tid).files.value(2).done);
     QCOMPARE(c.be->snapshot(f.tid).files.value(2).done, 0LL);
     c.be->setWantedFiles(f.tid, kind == QLatin1String("seededInPlace") ? QList<int>{0, 1} : QList<int>{1});
-    QTest::qWait(2000);
+    QVERIFY2(waitPriority(c.be, f.tid, 2, false), "file 2 still wanted in the snapshot");   // [widen-2] the worker applied the untick (the removal comes first in it)
     qInfo("%s: after the untick: file 2 %s (%lld bytes), folder %s; disk: %s", qPrintable(kind), QFileInfo::exists(file2) ? "there" : "gone",
           QFileInfo(file2).size(), QFileInfo::exists(dir) ? "there" : "gone", qPrintable(filesUnder(save).join(QStringLiteral(", "))));
     if (kind == QLatin1String("madeFolder")) {
@@ -714,16 +845,28 @@ void TstEngineWiden::fileIntoPausedRow()
     const QString id = r.env.engine->download(selectedRequest(r.f, {0}));
     QVERIFY(r.peer());
     QVERIFY2(QTest::qWaitFor([&] { return r.env.engine->transfer(id).done > kSizes.at(0) / 4; }, 60000), qPrintable(describe(r.env, r.f)));
+    QSignalSpy verified(r.b.ev, &TorrentEvents::torrentPieceFinished);
     r.env.engine->pause(id);
-    QVERIFY(QTest::qWaitFor([&] { return r.env.engine->transfer(id).state == TransferState::Paused; }, 10000));
+    QVERIFY2(waitEvent(QStringLiteral("row paused"), [&] { return r.env.engine->transfer(id).state == TransferState::Paused; }), "the row did not pause");
     r.b.ctl->setRateLimits(0, 0);
-    const qint64 upBefore = r.settledUploadByA();
-    QTest::qWait(1000);   // the pieces that came before the pause are checked and counted by now
-    const qint64 doneBefore = r.env.engine->transfer(id).done;
+    // [widen-2] the pieces on their way at the pause are verified, written and counted (an event, not a time)
+    const qint64 doneBefore = r.settledDone(id, verified);
+    QVERIFY2(doneBefore >= 0, "the pieces on their way at the pause were not counted in 60 s");
+    const QBitArray haveBefore = r.b.be->snapshot(r.f.tid).have;
+    // [widen-2] once the row wants file 1 it counts the part of file 1 in the pieces it has already (the piece it shares
+    // with file 0 when that one is complete): that comes without a byte
+    qint64 file1Had = 0;
+    for (int p = 0; p < haveBefore.size(); ++p) {
+        if (!haveBefore.testBit(p)) continue;
+        const qint64 a = qMax<qint64>(qint64(p) * kPiece, kSizes.at(0)), b = qMin<qint64>(qint64(p + 1) * kPiece, kSizes.at(0) + kSizes.at(1));
+        if (b > a) file1Had += b - a;
+    }
+    const qint64 upBefore = r.uploadedByA();
     QSignalSpy notices(r.env.engine.get(), &TransferService::downloadNotice);
     QString edUri;
     const QString id2 = r.env.engine->downloadHit(fileWithOtherNetworks(r, 1, 1000 * 1000, &edUri));
-    QTest::qWait(4000);
+    QVERIFY2(waitPriority(r.b.be, r.f.tid, 1, true), "file 1 not wanted in the snapshot");   // [widen-2] the row wants file 1 in the backend
+    QTest::qWait(4000);   // a window in which nothing may come (a slow machine only makes it longer in effect)
     QStringList said;
     for (const QList<QVariant> &n : notices) said << n.value(1).toString();
     const TransferInfo t = r.env.engine->transfer(id);
@@ -733,7 +876,8 @@ void TstEngineWiden::fileIntoPausedRow()
     QCOMPARE(id2, id);
     QCOMPARE(rowsOf(r.env, r.f).size(), 1);
     QCOMPARE(t.state, TransferState::Paused);
-    QCOMPARE(t.done, doneBefore);
+    QCOMPARE(r.b.be->snapshot(r.f.tid).have, haveBefore);   // not one piece more
+    QCOMPARE(t.done, doneBefore + file1Had);
     bool wants1 = false;
     for (const BundleFile &b : t.files) wants1 = wants1 || (b.index == 1 && b.wanted);
     QVERIFY2(wants1, qPrintable(describe(r.env, r.f)));
@@ -773,7 +917,12 @@ void TstEngineWiden::fileIntoRowWithoutPeers()
     QVERIFY(tail > 0);
     // everything of file 1 but that piece arrives from the other networks and is checked by the torrent's pieces
     QVERIFY2(QTest::qWaitFor([&] { return r.b.be->snapshot(r.f.tid).files.value(1).done >= kSizes.at(1) - tail; }, 120000), qPrintable(describe(r.env, r.f)));
-    QTest::qWait(5000);   // and nothing more comes
+    // [widen-2] the row counts it and it is in the file (the engine follows the backend a moment later)
+    QVERIFY2(waitEvent(QStringLiteral("file 1 counted and on the disk"), [&] {
+        return r.env.engine->transfer(id).done >= kSizes.at(0) + kSizes.at(1) - tail
+               && readFile(r.fileOnDisk(1)).left(int(kSizes.at(1) - tail)) == r.f.data.at(1).left(int(kSizes.at(1) - tail));
+    }), qPrintable(describe(r.env, r.f)));
+    QTest::qWait(5000);   // a window in which nothing more may come
     const TorrentSnapshot sn = r.b.be->snapshot(r.f.tid);
     const TransferInfo t = r.env.engine->transfer(id);
     const QByteArray disk = readFile(r.fileOnDisk(1));
