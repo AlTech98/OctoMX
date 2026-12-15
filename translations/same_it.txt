@@ -119,6 +119,7 @@ User agent
 Privacy
 Software
 File
+File %1
 Chat
 Online
 Online %1

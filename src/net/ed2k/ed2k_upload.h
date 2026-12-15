@@ -51,6 +51,9 @@ public:
     bool setUploadPriority(const QString &uploadId, int priority);   // -1 back ... 1 front
     bool cancelUpload(const QString &uploadId);          // drop a waiting client or end a session
     QStringList waitingUploadIds() const;                // queue order (tests)
+    // [share-ed2k] r2 tests: how long a slot may ask for nothing before it is given back, and how long its client
+    // is then not offered a slot again (45 s and 90 s)
+    static void setNoRequestTimesForTests(qint64 idleMs, qint64 holdMs);
     int packedBlocks() const { return m_packedBlocks; }   // blocks sent zlib-compressed
     int plainBlocks() const { return m_plainBlocks; }
 
@@ -79,6 +82,8 @@ private:
         bool connectingBack = false;
         QList<Block> blocks;          // requested, not yet sent
         QList<Block> sentBlocks;      // recently sent (dedupe of re-requested blocks)
+        QList<Block> askedRanges;     // [share-ed2k] r2 the last ranges asked, as asked (log of a slot that stops asking)
+        qint64 holdUntilMs = 0;       // [share-ed2k] r2 its slot asked for nothing: no slot offered before this
         qint64 queuedBytes = 0;       // payload handed to the socket this session
         bool sessionOver = false;
         qint64 sessionBytes = 0;
@@ -110,6 +115,16 @@ private:
     void answerHashset(PeerConnection *pc, const QByteArray &hash);
     void answerMultiPacket(PeerConnection *pc, const Packet &p);
     void sendNoFile(PeerConnection *pc, const QByteArray &hash);
+    // [share-ed2k] 4 a client asked for a file: counted, and one log line per connection and file
+    void noteFileRequest(PeerConnection *pc, const QByteArray &hash);
+    // [share-ed2k] 1b OP_REQUESTSOURCES (version 0) / OP_REQUESTSOURCES2 (its version): the sources we know
+    void answerSources(PeerConnection *pc, const QByteArray &hash, quint8 sx2Version);
+    // [share-ed2k] 1b the parts a client has of the file it asks for (its extended info): empty = not known
+    static void rememberParts(PeerConnection *pc, const QByteArray &hash, const QList<bool> &parts);
+    static QList<bool> partsOf(const PeerConnection *pc, const QByteArray &hash);
+    // [share-ed2k] B4 the part hashes of a shared file the library has none for, computed from the file
+    void computeHashset(const mx::SharedFile &f);
+    void onHashsetComputed(const QByteArray &hash, const QList<QByteArray> &parts);
     void process();
     bool slotFree();          // [net-3] the shared pool, or eD2k's own slot count
     void reportWaiting();     // [net-3] how many queued clients could start now (the pool's fairness)
@@ -139,6 +154,12 @@ private:
     int m_packedBlocks = 0, m_plainBlocks = 0;
     int m_udpReasks = 0;
     QThreadPool m_pool;               // disk reads + compression of upload blocks
+    QHash<QString, qint64> m_sxAskedMs;   // [share-ed2k] 1b client key -> when it last got sources from us
+    // [share-ed2k] B4 computed part hashes (verified against the file hash), the clients waiting for them, and
+    // when a computation failed (not tried again for 10 minutes)
+    QHash<QByteArray, QList<QByteArray>> m_computedParts;
+    QHash<QByteArray, QList<QPointer<PeerConnection>>> m_hashsetWaiting;
+    QHash<QByteArray, qint64> m_hashsetFailedMs;
 };
 
 } // namespace mx::ed2k

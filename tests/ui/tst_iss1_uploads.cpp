@@ -190,6 +190,105 @@ private slots:
         QVERIFY2(sent > 3 * 1024 * 1024 && sum <= sent + 64 * 1024 && sum >= sent - sent / 10,
                  qPrintable(QStringLiteral("rows %1, A sent %2; %3").arg(sum).arg(sent).arg(rowsText())));
     }
+    // [iss-48] issue 48: in the uploads list Down Speed of a BitTorrent row is how fast that peer sends to us now, its
+    // own figure, as Up Speed is since issue 25. Uploaded and Ratio stay the file's; a row of another network keeps
+    // the file's Down Speed. A has the first file of a torrent and B the second: each sends the other what it has.
+    void peerDownSpeed()
+    {
+        const QString root = freshDir(QStringLiteral("iss48-downspeed"));
+        const QString src = root + QStringLiteral("/src/Big Buck Bunny");
+        makeFile(src + QStringLiteral("/one.bin"), 3 * 1024 * 1024 + 7, 31);
+        makeFile(src + QStringLiteral("/two.bin"), 3 * 1024 * 1024 + 3, 32);
+        const QByteArray tor = makeTorrent(src, 64 * 1024);
+        const QString id = infoHashOf(tor);
+        QVERIFY(!id.isEmpty());
+        QDir().mkpath(root + QStringLiteral("/a-share/Big Buck Bunny"));
+        QDir().mkpath(root + QStringLiteral("/b-share/Big Buck Bunny"));
+        QVERIFY(QFile::copy(src + QStringLiteral("/one.bin"), root + QStringLiteral("/a-share/Big Buck Bunny/one.bin")));
+        QVERIFY(QFile::copy(src + QStringLiteral("/two.bin"), root + QStringLiteral("/b-share/Big Buck Bunny/two.bin")));
+
+        Node a(root + QStringLiteral("/a"), true), b(root + QStringLiteral("/b"), true);
+        a.create();
+        b.create();
+        QVERIFY(a.start() && b.start());
+        a.ctl->setRateLimits(0, 300 * 1024);
+        b.ctl->setRateLimits(0, 120 * 1024);   // what A gets from B: well below what A sends
+        UploadTracker tracker(&m_settings);
+        tracker.attach(a.plugin.get());
+        TransferModel ups(nullptr, true);
+        connect(&tracker, &UploadTracker::uploadAdded, &ups, &TransferModel::addTransfer);
+        connect(&tracker, &UploadTracker::uploadChanged, &ups, &TransferModel::updateTransfer);
+        connect(&tracker, &UploadTracker::uploadRemoved, &ups, &TransferModel::removeTransfer);
+        QString err;
+        QCOMPARE(a.be->addTorrent(QString(), tor, root + QStringLiteral("/a-share"), false, {}, &err), id);
+        QCOMPARE(b.be->addTorrent(QString(), tor, root + QStringLiteral("/b-share"), false, {}, &err), id);
+        QVERIFY(QTest::qWaitFor([&] { return a.snap(id).totalDone > 0 && b.snap(id).totalDone > 0; }, 30000));
+        a.ctl->addPeer(id, b.endpoint());
+
+        // A's row of B: A sends to B and B to A
+        int topUp = 0, topDown = 0, topReceived = 0;   // the most seen in A's rows, and what A's torrent received
+        auto both = [&] {
+            topReceived = qMax(topReceived, a.snap(id).rateDownBps);
+            for (const TransferInfo &t : tracker.uploads()) {
+                topUp = qMax(topUp, t.rateUpBps);
+                topDown = qMax(topDown, t.rateDownBps);
+                if (t.state == TransferState::Transferring && t.rateUpBps > 0 && t.rateDownBps >= 32 * 1024) return t;
+            }
+            return TransferInfo();
+        };
+        QVERIFY2(QTest::qWaitFor([&] { return !both().id.isEmpty(); }, 40000),
+                 qPrintable(QStringLiteral("no row of A sending to B and getting at least 32 KB/s from it: %1 rows, at most %2 B/s up and %3 B/s down in them while A's torrent "
+                                           "received up to %4 B/s; A has %5 bytes, B %6")
+                                .arg(tracker.uploads().size()).arg(topUp).arg(topDown).arg(topReceived)
+                                .arg(a.snap(id).totalDone).arg(b.snap(id).totalDone)));
+        const int r = ups.rowOfId(both().id);
+        QVERIFY(r >= 0);
+        const TransferInfo shown = ups.transferAt(r);
+        QCOMPARE(shown.peer.net, Net::BitTorrent);
+        qInfo("A's row of B: up %s, down %s", qPrintable(fmt::rate(shown.rateUpBps)), qPrintable(fmt::rate(shown.rateDownBps)));
+        QVERIFY(shown.rateDownBps > 0 && shown.rateDownBps <= 200 * 1024);   // B's own limit
+        QCOMPARE(ups.data(ups.index(r, transfers::DFileDown), Qt::DisplayRole).toString(), fmt::rate(shown.rateDownBps));
+        QCOMPARE(ups.data(ups.index(r, transfers::DFileUp), Qt::DisplayRole).toString(), fmt::rate(shown.rateUpBps));
+
+        // the file's figures beside it (what the engine gives the model), and an eD2k upload of another file
+        TransferInfo ed;
+        ed.id = QStringLiteral("ed2k-up-48");
+        ed.isUpload = true;
+        ed.name = QStringLiteral("Sample Show 01.mkv");
+        ed.size = 9 * 1000 * 1000;
+        ed.state = TransferState::Transferring;
+        ed.statusText = ShownText::untyped(QStringLiteral("Uploading"));
+        ed.rateUpBps = 2000;
+        ed.networks = {Net::ED2K};
+        ed.peer.net = Net::ED2K;
+        ups.addTransfer(ed);
+        FileTraffic file, other;
+        file.size = 6 * 1024 * 1024 + 10;
+        file.rateDownBps = 6 * 1000 * 1000;   // the torrent, from all its peers and networks
+        file.rateUpBps = 7 * 1000 * 1000;
+        file.uploadedSession = 3 * 1000 * 1000;
+        file.uploadedTotal = 12 * 1000 * 1000;
+        other.size = ed.size;
+        other.rateDownBps = 5 * 1000 * 1000;
+        other.uploadedSession = other.uploadedTotal = 1000;
+        ups.setTraffic({{shown.id, file}, {ed.id, other}});
+        const int rb = ups.rowOfId(shown.id), re = ups.rowOfId(ed.id);
+        const TransferInfo now = ups.transferAt(rb);
+        QCOMPARE(ups.data(ups.index(rb, transfers::DFileDown), Qt::DisplayRole).toString(),
+                 now.rateDownBps > 0 ? fmt::rate(now.rateDownBps) : QString());
+        QCOMPARE(ups.data(ups.index(rb, transfers::DSession), Qt::DisplayRole).toString(), fmt::size(file.uploadedSession));
+        QCOMPARE(ups.data(ups.index(rb, transfers::DTotal), Qt::DisplayRole).toString(), fmt::size(file.uploadedTotal));
+        QVERIFY(ups.data(ups.index(rb, transfers::DRatio), Qt::DisplayRole).toString().startsWith(QLatin1Char('1')));
+        QCOMPARE(ups.data(ups.index(re, transfers::DFileDown), Qt::DisplayRole).toString(), fmt::rate(other.rateDownBps));
+        // sorted by what is shown: the eD2k row's 5 MB/s before B's own speed (the torrent's 6 MB/s is not B's)
+        ups.sort(transfers::DFileDown, Qt::DescendingOrder);
+        QVERIFY2(ups.rowOfId(ed.id) < ups.rowOfId(shown.id), qPrintable(fmt::rate(ups.transferAt(ups.rowOfId(shown.id)).rateDownBps)));
+        // the header's tool tip says what the column holds in the uploads list
+        const QString tip = ups.headerData(transfers::DFileDown, Qt::Horizontal, Qt::ToolTipRole).toString();
+        QVERIFY2(tip.contains(QStringLiteral("BitTorrent")) && tip.contains(QStringLiteral("this user")), qPrintable(tip));
+        QVERIFY(TransferModel(nullptr, false).headerData(transfers::DFileDown, Qt::Horizontal, Qt::ToolTipRole).toString()
+                == QStringLiteral("How fast this file is downloaded now, from all networks together"));
+    }
 };
 
 int main(int argc, char **argv)

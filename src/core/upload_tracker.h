@@ -23,6 +23,7 @@
 
 namespace mx {
 
+class Database;
 class Library;
 
 class UploadTracker : public QObject {
@@ -32,6 +33,20 @@ public:
 
     void attach(NetworkPlugin *plugin);          // listen to its upload signals
     void setLibrary(Library *library) { m_library = library; }   // per-file upload statistics
+    // [iss-47] audit point 4: the uploads that sent file data, per network: bytes and how many, over every run (saved
+    // with the other totals, in the stats table) and in this one. Each one that ends is a line in the log
+    struct NetUploads {
+        qint64 bytes = 0;
+        qint64 sessions = 0;
+        qint64 bytesThisRun = 0;
+        qint64 sessionsThisRun = 0;
+    };
+    void setDatabase(Database *db);   // takes what was saved; what ends from now on is added to it
+    QMap<Net, NetUploads> uploadTotals() const { return m_perNet; }
+    // [iss-47] round 3: BitTorrent's bytes come from libtorrent's payload count of every torrent (what the rows'
+    // "Uploaded" shows), told by the engine as it grows; an upload row of a peer that ends counts as one upload only (its
+    // bytes are in that count already, and a row still open at the end of a run was never counted)
+    void addTorrentBytes(qint64 bytes);
 
     QList<TransferInfo> uploads() const;
     int inContactCount() const;   // [iss-6] transferring, queued or connecting, without copying the list
@@ -78,6 +93,8 @@ private:
 
     Settings *m_settings;
     Library *m_library = nullptr;
+    Database *m_db = nullptr;                     // [iss-47]
+    QMap<Net, NetUploads> m_perNet;               // [iss-47]
     QHash<QString, Item> m_items;
     QStringList m_order;
     QHash<QString, qint64> m_counted;   // [ui-l] bytes already said in bytesSent, per upload the plugin has not ended

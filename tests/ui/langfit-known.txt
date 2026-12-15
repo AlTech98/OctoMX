@@ -20,6 +20,7 @@ dlg-remove-downloads	UNTRANSLATED	removeList
 dlg-shared-file-types	UNTRANSLATED	QCheckBox type_
 main-search	UNTRANSLATED	tool tip "[
 main-search-results	UNTRANSLATED	searchTabs/searchTab
+main-search-full	UNTRANSLATED	searchTabs/searchTab
 settings-advanced	UNTRANSLATED	advancedList/
 settings-appearance	UNTRANSLATED	set_misc_language item
 wizard-welcome	UNTRANSLATED	wizLanguage item

@@ -325,6 +325,9 @@ src/ui/kit/tips.cpp	Auto Responder
 src/ui/kit/tips.cpp	Privacy Level...
 src/ui/kit/tips.cpp	Confirm Remove
 src/ui/kit/tips.cpp	Browse on Double-Click
+src/ui/kit/tips.cpp	Files Of This Torrent...
+src/ui/kit/tips.cpp	Other Files Of This Torrent
+src/ui/kit/tips.cpp	Copy Torrent Magnet Link
 src/ui/kit/translation.cpp	English
 src/ui/kit/translation.cpp	English
 src/ui/kit/translation.cpp	[Pseudo]

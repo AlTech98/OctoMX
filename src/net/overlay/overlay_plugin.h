@@ -37,6 +37,7 @@ public:
     // `btih` is the 20-byte info-hash (or 40 hex chars). Returns false when no peer is
     // connected. The answer arrives as torrentFilesReceived (or never: peers do not reply on a
     // miss: give up after ~15 s).
+    using NetworkPlugin::requestTorrentFiles;   // [parent-files] the core's hook of the same name stays visible
     virtual bool requestTorrentFiles(const QByteArray &btih) = 0;
 signals:
     void torrentFilesReceived(const QByteArray &btih, const QList<mx::BundleFile> &files,

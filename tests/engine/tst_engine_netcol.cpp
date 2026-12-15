@@ -10,6 +10,9 @@
 //    [iss-15] eD2k and Kad only once the plugin says this file is offered there (NetworkPlugin::fileOffered).
 // Round 2: the networks the file really came over come first (most bytes first), then the others in the usual order.
 #include <QtCore/QDir>
+#include <QtCore/QFile>
+#include <QtCore/QTimer>
+#include <algorithm>
 #include <memory>
 #include <QtTest/QTest>
 
@@ -38,6 +41,39 @@ QString names(const QList<Net> &l)
 }
 
 constexpr int kServe = NetworkPlugin::CanServe;
+
+// [iss-47] renames a torrent's files on the disk, as the BitTorrent plugin does (TorrentBackend::renameTorrentFiles)
+class RenamingBackend : public FakeTorrentBackend {
+public:
+    QHash<QString, QMap<int, QString>> orig;   // id -> file index -> its name in the metadata
+    bool renameTorrentFiles(const QString &id, const QMap<int, QString> &paths, QString *error) override
+    {
+        if (!active.contains(id)) {
+            if (error) *error = QStringLiteral("unknown torrent");
+            return false;
+        }
+        FakeTorrent &t = active[id];
+        for (auto it = paths.cbegin(); it != paths.cend(); ++it) {
+            if (it.key() < 0 || it.key() >= t.files.size()) continue;
+            const QString from = QDir(t.savePath).filePath(t.files.at(it.key()).path), to = QDir(t.savePath).filePath(it.value());
+            QDir().mkpath(QFileInfo(to).absolutePath());
+            if (!QFile::rename(from, to)) {
+                if (error) *error = QStringLiteral("cannot rename");
+                return false;
+            }
+            if (!orig[id].contains(it.key())) orig[id].insert(it.key(), t.files.at(it.key()).path);
+            t.files[it.key()].path = it.value();
+        }
+        QTimer::singleShot(0, this, [this, id] { emit events->torrentRenamed(id, true, QString()); });
+        return true;
+    }
+    TorrentSnapshot snapshot(const QString &id) const override
+    {
+        TorrentSnapshot s = FakeTorrentBackend::snapshot(id);
+        s.origPaths = orig.value(id);
+        return s;
+    }
+};
 } // namespace
 
 class TstEngineNetCol : public QObject {
@@ -48,6 +84,8 @@ private slots:
     void finishedRows();
     void perFileOffer();   // [iss-15]
     void seedRows();
+    void severalFilesAfterRestart();   // [iss-47]
+    void rowAndApiAgree();             // [iss-47] round 3
 };
 
 // A download: no source yet, sources on two networks, and the only source removed by the user.
@@ -229,6 +267,120 @@ void TstEngineNetCol::seedRows()
     QTRY_VERIFY_WITH_TIMEOUT(env.info(plain).networks.isEmpty(), 8000);
     env.engineDown(true);
     delete bt;
+}
+
+// [iss-47] A torrent of several files that finished before the last start: its row knows no files of its own after
+// the start (the download is not loaded with its torrent then), so the networks came from nowhere but its seeding
+// and the column said BitTorrent only, while Shared Files offered its files everywhere. After the start the row
+// must name the same networks as before it. The files it knows are kept, not read again every 2.5 s: a rename of one
+// of them afterwards is followed (Shared Files has it under the new name only, and the other file is unshared, so a
+// list of the old names would say BitTorrent only).
+void TstEngineNetCol::severalFilesAfterRestart()
+{
+    Env env(QStringLiteral("netcol-several"), true);
+    env.settings.setValue(QString(keys::transfers::ShareCompleted), true);
+    RenamingBackend be;
+    auto *bt = new TestPlugin(Net::BitTorrent, kServe);
+    bt->start();
+    env.addPlugin(Net::ED2K, kServe);
+    env.addPlugin(Net::Gnutella, kServe);
+    env.addPlugin(Net::Soulseek, kServe);
+    const QByteArray one = randomBytes(300 * 1024 + 7, 47), two = randomBytes(200 * 1024 + 3, 48);
+    const QString tid = be.makeTorrent(QStringLiteral("Sample Show"), {{QStringLiteral("Sample Show 01.mkv"), one},
+                                                                       {QStringLiteral("Sample Show 02.mkv"), two}}, 64 * 1024);
+    be.known[tid].peerPiecesPerTick = 4;
+    be.known[tid].peers = 1;
+    env.engineUp(&be, bt);
+    const QString id = env.engine->downloadUri(QStringLiteral("magnet:?xt=urn:btih:%1&dn=Sample+Show").arg(tid));
+    QVERIFY(!id.isEmpty());
+    QVERIFY2(env.waitDone(id, 30000), qPrintable(env.info(id).statusText));
+    QVERIFY(env.info(id).isBundle);
+    const auto sorted = [](QList<Net> l) {
+        std::sort(l.begin(), l.end(), [](Net a, Net b) { return int(a) < int(b); });
+        return l;
+    };
+    const QList<Net> all{Net::ED2K, Net::Gnutella, Net::Soulseek, Net::BitTorrent};
+    // in the session it finished in: its seeding and Shared Files (both files hashed)
+    QTRY_COMPARE_WITH_TIMEOUT(sorted(env.info(id).networks), sorted(all), 15000);
+
+    env.engineDown(true);
+    env.engineUp(&be, bt);
+    QTRY_COMPARE_WITH_TIMEOUT(sorted(env.info(id).networks), sorted(all), 8000);
+    QTest::qWait(3000);   // a few checks later (every 2.5 s): still
+    QCOMPARE(sorted(env.info(id).networks), sorted(all));
+
+    // one file out of Shared Files: the other one still offers it everywhere
+    const QString folder = QDir(env.root + QStringLiteral("/incoming")).filePath(QStringLiteral("Sample Show"));
+    env.library->unshareFile(QDir(folder).filePath(QStringLiteral("Sample Show 01.mkv")));
+    QTest::qWait(3000);
+    QCOMPARE(sorted(env.info(id).networks), sorted(all));
+    // the other one renamed: Shared Files has it under its new name, and so must the row
+    QString err;
+    QVERIFY2(env.engine->renameDownload(id, QStringLiteral("Sample Show 02 (kept).mkv"), QStringLiteral("Sample Show/Sample Show 02.mkv"), &err),
+             qPrintable(err));
+    const QString renamed = QDir(folder).filePath(QStringLiteral("Sample Show 02 (kept).mkv"));
+    QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(renamed) && env.library->sharedFileAt(renamed, nullptr), 8000);
+    QTest::qWait(3000);   // a check after the rename
+    QCOMPARE(sorted(env.info(id).networks), sorted(all));
+    env.library->reshareFile(QDir(folder).filePath(QStringLiteral("Sample Show 01.mkv")));
+
+    // out of Shared Files: only its seeding, the next check says so (the list of its files is kept, not what they offer)
+    env.library->unshareFile(folder);
+    QTRY_COMPARE_WITH_TIMEOUT(env.info(id).networks, QList<Net>{Net::BitTorrent}, 8000);
+    env.library->reshareFile(folder);
+    QTRY_COMPARE_WITH_TIMEOUT(sorted(env.info(id).networks), sorted(all), 15000);
+    env.engineDown(true);
+    delete bt;
+}
+
+// [iss-47] round 3 (seen on the public instance, 6.01): for a while after a download completed, the row's Network
+// column (and its tool tip: the same row) and the local API disagreed about where the file is offered. The row comes
+// from transferChanged, the local API reads DownloadEngine::transfer(); while networks take the file one after the
+// other, every read of the API must say what the last row said.
+void TstEngineNetCol::rowAndApiAgree()
+{
+    Env env(QStringLiteral("netcol-agree"), true);
+    env.settings.setValue(QString(keys::transfers::ShareCompleted), true);
+    auto *http = env.addPlugin(Net::Http, NetworkPlugin::CanFetchRanges);
+    auto *ed2k = env.addPlugin(Net::ED2K, kServe | NetworkPlugin::CanFindSources);
+    auto *kad = env.addPlugin(Net::Kad, kServe);
+    env.addPlugin(Net::Gnutella, kServe);
+    auto ed2kOffered = std::make_shared<bool>(false), kadPublished = std::make_shared<bool>(false);
+    ed2k->offered = [ed2kOffered](const SharedFile &) { return *ed2kOffered; };
+    kad->offered = [kadPublished](const SharedFile &) { return *kadPublished; };
+    const QByteArray data = randomBytes(1024 * 1024 + 5, 47);
+    SourceConfig c;
+    c.data = data;
+    const SearchSource s = http->addSource(QStringLiteral("http://198.51.100.22/brannick.bin"), c);
+    env.engineUp();
+    QHash<QString, QList<Net>> row;   // what the list shows: the last row of each download
+    connect(env.engine.get(), &TransferService::transferChanged, this, [&row](const TransferInfo &t) { row.insert(t.id, t.networks); });
+    const QString id = env.engine->download(req(QStringLiteral("brannick.bin"), data, hashesOf(data, 1), {s}));
+    QVERIFY2(env.waitDone(id, 20000), qPrintable(env.info(id).statusText));
+    int reads = 0, differ = 0;
+    QStringList seen;
+    auto watch = [&](int ms) {   // the API asked every 20 ms, as a script polling it would
+        QElapsedTimer t;
+        t.start();
+        while (t.elapsed() < ms) {
+            QTest::qWait(20);
+            const QList<Net> api = env.engine->transfer(id).networks;
+            ++reads;
+            if (api != row.value(id)) {
+                if (++differ <= 5) seen << QStringLiteral("API %1, row %2").arg(names(api), names(row.value(id)));
+            }
+        }
+    };
+    watch(4000);           // hashed and shared: Gnutella
+    *ed2kOffered = true;   // offered to the server
+    watch(4000);
+    *kadPublished = true;  // its source publish acknowledged
+    watch(4000);
+    *ed2kOffered = false;  // another server
+    watch(4000);
+    qInfo("%d reads of the API, %d of them unlike the row %s", reads, differ, qPrintable(seen.join(QStringLiteral("; "))));
+    QCOMPARE(row.value(id), (QList<Net>{Net::Kad, Net::Gnutella}));
+    QCOMPARE(differ, 0);
 }
 
 QTEST_GUILESS_MAIN(TstEngineNetCol)

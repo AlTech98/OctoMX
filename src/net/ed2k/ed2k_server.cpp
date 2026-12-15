@@ -18,11 +18,14 @@
 #include <QtNetwork/QNetworkRequest>
 
 #include <algorithm>
+#include <limits>
 
 namespace mx::ed2k {
 
+// [small-604] #56 over https (the same file the same host served over http until 6.02: same bytes, checked 2026-12-15,
+// 19 servers); emuling.gitlab.io (9 servers) only when that fails
 static const char *const kDefaultServerListUrl =
-    "http://upd.emule-security.org/server.met https://emuling.gitlab.io/server.met";
+    "https://upd.emule-security.org/server.met https://emuling.gitlab.io/server.met";
 
 // ================================================================ ServerConnection
 ServerConnection::ServerConnection(Ed2kCore *core, const ServerInfo &info, bool obfuscated, QObject *parent)
@@ -84,6 +87,7 @@ void ServerConnection::send(quint8 opcode, const QByteArray &payload, bool allow
     const bool pack = allowPack && (m_tcpFlags & SRV_TCPFLG_COMPRESSION);
     m_conn->sendPacket(PROT_EDONKEY, opcode, payload, pack);
     m_lastSend.restart();
+    m_lastOpcode = opcode;
 }
 
 void ServerConnection::onConnected()
@@ -242,11 +246,18 @@ void ServerConnection::sendCallbackRequest(quint32 lowId)
 
 void ServerConnection::sendOfferFiles(const QList<mx::SharedFile> &files, bool complete)
 {
+    sendOfferFiles(files, QList<bool>(files.size(), complete));
+}
+
+void ServerConnection::sendOfferFiles(const QList<mx::SharedFile> &files, const QList<bool> &completeList)
+{
     const bool newTags = m_tcpFlags & SRV_TCPFLG_NEWTAGS;
     const bool intTypes = m_tcpFlags & SRV_TCPFLG_TYPETAGINTEGER;
     Writer w;
     w.u32(quint32(files.size()));
-    for (const mx::SharedFile &f : files) {
+    for (qsizetype i = 0; i < files.size(); ++i) {
+        const mx::SharedFile &f = files[i];
+        const bool complete = completeList.value(i, true);
         w.hash16(f.hashes.ed2k);
         if (m_tcpFlags & SRV_TCPFLG_COMPRESSION) {
             w.u32(complete ? FILE_COMPLETE_ID : FILE_INCOMPLETE_ID).u16(complete ? FILE_COMPLETE_PORT : FILE_INCOMPLETE_PORT);
@@ -333,8 +344,11 @@ void ServerManager::load()
             emit log(QStringLiteral("server.met unreadable (%1), using built-in list").arg(err));
     }
     m_servers.clear();
+    m_chosenId.clear();
+    for (const ServerInfo &s : std::as_const(list)) if (s.chosen) m_chosenId = s.id();   // [share-ed2k] issue 55
     mergeServers(list, true);
     if (m_servers.isEmpty()) mergeServers(seedServers(), true);
+    if (indexOf(m_chosenId) < 0) m_chosenId.clear();
     emit changed();
 }
 
@@ -343,6 +357,7 @@ void ServerManager::save()
     QDir().mkpath(m_core->dataDir());
     QSaveFile f(QDir(m_core->dataDir()).filePath(QStringLiteral("server.met")));
     if (!f.open(QIODevice::WriteOnly)) return;
+    for (ServerInfo &s : m_servers) s.chosen = !m_chosenId.isEmpty() && s.id() == m_chosenId;   // [share-ed2k] issue 55
     f.write(writeServerMet(m_servers));
     f.commit();
     m_dirty = false;
@@ -599,6 +614,7 @@ void ServerManager::removeServer(const QString &id)
     const int i = indexOf(id);
     if (i < 0) return;
     if (m_current && m_current->id() == id) disconnectServer(id);
+    if (id == m_chosenId) m_chosenId.clear();   // [share-ed2k] issue 55
     m_servers.removeAt(i);
     save();
     emit changed();
@@ -623,6 +639,16 @@ void ServerManager::connectServer(const QString &id)
     m_servers[i].lastError.clear();
     tryConnect(i, true);
     emit changed();
+}
+
+void ServerManager::chooseServer(const QString &id)
+{
+    if (indexOf(id) < 0) return;
+    if (m_chosenId != id) {
+        m_chosenId = id;
+        save();   // now: a crash at close (issue 54) would skip a later save
+    }
+    connectServer(id);
 }
 
 void ServerManager::reconnectCurrent()
@@ -676,6 +702,9 @@ QList<int> ServerManager::connectOrder() const
     }
     std::stable_sort(idx.begin(), idx.end(), [this](int a, int b) {
         const ServerInfo &x = m_servers[a], &y = m_servers[b];
+        // [share-ed2k] issue 55 the server the user chose by hand comes first, also after a restart
+        const bool cx = !m_chosenId.isEmpty() && x.id() == m_chosenId, cy = !m_chosenId.isEmpty() && y.id() == m_chosenId;
+        if (cx != cy) return cx;
         auto pref = [](const ServerInfo &s) { return s.preference == 1 ? 2 : (s.preference == 2 ? 0 : 1); };
         if (pref(x) != pref(y)) return pref(x) > pref(y);
         if (x.isStatic != y.isStatic) return x.isStatic;
@@ -729,7 +758,14 @@ void ServerManager::tryConnect(int i, bool manual)
     connect(c, &ServerConnection::callbackRequested, this, [this, c](quint32 ip, quint16 port, quint8 crypt, const QByteArray &uh) {
         if (c != current() || !c->lowId()) return;
         ++m_callbackRequests;
+        ++m_core->trace().callbackRequests;   // [share-ed2k] 4
+        emit log(QStringLiteral("callback request received from the server (%1 this session)").arg(QString::number(m_callbackRequests)));
         emit callbackRequested(ip, port, crypt, uh);
+    });
+    // [share-ed2k] 4 OP_REJECT: the server refused what we sent last (eMule logs it); it was not looked at
+    connect(c, &ServerConnection::rejected, this, [this, c] {
+        ++m_core->trace().serverRejects;
+        emit log(QStringLiteral("the server rejected our last request (opcode 0x%1)").arg(QString::number(c->lastSentOpcode(), 16)));
     });
     connect(c, &ServerConnection::serverListReceived, this, [this](const QList<ServerInfo> &l) {
         // announced servers are added untrusted (never outrank the trusted ones), fakes filtered
@@ -752,6 +788,7 @@ void ServerManager::onLoggedIn(ServerConnection *c)
     // still logs in replaces it. The shared files are then offered where most users search; eMule's
     // automatic search asks the server only when it is a big one, and that server only knows the files
     // offered to it.
+    c->setProperty("mxLoginTcpPort", uint(m_core->tcpPort()));   // [share-ed2k] point 6 the port the server checked
     const int rank = m_attemptRank.value(c->id(), -1);
     const auto ranksBetter = [this](int r) { return r >= 0 && m_currentRank >= 0 && r < m_currentRank; };
     if (m_current && m_current != c) {
@@ -799,6 +836,7 @@ void ServerManager::onLoggedIn(ServerConnection *c)
     if (fresh) {
         m_offered.clear();
         m_lastOfferMs = 0;
+        m_capLogged = false;
         emit log(QStringLiteral("connected to %1, %2 (ID %3)%4").arg(c->info().name.isEmpty() ? userText(c->id()) : userText(c->info().name),
                   c->lowId() ? QStringLiteral("LowID") : QStringLiteral("HighID")).arg(userText(QString::number(c->clientId())), c->obfuscated() ? QStringLiteral(", obfuscated") : QString()));
     }
@@ -910,6 +948,7 @@ void ServerManager::tick()
     pumpSources();
     pumpUdpSources();
     pumpOffers();
+    refreshOfferPlan();   // [share-ed2k] round 2
     pumpUdpPings();
     if (m_dirty && m_clock.elapsed() - m_lastSaveMs > 60000) save();
 }
@@ -958,6 +997,20 @@ void ServerManager::cancelSearch(quint32 qid)
     m_tcpQueue.removeAll(qid);
     if (m_tcpActive == qid) m_tcpActive = 0;   // results of the running TCP search are dropped
     if (m_udpActive == qid) m_udpActive = 0;
+}
+
+// [search-1] the search's list is full: no "more results" request, no UDP request to a further server and no TCP
+// request that has not gone out yet; the answers on their way still arrive
+void ServerManager::searchFull(quint32 qid)
+{
+    auto it = m_searches.find(qid);
+    if (it == m_searches.end()) return;
+    it->full = true;
+    it->udpTargets.clear();   // pumpUdpSearch() ends the UDP part 6 s after the last request
+    if (!it->tcpSent && m_tcpQueue.removeAll(qid)) {
+        it->tcpDone = true;
+        QMetaObject::invokeMethod(this, [this, qid] { maybeFinishSearch(qid); }, Qt::QueuedConnection);
+    }
 }
 
 void ServerManager::pumpSearch()
@@ -1042,7 +1095,7 @@ void ServerManager::onSearchResults(const QList<SearchResultEntry> &r, bool more
     if (it == m_searches.end()) { m_tcpActive = 0; return; }
     emitHits(*it, r);
     ServerConnection *c = current();
-    if (more && c && it->results < it->maxResults && it->moreRequests < 5) {
+    if (more && c && !it->full && it->results < it->maxResults && it->moreRequests < 5) {   // [search-1] full
         ++it->moreRequests;
         it->tcpSentMs = m_clock.elapsed();
         c->sendQueryMore();
@@ -1156,20 +1209,92 @@ void ServerManager::publishFiles(const QList<mx::SharedFile> &files)
         present.insert(f.hashes.ed2k);
         m_shared.append(f);
     }
+    ++m_listGen;   // [share-ed2k] round 2
+    // [share-ed2k] a file still downloading is in the other list (setPartialFiles) and counts as present here
+    for (const mx::SharedFile &f : std::as_const(m_partial)) present.insert(f.hashes.ed2k);
     // [net-3] a file offered to the server is no longer shared: the protocol has no "remove", so the
-    // whole list is offered again (as eMule does after a change; a server takes a new list in place of
-    // the old one). Asked for it anyway, we answer "no such file".
+    // whole list is offered again. Asked for it anyway, we answer "no such file".
+    // [share-ed2k] (eMule does not do this: it removes the file from its own list only, SharedFileList.cpp RemoveFile;
+    // a server keeps what each OP_OFFERFILES brought, as eMule sends 200 more each minute)
     bool removed = false;
-    for (const QByteArray &h : std::as_const(m_offered))
-        if (!present.contains(h)) { removed = true; break; }
+    for (auto it = m_offered.cbegin(); it != m_offered.cend(); ++it)
+        if (!present.contains(it.key())) { removed = true; break; }
     if (removed) {
         m_offered.clear();
         m_lastOfferMs = 0;
         emit log(QStringLiteral("a shared file was removed: offering the list again"));
         ServerConnection *c = current();
-        if (m_shared.isEmpty() && c && c->connectedForMs() >= 2000) c->sendOfferFiles({}, true);   // nothing shared any more
+        if (m_shared.isEmpty() && m_partial.isEmpty() && c && c->connectedForMs() >= 2000) c->sendOfferFiles({}, true);   // nothing shared any more
     }
     pumpOffers();
+}
+
+void ServerManager::setPartialFiles(const QList<mx::SharedFile> &files)
+{
+    QSet<QByteArray> complete;
+    for (const mx::SharedFile &f : std::as_const(m_shared)) complete.insert(f.hashes.ed2k);
+    m_partial.clear();
+    QSet<QByteArray> present;
+    for (const mx::SharedFile &f : files) {
+        if (f.hashes.ed2k.size() != 16 || f.size <= 0 || f.size > MAX_FILE_SIZE) continue;
+        if (complete.contains(f.hashes.ed2k) || present.contains(f.hashes.ed2k)) continue;
+        present.insert(f.hashes.ed2k);
+        m_partial.append(f);
+    }
+    // [share-ed2k] 1a a download that left the list (cancelled, or no longer served) is forgotten: not offered again,
+    // also not after a new login; the server cannot be told (no "remove"), and asked for it we answer "no such file".
+    // eMule the same (RemoveFile on cancel, nothing to the server). One that completed is in the complete list.
+    for (auto it = m_offered.begin(); it != m_offered.end();)
+        if (!it->complete && !present.contains(it.key()) && !complete.contains(it.key())) it = m_offered.erase(it); else ++it;
+    ++m_listGen;
+    pumpOffers();
+}
+
+int ServerManager::fileCap() const
+{
+    ServerConnection *c = current();
+    if (!c) return 0;
+    ServerInfo info = c->info();
+    const int i = indexOfIp(info.ip, info.port);   // the limits may have come later, by UDP (OP_GLOBSERVSTATRES)
+    if (i >= 0) {
+        if (m_servers[i].softFiles) info.softFiles = m_servers[i].softFiles;
+        if (m_servers[i].hardFiles) info.hardFiles = m_servers[i].hardFiles;
+    }
+    // [share-ed2k] B5 the soft limit is what the server indexes of one user, the hard limit the most it lets one user
+    // offer (above it the user is dropped): the lower of the two that are known
+    quint32 cap = 0;
+    for (quint32 v : {info.softFiles, info.hardFiles})
+        if (v && (!cap || v < cap)) cap = v;
+    return int(qMin<quint32>(cap, quint32(std::numeric_limits<int>::max())));
+}
+
+QList<ServerManager::OfferCandidate> ServerManager::offerCandidates(const ServerConnection *c) const
+{
+    // [share-ed2k] B5 a stable order, so the same files are offered at every login when not all fit: files still
+    // downloading first (others are downloading them now and find few sources), then the complete ones most asked for,
+    // then the newest, then by hash
+    const bool large = c && (c->tcpFlags() & SRV_TCPFLG_LARGEFILES);
+    QSet<QByteArray> complete;
+    for (const mx::SharedFile &f : m_shared) complete.insert(f.hashes.ed2k);
+    QList<OfferCandidate> out;
+    for (const mx::SharedFile &f : m_partial)   // (completed meanwhile: in the complete list already)
+        if ((large || f.size <= OLD_MAX_FILE_SIZE) && !complete.contains(f.hashes.ed2k)) out.append(OfferCandidate{f, false});
+    const qsizetype partials = out.size();
+    for (const mx::SharedFile &f : m_shared)
+        if (large || f.size <= OLD_MAX_FILE_SIZE) out.append(OfferCandidate{f, true});
+    auto order = [](const OfferCandidate &a, const OfferCandidate &b) {
+        if (a.file.requests != b.file.requests) return a.file.requests > b.file.requests;
+        if (a.file.mtime != b.file.mtime) return a.file.mtime > b.file.mtime;
+        return a.file.hashes.ed2k < b.file.hashes.ed2k;
+    };
+    std::sort(out.begin(), out.begin() + partials, order);
+    std::sort(out.begin() + partials, out.end(), order);
+    return out;
+}
+
+int ServerManager::offerableCount() const
+{
+    return int(offerCandidates(current()).size());
 }
 
 void ServerManager::pumpOffers()
@@ -1178,24 +1303,107 @@ void ServerManager::pumpOffers()
     if (!c || c->connectedForMs() < 2000) return;
     const qint64 now = m_clock.elapsed();
     // [iss-11] L2 as eMule (SharedFileList::Process, SendListToServer): one packet a minute (ED2KREPUBLISHTIME),
-    // of at most 200 files, fewer when the server's soft limit is lower; no limit on the total (a server keeps
-    // what it wants: its soft and hard limits are its own business). 1,300 files: 7 minutes.
+    // of at most 200 files, fewer when the server's soft limit is lower. [share-ed2k] B5 and in all no more than the
+    // server's limit (fileCap): above its hard limit a server drops the user. 1,300 files: 7 minutes.
     if (m_lastOfferMs && now - m_lastOfferMs < s_offerEveryMs) return;
-    const int perPacket = c->info().softFiles ? int(qMin<quint32>(c->info().softFiles, 200)) : 200;
+    const int cap = fileCap();
+    const int perPacket = cap ? qMin(cap, 200) : 200;
+    const bool marks = c->tcpFlags() & SRV_TCPFLG_COMPRESSION;   // only then can a server tell complete from incomplete
     QList<mx::SharedFile> batch;
-    for (const mx::SharedFile &f : m_shared) {
-        if (m_offered.contains(f.hashes.ed2k)) continue;
-        if (f.size > 0xFFFFFFFFLL && !(c->tcpFlags() & SRV_TCPFLG_LARGEFILES)) continue;
-        batch.append(f);
+    QList<bool> complete;
+    int fresh = 0;
+    const QList<OfferCandidate> all = offerCandidates(c);
+    for (const OfferCandidate &o : all) {
         if (batch.size() >= perPacket) break;
+        auto it = m_offered.constFind(o.file.hashes.ed2k);
+        if (it != m_offered.cend()) {
+            // [share-ed2k] 1a completed since it was offered: again, as complete (eMule RepublishFile). A server
+            // without the marks saw the same ID and port: nothing to tell it.
+            if (it->complete || !o.complete) continue;
+            if (!marks) { m_offered[o.file.hashes.ed2k].complete = true; continue; }
+        } else {
+            if (cap && int(m_offered.size()) + fresh >= cap) continue;
+            ++fresh;
+        }
+        batch.append(o.file);
+        complete.append(o.complete);
+    }
+    if (cap && int(all.size()) > cap && int(m_offered.size()) + fresh >= cap && !m_capLogged) {
+        m_capLogged = true;
+        emit log(QStringLiteral("the server takes at most %1 files of one user: %2 of %3 are offered")
+                     .arg(QString::number(cap), QString::number(cap), QString::number(all.size())));
     }
     if (batch.isEmpty()) return;
-    c->sendOfferFiles(batch, true);
-    for (const mx::SharedFile &f : batch) m_offered.insert(f.hashes.ed2k);
+    c->sendOfferFiles(batch, complete);
+    int partial = 0;
+    const qint64 at = QDateTime::currentMSecsSinceEpoch();
+    for (qsizetype i = 0; i < batch.size(); ++i) {
+        Offered &o = m_offered[batch[i].hashes.ed2k];
+        if (!o.atMs) o.atMs = at;   // [share-ed2k] round 2 a re-offer as complete keeps the first time
+        o.complete = complete[i];
+        partial += complete[i] ? 0 : 1;
+    }
     m_lastOfferMs = now;
-    emit log(QStringLiteral("offered %1 file(s) to %2 (%3 total)").arg(QString::number(batch.size()),
-                  c->info().name.isEmpty() ? userText(c->id()) : userText(c->info().name), QString::number(m_offered.size()))
-);
+    emit log(QStringLiteral("offered %1 file(s) to %2 (%3 total, %4 still downloading)").arg(QString::number(batch.size()),
+                  c->info().name.isEmpty() ? userText(c->id()) : userText(c->info().name), QString::number(m_offered.size()),
+                  QString::number(partial)));
+}
+
+// [share-ed2k] round 2 the queue of files still to offer on this login, in the order pumpOffers sends them: the
+// first `cap` minus those offered get a place, the rest are beyond the server's limit. Made again only when the
+// lists, the offers, the server, its ID, its limit or its flags changed (a sort of the shared files)
+void ServerManager::refreshOfferPlan()
+{
+    ServerConnection *c = current();
+    PlanKey key;
+    key.c = c;
+    key.lists = m_listGen;
+    key.offered = m_offered.size();
+    if (c) {
+        key.clientId = c->clientId();
+        key.cap = fileCap();
+        key.flags = c->tcpFlags();
+    }
+    if (key == m_planKey) return;
+    m_planKey = key;
+    m_queuePos.clear();
+    if (!c) return;
+    int k = 0;
+    for (const OfferCandidate &o : offerCandidates(c)) {
+        const QByteArray &h = o.file.hashes.ed2k;
+        if (m_offered.contains(h) || m_queuePos.contains(h)) continue;
+        const bool over = key.cap && int(m_offered.size()) + k >= key.cap;
+        m_queuePos.insert(h, over ? -1 : k);
+        if (!over) ++k;
+    }
+}
+
+ServerManager::OfferState ServerManager::offerState(const QByteArray &ed2kHash)
+{
+    refreshOfferPlan();   // [win-604] made at once when it is out of date (a no-op when nothing changed)
+    OfferState s;
+    ServerConnection *c = current();
+    if (!c) return s;
+    if (auto it = m_offered.constFind(ed2kHash); it != m_offered.cend()) {
+        s.kind = OfferState::Offered;
+        s.offeredAtMs = it->atMs;
+        return s;
+    }
+    if (m_planKey.c != c) return s;   // not made for this server yet
+    const auto q = m_queuePos.constFind(ed2kHash);
+    if (q == m_queuePos.cend()) return s;
+    if (*q < 0) {
+        s.kind = OfferState::OverCap;
+        s.cap = m_planKey.cap;
+        return s;
+    }
+    // the next packet: a minute after the last one, or 2 s after the login; then one packet a minute
+    s.kind = OfferState::Queued;
+    const qint64 now = m_clock.elapsed();
+    const qint64 next = m_lastOfferMs ? m_lastOfferMs + s_offerEveryMs - now : 2000 - c->connectedForMs();
+    const int perPacket = m_planKey.cap ? qMin(m_planKey.cap, 200) : 200;
+    s.dueMs = QDateTime::currentMSecsSinceEpoch() + qMax<qint64>(0, next) + qint64(*q / perPacket) * s_offerEveryMs;
+    return s;
 }
 
 // ---------------------------------------------------------------- UDP

@@ -64,6 +64,19 @@ private slots:
     void tcpAckConnectionDirection();   // [kad-2]
     void udpReask();
     void partialFileSharing();
+    // [share-kad]
+    void buddySearchOtherTargets();
+    void buddySearchPaceAndCap();
+    void buddyConnectFailedTriesNext();
+    void buddyOfferRefusedByThePlugin();
+    void keywordPacketsPerNode_data();
+    void keywordPacketsPerNode();
+    void publishStateSurvivesRestart();
+    void buddyChangeRepublishOrder();
+    void publishStateReasons();
+    void largeLibraryKeptAlive();
+    void storeLookupsKeepNodesUnderTheirLimit();
+    void callbackForPartFile();   // [share-ed2k] 1c
 };
 
 void TstKad::initTestCase()
@@ -649,9 +662,12 @@ struct SimNode : KadHost {
     // [kad-2] a TCP firewall check asked of this node (it answers FIREWALLED_RES when the hook says it connects)
     std::function<bool(quint32 ed2kIp)> tcpCheck;
     bool kadTcpFirewallCheck(quint32 ed2kIp, quint16, const QByteArray &, quint8) override { return tcpCheck && tcpCheck(ed2kIp); }
+    // [share-kad] as the plugin: one buddy connect at a time (another offer is refused while `connecting`)
+    bool oneConnectAtATime = false, connecting = false;
     bool kadRequestBuddy(quint32 ed2kIp, quint16, quint16 udpPort, const QByteArray &, quint8) override
     {
-        if (!takeBuddy) return false;
+        if (!takeBuddy || (oneConnectAtATime && connecting)) return false;
+        connecting = true;
         buddyRequests.append({ed2kIp, udpPort});
         return true;
     }
@@ -665,8 +681,23 @@ struct SimNet {
     QHash<quint32, QMap<qint64, int>> reqPerMinute;   // [kad-2] KADEMLIA2_REQ received: node IP -> minute -> count
     QSet<quint32> offline;                            // [kad-2] nodes whose datagrams are lost (both ways)
     QHash<quint64, QMap<qint64, int>> reqFromTo;     // [kad-3] KADEMLIA2_REQ: (from IP << 32 | to IP) -> minute -> count
+    QHash<quint32, int> searchKeyFrom;                // [search-1] KADEMLIA2_SEARCH_KEY_REQ sent: node IP -> count
+    // [share-kad] every datagram delivered while recordSent: when, from, to, opcode, its size on the wire, its target
+    // (the first 16 payload bytes: the keyword or file of a PUBLISH request, the buddy ID of a FINDBUDDY_REQ)
+    struct Sent { qint64 ms; quint32 from, to; quint8 op; int wire; KadId target; };
+    QList<Sent> sent;
+    bool recordSent = false;
+    void record(const Msg &m, const QByteArray &plain)
+    {
+        if (!recordSent || plain.size() < 2) return;
+        quint8 op = 0;
+        QByteArray payload;   // a packed one unpacked
+        if (!kadUnframe(plain, &op, &payload)) return;
+        sent.append({nowMs, m.fromIp, m.toIp, op, int(m.data.size()), payload.size() >= 16 ? KadId::fromWire(payload.left(16)) : KadId()});
+    }
     void countReq(quint32 fromIp, quint32 toIp, const QByteArray &plain)
     {
+        if (plain.size() >= 2 && quint8(plain[1]) == KADEMLIA2_SEARCH_KEY_REQ) ++searchKeyFrom[fromIp];
         if (plain.size() < 2 || quint8(plain[1]) != KADEMLIA2_REQ) return;
         ++reqPerMinute[toIp][nowMs / 60000];
         ++reqFromTo[(quint64(fromIp) << 32) | toIp][nowMs / 60000];
@@ -694,6 +725,7 @@ struct SimNet {
             const quint8 b0 = quint8(m.data[0]);
             if (b0 == PROT_KAD || b0 == PROT_KADPACK) {
                 countReq(m.fromIp, m.toIp, m.data);
+                record(m, m.data);
                 n->node->handleDatagram(m.fromIp, m.fromPort, m.data, false, false, 0);
                 continue;
             }
@@ -701,6 +733,7 @@ struct SimNet {
             if (!d.obfuscated || !d.kad) continue;
             ++obfuscated;
             countReq(m.fromIp, m.toIp, d.plain);
+            record(m, d.plain);
             const bool valid = d.receiverVerifyKey && d.receiverVerifyKey == n->node->verifyKeyFor(m.fromIp);
             n->node->handleDatagram(m.fromIp, m.fromPort, d.plain, true, valid, d.senderVerifyKey);
         }
@@ -821,6 +854,32 @@ void TstKad::simulatedNetwork()
     QCOMPARE(hits[0].hashes.ed2k, f.hashes.ed2k);
     QCOMPARE(hits[0].size, f.size);
     QCOMPARE(hits[0].sources[0].net, mx::Net::Kad);
+    // [search-1] NetworkPlugin::searchFull as soon as the search started: its keyword lookup asks no further node (no
+    // KADEMLIA2_SEARCH_KEY_REQ goes out) and the search ends; the same search from another node asks and finds
+    {
+        SimNode *fullNode = nodes[151].get(), *otherNode = nodes[152].get();
+        int fullHits = 0, otherHits = 0;
+        bool fullDone = false, otherDone = false;
+        connect(fullNode->node.get(), &KadNode::searchHits, this, [&](quint32 id, const QList<mx::SearchHit> &h) { if (id == 78) fullHits += int(h.size()); });
+        connect(fullNode->node.get(), &KadNode::searchDone, this, [&](quint32 id) { if (id == 78) fullDone = true; });
+        connect(otherNode->node.get(), &KadNode::searchHits, this, [&](quint32 id, const QList<mx::SearchHit> &h) { if (id == 79) otherHits += int(h.size()); });
+        connect(otherNode->node.get(), &KadNode::searchDone, this, [&](quint32 id) { if (id == 79) otherDone = true; });
+        const int fullAsked = net.searchKeyFrom.value(fullNode->ip), otherAsked = net.searchKeyFrom.value(otherNode->ip);
+        q.id = 78;
+        QVERIFY(fullNode->node->search(q));
+        fullNode->node->searchFull(q.id);
+        q.id = 79;
+        QVERIFY(otherNode->node->search(q));
+        net.run(90, [&] { return fullDone && otherDone; });
+        qInfo("searchFull: %d keyword requests, %d results, done %d; the same search without it: %d keyword requests, %d results",
+              net.searchKeyFrom.value(fullNode->ip) - fullAsked, fullHits, fullDone, net.searchKeyFrom.value(otherNode->ip) - otherAsked,
+              otherHits);
+        QCOMPARE(net.searchKeyFrom.value(fullNode->ip), fullAsked);
+        QVERIFY(fullDone);
+        QVERIFY(net.searchKeyFrom.value(otherNode->ip) > otherAsked);
+        QCOMPARE(otherHits, 1);
+        QVERIFY(otherDone);
+    }
     // source search from a third node
     QList<KadSource> srcs;
     KadNode *dl = nodes[120]->node.get();
@@ -1348,6 +1407,8 @@ void TstKad::loopbackPlugins()
         return true;
     }, 60000));
     KadNode *sharer = inst[SHARER]->kad->node();
+    QStringList sharerLog;   // [share-kad]
+    connect(inst[SHARER]->kad.get(), &mx::NetworkPlugin::logMessage, this, [&](const QString &l) { sharerLog << l; });
     if (mode == 1) QVERIFY(sharer->directCallbackPossible());
     if (mode >= 2) {
         QVERIFY(waitUntil([&] { return sharer->hasBuddy(); }, 90000));
@@ -1426,6 +1487,16 @@ void TstKad::loopbackPlugins()
     rs->close();
     delete rs;   // before the engines go away
     qDeleteAll(idle);
+    // [share-kad] the callback through the buddy: relayed by the buddy, taken and connected by the sharer, each said
+    // (the file by its first 8 characters, no address) and counted
+    if (mode >= 2) {
+        quint64 relayed = 0;   // api
+        for (auto &x : inst) relayed += x->kad->node()->counters().callbacksRelayed;   // api
+        QVERIFY(relayed >= 1);   // api
+        QVERIFY(sharer->counters().callbacksTaken >= 1 && sharer->counters().callbackConnects >= 1);   // api
+        const QString cb = QStringLiteral("Kad callback via buddy (file %1): connected").arg(QString::fromLatin1(sf.hashes.ed2k.toHex().left(8)));
+        QVERIFY2(sharerLog.join(QLatin1Char('\n')).contains(cb), qPrintable(sharerLog.join(QLatin1Char('\n'))));   // api
+    }
     // [iss-11] M2: when the buddy goes, the source entries that named it are forgotten and the line says why
     if (mode >= 2) {
         QVERIFY(sharer->publishedFileCount() >= 1);
@@ -1719,6 +1790,643 @@ void TstKad::partialFileSharing()
     delete rs;
     b.stop();
     a.stop();
+}
+
+// ================================================================ [share-kad] buddy and publishing
+// Lines marked "// api" use what share-kad added; tools for the baseline run of the unchanged program remove them (and
+// the blocks between "// api-begin" and "// api-end").
+namespace {
+// a node of a simulated network with a chosen Kad ID (preferencesKad.dat written before the node reads it)
+SimNode *addSimNode(SimNet &net, std::vector<std::unique_ptr<SimNode>> &nodes, const QString &ip, const KadId &id, KadConfig cfg)
+{
+    auto n = std::make_unique<SimNode>();
+    n->net = &net;
+    n->ip = ipFromString(ip);
+    n->uh = md4(ip.toLatin1() + QByteArray(" share-kad user"));
+    QFile f(QDir(n->dir.path()).filePath(QStringLiteral("preferencesKad.dat")));
+    if (f.open(QIODevice::WriteOnly)) {
+        Writer w;
+        w.u32(0).u16(0).bytes(id.toWire()).u8(0);
+        f.write(w.data());
+        f.close();
+    }
+    cfg.dataDir = n->dir.path();
+    n->node = std::make_unique<KadNode>(n.get(), cfg);
+    net.byAddr.insert((quint64(n->ip) << 16) | n->port, n.get());
+    nodes.push_back(std::move(n));
+    return nodes.back().get();
+}
+
+// an ID whose first 8 bits (the search tolerance) are `region`
+KadId idInRegion(quint8 region, const QByteArray &seed)
+{
+    const KadId h = KadId::fromHash(md4(seed));
+    return KadId((quint32(region) << 24) | (h.chunk(0) & 0xFFFFFFu), h.chunk(1), h.chunk(2), h.chunk(3));
+}
+
+quint8 regionOf(const KadId &id) { return quint8(id.chunk(0) >> 24); }
+
+// lan: the nodes have LAN addresses and run in LAN mode, as eMule without the flood limits (a small network sends far
+// more to each node than a large one: the tests of the publish state, not of the limits)
+KadConfig helperConfig(bool wideTolerance, bool lan = false)
+{
+    KadConfig c;
+    c.firewallChecks = false;
+    c.maxPacketsPerSec = 400;
+    c.allowLan = lan;
+    if (wideTolerance) c.searchTolerance = 0xFFFFFFFFu;
+    return c;
+}
+
+KadConfig firewalledConfig(bool wideTolerance, bool lan = false)
+{
+    KadConfig c = helperConfig(wideTolerance, lan);
+    c.forceTcpFirewalled = true;
+    c.forceUdpFirewalled = true;
+    return c;
+}
+
+// start all, bootstrap from node 0; true when every node is connected within `secs` virtual seconds
+bool bootSim(SimNet &net, std::vector<std::unique_ptr<SimNode>> &nodes, int secs = 300)
+{
+    for (auto &n : nodes) n->node->start();
+    const quint32 seed = kadIpFromEd2k(nodes[0]->ip);
+    for (size_t i = 1; i < nodes.size(); ++i) nodes[i]->node->addBootstrapNode(seed, 4672, true);
+    net.run(secs, [&] {
+        for (auto &n : nodes) if (!n->node->connected()) return false;
+        return true;
+    });
+    for (auto &n : nodes) if (!n->node->connected()) return false;
+    return true;
+}
+
+SimNode *nodeAt(SimNet &net, quint32 ed2kIp) { return net.byAddr.value((quint64(ed2kIp) << 16) | 4672); }
+
+// the most datagrams of `op` from `from` that one node got within any 60 s
+int worstPerMinute(const SimNet &net, quint32 from, quint8 op, const KadId &target = KadId(), bool anyTarget = true)
+{
+    QHash<quint32, QList<qint64>> at;
+    for (const SimNet::Sent &s : net.sent)
+        if (s.from == from && s.op == op && (anyTarget || s.target == target)) at[s.to].append(s.ms);
+    int worst = 0;
+    for (const QList<qint64> &l : std::as_const(at))
+        for (int i = 0; i < l.size(); ++i) {
+            int n = 0;
+            for (int j = i; j < l.size() && l[j] - l[i] < 60000; ++j) ++n;
+            worst = qMax(worst, n);
+        }
+    return worst;
+}
+
+mx::SharedFile sampleFile(const QString &name, int i)
+{
+    mx::SharedFile f;
+    f.name = name;
+    f.size = 700000000 + qint64(i) * 4099;
+    f.hashes.ed2k = md4(QByteArray("share-kad file ") + name.toUtf8() + QByteArray::number(i));
+    return f;
+}
+} // namespace
+
+// Item 1. The reporters (issues 39, 44): behind CGNAT, "buddy searches 191, offers 1", never a buddy. eMule looks for a
+// buddy only around its own ID inverted (Kademlia.cpp, ~KadID) and so did OctoMX; an ID persists, so a region where no
+// node offers itself stays such for good. Here the 30 nodes of that region do not offer themselves (firewalled
+// themselves, serving another node ...), 60 nodes elsewhere do. The first search is eMule's; the ones after it go to
+// other regions, and a node there becomes the buddy. A receiver does not check how near the asker is (eMule
+// KademliaUDPListener.cpp Process_KADEMLIA_FINDBUDDY_REQ, aMule the same): it checks only that it is open and has no
+// buddy, and echoes the BuddyID field, which stays our ID inverted (the ID the buddy keeps for us and downloaders name).
+void TstKad::buddySearchOtherTargets()
+{
+    SimNet net;
+    std::vector<std::unique_ptr<SimNode>> nodes;
+    const KadId fwId = KadId::fromHash(md4(QByteArray("share-kad firewalled node")));
+    const quint8 inverted = regionOf(fwId ^ KadId::allOnes());
+    for (int i = 0; i < 30; ++i)
+        addSimNode(net, nodes, QStringLiteral("20.31.%1.1").arg(i), idInRegion(inverted, "near " + QByteArray::number(i)), helperConfig(false));
+    for (int i = 0; i < 60; ++i) {
+        KadId id = KadId::fromHash(md4("far " + QByteArray::number(i)));
+        if (regionOf(id) == inverted) id = idInRegion(quint8(inverted + 1), "far " + QByteArray::number(i));
+        addSimNode(net, nodes, QStringLiteral("20.32.%1.1").arg(i), id, helperConfig(false))->offerBuddy = true;
+    }
+    KadConfig fwCfg = firewalledConfig(false);
+    fwCfg.findBuddyDelaySecs = 60;
+    SimNode *fwHost = addSimNode(net, nodes, QStringLiteral("20.30.0.1"), fwId, fwCfg);
+    fwHost->takeBuddy = true;
+    KadNode *fw = fwHost->node.get();
+    QStringList log;
+    connect(fw, &KadNode::logMessage, this, [&](const QString &l) { log << QStringLiteral("%1 s: %2").arg(net.nowMs / 1000).arg(l); });
+    QCOMPARE(fw->id(), fwId);
+    QVERIFY(bootSim(net, nodes));
+    QVERIFY(fw->firewalled() && fw->udpFirewalled());
+    net.recordSent = true;
+    const qint64 t0 = net.nowMs;
+    net.run(2 * 3600, [&] { return !fwHost->buddyRequests.isEmpty(); });
+    const qint64 tookMin = (net.nowMs - t0) / 60000;
+    qInfo("first buddy connect after %lld virtual min", tookMin);
+    QVERIFY2(!fwHost->buddyRequests.isEmpty(), qPrintable(QStringLiteral("no buddy offer in 2 h; the log:\n") + log.join(QLatin1Char('\n'))));
+    QVERIFY2(tookMin <= 25, qPrintable(log.join(QLatin1Char('\n'))));
+    // every FINDBUDDY_REQ carries our ID inverted; the first search asked only the region of that ID (eMule's search)
+    QList<SimNet::Sent> reqs;
+    for (const SimNet::Sent &s : net.sent) if (s.from == fwHost->ip && s.op == KADEMLIA_FINDBUDDY_REQ) reqs << s;
+    QVERIFY(!reqs.isEmpty());
+    for (const SimNet::Sent &s : reqs) QCOMPARE(s.target, fwId ^ KadId::allOnes());
+    QCOMPARE(regionOf(nodeAt(net, reqs.first().to)->node->id()), inverted);
+    // the buddy is a node of another region, found by a later search
+    const SimNode *buddy = nodeAt(net, fwHost->buddyRequests.first().first);
+    QVERIFY(buddy && regionOf(buddy->node->id()) != inverted);
+    QVERIFY2(log.join(QLatin1Char('\n')).contains(QLatin1String("looking for a buddy (search 2, in another region")), qPrintable(log.join(QLatin1Char('\n'))));   // api
+    QCOMPARE(fw->counters().buddyRequests, quint64(reqs.size()));   // api
+    QVERIFY(fw->counters().buddySearches >= 2 && fw->counters().buddySearches < fw->counters().buddyRequests);   // api
+    // with the buddy: no more searches
+    fw->buddyConnected(fwHost->buddyRequests.first().first, fwHost->buddyRequests.first().second);
+    QVERIFY(fw->hasBuddy());
+    const int before = int(reqs.size());
+    net.run(40 * 60);
+    int after = 0;
+    for (const SimNet::Sent &s : net.sent) if (s.from == fwHost->ip && s.op == KADEMLIA_FINDBUDDY_REQ) ++after;
+    QCOMPARE(after, before);
+    // the buddy goes: a search at once (6.01: 30 s later), its first FINDBUDDY_REQ some seconds after the lookup starts
+    const qint64 lost = net.nowMs;
+    fw->buddyLost();
+    net.run(60, [&] {
+        for (const SimNet::Sent &s : net.sent) if (s.from == fwHost->ip && s.op == KADEMLIA_FINDBUDDY_REQ && s.ms >= lost) return true;
+        return false;
+    });
+    qint64 firstAfter = -1;
+    for (const SimNet::Sent &s : net.sent)
+        if (s.from == fwHost->ip && s.op == KADEMLIA_FINDBUDDY_REQ && s.ms >= lost) { firstAfter = s.ms - lost; break; }
+    qInfo("buddy lost: the first request %lld ms later", firstAfter);
+    QVERIFY2(firstAfter >= 0 && firstAfter <= 10000, qPrintable(QString::number(firstAfter)));   // the lookup asks after its first answers
+    QVERIFY(fw->counters().buddiesFound == 1 && fw->counters().buddiesLost == 1);   // api
+}
+
+// Item 1, the pace: nobody offers. A search every 10 min, each in a region not asked in this series, at most 66
+// requests in any hour (eMule: 3 searches of at most 11), no node asked twice within 20 min, never more than eMule's
+// receivers take from one address (FINDBUDDY_REQ: 2 a minute, PacketTracking.cpp)
+void TstKad::buddySearchPaceAndCap()
+{
+    SimNet net;
+    std::vector<std::unique_ptr<SimNode>> nodes;
+    // 8 regions of 15 nodes each: a search there has more than 11 nodes to ask
+    for (int i = 0; i < 120; ++i)
+        addSimNode(net, nodes, QStringLiteral("20.33.%1.1").arg(i), idInRegion(quint8(0x10 + 0x1F * (i % 8)), "pace " + QByteArray::number(i)), helperConfig(false));
+    KadConfig fwCfg = firewalledConfig(false);
+    fwCfg.findBuddyDelaySecs = 30;
+    SimNode *fwHost = addSimNode(net, nodes, QStringLiteral("20.30.1.1"), KadId::fromHash(md4(QByteArray("pace firewalled"))), fwCfg);
+    fwHost->takeBuddy = true;
+    KadNode *fw = fwHost->node.get();
+    int searches = 0;
+    QString lastDone;   // the log and the Connection Test's Buddy row give the same totals (6.01: the row read 0)
+    connect(fw, &KadNode::logMessage, this, [&](const QString &l) {
+        if (l.startsWith(QLatin1String("firewalled, looking for a buddy"))) ++searches;
+        if (l.startsWith(QLatin1String("buddy search ")) && l.contains(QLatin1String(" done: "))) lastDone = l;
+    });
+    QVERIFY(bootSim(net, nodes));
+    net.recordSent = true;
+    net.run(3 * 3600);
+    QList<SimNet::Sent> reqs;
+    for (const SimNet::Sent &s : net.sent) if (s.from == fwHost->ip && s.op == KADEMLIA_FINDBUDDY_REQ) reqs << s;
+    int worstHour = 0, worstGapMin = 1 << 30;
+    QHash<quint32, qint64> last;
+    QSet<quint32> asked;
+    for (int i = 0; i < reqs.size(); ++i) {
+        int n = 0;
+        for (int j = i; j < reqs.size() && reqs[j].ms - reqs[i].ms < 3600 * 1000; ++j) ++n;
+        worstHour = qMax(worstHour, n);
+        if (last.contains(reqs[i].to)) worstGapMin = qMin<int>(worstGapMin, int((reqs[i].ms - last[reqs[i].to]) / 60000));
+        last[reqs[i].to] = reqs[i].ms;
+        asked.insert(reqs[i].to);
+    }
+    qInfo("3 virtual h, nobody offers: %d searches, %d requests to %d nodes, at most %d in an hour, the same node again after %d min at least",
+          searches, int(reqs.size()), int(asked.size()), worstHour, worstGapMin == (1 << 30) ? -1 : worstGapMin);
+    QVERIFY2(searches >= 15 && searches <= 19, qPrintable(QString::number(searches)));   // one each 10 min
+    QVERIFY(worstHour <= 66);
+    QVERIFY(worstGapMin >= 20);
+    QVERIFY(worstPerMinute(net, fwHost->ip, KADEMLIA_FINDBUDDY_REQ) <= 2);
+    QVERIFY(asked.size() > 30);   // more than one region's nodes
+    QCOMPARE(fw->counters().buddySearches, quint64(searches));   // api
+    QCOMPARE(fw->counters().buddyRequests, quint64(reqs.size()));   // api
+    QVERIFY(fw->buddySearchFailed() && !fw->hasBuddy());
+    qInfo("the last line: %s", qPrintable(lastDone));
+    QVERIFY2(lastDone.endsWith(QStringLiteral("(since start: %1 searches, %2 requests, 0 offers)").arg(searches).arg(reqs.size())), qPrintable(lastDone));
+}
+
+// Item 1, a connect that fails. Several nodes offer themselves in one search; the plugin makes one connection at a time.
+// Before: the offers that came while the first connect ran were refused at once and forgotten; when that connect failed
+// (refused, timed out, closed before the handshake) nothing was said and the next try came with the next search, 20 min
+// later. Now the offers wait, a failure is said and counted, and the next one is tried at once
+void TstKad::buddyConnectFailedTriesNext()
+{
+    SimNet net;
+    std::vector<std::unique_ptr<SimNode>> nodes;
+    const KadId fwId = KadId::fromHash(md4(QByteArray("share-kad connect fails")));
+    const quint8 inverted = regionOf(fwId ^ KadId::allOnes());
+    for (int i = 0; i < 6; ++i)
+        addSimNode(net, nodes, QStringLiteral("20.34.%1.1").arg(i), idInRegion(inverted, "offer " + QByteArray::number(i)), helperConfig(false))->offerBuddy = true;
+    for (int i = 0; i < 30; ++i)
+        addSimNode(net, nodes, QStringLiteral("20.35.%1.1").arg(i), KadId::fromHash(md4("other " + QByteArray::number(i))), helperConfig(false));
+    KadConfig fwCfg = firewalledConfig(false);
+    fwCfg.findBuddyDelaySecs = 30;
+    SimNode *fwHost = addSimNode(net, nodes, QStringLiteral("20.30.2.1"), fwId, fwCfg);
+    fwHost->takeBuddy = true;
+    fwHost->oneConnectAtATime = true;
+    KadNode *fw = fwHost->node.get();
+    QStringList log;
+    connect(fw, &KadNode::logMessage, this, [&](const QString &l) { log << QStringLiteral("%1 s: %2").arg(net.nowMs / 1000).arg(l); });
+    QVERIFY(bootSim(net, nodes));
+    net.run(600, [&] { return !fwHost->buddyRequests.isEmpty(); });
+    QCOMPARE(fwHost->buddyRequests.size(), 1);
+    net.run(20);   // the search goes on: more offers, while the first connect runs
+    QVERIFY2(fw->counters().buddyOffers >= 2, qPrintable(log.join(QLatin1Char('\n'))));
+    QCOMPARE(fwHost->buddyRequests.size(), 1);
+    // the plugin: the connection closed before the handshake
+    fwHost->connecting = false;
+    fw->buddyConnectFailed(fwHost->buddyRequests.first().first, QStringLiteral("connection closed before the handshake (refused)"));   // api
+    net.run(3);
+    QVERIFY2(fwHost->buddyRequests.size() == 2, qPrintable(QStringLiteral("the next offer was not tried; the log:\n") + log.join(QLatin1Char('\n'))));
+    QVERIFY(fwHost->buddyRequests[1].first != fwHost->buddyRequests[0].first);
+    QCOMPARE(fw->counters().buddyConnectFailures, quint64(1));   // api
+    QVERIFY(log.join(QLatin1Char('\n')).contains(QLatin1String("buddy connect failed: connection closed before the handshake (refused)")));   // api
+    // no result at all: after 90 s it counts as failed and the next one goes
+    fwHost->connecting = false;   // the plugin's own connect timeout came first
+    net.run(100, [&] { return fwHost->buddyRequests.size() >= 3; });
+    QVERIFY2(fwHost->buddyRequests.size() == 3, qPrintable(log.join(QLatin1Char('\n'))));   // api
+    QCOMPARE(fw->counters().buddyConnectFailures, quint64(2));   // api
+    // the third works
+    fw->buddyConnected(fwHost->buddyRequests[2].first, fwHost->buddyRequests[2].second);
+    QVERIFY(fw->hasBuddy());
+    QVERIFY(fw->buddyOffersWaiting() == 0);   // api
+    QVERIFY(log.last().contains(QLatin1String("buddy found after 1 search(es)")));   // api
+}
+
+// Item 1 through the plugin: a firewalled instance that takes no loopback address as an eD2k source refuses every offer
+// at once. Before: silently (no line, no count, no other offer). Now the line says so, without the address, the node
+// counts it and tries the next offer
+void TstKad::buddyOfferRefusedByThePlugin()
+{
+    std::vector<std::unique_ptr<KadInstance>> inst;
+    const int N = 4, SHARER = 3;
+    for (int i = 0; i < N; ++i)
+        inst.push_back(std::make_unique<KadInstance>(i == SHARER, i == SHARER, i == SHARER ? 5 : 3600, false, i != SHARER));
+    for (int i = 1; i < N; ++i) inst[size_t(i)]->kad->addServer(QStringLiteral("127.0.0.1:%1").arg(inst[0]->udp()), QString());
+    inst[0]->kad->addServer(QStringLiteral("127.0.0.1:%1").arg(inst[1]->udp()), QString());
+    QStringList log;
+    connect(inst[SHARER]->kad.get(), &mx::NetworkPlugin::logMessage, this, [&](const QString &l) { log << l; });
+    KadNode *sharer = inst[SHARER]->kad->node();
+    const bool refused = waitUntil([&] { return log.join(QLatin1Char('\n')).contains(QLatin1String("buddy offer not taken")); }, 90000);
+    qInfo("offers %llu", sharer->counters().buddyOffers);
+    QVERIFY2(sharer->counters().buddyOffers >= 1, qPrintable(log.join(QLatin1Char('\n'))));
+    QVERIFY2(refused, qPrintable(QStringLiteral("a refused offer said nothing; the log:\n") + log.join(QLatin1Char('\n'))));
+    QVERIFY(log.join(QLatin1Char('\n')).contains(QLatin1String("buddy offer not taken: the address is not one we connect to")));
+    for (const QString &l : std::as_const(log)) if (l.contains(QLatin1String("buddy"))) QVERIFY2(!l.contains(QLatin1String("127.0.0.1")), qPrintable(l));
+    QVERIFY(waitUntil([&] { return sharer->counters().buddyConnectFailures >= 1; }, 5000));   // api
+    QVERIFY(log.join(QLatin1Char('\n')).contains(QLatin1String("buddy connect failed: not started")));   // api
+    QVERIFY(!sharer->hasBuddy());
+    // the Connection Test row: searches and requests apart
+    sharer->setSharedFiles({sampleFile(QStringLiteral("debian 12 netinst.iso"), 1)});
+    const mx::PluginDiagnostics d = inst[SHARER]->kad->diagnostics();   // api-begin
+    QString row;
+    for (const mx::DiagItem &it : d.items) if (it.id == QLatin1String("kad.buddy")) row = it.details;
+    QVERIFY2(row.contains(QLatin1String("searches 1, requests")) && row.contains(QLatin1String("connects failed")), qPrintable(row));
+    // the Published row says first why nothing is published (firewalled, no buddy): an old keyword entry found by
+    // others leads nowhere (seen with a real aMule: the keyword found, 0 sources)
+    mx::DiagItem pub;
+    for (const mx::DiagItem &it : d.items) if (it.id == QLatin1String("kad.publish")) pub = it;
+    QVERIFY2(pub.details.startsWith(QLatin1String("your port is closed and no buddy was found yet")), qPrintable(pub.details));
+    QCOMPARE(pub.level, mx::DiagLevel::Limited);   // api-end
+}
+
+// Item 3, the keyword packets. eMule and aMule take at most 3 PUBLISH_KEY_REQ a minute from one address (PacketTracking:
+// more are dropped, more than 15 ban the address, eMule on eD2k too) and receive into 5,000 bytes (eMule; aMule 16,384).
+// Before: a keyword's files went to each node in packets of up to 3,800 bytes unpacked, as many as it took (150 files
+// with long names: 10 and more), so a receiver dropped most of them. Now: at most 3 packets per node, each at most 4,000
+// bytes as sent, the rest in the keyword's next lookup 5 minutes later
+void TstKad::keywordPacketsPerNode_data()
+{
+    QTest::addColumn<bool>("packable");
+    QTest::newRow("names that pack well") << true;
+    QTest::newRow("names that do not pack") << false;
+}
+
+void TstKad::keywordPacketsPerNode()
+{
+    QFETCH(bool, packable);
+    SimNet net;
+    std::vector<std::unique_ptr<SimNode>> nodes;
+    const KadId word = kadKeywordHash(QStringLiteral("ubuntu"));
+    for (int i = 0; i < 30; ++i)
+        addSimNode(net, nodes, QStringLiteral("20.36.%1.1").arg(i), idInRegion(regionOf(word), "kw " + QByteArray::number(i)), helperConfig(false));
+    // and 170 elsewhere: the lookups of the other keywords and of the sources (one of each kind every 2 s) spread over
+    // them; in a smaller network they all end at the same few nodes, more KADEMLIA2_REQ than those take
+    for (int i = 0; i < 170; ++i)
+        addSimNode(net, nodes, QStringLiteral("20.37.%1.1").arg(i), KadId::fromHash(md4("kw other " + QByteArray::number(i))), helperConfig(false));
+    SimNode *pubHost = addSimNode(net, nodes, QStringLiteral("20.30.3.1"), KadId::fromHash(md4(QByteArray("kw publisher"))), helperConfig(false));
+    KadNode *pub = pubHost->node.get();
+    QStringList debug;
+    connect(pub, &KadNode::debugMessage, this, [&](const QString &l) { debug << QStringLiteral("%1 %2").arg(net.nowMs / 1000).arg(l); });   // api
+    QVERIFY(bootSim(net, nodes));
+    QList<mx::SharedFile> files;
+    QRandomGenerator rng(packable ? 11 : 12);
+    for (int i = 0; i < 150; ++i) {
+        QString tail;
+        if (packable) {
+            tail = QStringLiteral("big buck bunny open movie edition with surround sound and extra subtitles reel %1 of 150").arg(i);
+        } else {
+            static const char *const abc = "abcdefghijklmnopqrstuvwxyz0123456789";
+            for (int k = 0; k < 170; ++k) tail += QLatin1Char(abc[rng.bounded(36)]);
+        }
+        files << sampleFile(QStringLiteral("ubuntu-24.04.1-desktop-amd64 %1.iso").arg(tail), i);
+    }
+    pub->setSharedFiles(files);
+    net.recordSent = true;
+    // until every file is under the keyword on some node, at most 40 virtual minutes
+    auto storedFiles = [&] {
+        QSet<QByteArray> got;
+        for (auto &n : nodes) {
+            if (n.get() == pubHost) continue;
+            for (const SearchResEntry &r : n->node->index().keywordResults(word, QByteArray(), 0, 100000, net.nowMs / 1000 + 1700000000))
+                got.insert(r.answer.toHash());
+        }
+        return int(got.size());
+    };
+    // until every file is under the keyword on some node, at most 90 virtual minutes (the keyword lookups that find no
+    // node in reach run up to 45 s each, 6 at once: the 150 other keywords of the names take some time), then until the
+    // lookup has ended
+    net.run(90 * 60, [&] { return storedFiles() == 150; });
+    net.run(200);
+    int packets = 0, biggest = 0;
+    QSet<quint32> to;
+    for (const SimNet::Sent &s : net.sent)
+        if (s.from == pubHost->ip && s.op == KADEMLIA2_PUBLISH_KEY_REQ && s.target == word) { ++packets; biggest = qMax(biggest, s.wire); to.insert(s.to); }
+    quint64 flood = 0;   // the receivers drop what is over eMule's limit
+    for (auto &n : nodes) flood += n->node->counters().droppedFloodPublish;   // api
+    const int worst = worstPerMinute(net, pubHost->ip, KADEMLIA2_PUBLISH_KEY_REQ, word, false);
+    qInfo("%s: %d files of 150 stored, %d packets to %d nodes, at most %d to one node in a minute, the biggest %d bytes, %llu dropped as flood",
+          packable ? "packable" : "not packable", storedFiles(), packets, int(to.size()), worst, biggest, flood);
+    QVERIFY2(worst <= 3, qPrintable(QStringLiteral("%1 packets of one keyword to one node in a minute").arg(worst)));
+    QVERIFY2(biggest <= 4100, qPrintable(QString::number(biggest)));
+    QCOMPARE(flood, quint64(0));   // api
+    QCOMPARE(storedFiles(), 150);
+    // the debug line of each lookup: answers counted by node (the 3 packets a node gets are answered 3 times)
+    int lines = 0;   // api-begin
+    const QString prefix = QStringLiteral("keyword %1: ").arg(word.toHex().left(8));
+    for (const QString &l : std::as_const(debug)) {
+        const int at = l.indexOf(prefix);
+        if (at < 0) continue;
+        ++lines;
+        static const QRegularExpression re(QStringLiteral("(\\d+) of (\\d+) files stored on (\\d+) of (\\d+) nodes asked, (\\d+) s"));
+        const auto m = re.match(l);
+        QVERIFY2(m.hasMatch(), qPrintable(l));
+        const qint64 end = l.left(l.indexOf(QLatin1Char(' '))).toLongLong() * 1000, start = end - m.captured(5).toLongLong() * 1000 - 1000;
+        QSet<quint32> answered;
+        for (const SimNet::Sent &s : net.sent)
+            if (s.to == pubHost->ip && s.op == KADEMLIA2_PUBLISH_RES && s.target == word && s.ms >= start && s.ms <= end + 1000) answered.insert(s.from);
+        QCOMPARE(m.captured(3).toInt(), int(answered.size()));
+        QVERIFY(m.captured(3).toInt() <= m.captured(4).toInt());
+        // 30 nodes in reach: each lookup stores on 10 (counted per packet, 3 answers of one node, it stopped after 4)
+        QVERIFY2(m.captured(3).toInt() >= 10, qPrintable(l));
+    }
+    QVERIFY(lines >= 1);
+    QVERIFY(packable || pub->counters().keywordFilesDeferred > 0);   // api-end
+}
+
+// Item 3, a restart. Before: what nodes stored was known only for the session; after a start nothing counted as
+// published and everything went out again. Now kadpublish.dat keeps it: published at once, nothing sent before it is due
+void TstKad::publishStateSurvivesRestart()
+{
+    SimNet net;
+    std::vector<std::unique_ptr<SimNode>> nodes;
+    for (int i = 0; i < 40; ++i)
+        addSimNode(net, nodes, QStringLiteral("10.38.%1.1").arg(i), KadId::fromHash(md4("restart " + QByteArray::number(i))), helperConfig(true, true));
+    KadConfig cfg = helperConfig(true, true);
+    SimNode *host = addSimNode(net, nodes, QStringLiteral("10.30.4.1"), KadId::fromHash(md4(QByteArray("restart publisher"))), cfg);
+    cfg.dataDir = host->dir.path();
+    QVERIFY(bootSim(net, nodes));
+    QList<mx::SharedFile> files;
+    for (int i = 0; i < 20; ++i) files << sampleFile(QStringLiteral("debian-12.%1.0-amd64-netinst.iso").arg(i), i);
+    host->node->setSharedFiles(files);
+    const int words = host->node->publishedKeywordCount();
+    net.run(1800, [&] { return host->node->publishedFileCount() == 20 && host->node->storedKeywordCount() == words; });
+    QCOMPARE(host->node->publishedFileCount(), 20);
+    QCOMPARE(host->node->storedKeywordCount(), words);
+    const qint64 firstStored = net.nowMs;
+    const KadPublishState before = host->node->publishState(files[0]);   // api
+    QVERIFY(before.published && before.nodes >= 1 && before.via == KadPublishState::Via::Open);   // api
+    host->node->stop();
+    net.run(60);
+    host->node = std::make_unique<KadNode>(host, cfg);
+    host->node->start();
+    host->node->setSharedFiles(files);
+    net.run(120, [&] { return host->node->connected(); });
+    QVERIFY(host->node->connected());
+    QVERIFY2(host->node->publishedFileCount() == 20, qPrintable(QStringLiteral("%1 of 20 published after the restart").arg(host->node->publishedFileCount())));
+    QCOMPARE(host->node->storedKeywordCount(), words);
+    const KadPublishState after = host->node->publishState(files[0]);   // api-begin
+    QCOMPARE(after.storedAt, before.storedAt);
+    QCOMPARE(after.nodes, before.nodes);
+    QCOMPARE(after.expiresAt, before.storedAt + 5 * 3600);
+    QCOMPARE(after.dueAt, before.storedAt + 5 * 3600 - 600);   // api-end
+    // nothing goes out again before it is due
+    net.recordSent = true;
+    net.run(30 * 60);
+    int again = 0;
+    for (const SimNet::Sent &s : net.sent)
+        if (s.from == host->ip && (s.op == KADEMLIA2_PUBLISH_SOURCE_REQ || s.op == KADEMLIA2_PUBLISH_KEY_REQ)) ++again;
+    QVERIFY2(again == 0, qPrintable(QStringLiteral("%1 publish packets in the 30 min after the restart").arg(again)));
+    // and the entries are renewed before they end: 5 h after the first store every file is still published
+    net.run(int((firstStored + 5 * 3600 * 1000 - net.nowMs) / 1000) + 120);
+    QCOMPARE(host->node->publishedFileCount(), 20);
+    QVERIFY(host->node->publishState(files[0]).storedAt > before.storedAt);   // api
+}
+
+// Item 3, a buddy change. Every change makes all sources due (their entries name the old buddy). Before: the walk
+// through the files started again at the first file in hash order with every library update (one each 2 s while a
+// library hashes), so with changes coming often the same files went out each time and the others waited. Now the file
+// that waited longest goes first
+void TstKad::buddyChangeRepublishOrder()
+{
+    SimNet net;
+    std::vector<std::unique_ptr<SimNode>> nodes;
+    for (int i = 0; i < 40; ++i)
+        addSimNode(net, nodes, QStringLiteral("10.39.%1.1").arg(i), KadId::fromHash(md4("order " + QByteArray::number(i))), helperConfig(true, true));
+    KadConfig fwCfg = firewalledConfig(true, true);
+    fwCfg.buddies = false;   // the buddies come from the test
+    SimNode *fwHost = addSimNode(net, nodes, QStringLiteral("10.30.5.1"), KadId::fromHash(md4(QByteArray("order firewalled"))), fwCfg);
+    KadNode *fw = fwHost->node.get();
+    QVERIFY(bootSim(net, nodes));
+    QList<mx::SharedFile> files;
+    for (int i = 0; i < 300; ++i) files << sampleFile(QStringLiteral("bbb_sunflower_1080p_30fps_normal part%1.mp4").arg(i), i);
+    fw->setSharedFiles(files);
+    fw->buddyConnected(nodes[0]->ip, nodes[0]->port);
+    net.run(3 * 3600, [&] { return fw->publishedFileCount() == 300; });
+    QCOMPARE(fw->publishedFileCount(), 300);
+    int unpublishedAfterChange = -1;
+    auto changeBuddy = [&](int helper) -> QSet<KadId> {
+        fw->setSharedFiles(files);   // the library pushes its list again
+        fw->buddyLost();
+        fw->buddyConnected(nodes[size_t(helper)]->ip, nodes[size_t(helper)]->port);
+        unpublishedAfterChange = qMax(unpublishedAfterChange, fw->publishedFileCount());
+        net.sent.clear();
+        net.recordSent = true;
+        net.run(120);   // 60 starts (one each 2 s): a fifth of the files
+        QSet<KadId> out;
+        for (const SimNet::Sent &s : net.sent) if (s.from == fwHost->ip && s.op == KADEMLIA2_PUBLISH_SOURCE_REQ) out.insert(s.target);
+        return out;
+    };
+    const QSet<KadId> second = changeBuddy(1);
+    const QSet<KadId> third = changeBuddy(2);
+    QCOMPARE(unpublishedAfterChange, 0);   // entries that name another buddy do not count
+    const int both = int(QSet<KadId>(second).intersect(third).size());
+    qInfo("after the 2nd buddy %d files went out first, after the 3rd %d, %d of them the same", int(second.size()), int(third.size()), both);
+    QVERIFY(second.size() >= 5 && third.size() >= 5);
+    QVERIFY2(both == 0, qPrintable(QStringLiteral("%1 files went out first after both changes: the others waited").arg(both)));
+    net.run(3 * 3600, [&] { return fw->publishedFileCount() == 300; });
+    QCOMPARE(fw->publishedFileCount(), 300);
+}
+
+// Item 4: what the plugin can say about each file
+void TstKad::publishStateReasons()
+{
+    using R = KadPublishState::Reason;   // api-begin
+    SimNet net;
+    std::vector<std::unique_ptr<SimNode>> nodes;
+    for (int i = 0; i < 30; ++i)
+        addSimNode(net, nodes, QStringLiteral("10.40.%1.1").arg(i), KadId::fromHash(md4("reasons " + QByteArray::number(i))), helperConfig(true, true));
+    KadConfig fwCfg = firewalledConfig(true, true);
+    fwCfg.buddies = false;
+    SimNode *fwHost = addSimNode(net, nodes, QStringLiteral("10.30.6.1"), KadId::fromHash(md4(QByteArray("reasons firewalled"))), fwCfg);
+    KadConfig offCfg = helperConfig(true, true);
+    offCfg.publish = false;
+    SimNode *offHost = addSimNode(net, nodes, QStringLiteral("10.30.7.1"), KadId::fromHash(md4(QByteArray("reasons publishing off"))), offCfg);
+    KadNode *fw = fwHost->node.get();
+    QList<mx::SharedFile> files;
+    for (int i = 0; i < 40; ++i) files << sampleFile(QStringLiteral("ubuntu-22.04.5-live-server-amd64 copy%1.iso").arg(i), i);
+    fw->setSharedFiles(files);
+    offHost->node->setSharedFiles(files);
+    QCOMPARE(fw->publishState(files[0]).reason, R::NotConnected);
+    mx::SharedFile noHash = files[1];
+    noHash.hashes.ed2k.clear();
+    QCOMPARE(fw->publishState(noHash).reason, R::NoHashOrName);
+    QCOMPARE(fw->publishState(sampleFile(QStringLiteral("not shared.iso"), 99)).reason, R::NotShared);
+    QVERIFY(bootSim(net, nodes));
+    net.run(120, [&] { return fw->publishState(files[0]).reason != R::SelfLookupPending; });
+    QCOMPARE(fw->publishState(files[0]).reason, R::FirewalledNoBuddy);
+    QCOMPARE(offHost->node->publishState(files[0]).reason, R::PublishingOff);
+    fw->buddyConnected(nodes[0]->ip, nodes[0]->port);
+    net.run(4);
+    int waiting = 0, publishing = 0;
+    for (const mx::SharedFile &f : files) {
+        const R r = fw->publishState(f).reason;
+        waiting += r == R::WaitingForTurn;
+        publishing += r == R::Publishing || r == R::None;
+    }
+    qInfo("4 s after the buddy came: %d publishing or published, %d waiting for their turn", publishing, waiting);
+    QVERIFY(waiting > 0 && publishing > 0);
+    net.run(1800, [&] { return fw->publishedFileCount() == 40; });
+    const KadPublishState s = fw->publishState(files[0]);
+    QVERIFY(s.published && s.reason == R::None && s.via == KadPublishState::Via::Buddy);
+    QVERIFY(s.nodes >= 1 && s.storedAt > 0 && s.expiresAt == s.storedAt + 5 * 3600 && s.dueAt == s.expiresAt - 600);
+    QVERIFY(s.keywords >= 3 && s.keywordsAlive >= 1 && s.keywordsExpireAt == s.keywordsStoredAt + 24 * 3600);
+    fw->buddyLost();
+    QCOMPARE(fw->publishState(files[0]).reason, R::BuddyLost);
+    QVERIFY(!fw->publishState(files[0]).published);   // api-end
+}
+
+// Item 3, the size: 5,000 files on an open node, 15 % of the nodes gone (their lookups wait for time-outs). All published
+// and kept: after 6 h and after 7 h (each entry renewed before its 5 h end) at least 99 % of the files and keywords
+void TstKad::largeLibraryKeptAlive()
+{
+    SimNet net;
+    std::vector<std::unique_ptr<SimNode>> nodes;
+    for (int i = 0; i < 120; ++i)
+        addSimNode(net, nodes, QStringLiteral("10.41.%1.1").arg(i), KadId::fromHash(md4("large " + QByteArray::number(i))), helperConfig(true, true));
+    SimNode *host = addSimNode(net, nodes, QStringLiteral("10.30.8.1"), KadId::fromHash(md4(QByteArray("large publisher"))), helperConfig(true, true));
+    KadNode *pub = host->node.get();
+    QVERIFY(bootSim(net, nodes));
+    for (int i = 100; i < 118; ++i) net.offline.insert(nodes[size_t(i)]->ip);
+    static const char *const words[] = {"bunny", "sintel", "tears", "steel", "elephants", "dream", "spring", "agent", "cosmos", "laundromat",
+                                        "debian", "ubuntu", "netinst", "desktop", "server", "live", "amd64", "arm64", "i386", "dvd"};
+    QList<mx::SharedFile> files;
+    for (int i = 0; i < 5000; ++i)
+        files << sampleFile(QStringLiteral("%1 %2 %3 take%4.mkv").arg(QLatin1String(words[i % 20]), QLatin1String(words[(i / 20) % 20]),
+                                                                       QLatin1String(words[(i / 400) % 20])).arg(i), i);
+    pub->setSharedFiles(files);
+    const int keywords = pub->publishedKeywordCount();
+    QElapsedTimer real;
+    real.start();
+    qint64 allAt = -1;
+    for (int m = 1; m <= 7 * 60; ++m) {
+        net.run(60);
+        if (allAt < 0 && pub->publishedFileCount() == 5000) allAt = m;
+        if (m == 6 * 60 || m == 7 * 60) {
+            qInfo("%d h: %d of 5000 files and %d of %d keywords published (all files after %lld min), %lld s real",
+                  m / 60, pub->publishedFileCount(), pub->storedKeywordCount(), keywords, allAt, real.elapsed() / 1000);
+            QVERIFY(allAt > 0 && allAt <= 180);   // the pace: 5,000 starts, one each 2 s, 167 min
+            QVERIFY(pub->publishedFileCount() >= 4950);
+            QVERIFY(pub->storedKeywordCount() >= keywords * 99 / 100);
+        }
+    }
+    qInfo("stores %llu, unanswered %llu, keyword files deferred %llu", pub->counters().storesDone, pub->counters().storesUnanswered,   // api
+          pub->counters().keywordFilesDeferred);   // api
+}
+
+// Item 3, found against real aMule 2.3.3 (status file, run 10): with only a few contacts every store lookup opens with a
+// KADEMLIA2_REQ to the same nodes. One source and one keyword lookup start each 2 s; eMule's 3 lookups at once (each
+// held about 40 s) let it start only about 4.5 a minute, OctoMX's 20 at once all 30. aMule took 10 KADEMLIA2_REQ a
+// minute from us and banned the address above 50 (PacketTracking). A public network of 4 nodes, an open publisher with
+// 100 files: no node gets more than 10 KADEMLIA2_REQ from it in any minute, none is dropped as flood, and publishing
+// of files and keywords still goes on.
+void TstKad::storeLookupsKeepNodesUnderTheirLimit()
+{
+    SimNet net;
+    std::vector<std::unique_ptr<SimNode>> nodes;
+    for (int i = 0; i < 4; ++i)
+        addSimNode(net, nodes, QStringLiteral("20.38.%1.1").arg(i), KadId::fromHash(md4("few " + QByteArray::number(i))), helperConfig(true));
+    SimNode *host = addSimNode(net, nodes, QStringLiteral("20.30.9.1"), KadId::fromHash(md4(QByteArray("few publisher"))), helperConfig(true));
+    KadNode *pub = host->node.get();
+    QVERIFY(bootSim(net, nodes));
+    net.run(120);   // the start lookups are over
+    QList<mx::SharedFile> files;
+    for (int i = 0; i < 100; ++i) files << sampleFile(QStringLiteral("debian 12 netinst take%1.iso").arg(i), i);
+    pub->setSharedFiles(files);
+    net.recordSent = true;
+    net.run(30 * 60);
+    quint64 flood = 0;
+    for (auto &n : nodes) if (n.get() != host) flood += n->node->counters().droppedFlood;
+    const int worst = worstPerMinute(net, host->ip, KADEMLIA2_REQ);
+    qInfo("30 virtual min, 4 nodes: at most %d KADEMLIA2_REQ to one node in a minute, %llu dropped as flood, %d of 100 files and "
+          "%d of %d keywords published, %llu turns held",
+          worst, flood, pub->publishedFileCount(), pub->storedKeywordCount(), pub->publishedKeywordCount(), pub->counters().storeStartsHeld);   // api
+    QVERIFY2(worst <= 10, qPrintable(QStringLiteral("%1 KADEMLIA2_REQ to one node in a minute").arg(worst)));
+    QCOMPARE(flood, quint64(0));
+    QVERIFY(pub->publishedFileCount() >= 50);
+    // both kinds get turns: the request budget frees 60 s after a send, 30 turns later, so a fixed alternation gave
+    // every freed turn to the same kind (seen with aMule: 22 source lookups, 1 keyword lookup in 6 min)
+    QVERIFY(pub->storedKeywordCount() >= pub->publishedKeywordCount() / 2);
+}
+
+// [share-ed2k] 1c as eMule (ListenSocket.cpp OP_CALLBACK: theApp.sharedfiles->GetFileByID, else
+// theApp.downloadqueue->GetFileByID): a Kad callback through our buddy for a file we are still downloading is taken as
+// for a complete file. It was dropped ("not our buddy ID or not a shared file"): a firewalled OctoMX never uploaded a
+// part file to anyone who found it by Kad.
+void TstKad::callbackForPartFile()
+{
+    KadInstance k(true);
+    QTemporaryDir dir;
+    const QString path = makeRandomFile(dir.filePath(QStringLiteral("running.bin")), 2 * 9728000 + 10);
+    const mx::SharedFile f = k.lib.addPartial(path, {{0, 9728000}});
+    k.core->ensureDownload(QStringLiteral("running"), f.hashes, f.size, f.name);
+    KadNode *n = k.kad->node();
+    QVERIFY(n);
+    const QByteArray check = n->buddyId().toWire();
+    const QByteArray fileWire = KadId::fromHash(f.hashes.ed2k).toWire();
+    QVERIFY2(n->checkCallback(check, fileWire), "a callback for a file still downloading is dropped");
+    // still nothing for a file that is neither shared nor downloaded, or for another ID
+    QVERIFY(!n->checkCallback(check, KadId::fromHash(md4(QByteArray("neither"))).toWire()));
+    QVERIFY(!n->checkCallback(KadId::fromHash(md4(QByteArray("another node"))).toWire(), fileWire));
+    // the download is cancelled: no longer
+    k.lib.removePartial(f.hashes.ed2k);
+    QVERIFY(!n->checkCallback(check, fileWire));
 }
 
 QTEST_GUILESS_MAIN(TstKad)

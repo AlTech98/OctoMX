@@ -45,6 +45,7 @@ public:
     virtual mx::RateLimiter *limiter() = 0;
     virtual QString userAgent() const = 0;
     virtual HostPort selfAddress() const = 0;      // ip may be 0 if unknown
+    virtual QByteArray ownGuid() const { return QByteArray(); }   // [share-gnut] round 2: for X-FW-Node-Info
     virtual bool firewalled() const = 0;
     virtual int connectTimeoutMs() const = 0;
     // Ask `target` (firewalled) to connect to us. Returns false if impossible (we are firewalled

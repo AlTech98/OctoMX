@@ -131,3 +131,29 @@ include(${CMAKE_CURRENT_SOURCE_DIR}/lang1_tests.cmake OPTIONAL)
 include(${CMAKE_CURRENT_SOURCE_DIR}/lang2_tests.cmake OPTIONAL)
 # [bundle-1] 6.01: a request for more of a torrent widens its download; Other Files Of This Torrent...
 include(${CMAKE_CURRENT_SOURCE_DIR}/bundle1_tests.cmake OPTIONAL)
+include(${CMAKE_CURRENT_SOURCE_DIR}/parent_files_tests.cmake OPTIONAL)   # [parent-files]
+include(${CMAKE_CURRENT_SOURCE_DIR}/askfiles_tests.cmake OPTIONAL)   # [ask-files]
+# [pubview] Shared Files: where each file is published
+include(${CMAKE_CURRENT_SOURCE_DIR}/pubview_tests.cmake OPTIONAL)
+
+# [search-1] a search that brings many results, through the real core and the real Search page (fake networks)
+mx_ui_test(tst_search_load)
+if(TARGET tst_search_load)
+    target_link_libraries(tst_search_load PRIVATE mxcore)
+    target_include_directories(tst_search_load PRIVATE ${CMAKE_SOURCE_DIR}/tests/core)
+    target_sources(tst_search_load PRIVATE ${CMAKE_SOURCE_DIR}/tests/core/fake_plugin.h search_load_profiler.h)
+endif()
+# [search-1] the Search page's list with batches of results: the same rows, order and filter as one by one
+mx_ui_test(tst_search_batch)
+if(TARGET tst_search_batch)
+    target_link_libraries(tst_search_batch PRIVATE mxcore)
+    target_include_directories(tst_search_batch PRIVATE ${CMAKE_SOURCE_DIR}/tests/core)
+endif()
+# [fw-ui] what OctoMX tells a user whose ports are closed: the Connection Test's summary and levels, the Networks pages
+# (a real core with fake networks, the real main window)
+mx_ui_test(tst_fwui)
+if(TARGET tst_fwui)
+    target_link_libraries(tst_fwui PRIVATE mxcore)
+    target_include_directories(tst_fwui PRIVATE ${CMAKE_SOURCE_DIR}/tests/core)
+    target_sources(tst_fwui PRIVATE ${CMAKE_SOURCE_DIR}/tests/core/fake_plugin.h)
+endif()

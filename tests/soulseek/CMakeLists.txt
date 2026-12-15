@@ -22,6 +22,12 @@ if(TARGET gnutella_test_support)
     add_test(NAME soulseek_review COMMAND tst_soulseek_review)
     set_tests_properties(soulseek_review PROPERTIES TIMEOUT 2100)   # [i2p-2] at least 3 times what it needs on a slow machine (measured here under a full ctest: 138 s)
 
+    # [share-gnut] names of our files, the upload queue across a lost server connection, idle slots, counts
+    add_executable(tst_soulseek_share tst_soulseek_share.cpp fake_server.h soulseek_node.h)
+    target_link_libraries(tst_soulseek_share PRIVATE mxnet_soulseek gnutella_test_support Qt6::Test Qt6::Network)
+    add_test(NAME soulseek_share COMMAND tst_soulseek_share)
+    set_tests_properties(soulseek_share PROPERTIES TIMEOUT 300)
+
     if(TARGET mxcore)
         # the download engine with this network: one user's copy only, files with hashes, queues
         add_executable(tst_soulseek_engine tst_soulseek_engine.cpp fake_server.h soulseek_node.h

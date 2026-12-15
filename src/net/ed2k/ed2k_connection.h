@@ -30,6 +30,7 @@ public:
     void setMeter(mx::RateLimiter *l) { m_meter = l; }
     void setMaxPacket(quint32 maxPacket);
     void setIdleTimeoutMs(qint64 ms) { m_idleTimeoutMs = ms; }
+    qint64 idleTimeoutMs() const { return m_idleTimeoutMs; }   // [share-ed2k] tests
     void setConnectTimeoutMs(qint64 ms) { m_connectTimeoutMs = ms; }
     // [net-2] the settings whose proxy / adapter the outgoing connection follows (mx/net_policy.h)
     void setPolicySettings(const mx::Settings *s) { m_policy = s; }

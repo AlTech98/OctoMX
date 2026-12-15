@@ -212,6 +212,11 @@ bool RatsNode::Shared::build(quint16 listenPort, QString *error)
 
     if (cfg.dht) {
         librats::DhtDiscovery::Config dc;
+        // librats applies the address to its own family only and binds the other one to every interface: with an
+        // adapter chosen, or IPv6 off ("0.0.0.0"), the DHT's other side asked and announced beside the adapter
+        const bool bound = !cfg.bindAddress.isEmpty(), boundV6 = cfg.bindAddress.contains(QLatin1Char(':'));
+        dc.enable_ipv6 = !bound || boundV6;
+        dc.enable_ipv4 = !boundV6;
         dc.dht_port = cfg.dhtPort;
         dc.discover_external_ip = cfg.stun;   // [net-3]
         dc.data_dir = cfg.dataDir.toStdString();

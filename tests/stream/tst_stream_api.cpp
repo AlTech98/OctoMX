@@ -300,6 +300,27 @@ void TstStreamApi::callsAndErrors()
     QCOMPARE(st.json().value(QStringLiteral("api")).toString(), QStringLiteral("on"));
     QVERIFY(!st.json().value(QStringLiteral("networks")).toArray().isEmpty());
     QCOMPARE(st.header("content-type"), QByteArray("application/json; charset=utf-8"));
+    {   // [iss-47] round 2, audit point 4: the uploads per network
+        auto edOf = [](const Reply &r) {
+            for (const QJsonValue &v : r.json().value(QStringLiteral("networks")).toArray())
+                if (v.toObject().value(QStringLiteral("name")).toString() == QLatin1String("eD2k")) return v.toObject();
+            return QJsonObject();
+        };
+        QCOMPARE(edOf(st).value(QStringLiteral("uploads")).toInt(-1), 0);
+        TransferInfo up;
+        up.id = QStringLiteral("api-up");
+        up.name = QStringLiteral("Big Buck Bunny trailer.mp4");
+        up.size = 5000;
+        up.done = 1234;
+        up.state = TransferState::Transferring;
+        emit ed->uploadChanged(up);
+        emit ed->uploadFinished(up.id);
+        const QJsonObject e = edOf(env.api("GET", "/api/v1/status"));
+        QCOMPARE(e.value(QStringLiteral("uploadedBytes")).toInt(), 1234);
+        QCOMPARE(e.value(QStringLiteral("uploads")).toInt(), 1);
+        QCOMPARE(e.value(QStringLiteral("uploadedBytesThisRun")).toInt(), 1234);
+        QCOMPARE(e.value(QStringLiteral("uploadsThisRun")).toInt(), 1);
+    }
     // a search with an unknown type / network: 400
     QCOMPARE(env.api("POST", "/api/v1/searches", QJsonObject{{QStringLiteral("text"), QStringLiteral("bunny")}, {QStringLiteral("type"), QStringLiteral("films")}}).status, 400);
     QCOMPARE(env.api("POST", "/api/v1/searches", QJsonObject{{QStringLiteral("text"), QStringLiteral("bunny")},

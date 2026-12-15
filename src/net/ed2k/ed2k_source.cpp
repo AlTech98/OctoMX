@@ -223,7 +223,8 @@ void Ed2kRangeSource::sendFileRequest()
     DownloadCtx *d = m_core->download(m_downloadId);
     const bool wantAich = i.aichVersion > 0 && d && !d->aichKnown;
     const QString key = m_pc->peerKey();
-    const bool wantSources = (i.sourceExchange2 || i.sourceExchange1Version > 1) && m_core->sourceExchangeAllowed(key, m_hashes.ed2k);
+    const bool wantSources = (i.sourceExchange2 || i.sourceExchange1Version > 1) &&
+                             m_core->sourceExchangeAllowed(key, m_hashes.ed2k, m_complete);   // [share-ed2k] round 2 per client
     if (wantSources) m_core->noteSourceExchange(key, m_hashes.ed2k);
     const bool multi = i.multiPacket || i.extMultiPacket;
     if (multi) {
@@ -759,7 +760,7 @@ bool Ed2kRangeSource::udpReaskPossible() const
     if (!m_core->caps().udpPort || !m_peerUdpPort || !m_peerUdpVersion || m_udpFails >= 3) return false;
     if (m_peer.isLowId() || m_peer.needsKadCallback() || !m_peer.ip) return false;
     if (!m_core->canAcceptIncoming()) return false;
-    if (m_core->sourceExchangeAllowed(m_peer.key(), m_hashes.ed2k)) return false;
+    if (m_core->sourceExchangeAllowed(m_pc ? m_pc->peerKey() : m_peer.key(), m_hashes.ed2k, m_complete)) return false;
     return true;
 }
 

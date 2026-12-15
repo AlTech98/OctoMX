@@ -28,11 +28,17 @@
 #   gh run download <run id> -p 'octomx-macos-logs-*-part-*' -D <dir>
 #   python3 tools/mac/test-parts.py plan $(ls <dir>/*/tests/ctest-part-*.xml) --write
 #   (an earlier attempt of a part may be there too: it only adds one more measurement of its tests)
+# [pkg-604] To list a new test before a Mac run has measured it (one line per test, nothing else moves):
+#   python3 tools/mac/test-parts.py add <ctest name> <Linux seconds> [<name> <seconds> ...] --write
+#   Linux seconds: the "Total Test time" of ctest -R '^<name>$' on Linux, or the avgcost column of
+#   build/linux/Testing/Temporary/CTestCostData.txt. Each test goes with its Linux time times 1.66 to the part
+#   that ends first (never the part with setup=, unless --part <name>); without --write the new file is printed.
+#   A test nobody adds still runs, in the part marked new, with a warning.
 #   [ed3k-pkg] ed3k_router and ed3k_network are pinned to part 1 (the loopback addresses of tools/mac/loopback.sh; elsewhere
 #   their functions with nodes on hosts and sites of their own are skipped). [rel-602] The seconds of the ed3k tests until
 #   a green macOS run measures them: ed3k_router and ed3k_queue their arm64 times in run 49176835941 (254 and 393 s)
 #   times 1.07 (x86_64 ran the 6.01 tests 1.14 times as long as arm64); the others their Linux durations times 1.66
-#   (ed3k_router's ratio of arm64 to Linux, the larger of the two measured).
+#   (ed3k_router's ratio of arm64 to Linux, the larger of the two measured). [hot-603] ed3k_stop likewise: 35 s on Linux.
 #   soulseek_review is pinned to part 1 (the loopback addresses); soulseek_engine is pinned to another part, so
 #   that the two longest Soulseek tests do not start together (review's hK, 500 answers in 0.5 s, once got 390
 #   of 500 on x86_64 while both ran, and passed on the second try)
@@ -94,7 +100,7 @@ ui_tst_tray_close	1	8
 ed2k_upload_rows	1	7
 bt_trackers	1	6
 netpolicy_upload_pool	1	6
-overlay_tst_rats_node	1	5
+overlay_tst_rats_node	1	25
 ui_tst_iss5	1	5
 ui_tst_uid_wiring	1	5
 ui_tst_settings_dialog	1	3
@@ -116,6 +122,7 @@ ui_tst_second_app	1	0
 ui_tst_update_bridge	1	0
 # ---- part 2: about 27 min
 ed2k_publish	2	573
+engine_engine_delete	2	327
 soulseek_engine	2	310	pin
 ed3k_core	2	282
 engine_engine_seedpause	2	191
@@ -132,8 +139,11 @@ bt_library	2	77
 core_ratelimiter	2	70
 engine_crash_lie_merged	2	60
 bt_restart	2	55
+core_parent_files_core	2	50
 overlay_tst_overlay_transfer	2	49
 engine_crash_cut_whole	2	44
+core_publish_view	2	43
+gnutella_share	2	42
 engine_engine_verify_net	2	41
 engine_engine_sources	2	39
 overlay_tst_overlay_chat	2	33
@@ -152,6 +162,7 @@ engine_crash_closenow_tth	2	16
 engine_crash_term_ed2k	2	16
 gnutella_glue3	2	15
 engine_crash_quit_ed2k	2	15
+ed2k_share	2	15
 engine_engine_netcol	2	11
 engine_crash_closenow_torrent	2	11
 engine_crash_slowquit_torrent	2	10
@@ -183,6 +194,8 @@ core_upload_rows	2	0
 # ---- part 3: about 27 min
 engine_engine_widen	3	517
 ed3k_queue	3	420
+ed3k_sources	3	315
+ed3k_avail	3	30
 stream_stream_play	3	226
 netpolicy_settings_bt	3	191
 engine_engine_names	3	148
@@ -191,13 +204,15 @@ ed2k_unit	3	123
 engine_engine_verify	3	120
 stream_api_downloads	3	107
 ui_tst_safe_app	3	105
+bt_parent	3	100
 stream_stream_bt	3	93
-engine_engine_serve	3	92
+engine_engine_serve	3	112
 engine_engine_rename_review	3	84
 tools_check_content	3	81
 ed3k_join	3	72
 overlay_tst_netsettings_ovl	3	66
 netpolicy_settings_web	3	55
+ui_tst_search_batch	3	54
 ui_tst_lang2	3	50
 core_set1_core	3	50
 engine_crash_cut_tth	3	43
@@ -205,6 +220,7 @@ engine_crash_lie_tth	3	40
 engine_engine_hashonce	3	35
 ui_tst_lang	3	33
 engine_crash_closenow_ed2k	3	26
+engine_engine_load	3	25
 ui_langfit_fr_100	3	24
 ui_langfit_it_150	3	24
 ui_langfit_pt_BR_125	3	23
@@ -215,6 +231,7 @@ core_diag	3	22
 ui_tst_uig	3	20
 bt_transfer	3	19
 overlay_tst_overlay_ignore	3	17
+ui_tst_parent_files	3	17
 gnutella_loopback	3	16
 engine_crash_term_tth	3	15
 ui_tst_iss13	3	14
@@ -222,6 +239,7 @@ stream_api_compat	3	12
 engine_crash_closenow_merged	3	12
 engine_engine_seedlinks	3	10
 ui_tst_themes_review	3	10
+stream_api_published	3	9
 overlay_tst_overlay_misc	3	8
 ui_tst_crash	3	8
 ui_tst_qa2	3	6
@@ -230,12 +248,15 @@ ui_tst_uij	3	5
 ui_tst_uil	3	5
 ui_tst_bw1	3	4
 tools_check_names	3	4
+ui_tst_search_load	3	4
 overlay_tst_overlay_probe	3	3
 core_realcore	3	3
+ui_tst_askfiles	3	3
 ui_tst_uib_bandwidth	3	2
 ui_tst_perf	3	2
 ui_tst_conntest	3	2
 ui_tst_iss13_wizard	3	2
+ui_tst_pubview	3	2
 ui_tst_qa1_fidelity	3	1
 ui_tst_trk1	3	1
 ui_tst_problem_report	3	1
@@ -247,9 +268,14 @@ site_check_versions	3	0
 core_mac_core	3	0
 mxversion_matches_cmake	3	0
 # ---- part 4: about 27 min, offscreen+cocoa+live
+engine_engine_askfiles	4	269
+engine_engine_winpaths	4	111
 ui_tst_iss1_uploads	4	68
 engine_crash_lie_torrent	4	68
+engine_engine_btlink	4	66
+ed3k_stop	4	58
 engine_crash_cut_merged	4	54
+soulseek_share	4	54
 engine_crash_cut_torrent	4	50
 ed2k_glue3	4	44
 engine_crash_lie_ed2k	4	43
@@ -267,6 +293,7 @@ engine_crash_slowquit_ed2k	4	20
 engine_crash_term_merged	4	20
 ed3k_transport	4	17
 engine_crash_term_torrent	4	17
+core_search_scale	4	16
 engine_crash_term_whole	4	15
 engine_crash_quit_tth	4	15
 web	4	13
@@ -275,6 +302,7 @@ engine_engine_userstate	4	11
 engine_crash_slowquit_merged	4	11
 ui_tst_restart	4	9
 engine_engine_folder	4	8
+bt_dht	4	8
 core_memory_watch	4	7
 core_glue2	4	6
 engine_engine_i2p	4	6
@@ -287,6 +315,7 @@ ui_tst_smoke	4	2
 ui_tst_iss15	4	2
 ui_tst_bundle1	4	2
 ui_tst_logo	4	2
+ui_tst_fwui	4	2
 ui_tst_iss12	4	1
 ui_tst_uig_lang	4	1
 ui_tst_settings_registry	4	1

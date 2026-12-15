@@ -236,6 +236,7 @@ void GnutellaPlugin::stop()
         if (!e.uploadId.isEmpty() && !(e.session && e.session->uploadId() == e.uploadId)) reportUploadFinished(e.uploadId);
     m_uploadQueue.clear();
     for (auto &b : m_browses) if (b) b->abort();
+    dropPushDials();   // [share-gnut]
     if (m_server) { m_server->close(); m_server->deleteLater(); m_server = nullptr; }
     if (m_udp) { m_udp->close(); m_udp->deleteLater(); m_udp = nullptr; }
     for (auto it = m_sniff.begin(); it != m_sniff.end(); ++it) it.key()->deleteLater();
@@ -541,6 +542,23 @@ QVariantMap GnutellaPlugin::debugStats() const
     m[QStringLiteral("externalIp")] = m_externalIp ? ipToString(m_externalIp) : QString();
     m[QStringLiteral("incomingAgents")] = m_stats.incomingAgents;
     m[QStringLiteral("uploadsDone")] = m_uploadsDone;
+    // [share-gnut] what could not work, by reason (gnut_plugin_impl.h Stats)
+    m[QStringLiteral("pushesNotOurs")] = m_stats.pushesNotOurs;
+    m[QStringLiteral("pushesBadAddress")] = m_stats.pushesBadAddress;
+    m[QStringLiteral("pushesRepeated")] = m_stats.pushesRepeated;
+    m[QStringLiteral("pushesOverLimit")] = m_stats.pushesOverLimit;
+    m[QStringLiteral("pushesUnknownIndex")] = m_stats.pushesUnknownIndex;
+    m[QStringLiteral("pushConnectFailed")] = m_stats.pushConnectFailed;
+    m[QStringLiteral("pushTimedOut")] = m_stats.pushTimedOut;
+    m[QStringLiteral("pushesInFlight")] = int(m_pushDials.size());
+    m[QStringLiteral("queriesBothFirewalled")] = m_stats.queriesBothFirewalled;
+    m[QStringLiteral("queriesBothFirewalledMatched")] = m_stats.queriesBothFirewalledMatched;
+    m[QStringLiteral("hitsDropped")] = m_stats.hitsDropped;
+    m[QStringLiteral("pushProxyRequests")] = m_stats.pushProxyRequests;
+    m[QStringLiteral("pushProxies")] = pushProxyCount();
+    m[QStringLiteral("selfDropped")] = m_stats.selfDropped;   // [share-gnut] round 2
+    m[QStringLiteral("reachableLost")] = m_stats.reachableLost;
+    m[QStringLiteral("qrpGeneration")] = int(m_qrpGeneration);
     {   // [enc-1]
         const TlsStats ts = tlsStats();
         m[QStringLiteral("tlsMode")] = tlsModeName(tlsMode());

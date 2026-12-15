@@ -43,6 +43,8 @@ public:
     PluginDiagnostics diagnostics() const override;   // [diag-1]
     void search(const SearchQuery &q) override;
     void cancelSearch(quint32 queryId) override;
+    void searchFull(quint32 queryId) override;   // [search-1]
+    using NetworkPlugin::requestTorrentFiles;   // [parent-files] the core's hook of the same name (it asks requestBundleFiles)
     bool requestTorrentFiles(const QByteArray &btih) override;
     // generic core hook (NetworkPlugin): forwards to requestTorrentFiles; answer via bundleFiles
     void requestBundleFiles(const FileHashes &h) override;
@@ -76,6 +78,7 @@ private:
         QList<SearchHit> pending;
         bool done = false;
         bool capped = false;           // [iss-2] rats/maxResults refused matching hits
+        bool full = false;             // [search-1] the search's list is full: no peer met later is asked
     };
 
     QVariant setting(const char *key, const QVariant &def) const;

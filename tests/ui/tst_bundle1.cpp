@@ -5,8 +5,10 @@
 // collapsed Search row. The demo core (it widens as the engine does; tests/engine/tst_engine_widen.cpp proves the
 // engine). MX_BUNDLE1_SHOTS=<folder> keeps pictures at 100 and 150 %, Classic and Modern Dark.
 #include <QtCore/QDir>
+#include <QtGui/QPainter>
 #include <QtCore/QTemporaryDir>
 #include <QtTest/QtTest>
+#include <QtWidgets/QLabel>
 #include <QtWidgets/QMenu>
 #include <QtWidgets/QPushButton>
 #include <QtWidgets/QToolTip>
@@ -22,6 +24,10 @@
 #include "ui/models/transfer_model.h"
 #include "ui/pages/search_page.h"
 #include "ui/pages/transfers_page.h"
+#include "ui/pages/shared_page.h"
+#include "ui/models/shared_model.h"
+#include "ui/models/roles.h"
+#include <QtWidgets/QCheckBox>
 
 using namespace mx;
 using namespace mx::ui;
@@ -233,6 +239,7 @@ private slots:
         uib::closeMenus();
         SearchTab::s_otherFilesHook = nullptr;
         TransfersPage::s_otherFilesHook = nullptr;
+        SharedPage::s_filesHook = nullptr;
     }
 
     // Search: the entry is on a file of the torrent (its row and its source rows), not on the torrent, not on another file
@@ -254,7 +261,10 @@ private slots:
         QCOMPARE(tab->list()->model()->rowCount(row), 2);
         for (int c = 0; c < 2; ++c)
             QVERIFY2(otherFiles(menuOn(tab, tab->list()->model()->index(c, 0, row))), qPrintable(QString::number(c)));
-        QVERIFY2(!otherFiles(menuOn(tab, rowOf(tab, bundleHit().key))), "the torrent's own row");
+        // [parent-files] the torrent's own row has "Files Of This Torrent..."
+        QAction *own = otherFiles(menuOn(tab, rowOf(tab, bundleHit().key)));
+        QVERIFY2(own, "the torrent's own row");
+        QCOMPARE(own->text(), QStringLiteral("Files Of This Torrent..."));
         QVERIFY2(!otherFiles(menuOn(tab, rowOf(tab, plainHit().key))), "a file of no torrent");
     }
 
@@ -330,8 +340,8 @@ private slots:
         QCOMPARE(int(m_app.core->transfers()->downloads().size()), n);
     }
 
-    // Search: a torrent whose file list the search does not know yet: the status bar says it is fetched, the window
-    // opens with the file ticked when the list arrives
+    // Search: a torrent whose file list the search does not know yet: [parent-files] the window opens at once and fetches
+    // it, the file is ticked when the list arrives; no answer: the window says why (tests/ui/tst_parent_files.cpp has more)
     void searchListFetchedFirst()
     {
         SearchTab *tab = searchTab({});
@@ -345,33 +355,43 @@ private slots:
         emit m_app.core->search()->hitsChanged(id, {bare, insideHit(2)});
         tab->flushPending();
         QTest::qWait(20);
+        MockTorrentFiles *mock = mockTorrentFiles(m_app.core);
+        QVERIFY(mock);
+        *mock->manual = true;
         int opened = 0;
+        bool fetching = false;
         QList<int> shown;
+        QString failure;
+        bool fail = false;
         SearchTab::s_otherFilesHook = [&](BundleFilesDialog *d) {
             ++opened;
+            auto *page = d->findChild<QWidget *>(QStringLiteral("torrentFilesFetching"));
+            fetching = page && !page->isHidden();
+            const quint32 t = mockTorrentFiles(m_app.core)->lastTicket;
+            if (fail) {
+                emit m_app.core->search()->torrentFilesFailed(t, QStringLiteral("no answer"));
+                auto *l = d->findChild<QLabel *>(QStringLiteral("torrentFilesAsked"));
+                failure = l ? l->text() : QString();
+                return false;
+            }
+            emit m_app.core->search()->torrentFilesReady(t, kTorrent, bundleHit().files);   // the list arrives
             shown = ticked(d);
             return false;
         };
         QAction *a = otherFiles(menuOn(tab, rowOf(tab, insideHit(2).key)));
         QVERIFY(a);
         a->trigger();
-        QTest::qWait(50);
-        QCOMPARE(opened, 0);
-        QCOMPARE(m_app.mw->notice(), QStringLiteral("Fetching the file list of \"%1\"...").arg(kTorrent));
-        emit m_app.core->search()->hitsChanged(id, {bundleHit()});   // the list arrives
-        QTRY_COMPARE(opened, 1);
+        QCOMPARE(opened, 1);
+        QVERIFY(fetching);
         QCOMPARE(shown, QList<int>({2}));
-        // no answer: the status bar says why, nothing opens
-        emit m_app.core->search()->hitsChanged(id, {bare});
-        tab->flushPending();
+        fail = true;
         QAction *b = otherFiles(menuOn(tab, rowOf(tab, insideHit(2).key)));
         QVERIFY(b);
         b->trigger();
-        emit m_app.core->search()->bundleFilesUnavailable(id, bare.key, QStringLiteral("no answer"));
-        QTest::qWait(50);
-        QCOMPARE(opened, 1);
-        QVERIFY2(m_app.mw->notice().startsWith(QStringLiteral("The file list of \"%1\" could not be fetched: ").arg(kTorrent)),
-                 qPrintable(m_app.mw->notice()));
+        QCOMPARE(opened, 2);
+        QCOMPARE(failure, QStringLiteral("no answer"));
+        *mock->manual = false;
+        SearchTab::s_otherFilesHook = nullptr;
         tab->stopSearch();
     }
 
@@ -426,6 +446,225 @@ private slots:
         QVERIFY(m);
         QVERIFY(!otherFiles(m));
         QVERIFY(uib::menuAction(m, QStringLiteral("Select Files...")));
+    }
+
+    // [int-604] the owner with 6.02: two files unticked, OK, Select Files again: every file was ticked again (and OK
+    // would have asked for all of them)
+    void selectFilesShowsTheChoice()
+    {
+        m_app.mw->showPage(QStringLiteral("transfers"));
+        auto *tp = m_app.mw->findChild<TransfersPage *>();
+        QVERIFY(tp);
+        TransferInfo t;
+        t.id = QStringLiteral("bundle1-choice");
+        t.name = kTorrent;
+        t.isBundle = true;
+        t.size = total();
+        t.hashes.btih = kBtih;
+        t.files = files();
+        t.state = TransferState::Transferring;
+        mockInsertDownload(m_app.core, t);
+        QTRY_VERIFY(transferRow(tp, t.id).isValid());
+        QList<int> shown;
+        int untick = 0;
+        bool ok = true;
+        TransfersPage::s_otherFilesHook = [&](BundleFilesDialog *d) {
+            shown = ticked(d);
+            if (untick >= 0)
+                d->findChild<QTreeWidget *>(QStringLiteral("bundleTree"))->topLevelItem(untick)->setCheckState(0, Qt::Unchecked);
+            return ok;
+        };
+        const auto open = [&] {
+            shown = {-2};
+            QAction *a = uib::menuAction(menuOnTransfer(tp, t.id), QStringLiteral("Select Files..."));
+            if (a)
+                a->trigger();
+            uib::closeMenus();
+        };
+        const auto wanted = [&] {
+            QList<int> w;
+            for (const BundleFile &f : transferNow(t.id).files)
+                if (f.wanted)
+                    w << f.index;
+            return w;
+        };
+        open();
+        QCOMPARE(shown, QList<int>({0, 1, 2}));   // a new download: every file
+        QTRY_COMPARE(wanted(), QList<int>({1, 2}));
+        QTRY_VERIFY(!qobject_cast<TransferModel *>(tp->downloadList()->model())->transferAt(transferRow(tp, t.id).row()).files.value(0).wanted);
+        untick = 2;
+        ok = false;
+        open();   // looked at again: the choice is shown; Cancel changes nothing
+        QCOMPARE(shown, QList<int>({1, 2}));
+        QCOMPARE(wanted(), QList<int>({1, 2}));
+        untick = -1;
+        ok = true;
+        open();   // OK without a change: the same files, not every file
+        QCOMPARE(shown, QList<int>({1, 2}));
+        QTest::qWait(50);
+        QCOMPARE(wanted(), QList<int>({1, 2}));
+    }
+
+    // [after-files] a completed row: Select Files... is there and shows the files it wants ticked and the files that are
+    // here marked; unticking a complete file shows the tick box under the totals (not ticked: the file stays), ticked
+    // OK asks the core to delete them; ticking another file asks for it. MX_AFTERFILES_SHOTS=<folder> keeps a picture
+    void completedRowSelectFiles()
+    {
+        m_app.mw->showPage(QStringLiteral("transfers"));
+        auto *tp = m_app.mw->findChild<TransfersPage *>();
+        QVERIFY(tp);
+        TransferInfo t;
+        t.id = QStringLiteral("bundle1-done");
+        t.name = kTorrent;
+        t.isBundle = true;
+        t.hashes.btih = kBtih;
+        t.files = files();
+        for (BundleFile &f : t.files) {
+            f.wanted = f.index != 2;
+            f.done = f.wanted ? f.size : 0;
+        }
+        t.size = t.done = kSizes[0] + kSizes[1];
+        t.state = TransferState::Completed;
+        mockInsertDownload(m_app.core, t);
+        QTRY_VERIFY(transferRow(tp, t.id).isValid());
+        auto box = [](BundleFilesDialog *d) { return d->findChild<QCheckBox *>(QStringLiteral("bundleDropComplete")); };
+        auto setTicked = [](BundleFilesDialog *d, int index, bool on) {
+            auto *tree = d->findChild<QTreeWidget *>(QStringLiteral("bundleTree"));
+            for (int i = 0; tree && i < tree->topLevelItemCount(); ++i)
+                if (tree->topLevelItem(i)->data(0, Qt::UserRole).toInt() == index)
+                    tree->topLevelItem(i)->setCheckState(0, on ? Qt::Checked : Qt::Unchecked);
+        };
+        QList<int> shown;
+        QString boxText;
+        bool boxBefore = true;
+        std::function<void(BundleFilesDialog *)> act;
+        TransfersPage::s_otherFilesHook = [&](BundleFilesDialog *d) {
+            shown = ticked(d);
+            boxBefore = box(d) && !box(d)->isHidden();
+            act(d);
+            boxText = box(d) ? box(d)->text() : QString();
+            return true;
+        };
+        const auto open = [&] {
+            QMenu *m = menuOnTransfer(tp, t.id);
+            QAction *a = uib::menuAction(m, QStringLiteral("Select Files..."));
+            QVERIFY2(a && a->isEnabled(), "Select Files... on a completed row");
+            a->trigger();
+            uib::closeMenus();
+        };
+        // file 0 unticked, the box left as it is: the file stays (nothing asked of the core)
+        act = [&](BundleFilesDialog *d) {
+            setTicked(d, 0, false);
+            QVERIFY(box(d) && !box(d)->isHidden());
+            QVERIFY(!box(d)->isChecked());   // keep is the default
+        };
+        open();
+        QCOMPARE(shown, QList<int>({0, 1}));
+        QVERIFY2(!boxBefore, "the box shows only while a complete file is unticked");
+        QCOMPARE(boxText, QStringLiteral("1 unticked file complete (%1): delete it from the disk").arg(fmt::size(kSizes[0])));
+        QTRY_VERIFY(!transferNow(t.id).files.value(0).wanted);
+        QTRY_VERIFY(!qobject_cast<TransferModel *>(tp->downloadList()->model())->transferAt(transferRow(tp, t.id).row()).files.value(0).wanted);
+        QVERIFY(m_app.core->transfers()->property("mockDropAsked").toString().isEmpty());
+        // file 1 unticked and file 2 ticked, the box ticked: the core is asked to delete the complete unticked ones
+        act = [&](BundleFilesDialog *d) {
+            setTicked(d, 1, false);
+            setTicked(d, 2, true);
+            box(d)->setChecked(true);
+            if (const QString dir = qEnvironmentVariable("MX_AFTERFILES_SHOTS"); !dir.isEmpty()) {
+                d->show();
+                QTest::qWait(100);
+                QDir().mkpath(dir);
+                d->grab().save(dir + QStringLiteral("/after-files-select-files.png"));
+                d->hide();
+            }
+        };
+        open();
+        QCOMPARE(shown, QList<int>({1}));   // the choice as it is: file 0 complete and kept, not wanted
+        QVERIFY2(boxBefore, "file 0 is complete and unticked: the box shows at once");
+        QCOMPARE(boxText, QStringLiteral("2 unticked files complete (%1): delete them from the disk").arg(fmt::size(kSizes[0] + kSizes[1])));
+        QTRY_VERIFY(transferNow(t.id).files.value(2).wanted);
+        QVERIFY(!transferNow(t.id).files.value(1).wanted);
+        QCOMPARE(m_app.core->transfers()->property("mockDropAsked").toString(), t.id);
+    }
+
+    // [after-files] Shared Files: a file (and its folder) that came from a torrent of several files gets "Other Files Of
+    // This Torrent..."; with the torrent's row cleared it opens the stored list, the files here ticked, and OK downloads
+    // what was added into the same folder. A file of no torrent has no such entry
+    void sharedOtherFilesOfTorrent()
+    {
+        const QString base = m_dir.path() + QStringLiteral("/Incoming");
+        const QString top = base + QLatin1Char('/') + kTorrent;
+        QVERIFY(QDir().mkpath(top));
+        for (const QString &n : {top + QLatin1Char('/') + kNames[1], base + QStringLiteral("/Big Buck Bunny.txt")}) {
+            QFile f(n);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write(QByteArray(100, 'x'));
+        }
+        m_app.mw->showPage(QStringLiteral("shared"));
+        auto *sp = qobject_cast<SharedPage *>(m_app.mw->page(QStringLiteral("shared")));
+        QVERIFY(sp);
+        QString err;
+        QVERIFY2(sp->scriptCommand(QStringLiteral("share-folder"), {QDir::toNativeSeparators(base)}, &err), qPrintable(err));
+        TorrentOrigin o;   // a torrent of which no row is in the list (its row was cleared)
+        o.btih = QByteArray::fromHex("5d2f6c0d2bd6a2a1e6b6f1d8a5b3c4e7f9a0b1c2");
+        o.name = kTorrent;
+        o.saveDir = base;
+        o.link = QStringLiteral("magnet:?xt=urn:btih:") + QString::fromLatin1(o.btih.toHex());
+        o.files = files();
+        mockAddTorrentOrigin(m_app.core, o);
+        QTRY_VERIFY(sp->model()->folderIndex(shared::dirKey(top)).isValid());
+        const QModelIndex folder = sp->list()->mapFromSource(sp->model()->folderIndex(shared::dirKey(top)));
+        sp->list()->expand(folder);
+        QTRY_VERIFY(sp->list()->model()->rowCount(folder) > 0);
+        const QModelIndex fileRow = sp->list()->model()->index(0, 0, folder);
+        auto menuOnRow = [&](const QModelIndex &row) {
+            uib::closeMenus();
+            sp->list()->selectRow(row);
+            sp->showContextMenu(row, sp->list()->viewport()->mapToGlobal(sp->list()->visualRect(row).center()));
+            return uib::openMenu();
+        };
+        QMenu *m = menuOnRow(fileRow);
+        QVERIFY(m);
+        QAction *a = m->findChild<QAction *>(QStringLiteral("actOtherTorrentFiles"));
+        QVERIFY2(a, "no Other Files Of This Torrent... on a file of a torrent");
+        QCOMPARE(a->text(), QStringLiteral("Other Files Of This Torrent..."));
+        QVERIFY(!a->statusTip().isEmpty() || !a->toolTip().isEmpty());
+        if (const QString dir = qEnvironmentVariable("MX_AFTERFILES_SHOTS"); !dir.isEmpty()) {
+            QDir().mkpath(dir);
+            QPixmap shot = m_app.mw->grab();
+            QPainter p(&shot);
+            const QPoint at = m_app.mw->mapFromGlobal(m->pos());
+            p.drawPixmap(at, m->grab());
+            p.end();
+            // from the file's row down (the folders above it are the test's own paths)
+            const int top = sp->list()->viewport()->mapTo(m_app.mw, sp->list()->visualRect(fileRow).topLeft()).y() - 2;
+            shot.copy(QRect(0, top, shot.width(), at.y() + m->height() + 8 - top)).save(dir + QStringLiteral("/after-files-shared-menu.png"));
+        }
+        const int before = int(m_app.core->transfers()->downloads().size());
+        QList<int> shown;
+        SharedPage::s_filesHook = [&](BundleFilesDialog *d) {
+            shown = ticked(d);
+            tick(d, 0);
+            tick(d, 2);
+            return true;
+        };
+        a->trigger();
+        uib::closeMenus();
+        QCOMPARE(shown, QList<int>({1}));   // the file that is here
+        QTRY_COMPARE(int(m_app.core->transfers()->downloads().size()), before + 1);
+        QCOMPARE(m_app.core->transfers()->downloads().last().name, kTorrent);
+        // the folder has the entry too; a file of no torrent has none
+        QVERIFY(menuOnRow(folder) && uib::openMenu()->findChild<QAction *>(QStringLiteral("actOtherTorrentFiles")));
+        const QModelIndex baseRow = sp->list()->mapFromSource(sp->model()->folderIndex(shared::dirKey(base)));
+        sp->list()->expand(baseRow);
+        QModelIndex plain;
+        for (int r = 0; r < sp->list()->model()->rowCount(baseRow); ++r) {
+            const QModelIndex i = sp->list()->model()->index(r, 0, baseRow);
+            if (i.data(IdRole).toString().endsWith(QLatin1String("Big Buck Bunny.txt"))) plain = i;
+        }
+        QVERIFY(plain.isValid());
+        QVERIFY(!menuOnRow(plain)->findChild<QAction *>(QStringLiteral("actOtherTorrentFiles")));
+        uib::closeMenus();
     }
 
     // Select Files with no file ticked: an empty list means every file to the core (TransferService::setWantedFiles), so

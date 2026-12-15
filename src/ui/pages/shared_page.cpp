@@ -21,6 +21,7 @@
 #include "mx/services.h"
 #include "mx/settings_keys.h"
 #include "mx/trash.h"
+#include "ui/dialogs/publish_dialog.h"
 #include "ui/dialogs/remove_dialogs.h"
 #include "ui/dialogs/share_dialogs.h"
 #include "ui/kit/selection_menu.h"
@@ -38,6 +39,8 @@
 #include "ui/models/shared_model.h"
 #include "ui/models/transfer_model.h"
 #include "ui/pages/shared_delete.h"
+#include "ui/pages/transfers_page.h"
+#include "ui/dialogs/simple_dialogs.h"
 
 namespace mx::ui {
 
@@ -102,9 +105,28 @@ SharedPage::SharedPage(mx::Core *core, MainWindow *mw, QWidget *parent)
     m_list->setRowHeight(17);   // 17-px pitch measured on menu_shared_files_folder_353.png
     m_list->setSelectionMode(QAbstractItemView::ExtendedSelection);
     m_list->setModel(m_proxy);
-    // measured on web/shared_files_page_columns_353.png
-    m_list->setDefaultColumnWidths({489, 122, 44, 48, 43});
+    // measured on web/shared_files_page_columns_353.png; [pubview] Published after them
+    m_list->setDefaultColumnWidths({489, 122, 44, 48, 43, 230});
+    // [pubview] the filter reads the columns of the file itself, never every file's networks
+    m_list->setFilterColumns({shared::Path, shared::Size, shared::Bitrate, shared::Time, shared::Freq});
     m_list->setStateKey(core->settings(), QStringLiteral("shared"));
+    // [pubview] the Published column: asked for the rows on the screen (the model keeps an answer a few seconds and
+    // the page draws the column again every few seconds while it is shown); a folder's count redraws its row;
+    // sorting by it first fetches every file's answer in steps
+    m_model->setPublishSource([lib](const QString &path) { return lib->publishInfo(path); },
+                              [lib](const QString &folder) { return lib->folderPublishInfo(folder); });
+    connect(lib, &LibraryService::publishTotalsReady, m_model, &SharedFilesModel::folderTotalsReady);
+    m_publishTimer = new QTimer(this);
+    m_publishTimer->setInterval(SharedFilesModel::kPublishFreshMs);
+    connect(m_publishTimer, &QTimer::timeout, this, [this] {
+        if (isVisible() && !m_list->isColumnHidden(shared::Published))
+            m_list->viewport()->update();
+    });
+    m_publishTimer->start();
+    connect(m_list->header(), &QHeaderView::sortIndicatorChanged, this, [this](int section, Qt::SortOrder) {
+        if (section == shared::Published)
+            sortByPublished();
+    });
     connect(m_list, &MxListView::contextMenuAt, this, &SharedPage::showContextMenu);
     connect(m_list, &MxListView::rowActivated, this, &SharedPage::activate);
     connect(m_list, &MxListView::deleteRequested, this, [this] { deleteSelected(); });   // [ui-j] Del
@@ -198,6 +220,8 @@ void SharedPage::reload()
     m_model->setContent(lib->folders(), lib->files());
     if (m_list->header()->sortIndicatorSection() >= 0)
         m_proxy->sort(m_list->header()->sortIndicatorSection(), m_list->header()->sortIndicatorOrder());
+    if (m_list->header()->sortIndicatorSection() == shared::Published)
+        sortByPublished();   // [pubview] the new files' answers first, in steps
 
     for (const QString &k : std::as_const(expanded)) {
         const QModelIndex vi = m_list->mapFromSource(m_model->folderIndex(k));
@@ -244,6 +268,31 @@ QStringList SharedPage::statusFields() const
     else if (n > 0 && m_model->hashedCount() < n)
         f << tr("%1 of %n file(s) hashed", nullptr, n).arg(QString::number(m_model->hashedCount()));
     return f;
+}
+
+// [pubview] every file's answer is fetched in steps (the model), then the rows are sorted by what is cached
+void SharedPage::sortByPublished()
+{
+    m_model->prepareSort([this] {
+        if (m_list->header()->sortIndicatorSection() == shared::Published)
+            m_proxy->sort(shared::Published, m_list->header()->sortIndicatorOrder());
+    });
+}
+
+void SharedPage::showPublished(const QString &path, bool folder)
+{
+    QStringList files;
+    if (folder) {   // the folder's files and those of its sub folders, from the model (no pass over the library)
+        const QString key = shared::dirKey(path);
+        const QString prefix = key.endsWith(QLatin1Char('/')) ? key : key + QLatin1Char('/');
+        for (int r = 0; r < m_model->rowCount(); ++r) {
+            const QString k = m_model->folderKey(m_model->index(r, 0));
+            if (k == key || k.startsWith(prefix))
+                files << m_model->filesInFolder(k);
+        }
+    }
+    auto *dlg = new PublishDialog(core()->library(), path, folder, files, this);
+    dlg->show();
 }
 
 void SharedPage::saveState()
@@ -389,6 +438,13 @@ void SharedPage::showContextMenu(const QModelIndex &vi, const QPoint &globalPos)
             menu->setDefaultAction(e);
         menu->addSeparator();
         selmenu::oneRow(menu->addAction(tr("Open Folder"), this, [this, key] { launch(false, key); }), n);
+        // [pubview] the networks this folder's files are published on
+        QAction *where = menu->addAction(PublishDialog::tr("Where Is This Shared?"), this, [this, key] { showPublished(key, true); });
+        where->setObjectName(QStringLiteral("actWhereShared"));
+        //: Shared Files, context menu of a folder: the tool tip of "Where Is This Shared?"
+        where->setToolTip(tr("Show per network how many files of this folder other users can find there, and which ones not and why"));
+        selmenu::oneRow(where, n);
+        addOtherTorrentFiles(menu, key, n);   // [after-files]
         menu->addSeparator();
         selmenu::targets(menu->addAction(n > 1 ? tr("Un-share %n Items", nullptr, n) : tr("Un-share Folder"), this, unshareAll), all);
         // [ui-j] the folder (or the selection it belongs to) from the disk
@@ -408,12 +464,25 @@ void SharedPage::showContextMenu(const QModelIndex &vi, const QPoint &globalPos)
         QAction *show = menu->addAction(tr("Open Containing Folder"), this, [this, file] { launch(false, file.path); });
         show->setObjectName(QStringLiteral("actShowInFolder"));
         selmenu::oneRow(show, n);
+        // [pubview] the networks this file is published on, in words
+        QAction *where = menu->addAction(PublishDialog::tr("Where Is This Shared?"), this, [this, file] { showPublished(file.path, false); });
+        where->setObjectName(QStringLiteral("actWhereShared"));
+        //: Shared Files, context menu of a file: the tool tip of "Where Is This Shared?"
+        where->setToolTip(tr("Show per network whether other users can find this file there, since when, and why not"));
+        selmenu::oneRow(where, n);
+        addOtherTorrentFiles(menu, file.path, n);   // [after-files]
         menu->addSeparator();
         // [iss-3] the links and names of every selected file, one per line
-        QStringList magnets, ed2ks, ed3ks, names, magnetKeys, ed2kKeys, ed3kKeys;
+        QStringList magnets, ed2ks, ed3ks, names, magnetKeys, ed2kKeys, ed3kKeys, seeds, seedKeys;
         for (const QModelIndex &s : rows)
             if (const SharedFile *sf = m_model->fileAt(s)) {
                 names << sf->name;
+                if (const QByteArray bt = core()->transfers()->librarySeedOf(sf->path); bt.size() == 20) {   // [iss-47] round 3
+                    FileHashes h;
+                    h.btih = bt;
+                    seeds << magnetLink(sf->name, sf->size, h);
+                    seedKeys << sf->path;
+                }
                 if (const QString m = magnetLink(sf->name, sf->size, sf->hashes); !m.isEmpty()) {   // [ed3k-1] ui/kit/links.h
                     magnets << m;
                     magnetKeys << sf->path;
@@ -436,6 +505,15 @@ void SharedPage::showContextMenu(const QModelIndex &vi, const QPoint &globalPos)
             c3->setEnabled(!ed3ks.isEmpty());
             selmenu::targets(c3, ed3kKeys);
         }
+        // [iss-47] round 3: the torrent the file is seeded as; only while shared files are seeded as torrents (as the
+        // ed3k link only while ed3k is on), and for a file whose torrent runs (not paused, not before it is made)
+        if (core()->settings()->b(keys::bt::SeedLibrary)) {
+            //: [iss-47] round 3, menu entry of Shared Files beside "Copy Magnet Link": the magnet link (BitTorrent info-hash)
+            //: of the torrent this program seeds the file as. Keep "Magnet" as in "Copy Magnet Link"
+            QAction *ct = menu->addAction(tr("Copy Torrent Magnet Link"), this, [copy, seeds] { copy(seeds); });
+            ct->setEnabled(!seeds.isEmpty());
+            selmenu::targets(ct, seedKeys);
+        }
         QAction *ce = menu->addAction(tr("Copy ed2k Link"), this, [copy, ed2ks] { copy(ed2ks); });
         ce->setEnabled(!ed2ks.isEmpty());
         selmenu::targets(ce, ed2kKeys);
@@ -457,6 +535,61 @@ void SharedPage::showContextMenu(const QModelIndex &vi, const QPoint &globalPos)
 }
 
 std::function<void(const QString &, const QString &)> SharedPage::s_messageHook;
+std::function<bool(BundleFilesDialog *)> SharedPage::s_filesHook;
+
+// [after-files] a file or folder that came from a torrent of several files (its row in Transfers, or the stored record of
+// a row that was cleared): the window of the torrent's files, the ones here marked; more of them are downloaded into the
+// same folder, what is here is not fetched again
+void SharedPage::addOtherTorrentFiles(QMenu *menu, const QString &path, int n)
+{
+    const TorrentOrigin o = core()->transfers()->torrentOfPath(path);
+    if (!o.found) return;
+    QAction *more = menu->addAction(tr("Other Files Of This Torrent..."), this, [this, o] { otherTorrentFiles(o); });
+    more->setObjectName(QStringLiteral("actOtherTorrentFiles"));
+    //: Shared Files, context menu of a file or folder that came from a torrent of several files
+    more->setToolTip(tr("Show the files of the torrent this came from: the ones that are here are ticked and marked; tick more "
+                        "to download them into the same folder"));
+    selmenu::oneRow(more, n);
+}
+
+void SharedPage::otherTorrentFiles(const TorrentOrigin &o)
+{
+    if (!o.rowId.isEmpty()) {   // its row is in Transfers: the same window as Select Files... there
+        const TransferInfo t = core()->transfers()->transfer(o.rowId);
+        if (!t.id.isEmpty() && t.isBundle) {
+            TransfersPage::selectFilesOf(this, core(), t);
+            return;
+        }
+    }
+    if (o.files.isEmpty()) return;   // never stored without its files
+    // the row was cleared: the stored list; here = the files of it the library lists (complete, not withheld)
+    QSet<QString> listed;
+    for (const SharedFile &f : core()->library()->files(o.saveDir)) listed.insert(QDir::cleanPath(f.path));
+    QList<int> here;
+    for (const BundleFile &b : o.files)
+        if (listed.contains(QDir::cleanPath(QDir(o.saveDir).filePath(b.path)))) here << b.index;
+    BundleFilesDialog dlg(o.name, o.files, here.isEmpty() ? QList<int>{-1} : here, this);
+    dlg.setFilesHere(here);
+    if (s_filesHook ? !s_filesHook(&dlg) : dlg.exec() != QDialog::Accepted) return;
+    QList<int> want = dlg.selectedIndexes();
+    QList<int> sortedHere = here;
+    std::sort(sortedHere.begin(), sortedHere.end());
+    std::sort(want.begin(), want.end());
+    if (!want.isEmpty() && want == sortedHere) return;   // nothing new ticked
+    DownloadRequest r;
+    r.name = o.name;
+    r.hashes.btih = o.btih;
+    r.uri = o.link;
+    SearchSource s;
+    s.net = Net::BitTorrent;
+    s.uri = o.link;
+    r.sources << s;
+    r.saveDir = o.saveDir;
+    r.wantedFiles = want;
+    for (const BundleFile &b : o.files)
+        if (want.isEmpty() || want.contains(b.index)) r.size += b.size;
+    core()->transfers()->download(r);
+}
 
 void SharedPage::message(const QString &title, const QString &text)
 {

@@ -47,12 +47,15 @@ public:
 
     // ---- DiagnosticsService
     DiagReport report() const override;
+    // [res-1] what names the network and this computer in a report of this state (NetworkRedactor)
+    static DiagPrivateValues privateValuesOf(const diag::NetEnv &env, const diag::RouterInfo &router);
     void startTest() override;
     void cancelTest() override;
     bool isTesting() const override { return m_testRunning; }
     QString portCheckService() const override;
     void checkPortsOnline() override;
     QString downloadDiagnosis(const QString &transferId) const override;
+    QList<ReachNote> reachNotes() const override;   // [fw-ui]
 
     // for tests / mxcli
     void syncBindings();
@@ -70,6 +73,15 @@ private:
         bool enabled = false, running = false;
     };
     QList<NetFacts> gatherNets() const;
+    // [fw-ui] a network's reachability with all the evidence (its own, the public checker, the overlay probe)
+    struct Merged {
+        Reach tcp = Reach::Unknown, udp = Reach::Unknown;
+        TypedText tcpEv, udpEv;
+        int blockedPort = 0;   // forwarded by the router, yet closed from the outside
+        bool hasTcp = false, hasUdp = false;
+    };
+    Merged mergedReach(const NetFacts &n) const;
+    diag::ReachFacts reachFactsOf(const NetFacts &n, const Merged &m) const;
     DiagGroup generalGroup(const QList<NetFacts> &nets) const;
     DiagGroup networkGroup(const NetFacts &n) const;
     QList<DiagGroup> downloadGroups() const;

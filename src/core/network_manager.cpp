@@ -19,6 +19,15 @@
 
 namespace mx {
 
+namespace {
+// [glue-2] the entries of the last minute (older ones are dropped); [res-1] moved up for status()
+int countSince(std::deque<qint64> &q, qint64 since)
+{
+    while (!q.empty() && q.front() < since) q.pop_front();
+    return int(q.size());
+}
+} // namespace
+
 NetworkManager::NetworkManager(Settings *settings, const QList<NetworkPlugin *> &plugins, QObject *parent)
     : NetworkService(parent)
     , m_settings(settings)
@@ -52,10 +61,15 @@ NetworkManager::NetworkManager(Settings *settings, const QList<NetworkPlugin *> 
             while (l.size() > 200) l.removeFirst();
             emit serverMessageReceived(m);
         });
-        connect(p, &NetworkPlugin::incomingSearches, this, [this](int n) {
+        connect(p, &NetworkPlugin::incomingSearches, this, [this, net = p->net()](int n) {
             const qint64 now = QDateTime::currentMSecsSinceEpoch();
-            for (int i = 0; i < qBound(0, n, 1000); ++i) m_incoming.push_back(now);
+            std::deque<qint64> &own = m_incomingByNet[net];   // [res-1] per network too
+            for (int i = 0; i < qBound(0, n, 1000); ++i) {
+                m_incoming.push_back(now);
+                own.push_back(now);
+            }
             while (m_incoming.size() > 100000) m_incoming.pop_front();
+            while (own.size() > 100000) own.pop_front();
         });
     }
     // [net-2] the proxy / adapter policy: a network that may not run under it is not started
@@ -334,6 +348,8 @@ NetworkStatus NetworkManager::status(Net n) const
     }
     NetworkStatus st = p->status();
     st.net = n;
+    if (auto it = m_incomingByNet.find(n); it != m_incomingByNet.end())   // [res-1] trimming is not observable state
+        st.searchesPerMinute = countSince(const_cast<std::deque<qint64> &>(it->second), QDateTime::currentMSecsSinceEpoch() - 60000);
     if (!isEnabled(n)) {
         st.state = ConnState::Disabled;
         st.statusText = MX_TT("Disabled");
@@ -535,13 +551,6 @@ int NetworkManager::primaryOf(const NetworkStatus &st)
 }
 
 // ---------------------------------------------------------------- [glue-2]
-namespace {
-int countSince(std::deque<qint64> &q, qint64 since)
-{
-    while (!q.empty() && q.front() < since) q.pop_front();
-    return int(q.size());
-}
-} // namespace
 
 void NetworkManager::noteOwnSearch()
 {

@@ -18,6 +18,8 @@
 #include <QtCore/QString>
 #include <QtCore/QStringList>
 
+#include <atomic>
+
 namespace mx::trash {
 
 // true: the seam under MX_OS_ROOT is used (never the real trash)
@@ -48,10 +50,13 @@ struct Result {
 // Each path to the trash where available; where not, deleted for good only when allowForGood
 // (the question said "deleted for good"), else it stays and is reported as failed. A path that is
 // gone already counts as neither. Refuses "/", drive roots and empty or relative paths.
-Result dispose(const QStringList &paths, bool allowForGood);
+// [del-1] Whether a path can go to the trash is looked up once per folder. One QFile::moveToTrash per path (on
+// Windows one shell operation each): callers with many paths call it off the main thread (engine/disposer.h).
+// stop (may be null): once set, the paths not done yet stay and are not reported.
+Result dispose(const QStringList &paths, bool allowForGood, const std::atomic<bool> *stop = nullptr);
 // [api-2] Each path deleted for good, never to the trash (FileRemoval::Delete: a program asked for it
 // through the local API, where nobody would empty a trash). The same refusals as dispose().
-Result removeAllForGood(const QStringList &paths);
+Result removeAllForGood(const QStringList &paths, const std::atomic<bool> *stop = nullptr);
 
 // Bytes of a file, or of every file below a folder (links not followed); *files = their number.
 qint64 sizeOnDisk(const QString &path, int *files = nullptr);

@@ -134,6 +134,8 @@ signals:
     void ed2kHashSeen(const QByteArray &ed2k);       // a claim of the uploader
     void fileBytes(qint64 down);
     void badBlock(const QByteArray &nodeId);
+    // [ed3k-avail] source exchange (12.1): peers the uploader names for this file, checked as 10.3 says
+    void sourcesNamed(const QList<mx::ed3k::PeerAddr> &peers);
 private:
     struct Req { qint64 off = 0, len = 0, done = 0; };
     void setState(State s, const TypedText &text);
@@ -204,8 +206,14 @@ private:
     void judgeOthers();                              // the size just proven: every other source's held blocks checked                      // block n-1 asked here and not in yet (seventh fix round)
     bool finalOnCourse(qint64 t) const;              // its block n-1 comes fast enough to keep fetching it
     qint64 m_finalAskedAt = 0;                       // when this source asked block n-1
+    // [ed3k-avail] source exchange (12.1): asked in the first FileRequest of a stream and again on it every 10 min,
+    // as often as an uploader answers (at most once per 10 min)
+    static constexpr quint32 kWantSources = 20;
+    qint64 m_sourcesAskedAt = 0;
+    void takeNamed(const QList<PeerRec> &l);
     inline static qint64 s_partBlocks = 4096;
     void diskProof();                                // with its values, block n-1 on disk proves the size
+    void valuesCame();                               // [ed3k2-604] waiting sources offer more: told to the engine
     void leaveFinal();                               // gone: not the fetcher of block n-1 any more
     QTimer m_watch;
     QTimer m_again;

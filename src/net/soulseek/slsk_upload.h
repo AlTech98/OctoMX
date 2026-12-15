@@ -40,6 +40,10 @@ public:
     bool setPriority(const QString &id, int priority);
     void dropRefused();              // files no longer shared, users now ignored
     void wentOffline();
+    // [share-gnut] the server connection is lost and is made again by itself: uploads that are sending go on
+    // (their connections are the users' own), the queue keeps its order, the ones being asked or dialled go
+    // back to their places at the front (no try counted). Returns how many go on and how many wait.
+    QPair<int, int> serverLost();
     void cameOnline() { promote(); }
     void tick();
     int slotTotal() const;
@@ -65,6 +69,7 @@ private:
         int priority = 0, fails = 0, shownRank = -1;
         bool forced = false, slot = false;
         qint64 since = 0, notBefore = 0;
+        bool asked = false;          // [share-gnut] the TransferRequest went out: `since` is when
         QPointer<QTcpSocket> sock;
         QTimer wait;                 // for the upload limit: one, however often pump() runs
         quint32 ip = 0;              // who asked

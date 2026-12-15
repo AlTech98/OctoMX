@@ -16,6 +16,7 @@ add_library(mxnet_ed3k STATIC
     ed3k_share.h ed3k_share.cpp
     ed3k_source.h ed3k_source.cpp
     ed3k_plugin.h ed3k_plugin_impl.h ed3k_plugin.cpp
+    ed3k_avail.h ed3k_avail.cpp                         # [ed3k-avail] sources of a found file over a search
     ed3k_fetch.h ed3k_fetch.cpp
     # [ed3k-12] the shipped node list (bootstrap.md 1 source 5), refreshed by tools/release/refresh-ed3k-nodes.sh
     ed3k.qrc

@@ -1223,6 +1223,10 @@
         <translation>Файл или пользователь недоступен: все источники дали сбой</translation>
     </message>
     <message>
+        <source>Files and keywords Kad nodes hold for you now: a file&apos;s entry lasts 5 hours, a keyword&apos;s 24 hours, and each is renewed before it ends. Firewalled, nothing is published while there is no buddy (as in eMule).</source>
+        <translation>Файлы и ключевые слова, которые узлы Kad сейчас хранят для вас: запись файла живет 5 часов, запись ключевого слова 24 часа, и каждая обновляется до истечения срока. За брандмауэром ничего не публикуется, пока нет посредника (как в eMule).</translation>
+    </message>
+    <message>
         <source>Finding network connections</source>
         <translation>Поиск сетевых подключений</translation>
     </message>
@@ -2245,6 +2249,18 @@
         <translation>Проверка %1%... (%2)</translation>
     </message>
     <message>
+        <source>firewalled users need one to be reached; searches %1, requests %2, offers %3, connects failed %4</source>
+        <translation>нужен пользователям за брандмауэром, чтобы к ним можно было подключиться; поиски: %1, запросы: %2, предложения: %3, неудачные подключения: %4</translation>
+    </message>
+    <message>
+        <source>lookups: %1; stores %2, unanswered %3</source>
+        <translation>запросы: %1; сохранения: %2, без ответа: %3</translation>
+    </message>
+    <message>
+        <source>lookups: none; stores %1, unanswered %2</source>
+        <translation>запросы: нет; сохранения: %1, без ответа: %2</translation>
+    </message>
+    <message>
         <source>no UPnP router answered (a firewall on this computer can hide the router&apos;s answer)</source>
         <translation>ни один UPnP-маршрутизатор не ответил (брандмауэр на этом компьютере может скрывать ответ маршрутизатора)</translation>
     </message>
@@ -2517,10 +2533,6 @@
     <message>
         <source>File/User Unavailable (offline)</source>
         <translation>Файл/пользователь недоступен (не в сети)</translation>
-    </message>
-    <message>
-        <source>Files and keywords a Kad node stored for this session. Firewalled, nothing is published while there is no buddy.</source>
-        <translation>Файлы и ключевые слова, сохраненные узлом Kad за этот сеанс. За брандмауэром ничего не публикуется, пока нет посредника.</translation>
     </message>
     <message>
         <source>HTTP %1 (%2)</source>
@@ -5682,6 +5694,11 @@
         <translation>%1 КиБ</translation>
     </message>
     <message>
+        <source>%1 Searching and downloading work. Forward the port in your router, or let OctoMX map it (Settings, Internet Connection, Incoming TCP Connections); the Connection Test names the ports.</source>
+        <extracomment>Networks page, the tool tip of a network whose port is closed. %1: what that means for others getting your files (one of the sentences &quot;Your Gnutella port is closed: ...&quot;)</extracomment>
+        <translation>%1 Поиск и загрузка работают. Пробросьте порт в маршрутизаторе или поручите это OctoMX (Настройки, Подключение к Интернету, Входящие TCP-соединения); нужные порты перечислены в окне «Проверка подключения».</translation>
+    </message>
+    <message>
         <source>%1 accepts private messages only from some users (their message settings).</source>
         <translation>%1 принимает личные сообщения только от некоторых пользователей (по своим настройкам сообщений).</translation>
     </message>
@@ -5858,6 +5875,58 @@
         <translation>Неверный диапазон</translation>
     </message>
     <message>
+        <source>BitTorrent to peers you connect to, and over uTP</source>
+        <extracomment>the same list: we connect out to peers; peers can still connect in over uTP (UDP), which comes in</extracomment>
+        <translation>BitTorrent пирам, к которым подключаетесь вы, и через uTP</translation>
+    </message>
+    <message>
+        <source>BitTorrent only to peers you connect to</source>
+        <extracomment>the same list: only peers we connect out to get pieces from us</extracomment>
+        <translation>BitTorrent только пирам, к которым подключаетесь вы</translation>
+    </message>
+    <message>
+        <source>%1 asked when the minimum interval of the tracker is over, in %2</source>
+        <extracomment>[iss-51] Force Reannounce, Transfers status line. %1: &quot;2 trackers&quot;; %2: &quot;4 min&quot;. A tracker tells the shortest time it wants between two requests (its minimum interval); it is asked when that time is over</extracomment>
+        <translation>%1: запрос по истечении минимального интервала трекера, через %2</translation>
+    </message>
+    <message>
+        <source>%1, seeding</source>
+        <extracomment>[iss-47] round 3, Transfers status of a finished torrent that uploads to other BitTorrent users (seeds). %1 is &quot;Complete&quot;; beside &quot;%1, paused&quot; and &quot;%1, not seeding: %2&quot;</extracomment>
+        <translation>%1, раздается</translation>
+    </message>
+    <message>
+        <source>Asked %1 and the DHT for peers now</source>
+        <translation>Запрос пиров отправлен сейчас: %1 и DHT</translation>
+    </message>
+    <message>
+        <source>Asked %1 for peers now</source>
+        <translation>Запрос пиров отправлен сейчас: %1</translation>
+    </message>
+    <message>
+        <source>Asked the DHT for peers now</source>
+        <translation>Запрос пиров отправлен сейчас в DHT</translation>
+    </message>
+    <message>
+        <source>BitTorrent does not run (%1), so the swarm is not asked.</source>
+        <translation>BitTorrent не работает (%1), поэтому рой не опрашивается.</translation>
+    </message>
+    <message>
+        <source>BitTorrent is not connected, so the swarm is not asked.</source>
+        <translation>BitTorrent не подключен, поэтому рой не опрашивается.</translation>
+    </message>
+    <message>
+        <source>BitTorrent is not connected.</source>
+        <translation>BitTorrent не подключен.</translation>
+    </message>
+    <message>
+        <source>BitTorrent is switched off, so the swarm is not asked.</source>
+        <translation>BitTorrent выключен, поэтому рой не опрашивается.</translation>
+    </message>
+    <message>
+        <source>BitTorrent was stopped.</source>
+        <translation>BitTorrent остановлен.</translation>
+    </message>
+    <message>
         <source>Bootstrap node</source>
         <translation>Начальный узел</translation>
     </message>
@@ -6018,6 +6087,11 @@
         <translation>Истекло время ожидания соединения</translation>
     </message>
     <message>
+        <source>DHT questions not answered</source>
+        <extracomment>Connection Test, BitTorrent group: the name of a row. The DHT is the part of BitTorrent that finds peers without a tracker; other computers ask this one there and should get an answer</extracomment>
+        <translation>Вопросы DHT без ответа</translation>
+    </message>
+    <message>
         <source>DHT: 0 nodes after %1 s: is UDP blocked?</source>
         <translation>DHT: 0 узлов за %1 с: заблокирован UDP?</translation>
     </message>
@@ -6052,6 +6126,18 @@
     <message>
         <source>Failed: %1</source>
         <translation>Не удалось: %1</translation>
+    </message>
+    <message>
+        <source>Fetching its file list from %1</source>
+        <translation>Получение списка файлов от %1</translation>
+    </message>
+    <message>
+        <source>Fetching its file list: looking for peers (DHT, trackers)</source>
+        <translation>Получение списка файлов: поиск пиров (DHT, трекеры)</translation>
+    </message>
+    <message>
+        <source>Fetching its file list: no peer has sent it yet, still asking</source>
+        <translation>Получение списка файлов: ни один пир его еще не прислал, запросы продолжаются</translation>
     </message>
     <message>
         <source>File Mismatch (the file has another size now)</source>
@@ -6102,6 +6188,11 @@
         <translation>Рукопожатие Gnutella</translation>
     </message>
     <message>
+        <source>Gnutella only through push proxies</source>
+        <extracomment>the same list: a Gnutella downloader asks our push proxies to make us connect out to it</extracomment>
+        <translation>Gnutella только через push-прокси</translation>
+    </message>
+    <message>
         <source>Gnutella ultrapeers</source>
         <translation>Ультрапиры Gnutella</translation>
     </message>
@@ -6110,8 +6201,28 @@
         <translation>Пользователь Gnutella</translation>
     </message>
     <message>
+        <source>HTTP %1, blocked for legal reasons</source>
+        <extracomment>Networks page and Connection Test, a web torrent index: HTTP 451 means &quot;unavailable for legal reasons&quot; (a block ordered for this country or provider). %1: the HTTP status number</extracomment>
+        <translation>HTTP %1, заблокирован по юридическим причинам</translation>
+    </message>
+    <message>
+        <source>HTTP %1, error of the site</source>
+        <extracomment>Networks page and Connection Test, a web torrent index answered with a server error. %1: the HTTP status number</extracomment>
+        <translation>HTTP %1, ошибка сайта</translation>
+    </message>
+    <message>
         <source>HTTP %1, re-resolving</source>
         <translation>HTTP %1, повторное разрешение имени</translation>
+    </message>
+    <message>
+        <source>HTTP %1, refused by the site</source>
+        <extracomment>Networks page and Connection Test, a web torrent index refused the request. %1: the HTTP status number</extracomment>
+        <translation>HTTP %1, сайт отказал</translation>
+    </message>
+    <message>
+        <source>HTTP %1, refused by the site&apos;s bot protection</source>
+        <extracomment>Networks page and Connection Test, a web torrent index: the site&apos;s anti-bot service (e.g. Cloudflare) refused OctoMX&apos;s request. %1: the HTTP status number</extracomment>
+        <translation>HTTP %1, отказ защиты сайта от ботов</translation>
     </message>
     <message>
         <source>HTTP mirror</source>
@@ -6186,8 +6297,18 @@
         <translation>Узлы Kad видят ваш UDP-порт %1 как %2: маршрутизатор подменяет порт, значит, он не проброшен. Пробросьте UDP-порт %1 на этот компьютер (или включите UPnP).</translation>
     </message>
     <message>
+        <source>Kad not at all (no buddy yet)</source>
+        <extracomment>the same list: with the port closed and no buddy, Kad publishes nothing and nobody can call us back</extracomment>
+        <translation>Kad никак (посредника пока нет)</translation>
+    </message>
+    <message>
         <source>Kad packets to contacts whose Kad ID is known are obfuscated (eMule Kad 2); bootstrap and first contact packets are plain. This hides the content from simple filtering, not your IP address.</source>
         <translation>Пакеты Kad к контактам с известным Kad ID маскируются (eMule Kad 2); пакеты начального подключения и первого контакта идут без шифрования. Это скрывает содержимое от простой фильтрации, но не ваш IP-адрес.</translation>
+    </message>
+    <message>
+        <source>Kad through your buddy</source>
+        <extracomment>the same list: Kad callbacks go through the buddy, another Kad user who can be reached</extracomment>
+        <translation>Kad через вашего посредника</translation>
     </message>
     <message>
         <source>Kad v%1, type %2, TCP %3</source>
@@ -6230,6 +6351,11 @@
         <translation>Пир с LowID на другом сервере</translation>
     </message>
     <message>
+        <source>LowID: your eD2k port is closed. Others get your files only when the server asks you to connect to them, and LowID users not at all.</source>
+        <extracomment>Networks page, Other Protocol Networks: the first sentence of the tool tip of a network whose port is closed (what it means for others getting your files)</extracomment>
+        <translation>LowID: ваш порт eD2k закрыт. Другие получают ваши файлы, только когда сервер просит вас подключиться к ним, а пользователи с LowID не получают вовсе.</translation>
+    </message>
+    <message>
         <source>NOT needs a left operand</source>
         <translation>NOT требует левого операнда</translation>
     </message>
@@ -6260,6 +6386,10 @@
     <message>
         <source>No other OctoMX user is connected right now, so they cannot test your ports.</source>
         <translation>Сейчас не подключен ни один другой пользователь OctoMX, поэтому проверить ваши порты некому.</translation>
+    </message>
+    <message>
+        <source>No peer of the swarm sent the file list within %1 s.</source>
+        <translation>Ни один пир роя не прислал список файлов за %1 с.</translation>
     </message>
     <message>
         <source>No peers found yet, asking again every few minutes</source>
@@ -6300,6 +6430,10 @@
     <message>
         <source>No upload slots</source>
         <translation>Нет слотов отдачи</translation>
+    </message>
+    <message>
+        <source>Nobody answered in time.</source>
+        <translation>Никто не ответил вовремя.</translation>
     </message>
     <message>
         <source>Nodes</source>
@@ -6350,6 +6484,19 @@
         <translation>Не используется: его хеши рассчитаны на другой размер</translation>
     </message>
     <message>
+        <source>Nothing names this torrent: no info hash and no address of its .torrent file.</source>
+        <translation>Торрент ничем не определен: нет ни инфо-хеша, ни адреса его файла .torrent.</translation>
+    </message>
+    <message>
+        <source>Nothing was asked: the torrent has no tracker and the DHT is not used for it</source>
+        <extracomment>[iss-51] Force Reannounce, Transfers status line: a torrent without trackers whose DHT is off (or a private torrent)</extracomment>
+        <translation>Ничего не запрошено: у торрента нет трекеров, а DHT для него не используется</translation>
+    </message>
+    <message>
+        <source>Nothing was asked: the torrent is paused or not running</source>
+        <translation>Ничего не запрошено: торрент приостановлен или не запущен</translation>
+    </message>
+    <message>
         <source>Obfuscation</source>
         <translation>Маскировка</translation>
     </message>
@@ -6378,6 +6525,11 @@
         <translation>Пиры OctoMX и оверлейная DHT</translation>
     </message>
     <message>
+        <source>OctoMX through a connect-back or a relay (slower)</source>
+        <extracomment>the same list: another OctoMX user asks us to connect back, or a third user relays the bytes</extracomment>
+        <translation>OctoMX через обратное подключение или ретранслятор (медленнее)</translation>
+    </message>
+    <message>
         <source>OctoMX user %1</source>
         <translation>Пользователь OctoMX %1</translation>
     </message>
@@ -6402,8 +6554,23 @@
         <translation>Пока вы присутствуете только через I2P, работает только чат</translation>
     </message>
     <message>
+        <source>Other computers of the DHT asked this one and got no answer, because what BitTorrent may send on the DHT was used up. A computer that gets no answer forgets this one, and your torrents are found less often. A few now and then do no harm. If the number keeps growing, turn off &quot;Also seed shared library files as torrents&quot; or share fewer files, and tell us in a bug report.</source>
+        <extracomment>Connection Test, BitTorrent, &quot;DHT questions not answered&quot;, the explanation. &quot;Also seed shared library files as torrents&quot; is the name of a setting (Settings, BitTorrent): keep it as translated there</extracomment>
+        <translation>Другие компьютеры DHT обращались к этому и не получили ответа, потому что исчерпан объем, который BitTorrent может отправлять в DHT. Компьютер, не получивший ответа, забывает этот, и ваши торренты находят реже. Несколько случаев время от времени не вредят. Если число продолжает расти, выключите «Раздавать также файлы библиотеки как торренты» или откройте доступ к меньшему числу файлов и сообщите нам об этом в отчете о проблеме.</translation>
+    </message>
+    <message>
+        <source>Others can hardly get your shared files: %1.</source>
+        <extracomment>Connection Test summary and the tool tip of the Networks page&apos;s status: %1 is a list of what others can still get on each network (&quot;eD2k only through the server, not to LowID users, Kad not at all (no buddy yet)&quot;)</extracomment>
+        <translation>Другие пользователи почти не могут получить ваши общие файлы: %1.</translation>
+    </message>
+    <message>
         <source>Out-of-order data</source>
         <translation>Данные не по порядку</translation>
+    </message>
+    <message>
+        <source>Peers cannot connect to you over TCP, but peers that use uTP still can: it runs over UDP, which comes in. Downloads work. %1</source>
+        <extracomment>Connection Test, BitTorrent, Reachable from the internet (TCP): No while UDP is reachable. %1: the forwarding advice (&quot;In your router, forward TCP port 6881 and UDP port 6881 to pc-1.&quot;)</extracomment>
+        <translation>Пиры не могут подключиться к вам по TCP, но пиры с uTP по-прежнему могут: он работает по UDP, а входящий UDP проходит. Загрузки работают. %1</translation>
     </message>
     <message>
         <source>Press Log In (Settings, Soulseek) to use the new user name and password</source>
@@ -6436,6 +6603,10 @@
     <message>
         <source>Queued (position %1 of %2)</source>
         <translation>В очереди (место %1 из %2)</translation>
+    </message>
+    <message>
+        <source>Rats users who know this torrent</source>
+        <translation>Пользователи Rats, которые знают этот торрент</translation>
     </message>
     <message>
         <source>Ready (another download of this user has the turn)</source>
@@ -6522,6 +6693,11 @@
         <translation>Soulseek выключен</translation>
     </message>
     <message>
+        <source>Soulseek only to users whose port is open</source>
+        <extracomment>the same list: Soulseek asks us to connect out to the downloader, which fails when its port is closed too</extracomment>
+        <translation>Soulseek только пользователям с открытым портом</translation>
+    </message>
+    <message>
         <source>Soulseek server</source>
         <translation>Сервер Soulseek</translation>
     </message>
@@ -6606,6 +6782,22 @@
         <translation>Не удалось настроить TLS</translation>
     </message>
     <message>
+        <source>The .torrent file at %1</source>
+        <translation>Файл .torrent на %1</translation>
+    </message>
+    <message>
+        <source>The .torrent file could not be fetched: %1</source>
+        <translation>Не удалось получить файл .torrent: %1</translation>
+    </message>
+    <message>
+        <source>The BitTorrent swarm over I2P: I2P trackers and peers (this can take a minute or two)</source>
+        <translation>Рой BitTorrent через I2P: трекеры и пиры I2P (это может занять минуту или две)</translation>
+    </message>
+    <message>
+        <source>The BitTorrent swarm: DHT, trackers and peers (this can take a minute or two)</source>
+        <translation>Рой BitTorrent: DHT, трекеры и пиры (это может занять минуту или две)</translation>
+    </message>
+    <message>
         <source>The file of &quot;%1&quot; does not match (%2), dropped</source>
         <translation>Файл загрузки «%1» не совпадает (%2), отброшен</translation>
     </message>
@@ -6648,6 +6840,19 @@
     <message>
         <source>The server&apos;s file has a different hash than this download</source>
         <translation>Хеш файла на сервере отличается от хеша этой загрузки</translation>
+    </message>
+    <message>
+        <source>The site&apos;s bot protection refuses OctoMX from your connection. OctoMX does not try to get around it: it leaves the index out of searches and tries it again by itself, less often each time. The other indexes still work.</source>
+        <extracomment>Connection Test, a web torrent index whose anti-bot service (e.g. Cloudflare) refuses OctoMX</extracomment>
+        <translation>Защита сайта от ботов отказывает OctoMX с вашего подключения. OctoMX не пытается её обойти: он не использует индекс в поиске и сам проверяет его снова, всё реже. Остальные индексы работают.</translation>
+    </message>
+    <message>
+        <source>The swarm cannot be asked: the torrent&apos;s info hash is not known.</source>
+        <translation>Рой нельзя опросить: инфо-хеш торрента неизвестен.</translation>
+    </message>
+    <message>
+        <source>The swarm could not be asked: %1</source>
+        <translation>Не удалось опросить рой: %1</translation>
     </message>
     <message>
         <source>The user asked for a place behind the end of the file</source>
@@ -6698,12 +6903,26 @@
         <translation>Это вы: отправить личное сообщение самому себе нельзя.</translation>
     </message>
     <message>
+        <source>This torrent index answers with an error or with a page OctoMX cannot read: the site has a problem or has changed. OctoMX leaves it out of searches and tries it again by itself. The other indexes still work.</source>
+        <extracomment>Connection Test, a web torrent index that answers, but with an error or a page OctoMX cannot read</extracomment>
+        <translation>Этот торрент-индекс отвечает ошибкой или страницей, которую OctoMX не может прочитать: у сайта проблема или он изменился. OctoMX не использует его в поиске и сам проверяет его снова. Остальные индексы работают.</translation>
+    </message>
+    <message>
         <source>This torrent index asks for fewer requests: OctoMX waits a few minutes before asking it again. The other indexes still work.</source>
         <translation>Этот торрент-индекс просит присылать меньше запросов: OctoMX подождет несколько минут, прежде чем обратиться к нему снова. Остальные индексы работают.</translation>
     </message>
     <message>
+        <source>This torrent index cannot be reached from your connection. Most often the internet provider blocks it; it may also be down. OctoMX leaves it out of searches and tries it again by itself, less often each time (at most every 6 hours). The other indexes still work.</source>
+        <extracomment>Connection Test, a web torrent index that gives no answer to this computer</extracomment>
+        <translation>Этот торрент-индекс недоступен с вашего подключения. Чаще всего его блокирует интернет-провайдер; возможно также, что он не работает. OctoMX не использует его в поиске и сам проверяет его снова, всё реже (не чаще чем раз в 6 часов). Остальные индексы работают.</translation>
+    </message>
+    <message>
         <source>This torrent index does not answer: it may be down or blocked by your provider. The other indexes still work.</source>
         <translation>Этот торрент-индекс не отвечает: возможно, он не работает или заблокирован вашим провайдером. Остальные индексы работают.</translation>
+    </message>
+    <message>
+        <source>This torrent index refuses requests from your connection. OctoMX leaves it out of searches and tries it again by itself, less often each time. The other indexes still work.</source>
+        <translation>Этот торрент-индекс отклоняет запросы с вашего подключения. OctoMX не использует его в поиске и сам проверяет его снова, всё реже. Остальные индексы работают.</translation>
     </message>
     <message>
         <source>This torrent is in the list already, only over I2P</source>
@@ -6826,8 +7045,32 @@
         <translation>Ожидание: у этого пользователя сейчас очередь другой загрузки</translation>
     </message>
     <message>
+        <source>Waiting: choose its files</source>
+        <translation>Ожидание: выберите файлы</translation>
+    </message>
+    <message>
         <source>Welcome to your new room</source>
         <translation>Добро пожаловать в вашу новую комнату</translation>
+    </message>
+    <message>
+        <source>With a LowID others reach you only when the server asks you to connect to them, and LowID users not at all.</source>
+        <extracomment>Connection Test, the explanation under a yellow row of eD2k, Shared files on the server</extracomment>
+        <translation>С LowID другие могут связаться с вами, только когда сервер просит вас подключиться к ним, а пользователи с LowID не могут вовсе.</translation>
+    </message>
+    <message>
+        <source>Works, but you cannot be reached from the internet on %1 (slower, fewer sources)%2. Others can hardly get your shared files: %3. Forward the ports named under each network below, or switch on automatic port mapping (Settings, Internet Connection, Incoming TCP Connections).</source>
+        <extracomment>Connection Test summary. %1: the networks (&quot;BitTorrent, eD2k, Kad&quot;); %2: why, with its colon (&quot;: automatic port mapping is off&quot;); %3: what others can still get on each network whose port is closed (&quot;eD2k only through the server, not to LowID users, Kad not at all (no buddy yet)&quot;). The settings named as the Settings window names its pages</extracomment>
+        <translation>Работает, но в сетях %1 вы недоступны из Интернета (медленнее, меньше источников)%2. Другие пользователи почти не могут получить ваши общие файлы: %3. Пробросьте порты, указанные ниже для каждой сети, или включите автоматический проброс портов (Настройки, Подключение к Интернету, Входящие TCP-соединения).</translation>
+    </message>
+    <message>
+        <source>Works, but you cannot be reached from the internet on %1 (slower, fewer sources)%2. Others can hardly get your shared files: %3. Forward the ports named under each network below.</source>
+        <extracomment>Connection Test summary. %1: the networks (&quot;BitTorrent, eD2k, Kad&quot;); %2: why, with its colon, or nothing; %3: what others can still get on each network whose port is closed (&quot;eD2k only through the server, not to LowID users, Kad not at all (no buddy yet)&quot;)</extracomment>
+        <translation>Работает, но в сетях %1 вы недоступны из Интернета (медленнее, меньше источников)%2. Другие пользователи почти не могут получить ваши общие файлы: %3. Пробросьте порты, указанные ниже для каждой сети.</translation>
+    </message>
+    <message>
+        <source>Works, but your provider uses carrier-grade NAT: you cannot be reached from the internet (slower, fewer sources), port forwarding cannot fix it. Others can hardly get your shared files: %1.</source>
+        <extracomment>Connection Test summary. %1: what others can still get on each network whose port is closed (&quot;eD2k only through the server, not to LowID users, Kad not at all (no buddy yet)&quot;)</extracomment>
+        <translation>Работает, но ваш провайдер использует операторский NAT (CGNAT): вы недоступны из Интернета (медленнее, меньше источников), и проброс портов этого не исправит. Другие пользователи почти не могут получить ваши общие файлы: %1.</translation>
     </message>
     <message>
         <source>Works, one index does not answer</source>
@@ -6852,6 +7095,51 @@
     <message>
         <source>You are not connected to the OctoMX network.</source>
         <translation>Вы не подключены к сети OctoMX.</translation>
+    </message>
+    <message>
+        <source>Your BitTorrent TCP port is closed: peers get your pieces when you connect to them, and over uTP, which still comes in.</source>
+        <extracomment>Networks page, Other Protocol Networks: the first sentence of the tool tip of a network whose port is closed (what it means for others getting your files)</extracomment>
+        <translation>Ваш TCP-порт BitTorrent закрыт: пиры получают ваши фрагменты, когда вы подключаетесь к ним, и через uTP, который по-прежнему проходит внутрь.</translation>
+    </message>
+    <message>
+        <source>Your BitTorrent port is closed: peers get your pieces only when you connect to them.</source>
+        <extracomment>Networks page, Other Protocol Networks: the first sentence of the tool tip of a network whose port is closed (what it means for others getting your files)</extracomment>
+        <translation>Ваш порт BitTorrent закрыт: пиры получают ваши фрагменты, только когда вы подключаетесь к ним.</translation>
+    </message>
+    <message>
+        <source>Your Gnutella port is closed: others get your files only through push proxies, and firewalled users not at all.</source>
+        <extracomment>Networks page, Other Protocol Networks: the first sentence of the tool tip of a network whose port is closed (what it means for others getting your files)</extracomment>
+        <translation>Ваш порт Gnutella закрыт: другие получают ваши файлы только через push-прокси, а пользователи за брандмауэром не получают вовсе.</translation>
+    </message>
+    <message>
+        <source>Your Kad port is closed and no buddy was found yet: nobody gets your files through Kad.</source>
+        <extracomment>Networks page, Other Protocol Networks: the first sentence of the tool tip of a network whose port is closed (what it means for others getting your files)</extracomment>
+        <translation>Ваш порт Kad закрыт, а посредник пока не найден: через Kad никто не получает ваши файлы.</translation>
+    </message>
+    <message>
+        <source>Your Kad port is closed and there is no buddy: Kad publishes nothing of yours.</source>
+        <extracomment>Connection Test, the explanation under a yellow row of Kad, Published</extracomment>
+        <translation>Ваш порт Kad закрыт, а посредника нет: Kad ничего вашего не публикует.</translation>
+    </message>
+    <message>
+        <source>Your Kad port is closed: others reach you through your buddy.</source>
+        <extracomment>Networks page, Other Protocol Networks: the first sentence of the tool tip of a network whose port is closed (what it means for others getting your files)</extracomment>
+        <translation>Ваш порт Kad закрыт: другие связываются с вами через вашего посредника.</translation>
+    </message>
+    <message>
+        <source>Your Kad port is closed: without a buddy no Kad user can reach you, so nobody gets your files through Kad. OctoMX keeps looking for one; forwarding the ports makes it unnecessary.</source>
+        <extracomment>Connection Test, the explanation under a yellow row of Kad, Buddy: No</extracomment>
+        <translation>Ваш порт Kad закрыт: без посредника ни один пользователь Kad не может связаться с вами, поэтому через Kad никто не получает ваши файлы. OctoMX продолжает искать посредника; после проброса портов он не понадобится.</translation>
+    </message>
+    <message>
+        <source>Your OctoMX port is closed: other users reach you through a connect-back or a relay, which is slower.</source>
+        <extracomment>Networks page, Other Protocol Networks: the first sentence of the tool tip of a network whose port is closed (what it means for others getting your files)</extracomment>
+        <translation>Ваш порт OctoMX закрыт: другие пользователи связываются с вами через обратное подключение или ретранслятор, а это медленнее.</translation>
+    </message>
+    <message>
+        <source>Your Soulseek port is closed: others get your files only when their own port is open.</source>
+        <extracomment>Networks page, Other Protocol Networks: the first sentence of the tool tip of a network whose port is closed (what it means for others getting your files)</extracomment>
+        <translation>Ваш порт Soulseek закрыт: другие получают ваши файлы, только если их собственный порт открыт.</translation>
     </message>
     <message>
         <source>[suspected fake] %1</source>
@@ -7002,6 +7290,11 @@
         <translation>соединение закрыто во время рукопожатия TLS</translation>
     </message>
     <message>
+        <source>connection closed, not reachable from this connection</source>
+        <extracomment>Networks page and Connection Test, a web torrent index closed the connection before answering</extracomment>
+        <translation>соединение закрыто, недоступен с этого подключения</translation>
+    </message>
+    <message>
         <source>connection error</source>
         <translation>ошибка соединения</translation>
     </message>
@@ -7012,6 +7305,10 @@
     <message>
         <source>connection lost</source>
         <translation>соединение потеряно</translation>
+    </message>
+    <message>
+        <source>connection refused, not reachable from this connection</source>
+        <translation>в соединении отказано, недоступен с этого подключения</translation>
     </message>
     <message>
         <source>corrupt gzip</source>
@@ -7056,6 +7353,11 @@
     <message>
         <source>eD2k client UDP and Kad</source>
         <translation>UDP клиента eD2k и Kad</translation>
+    </message>
+    <message>
+        <source>eD2k only through the server, not to LowID users</source>
+        <extracomment>Connection Test summary and the Networks page, a list of what others can still get from a user whose port is closed (LowID): eD2k delivers only when the server asks us to connect out (a callback), and never to another LowID user</extracomment>
+        <translation>eD2k только через сервер и не пользователям с LowID</translation>
     </message>
     <message>
         <source>eD2k peers</source>
@@ -7127,15 +7429,17 @@
     </message>
     <message>
         <source>firewalled</source>
+        <extracomment>Networks page, Other Protocol Networks: added to a network&apos;s row (&quot;Connected to 3 ultrapeers, firewalled&quot;) when its port cannot be reached from the internet</extracomment>
         <translation>за брандмауэром</translation>
+    </message>
+    <message>
+        <source>firewalled (UDP open)</source>
+        <extracomment>Networks page, Other Protocol Networks: added to a network&apos;s row (&quot;Connected to 3 ultrapeers, firewalled (UDP open)&quot;) when its TCP port cannot be reached from the internet but its UDP port can</extracomment>
+        <translation>за брандмауэром (UDP открыт)</translation>
     </message>
     <message>
         <source>firewalled Kad source and we are firewalled</source>
         <translation>источник Kad за брандмауэром, и мы тоже за брандмауэром</translation>
-    </message>
-    <message>
-        <source>firewalled users need one to be reached</source>
-        <translation>нужен пользователям за брандмауэром, чтобы к ним можно было подключиться</translation>
     </message>
     <message>
         <source>firewalled, UDP open</source>
@@ -7214,6 +7518,14 @@
         <translation>причина не указана</translation>
     </message>
     <message>
+        <source>it is another torrent</source>
+        <translation>это другой торрент</translation>
+    </message>
+    <message>
+        <source>it is paused</source>
+        <translation>приостановлен</translation>
+    </message>
+    <message>
         <source>its file list is not known yet</source>
         <translation>список файлов пока неизвестен</translation>
     </message>
@@ -7232,14 +7544,6 @@
     <message>
         <source>login timeout</source>
         <translation>тайм-аут входа</translation>
-    </message>
-    <message>
-        <source>lookups: %1; buddy searches %2, offers %3</source>
-        <translation>запросы: %1; поиск посредника: %2, предложения: %3</translation>
-    </message>
-    <message>
-        <source>lookups: none; buddy searches %1, offers %2</source>
-        <translation>запросы: нет; поиск посредника: %1, предложения: %2</translation>
     </message>
     <message>
         <source>magnet link</source>
@@ -7264,6 +7568,15 @@
     <message>
         <source>missing &apos;)&apos;</source>
         <translation>нет &apos;)&apos;</translation>
+    </message>
+    <message>
+        <source>name not found, not reachable from this connection</source>
+        <extracomment>Networks page and Connection Test, a web torrent index: the site&apos;s name could not be looked up (DNS)</extracomment>
+        <translation>имя не найдено, недоступен с этого подключения</translation>
+    </message>
+    <message>
+        <source>network error, not reachable from this connection</source>
+        <translation>ошибка сети, недоступен с этого подключения</translation>
     </message>
     <message>
         <source>next in %1 min</source>
@@ -7570,12 +7883,21 @@
         <translation>пиры rats-search и DHT Rats</translation>
     </message>
     <message>
+        <source>refused by the site&apos;s bot protection</source>
+        <translation>отказ защиты сайта от ботов</translation>
+    </message>
+    <message>
         <source>required</source>
         <translation>обязательно</translation>
     </message>
     <message>
         <source>response too large</source>
         <translation>ответ слишком велик</translation>
+    </message>
+    <message>
+        <source>secure connection failed, not reachable from this connection</source>
+        <extracomment>Networks page and Connection Test, a web torrent index: the HTTPS check failed (often another server, such as a provider&apos;s block page, answered in the site&apos;s place)</extracomment>
+        <translation>защищённое соединение не удалось, недоступен с этого подключения</translation>
     </message>
     <message>
         <source>self-signed, valid from %1</source>
@@ -7722,6 +8044,11 @@
         <translation>истекло время ожидания</translation>
     </message>
     <message>
+        <source>timed out, not reachable from this connection</source>
+        <extracomment>Networks page and Connection Test, a web torrent index: no answer came in time. &quot;From this connection&quot;: the user&apos;s provider may block it, or the site is down; OctoMX cannot tell which</extracomment>
+        <translation>истекло время ожидания, недоступен с этого подключения</translation>
+    </message>
+    <message>
         <source>too many connections are being made</source>
         <translation>создается слишком много соединений</translation>
     </message>
@@ -7773,6 +8100,10 @@
         <source>you are not connected to the OctoMX network</source>
         <translation>вы не подключены к сети OctoMX</translation>
     </message>
+    <message>
+        <source>your port is closed and no buddy was found yet: nothing is published, nobody can download from you over Kad</source>
+        <translation>ваш порт закрыт, и посредник ещё не найден: ничего не опубликовано, никто не может скачивать у вас через Kad</translation>
+    </message>
     <message numerus="yes">
         <source>%n index node(s)</source>
         <translation>
@@ -7787,6 +8118,14 @@
             <numerusform>%n ретранслятор</numerusform>
             <numerusform>%n ретранслятора</numerusform>
             <numerusform>%n ретрансляторов</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n tracker(s)</source>
+        <translation>
+            <numerusform>%n трекер</numerusform>
+            <numerusform>%n трекера</numerusform>
+            <numerusform>%n трекеров</numerusform>
         </translation>
     </message>
     <message numerus="yes">
@@ -7848,6 +8187,15 @@
         </translation>
     </message>
     <message numerus="yes">
+        <source>%n not answered</source>
+        <extracomment>Connection Test, BitTorrent, &quot;DHT questions not answered&quot;: %n questions of other DHT nodes went without an answer since BitTorrent started</extracomment>
+        <translation>
+            <numerusform>%n без ответа</numerusform>
+            <numerusform>%n без ответа</numerusform>
+            <numerusform>%n без ответа</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
         <source>%n waiting</source>
         <comment>copies</comment>
         <extracomment>copies of the file found by name and size on one network, sources not checked by a hash yet (Transfers, a download&apos;s row &quot;By name and size: eD2k&quot;): those waiting to be checked</extracomment>
@@ -7895,6 +8243,15 @@
         </translation>
     </message>
     <message numerus="yes">
+        <source>of %n DHT messages received</source>
+        <extracomment>Connection Test, BitTorrent, &quot;DHT questions not answered&quot;, details. %n: every DHT message that came in since BitTorrent started (answers to this computer and questions of others)</extracomment>
+        <translation>
+            <numerusform>из %n полученного сообщения DHT</numerusform>
+            <numerusform>из %n полученных сообщений DHT</numerusform>
+            <numerusform>из %n полученных сообщений DHT</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
         <source>searched for a UPnP router on %n adapters (%1)</source>
         <extracomment>Connection Test, why no router was found: what was tried. %n: the network adapters searched on; %1: their names (&quot;eth0, wlan0&quot;)</extracomment>
         <translation>
@@ -7910,6 +8267,15 @@
             <numerusform>поиск через %n адаптер, %1</numerusform>
             <numerusform>поиск через %n адаптера, %1</numerusform>
             <numerusform>поиск через %n адаптеров, %1</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>the server takes at most %n files of one user</source>
+        <extracomment>Connection Test, eD2k: the server&apos;s limit of files per user (its soft or hard limit)</extracomment>
+        <translation>
+            <numerusform>сервер принимает не более %n файла от одного пользователя</numerusform>
+            <numerusform>сервер принимает не более %n файлов от одного пользователя</numerusform>
+            <numerusform>сервер принимает не более %n файлов от одного пользователя</numerusform>
         </translation>
     </message>
     <message>
@@ -8223,8 +8589,16 @@
         <translation>Выбрать, какие файлы этого торрента или папки скачивать</translation>
     </message>
     <message>
-        <source>This file is part of a torrent of several files: choose more of its files to download; what you have stays and is not downloaded again</source>
-        <translation>Этот файл входит в торрент из нескольких файлов: выбрать другие его файлы для скачивания; то, что у вас есть, остается и не скачивается заново</translation>
+        <source>This file comes from a torrent: see all its files and choose more of them to download; the list is fetched first when it is not known; what you have stays and is not downloaded again</source>
+        <translation>Этот файл из торрента: показать все его файлы и выбрать для скачивания другие; если список неизвестен, сначала он будет получен; то, что у вас уже есть, остается и заново не скачивается</translation>
+    </message>
+    <message>
+        <source>See every file of this torrent and choose which to download; the list is fetched first when it is not known</source>
+        <translation>Показать все файлы этого торрента и выбрать, какие скачать; если список неизвестен, сначала он будет получен</translation>
+    </message>
+    <message>
+        <source>This result comes from several torrents: choose the torrent whose files you want to see</source>
+        <translation>Этот результат из нескольких торрентов: выберите торрент, файлы которого хотите увидеть</translation>
     </message>
     <message>
         <source>Choose another folder where the finished file is saved</source>
@@ -8265,6 +8639,11 @@
     <message>
         <source>Copy an ed2k link of this file, to paste in a message or another program</source>
         <translation>Скопировать ed2k-ссылку на этот файл, чтобы вставить ее в сообщение или другую программу</translation>
+    </message>
+    <message>
+        <source>Copy the magnet link of the torrent this file is seeded as, for BitTorrent programs. Not while its seeding is paused or before its torrent is made</source>
+        <extracomment>[iss-47] round 3, Shared Files menu. &quot;Copy Torrent Magnet Link&quot;: shown while &quot;Also seed shared library files as torrents&quot; is on</extracomment>
+        <translation>Скопировать magnet-ссылку торрента, в виде которого раздается этот файл, для программ BitTorrent. Недоступно, пока раздача приостановлена или торрент еще не создан</translation>
     </message>
     <message>
         <source>Copy the name of this row to the clipboard</source>
@@ -8455,6 +8834,11 @@
             <numerusform>, скачиваются %n части</numerusform>
             <numerusform>, скачивается %n частей</numerusform>
         </translation>
+    </message>
+    <message>
+        <source>The line along the bottom is the whole download; above it, the full colour is complete, fainter shades are partly complete, green is arriving now and the background is missing.</source>
+        <extracomment>[bar-1] one line of the tool tip of the Status column (Transfers) of a download whose bar is a map of the file. &quot;line&quot;: the thin line along the bottom of the bar, as long as the part of the whole download that is there; &quot;full colour&quot;: the bar colour (blue in both themes); &quot;fainter shades&quot;: the 7 tones between the bar colour and the background; &quot;background&quot;: the bar&apos;s empty colour (black or white by the theme). The colours can be the user&apos;s own (Settings, Appearance), so the line names only green, the default of &quot;Parts Arriving Now&quot;</extracomment>
+        <translation>Линия внизу означает всю загрузку; выше полный цвет: получено, бледнее: получено частично, зеленый: поступает сейчас, фон: отсутствует.</translation>
     </message>
 </context>
 <context>
@@ -10866,6 +11250,10 @@ Now: %2</source>
         <translation>Новые загрузки сначала скачивают начало и конец файла, чтобы предпросмотр аудио и видео стал возможен раньше. Для каждой загрузки это переключается в ее меню на странице «Передачи».</translation>
     </message>
     <message>
+        <source>Ask which files of a torrent of several files to download</source>
+        <translation>Спрашивать, какие файлы скачать из торрента с несколькими файлами</translation>
+    </message>
+    <message>
         <source>Upload Queue</source>
         <translation>Очередь отдачи</translation>
     </message>
@@ -11248,8 +11636,16 @@ when computer starts</source>
         <translation>Устанавливать новые версии автоматически (рекомендуется)</translation>
     </message>
     <message>
-        <source>At start (at most once a day) OctoMX asks GitHub for the latest release, downloads a newer one in the background, checks its signature and asks you to restart. Nothing is installed without that check.</source>
-        <translation>При запуске (не чаще раза в день) OctoMX запрашивает у GitHub последний выпуск, скачивает более новый в фоне, проверяет его подпись и предлагает перезапуск. Без этой проверки ничего не устанавливается.</translation>
+        <source>Once a day (at start, or later while OctoMX runs) OctoMX asks GitHub for the latest release, downloads a newer one in the background, checks its signature and asks you to restart. Nothing is installed without that check.</source>
+        <translation>Раз в день (при запуске или позже, пока OctoMX работает) OctoMX запрашивает у GitHub последний выпуск, скачивает более новый в фоне, проверяет его подпись и предлагает перезапуск. Без этой проверки ничего не устанавливается.</translation>
+    </message>
+    <message>
+        <source>Do not check automatically</source>
+        <translation>Не проверять автоматически</translation>
+    </message>
+    <message>
+        <source>No request by itself, at start or later. Help &gt; Check for Updates... still checks when you ask.</source>
+        <translation>Никаких запросов самостоятельно, ни при запуске, ни позже. Справка &gt; Проверить обновления... по-прежнему проверяет по вашей просьбе.</translation>
     </message>
     <message>
         <source>Ask before downloading a new version</source>
@@ -11266,14 +11662,6 @@ when computer starts</source>
     <message>
         <source>OctoMX tells you about a newer release and opens its download page. Nothing is downloaded by itself.</source>
         <translation>OctoMX сообщает о новом выпуске и открывает страницу его загрузки. Сам по себе ничего не скачивается.</translation>
-    </message>
-    <message>
-        <source>Do not check at start</source>
-        <translation>Не проверять при запуске</translation>
-    </message>
-    <message>
-        <source>No request at start. Help &gt; Check for Updates... still checks when you ask.</source>
-        <translation>При запуске запросов нет. Справка &gt; Проверить обновления... по-прежнему проверяет по вашей просьбе.</translation>
     </message>
     <message>
         <source>Not available: this OctoMX was installed by a system package, so the package manager installs new versions. OctoMX only tells you about them.</source>
@@ -12442,6 +12830,10 @@ OctoMX never replaces its own files here.</source>
     <message>
         <source>New downloads wait paused until you resume them.</source>
         <translation>Новые загрузки ждут приостановленными, пока вы их не продолжите.</translation>
+    </message>
+    <message>
+        <source>When you start a torrent of several files, OctoMX first fetches only its list of files and shows it: nothing is downloaded until you choose the files and click OK. Off: every file is downloaded at once, and you can untick files later with Select Files...</source>
+        <translation>Когда вы запускаете торрент с несколькими файлами, OctoMX сначала получает только список его файлов и показывает его: ничего не скачивается, пока вы не выберете файлы и не нажмете ОК. Выкл.: все файлы скачиваются сразу, а снять отметку с файлов можно позже: Выбрать файлы...</translation>
     </message>
     <message>
         <source>Ask before a download is cancelled and its partial file deleted.</source>
@@ -15221,6 +15613,10 @@ Close it and start it again to see the new language.</source>
         <translation>Скачивать сначала первый и последний фрагменты новых файлов</translation>
     </message>
     <message>
+        <source>Ask which files to download of a torrent of several files</source>
+        <translation>Спрашивать, какие файлы скачать из торрента с несколькими файлами</translation>
+    </message>
+    <message>
         <source>Confirm before cancelling a download</source>
         <translation>Подтверждать отмену загрузки</translation>
     </message>
@@ -16253,8 +16649,8 @@ Close it and start it again to see the new language.</source>
         <translation>Только сообщать</translation>
     </message>
     <message>
-        <source>Do not check at start</source>
-        <translation>Не проверять при запуске</translation>
+        <source>Do not check automatically</source>
+        <translation>Не проверять автоматически</translation>
     </message>
     <message>
         <source>Update mode migrated from checkAtStart</source>
@@ -17044,8 +17440,28 @@ Download it all the same?
         <translation>Файл</translation>
     </message>
     <message>
+        <source>Filter by name</source>
+        <translation>Фильтр по имени</translation>
+    </message>
+    <message>
+        <source>Show only the files whose name or folder contains this text; Select All and Select None act on the files shown.</source>
+        <translation>Показывать только файлы, в имени или папке которых есть этот текст; «Выбрать все» и «Снять выбор» действуют на показанные файлы.</translation>
+    </message>
+    <message>
         <source>Bytes</source>
         <translation>Байт</translation>
+    </message>
+    <message>
+        <source>Click a column to sort by name or by size; a second click reverses the order.</source>
+        <translation>Щелкните столбец, чтобы отсортировать по имени или размеру; повторный щелчок меняет порядок на обратный.</translation>
+    </message>
+    <message>
+        <source>Ask this for every torrent of several files</source>
+        <translation>Спрашивать для каждого торрента с несколькими файлами</translation>
+    </message>
+    <message>
+        <source>On: a torrent of several files that you start fetches only its list of files first, and this window shows it before anything is downloaded. Off: every file is downloaded at once (Settings, Downloads).</source>
+        <translation>Вкл.: торрент с несколькими файлами, который вы запускаете, сначала получает только список файлов, и это окно показывает его до начала скачивания. Выкл.: все файлы скачиваются сразу (Настройки, Загрузки).</translation>
     </message>
     <message>
         <source>Select All</source>
@@ -17070,6 +17486,26 @@ Download it all the same?
             <numerusform>Выбрано: %1 из %n файлов, %2</numerusform>
             <numerusform>Выбрано: %1 из %n файлов, %2</numerusform>
         </translation>
+    </message>
+    <message>
+        <source> to download (%1 here already)</source>
+        <translation> для скачивания (уже есть: %1)</translation>
+    </message>
+    <message>
+        <source>; only %1 free on the target disk</source>
+        <translation>; на целевом диске свободно только %1</translation>
+    </message>
+    <message>
+        <source>; %1 free on the target disk</source>
+        <translation>; на целевом диске свободно %1</translation>
+    </message>
+    <message>
+        <source>%1 (here already, complete)</source>
+        <translation>%1 (уже есть, полностью)</translation>
+    </message>
+    <message>
+        <source>%1, here already</source>
+        <translation>%1, уже есть</translation>
     </message>
     <message numerus="yes">
         <source>%n file(s)</source>
@@ -17629,8 +18065,8 @@ or do there.</source>
         <translation>Скрыть мои IP-адреса (окно и отчет)</translation>
     </message>
     <message>
-        <source>This window, Copy Report and Save Report show your public addresses as ext-1, ext-2, ..., so a screenshot or a report shows nobody your address; addresses inside your own network are kept. Default: on.</source>
-        <translation>Это окно, «Копировать отчет» и «Сохранить отчет» показывают ваши внешние адреса как ext-1, ext-2, ..., чтобы снимок экрана или отчет никому не показал ваш адрес; адреса внутри вашей сети остаются. По умолчанию: вкл.</translation>
+        <source>This window, Copy Report and Save Report show every address as pc-1, router-1, lan-1, ext-1 ... and leave out the names of your router, adapters and computer, MAC addresses and your home folder, so a screenshot or a pasted report shows nothing of your network. Default: on.</source>
+        <translation>Это окно, «Копировать отчет» и «Сохранить отчет» показывают каждый адрес как pc-1, router-1, lan-1, ext-1 ... и убирают имена вашего маршрутизатора, сетевых адаптеров и компьютера, MAC-адреса и вашу домашнюю папку, чтобы снимок экрана или вставленный отчет ничего не показал о вашей сети. По умолчанию: вкл.</translation>
     </message>
     <message>
         <source>Test Now</source>
@@ -18080,6 +18516,17 @@ Select a row to see what it means and what to do.</source>
     <message>
         <source>Add these trackers to the list.</source>
         <translation>Добавить эти трекеры в список.</translation>
+    </message>
+</context>
+<context>
+    <name>mx::ui::FileChoice</name>
+    <message>
+        <source>Choose the files to download</source>
+        <translation>Выберите файлы для скачивания</translation>
+    </message>
+    <message>
+        <source>%1: its list of files is here. The window opens when you come back to OctoMX.</source>
+        <translation>%1: список файлов получен. Окно откроется, когда вы вернетесь в OctoMX.</translation>
     </message>
 </context>
 <context>
@@ -19047,6 +19494,18 @@ Resume continues this download from its data (its link is known).</source>
         <translation>Сохранить список серверов eD2k в файл server.met для другой программы или компьютера</translation>
     </message>
     <message>
+        <source>You can search and download now; others can hardly reach you.</source>
+        <extracomment>Networks page, OctoMX Peer Network, Connection Status, under &quot;Ready&quot; (one line, about 60 characters): connected, but a port is closed on some network</extracomment>
+        <translation>Искать и скачивать можно; к вам почти не подключиться.</translation>
+    </message>
+    <message>
+        <source>Others can hardly get your shared files: %1.
+Searching and downloading work. Forward the ports in your router, or let OctoMX map them (Settings, Internet Connection, Incoming TCP Connections); the Connection Test names the ports.</source>
+        <extracomment>the tool tip of that line. %1: what others can still get on each network whose port is closed (&quot;eD2k only through the server, not to LowID users, Kad not at all (no buddy yet)&quot;)</extracomment>
+        <translation>Другие пользователи почти не могут получить ваши общие файлы: %1.
+Поиск и загрузка работают. Пробросьте порты в маршрутизаторе или поручите это OctoMX (Настройки, Подключение к Интернету, Входящие TCP-соединения); нужные порты перечислены в окне «Проверка подключения».</translation>
+    </message>
+    <message>
         <source>Connecting...</source>
         <translation>Подключение...</translation>
     </message>
@@ -19058,9 +19517,22 @@ Resume continues this download from its data (its link is known).</source>
         <source>Online</source>
         <translation>В сети</translation>
     </message>
+    <message numerus="yes">
+        <source>%n Incoming Secondary Connection(s)</source>
+        <translation>
+            <numerusform>%n входящее вторичное подключение</numerusform>
+            <numerusform>%n входящих вторичных подключения</numerusform>
+            <numerusform>%n входящих вторичных подключений</numerusform>
+        </translation>
+    </message>
     <message>
         <source>%1 / %2 SPPM</source>
         <translation>%1 / %2 SPPM</translation>
+    </message>
+    <message>
+        <source>Peers you exchange file data with now: sources of your downloads (connected or waiting in their queue) and users downloading from you. Most of them are connections OctoMX opened, so the number does not show that others can reach you.</source>
+        <extracomment>the tool tip of the status bar field &quot;%n Incoming Secondary Connections&quot;</extracomment>
+        <translation>Пиры, с которыми вы сейчас обмениваетесь данными файлов: источники ваших загрузок (подключенные или ждущие в их очереди) и пользователи, скачивающие у вас. Большинство этих соединений открыл OctoMX, поэтому число не показывает, что другие могут подключиться к вам.</translation>
     </message>
     <message>
         <source>Enabled</source>
@@ -19120,14 +19592,6 @@ Resume continues this download from its data (its link is known).</source>
             <numerusform>%n основное подключение</numerusform>
             <numerusform>%n основных подключения</numerusform>
             <numerusform>%n основных подключений</numerusform>
-        </translation>
-    </message>
-    <message numerus="yes">
-        <source>%n Incoming Secondary Connection(s)</source>
-        <translation>
-            <numerusform>%n входящее вторичное подключение</numerusform>
-            <numerusform>%n входящих вторичных подключения</numerusform>
-            <numerusform>%n входящих вторичных подключений</numerusform>
         </translation>
     </message>
     <message>
@@ -19464,6 +19928,693 @@ auto-responder</source>
     </message>
 </context>
 <context>
+    <name>mx::ui::PublishDialog</name>
+    <message>
+        <source>Where Is This Shared?</source>
+        <extracomment>Shared Files: the window that shows on which networks a file or folder is published (also the context menu entry that opens it)</extracomment>
+        <translation>Где это доступно?</translation>
+    </message>
+    <message>
+        <source>Folder %1, with its sub folders</source>
+        <extracomment>Where Is This Shared? window, first line for a folder: %1 the folder</extracomment>
+        <translation>Папка %1 с вложенными папками</translation>
+    </message>
+    <message>
+        <source>File %1</source>
+        <translation>Файл %1</translation>
+    </message>
+    <message>
+        <source>Full path: %1</source>
+        <extracomment>Where Is This Shared? window, the tool tip of the first line: %1 the whole path of the file or folder</extracomment>
+        <translation>Полный путь: %1</translation>
+    </message>
+    <message>
+        <source>Network</source>
+        <extracomment>Where Is This Shared? window, a column header: the network (eD2k, Kad, BitTorrent ...)</extracomment>
+        <translation>Сеть</translation>
+    </message>
+    <message>
+        <source>State</source>
+        <extracomment>Where Is This Shared? window, a column header: the state (Confirmed, Sent, Waiting ...)</extracomment>
+        <translation>Состояние</translation>
+    </message>
+    <message>
+        <source>Since</source>
+        <extracomment>Where Is This Shared? window, a column header: when the state began (a time)</extracomment>
+        <translation>Начало</translation>
+    </message>
+    <message>
+        <source>Details</source>
+        <extracomment>Where Is This Shared? window, a column header: the state in words, the reason, what other users did</extracomment>
+        <translation>Подробности</translation>
+    </message>
+    <message>
+        <source>Every network that shares files: whether other users can find this file there, and why not. &quot;Confirmed&quot; only where nodes of the network acknowledged it.</source>
+        <extracomment>Where Is This Shared? window, the table&apos;s tool tip</extracomment>
+        <translation>Все сети, через которые можно делиться файлами: могут ли другие пользователи найти там этот файл и если нет, то почему. «Подтвержден» только там, где узлы сети подтвердили файл.</translation>
+    </message>
+    <message>
+        <source>Files</source>
+        <extracomment>Where Is This Shared? window for a folder, a column header of the counts: all files of the folder</extracomment>
+        <translation>Файлы</translation>
+    </message>
+    <message>
+        <source>Confirmed</source>
+        <extracomment>a column header of the counts: files the network&apos;s nodes confirmed</extracomment>
+        <translation>Подтверждено</translation>
+    </message>
+    <message>
+        <source>Sent or listed</source>
+        <extracomment>a column header of the counts: files sent to a server or in the list searches are answered from</extracomment>
+        <translation>Отправлено/в списке</translation>
+    </message>
+    <message>
+        <source>Waiting</source>
+        <extracomment>a column header of the counts: files waiting (hashing, a queue)</extracomment>
+        <translation>Ожидают</translation>
+    </message>
+    <message>
+        <source>Not there</source>
+        <extracomment>a column header of the counts: files the network does not have (off, not connected, a rule)</extracomment>
+        <translation>Отсутствуют</translation>
+    </message>
+    <message>
+        <source>Not known</source>
+        <extracomment>a column header of the counts: files whose state the network cannot tell</extracomment>
+        <translation>Неизвестно</translation>
+    </message>
+    <message>
+        <source>How many files of this folder and its sub folders are in each state, per network.</source>
+        <extracomment>Where Is This Shared? window for a folder, the counts&apos; tool tip</extracomment>
+        <translation>Сколько файлов этой папки и вложенных папок в каждом состоянии, по сетям.</translation>
+    </message>
+    <message>
+        <source>The files below are asked a few hundred at a time, so the window stays responsive.</source>
+        <extracomment>Where Is This Shared? window for a folder: the tool tip of the line above the list of files</extracomment>
+        <translation>Файлы ниже запрашиваются по нескольку сотен за раз, чтобы окно не зависало.</translation>
+    </message>
+    <message>
+        <source>File</source>
+        <extracomment>Where Is This Shared? window for a folder, a column header of the list of files not published: the file</extracomment>
+        <translation>Файл</translation>
+    </message>
+    <message>
+        <source>Why</source>
+        <extracomment>a column header of that list: why the file is not published on that network</extracomment>
+        <translation>Причина</translation>
+    </message>
+    <message>
+        <source>Files that wait on a network or that a rule keeps from it, with the reason. Networks that are off or not connected are only counted above.</source>
+        <extracomment>the tool tip of that list</extracomment>
+        <translation>Файлы, которые ожидают в сети или исключены из нее правилом, с причиной. Выключенные и неподключенные сети только учитываются в счетчиках выше.</translation>
+    </message>
+    <message>
+        <source>Check Again</source>
+        <extracomment>Where Is This Shared? window for a folder: a button that asks every file of the folder again</extracomment>
+        <translation>Проверить снова</translation>
+    </message>
+    <message>
+        <source>Ask every network again about each file of this folder.</source>
+        <extracomment>the tool tip of the Check Again button</extracomment>
+        <translation>Снова опросить все сети о каждом файле этой папки.</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <extracomment>Where Is This Shared? window: the button that closes it</extracomment>
+        <translation>Закрыть</translation>
+    </message>
+    <message>
+        <source>Close this window.</source>
+        <extracomment>Where Is This Shared? window: the tool tip of the Close button</extracomment>
+        <translation>Закрыть это окно.</translation>
+    </message>
+    <message>
+        <source>%1. %2</source>
+        <extracomment>Where Is This Shared? window, Details column: %1 the state in words, %2 what other users did</extracomment>
+        <translation>%1. %2</translation>
+    </message>
+    <message>
+        <source>Asking the networks about %1 of %2 files...</source>
+        <extracomment>Where Is This Shared? window for a folder, while its files are asked: %1 files asked so far, %2 all</extracomment>
+        <translation>Опрос сетей о файлах: %1 из %2...</translation>
+    </message>
+    <message>
+        <source>No file of this folder waits on a network or is kept from one.</source>
+        <extracomment>Where Is This Shared? window for a folder, when done: no file waits or is kept from a network</extracomment>
+        <translation>Ни один файл этой папки не ожидает в сети и не исключен из нее.</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n time(s) a file waits on a network or is kept from it; the first %1 are listed:</source>
+        <extracomment>when done: %n waits or rules found in all (a file counts once per network); only the first %1 are listed</extracomment>
+        <translation>
+            <numerusform>%n случай, когда файл ожидает в сети или исключен из нее; показаны первые %1:</numerusform>
+            <numerusform>%n случая, когда файл ожидает в сети или исключен из нее; показаны первые %1:</numerusform>
+            <numerusform>%n случаев, когда файл ожидает в сети или исключен из нее; показаны первые %1:</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n time(s) a file waits on a network or is kept from it:</source>
+        <extracomment>when done: %n waits or rules found (a file counts once per network)</extracomment>
+        <translation>
+            <numerusform>%n случай, когда файл ожидает в сети или исключен из нее:</numerusform>
+            <numerusform>%n случая, когда файл ожидает в сети или исключен из нее:</numerusform>
+            <numerusform>%n случаев, когда файл ожидает в сети или исключен из нее:</numerusform>
+        </translation>
+    </message>
+</context>
+<context>
+    <name>mx::ui::PublishTexts</name>
+    <message>
+        <source>Not connected</source>
+        <extracomment>Where Is This Shared? window, State column: the network is switched on but not connected (no server, no ultrapeer, not logged in). &quot;Off&quot; is the word for a network switched off.</extracomment>
+        <translation>Нет подключения</translation>
+    </message>
+    <message>
+        <source>Confirmed</source>
+        <extracomment>Where Is This Shared? window, State column: other nodes of the network acknowledged the file (Kad, ed3k stores, a tracker&apos;s reply). The only state that may be called &quot;published&quot;.</extracomment>
+        <translation>Подтвержден</translation>
+    </message>
+    <message>
+        <source>Sent</source>
+        <extracomment>State column: we gave the file to a server that confirms nothing (the eD2k server&apos;s list). Not &quot;published&quot;.</extracomment>
+        <translation>Отправлен</translation>
+    </message>
+    <message>
+        <source>In your list</source>
+        <extracomment>State column: the file is in the list we answer searches from (Gnutella, OctoMX, Soulseek); nobody confirmed anything.</extracomment>
+        <translation>В вашем списке</translation>
+    </message>
+    <message>
+        <source>Waiting</source>
+        <extracomment>State column: it will be done (being hashed, its turn in a queue).</extracomment>
+        <translation>Ожидает</translation>
+    </message>
+    <message>
+        <source>Off</source>
+        <extracomment>State column: the network, or this kind of sharing, is switched off (in Settings or by the connection settings). A network that is on but not connected has its own word, &quot;Not connected&quot;.</extracomment>
+        <translation>Выключено</translation>
+    </message>
+    <message>
+        <source>Not possible</source>
+        <extracomment>State column: a rule of the network or of the program keeps this file from it (the reason is beside it).</extracomment>
+        <translation>Невозможно</translation>
+    </message>
+    <message>
+        <source>Not known</source>
+        <extracomment>State column: the network cannot tell (no record kept of it).</extracomment>
+        <translation>Неизвестно</translation>
+    </message>
+    <message>
+        <source>your port is closed and no push proxy is known: others reach you only along the path of a search answer</source>
+        <extracomment>Published tool tip, Gnutella: the port is closed and no push proxy is known; others still reach the user by a request sent back along the path of a search answer, so the file IS offered (do not say &quot;not offered&quot;)</extracomment>
+        <translation>ваш порт закрыт, а push-прокси неизвестен: другие связываются с вами только по пути ответа на поиск</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n peer(s) connected</source>
+        <extracomment>Shared Files, Published tool tip, BitTorrent: the peers connected now to the file&apos;s torrent</extracomment>
+        <translation>
+            <numerusform>подключен %n пир</numerusform>
+            <numerusform>подключено %n пира</numerusform>
+            <numerusform>подключено %n пиров</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>%1; %2</source>
+        <extracomment>Shared Files, Published tool tip: a state and the peers of its torrent, for example &quot;seeding, announced to the DHT; 4 peers connected&quot;. %1: the state, %2: &quot;4 peers connected&quot;.</extracomment>
+        <translation>%1; %2</translation>
+    </message>
+    <message numerus="yes">
+        <source>stored on %n node(s)</source>
+        <extracomment>Published tool tip, Kad: so many Kad nodes stored the file as a source (%n: the nodes)</extracomment>
+        <translation>
+            <numerusform>сохранен на %n узле</numerusform>
+            <numerusform>сохранен на %n узлах</numerusform>
+            <numerusform>сохранен на %n узлах</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>stored as a source by other nodes</source>
+        <extracomment>Published tool tip, Kad: Kad nodes stored the file as a source in this session (no count kept)</extracomment>
+        <translation>сохранен другими узлами как источник</translation>
+    </message>
+    <message>
+        <source>source stored</source>
+        <extracomment>Published tool tip, ed3k: the nodes responsible for the file stored its source record</extracomment>
+        <translation>источник сохранен</translation>
+    </message>
+    <message>
+        <source>seeded as a torrent only OctoMX users know, announced to %1 of %2 trackers</source>
+        <extracomment>Published tool tip, BitTorrent: a shared file seeded as its own torrent, which only OctoMX users know of; %1 trackers of %2 answered its announce</extracomment>
+        <translation>раздается как торрент, известный только пользователям OctoMX, анонс принят трекерами: %1 из %2</translation>
+    </message>
+    <message>
+        <source>seeding, announced to %1 of %2 trackers</source>
+        <translation>раздается, анонс принят трекерами: %1 из %2</translation>
+    </message>
+    <message numerus="yes">
+        <source>confirmed by %n node(s)</source>
+        <extracomment>Published tool tip, any other network: so many nodes acknowledged the file</extracomment>
+        <translation>
+            <numerusform>подтвержден %n узлом</numerusform>
+            <numerusform>подтвержден %n узлами</numerusform>
+            <numerusform>подтвержден %n узлами</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>confirmed by other nodes</source>
+        <extracomment>Published tool tip, any other network: other nodes acknowledged the file (no count kept)</extracomment>
+        <translation>подтвержден другими узлами</translation>
+    </message>
+    <message>
+        <source>%1, through your buddy</source>
+        <extracomment>Published tool tip, Kad: the store names the buddy (our port is closed). %1: &quot;stored on 9 nodes&quot;</extracomment>
+        <translation>%1, через посредника</translation>
+    </message>
+    <message>
+        <source>in the list sent to the server</source>
+        <extracomment>Published tool tip, eD2k: the file is in the list of files sent to the server (it confirms nothing)</extracomment>
+        <translation>в списке, отправленном серверу</translation>
+    </message>
+    <message>
+        <source>in the list sent to %1</source>
+        <translation>в списке, отправленном на сервер %1</translation>
+    </message>
+    <message>
+        <source>seeded as a torrent only OctoMX users know, announced to the DHT</source>
+        <extracomment>Published tool tip, BitTorrent: a shared file seeded as its own torrent, announced to the DHT; the program does not count the DHT&apos;s replies</extracomment>
+        <translation>раздается как торрент, известный только пользователям OctoMX, анонсирован в DHT</translation>
+    </message>
+    <message>
+        <source>seeding, announced to the DHT</source>
+        <translation>раздается, анонсирован в DHT</translation>
+    </message>
+    <message>
+        <source>sent, not confirmed by anyone</source>
+        <extracomment>Published tool tip, any other network: we sent it, nobody confirmed it</extracomment>
+        <translation>отправлен, никем не подтвержден</translation>
+    </message>
+    <message>
+        <source>seeded as a torrent only OctoMX users know, no announce answered yet</source>
+        <extracomment>Published tool tip, BitTorrent: seeded as its own torrent, no announce answered yet that the program counts</extracomment>
+        <translation>раздается как торрент, известный только пользователям OctoMX, ответа на анонс пока нет</translation>
+    </message>
+    <message>
+        <source>seeding, no announce answered yet</source>
+        <translation>раздается, ответа на анонс пока нет</translation>
+    </message>
+    <message>
+        <source>in your share list; %1</source>
+        <extracomment>Published tool tip, Gnutella: the file is in the list searches are answered from, and something limits who can download it. %1: &quot;your port is closed and no push proxy is known: ...&quot; (its own text)</extracomment>
+        <translation>в вашем списке общих файлов; %1</translation>
+    </message>
+    <message>
+        <source>in the search table sent to %1 of %2 ultrapeers</source>
+        <extracomment>Published tool tip, Gnutella: the table of our files&apos; words (QRP) went to %1 of the %2 ultrapeers we are connected to</extracomment>
+        <translation>в таблице поиска, отправленной ультрапирам: %1 из %2</translation>
+    </message>
+    <message>
+        <source>in your list: answers searches</source>
+        <extracomment>Published tool tip, OctoMX network: the file is in the list searches are answered from</extracomment>
+        <translation>в вашем списке: участвует в ответах на поиск</translation>
+    </message>
+    <message>
+        <source>in your share list as %1</source>
+        <extracomment>Published tool tip, Soulseek: in our share list under this virtual path (%1, the folder and file)</extracomment>
+        <translation>в вашем списке общих файлов как %1</translation>
+    </message>
+    <message>
+        <source>in your share list</source>
+        <extracomment>Published tool tip, Gnutella, Soulseek and others: in the list searches and browsing are answered from; nobody confirmed anything</extracomment>
+        <translation>в вашем списке общих файлов</translation>
+    </message>
+    <message>
+        <source>off in Settings</source>
+        <extracomment>Published tool tip: the network is switched off in Settings</extracomment>
+        <translation>выключено в настройках</translation>
+    </message>
+    <message>
+        <source>not connected</source>
+        <extracomment>Published tool tip: the network is on and not connected</extracomment>
+        <translation>нет подключения</translation>
+    </message>
+    <message>
+        <source>kept from running by the connection settings</source>
+        <extracomment>Published tool tip: the connection rules (proxy, adapter, &quot;Only over I2P&quot;) keep the network from running</extracomment>
+        <translation>не запущено из-за параметров подключения</translation>
+    </message>
+    <message>
+        <source>waiting for its hashes</source>
+        <extracomment>Published tool tip: the library has not read the file for its hashes yet</extracomment>
+        <translation>ожидает вычисления хешей</translation>
+    </message>
+    <message>
+        <source>not offered: it has no ed2k hash</source>
+        <extracomment>Published tool tip: eD2k and Kad need the file&apos;s ed2k hash, it has none</extracomment>
+        <translation>не предлагается: нет хеша ed2k</translation>
+    </message>
+    <message>
+        <source>not offered: the file is empty</source>
+        <extracomment>Published tool tip: an empty file (0 bytes) or one without a name is not offered</extracomment>
+        <translation>не предлагается: файл пуст</translation>
+    </message>
+    <message>
+        <source>shares nothing while &quot;Only over I2P&quot; is chosen</source>
+        <extracomment>Published tool tip: &quot;Only over I2P&quot; is chosen for this network, which then shares nothing</extracomment>
+        <translation>общих файлов нет, пока выбрано «Только через I2P»</translation>
+    </message>
+    <message>
+        <source>not offered: a download still writes it</source>
+        <extracomment>Published tool tip: a download still writes the file</extracomment>
+        <translation>не предлагается: файл еще записывается загрузкой</translation>
+    </message>
+    <message>
+        <source>not offered: the folder is not available</source>
+        <extracomment>Published tool tip: the shared folder of the file is not available (a disk not connected)</extracomment>
+        <translation>не предлагается: папка недоступна</translation>
+    </message>
+    <message>
+        <source>waiting for its turn in the list sent to the server</source>
+        <extracomment>Published tool tip, eD2k: the list goes to the server in parts, one a minute</extracomment>
+        <translation>ожидает своей очереди в списке для сервера</translation>
+    </message>
+    <message>
+        <source>waiting for its turn in the list sent to %1</source>
+        <translation>ожидает своей очереди в списке для сервера %1</translation>
+    </message>
+    <message>
+        <source>not offered: larger than eD2k allows (%1)</source>
+        <extracomment>Published tool tip, eD2k: %1 is the largest size eD2k takes (&quot;256 GB&quot;)</extracomment>
+        <translation>не предлагается: больше, чем допускает eD2k (%1)</translation>
+    </message>
+    <message>
+        <source>not offered: over 4 GB, and %1 takes no files that large</source>
+        <extracomment>Published tool tip, eD2k: %1 is the server&apos;s name; it takes no files over 4 GB</extracomment>
+        <translation>не предлагается: больше 4 ГБ, а сервер %1 не принимает такие файлы</translation>
+    </message>
+    <message numerus="yes">
+        <source>not offered: beyond the server&apos;s limit of %n file(s)</source>
+        <extracomment>Published tool tip, eD2k: the server keeps at most %n files of one user</extracomment>
+        <translation>
+            <numerusform>не предлагается: сверх предела сервера в %n файл</numerusform>
+            <numerusform>не предлагается: сверх предела сервера в %n файла</numerusform>
+            <numerusform>не предлагается: сверх предела сервера в %n файлов</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>not published: publishing is off in Settings</source>
+        <extracomment>Published tool tip, Kad: &quot;Publish shared files&quot; is off in the Kad settings</extracomment>
+        <translation>не опубликован: публикация выключена в настройках</translation>
+    </message>
+    <message>
+        <source>waiting for the lookup of your own Kad ID</source>
+        <extracomment>Published tool tip, Kad: the lookup of the node&apos;s own ID comes before the first store</extracomment>
+        <translation>ожидает поиска вашего собственного Kad ID</translation>
+    </message>
+    <message>
+        <source>not published: your port is closed and no buddy was found yet</source>
+        <extracomment>Published tool tip, Kad: the port is closed and no buddy (a node that relays for us) was found yet</extracomment>
+        <translation>не опубликован: ваш порт закрыт, а посредник пока не найден</translation>
+    </message>
+    <message>
+        <source>waiting: the buddy was lost, stored again with the next one</source>
+        <extracomment>Published tool tip, Kad: the buddy went away; the stores are made again with the next one</extracomment>
+        <translation>ожидает: посредник пропал, сохранение повторится через следующего</translation>
+    </message>
+    <message>
+        <source>waiting for its turn to be stored</source>
+        <extracomment>Published tool tip, Kad: the stores are paced; this file&apos;s turn comes
+----------
+Published tool tip, ed3k: its source record is stored (again) at the time given after it</extracomment>
+        <translation>ожидает своей очереди на сохранение</translation>
+    </message>
+    <message>
+        <source>not seeding: its seeding is paused</source>
+        <extracomment>Published tool tip, BitTorrent: the user paused the seeding of this finished torrent</extracomment>
+        <translation>не раздается: раздача приостановлена</translation>
+    </message>
+    <message>
+        <source>not offered: shared files are not seeded as torrents (Settings)</source>
+        <extracomment>Published tool tip, BitTorrent: shared files are not offered as torrents (a setting)</extracomment>
+        <translation>не предлагается: общие файлы не раздаются как торренты (Настройки)</translation>
+    </message>
+    <message>
+        <source>being read for its torrent</source>
+        <extracomment>Published tool tip, BitTorrent: the file is being read to make its torrent</extracomment>
+        <translation>читается для создания торрента</translation>
+    </message>
+    <message>
+        <source>offered by the torrent of your download of the same file</source>
+        <extracomment>Published tool tip, BitTorrent: a download&apos;s torrent has the same file and offers it</extracomment>
+        <translation>предлагается торрентом вашей загрузки того же файла</translation>
+    </message>
+    <message>
+        <source>not seeding: its torrent is not in the BitTorrent session</source>
+        <extracomment>Published tool tip, BitTorrent: its torrent is missing from the BitTorrent session</extracomment>
+        <translation>не раздается: торрента нет в сеансе BitTorrent</translation>
+    </message>
+    <message>
+        <source>not seeding: %1</source>
+        <extracomment>Published tool tip, BitTorrent: %1 is why, in the program&apos;s words (&quot;the seed limit was reached&quot;)</extracomment>
+        <translation>не раздается: %1</translation>
+    </message>
+    <message>
+        <source>not seeding: its torrent is paused</source>
+        <extracomment>Published tool tip, BitTorrent: the torrent is paused</extracomment>
+        <translation>не раздается: торрент приостановлен</translation>
+    </message>
+    <message>
+        <source>queued for seeding</source>
+        <extracomment>Published tool tip, BitTorrent: waits for a free place among the torrents that run at a time</extracomment>
+        <translation>в очереди на раздачу</translation>
+    </message>
+    <message>
+        <source>waiting: no tracker answered and the DHT has no nodes yet</source>
+        <extracomment>Published tool tip, BitTorrent: no tracker answered and the DHT knows no nodes yet</extracomment>
+        <translation>ожидает: ни один трекер не ответил, а в DHT пока нет узлов</translation>
+    </message>
+    <message>
+        <source>not connected to an ultrapeer</source>
+        <extracomment>Published tool tip, Gnutella: not connected to an ultrapeer (they hold the search tables)</extracomment>
+        <translation>нет подключения к ультрапиру</translation>
+    </message>
+    <message>
+        <source>waiting: the search table with this file is not sent to an ultrapeer yet</source>
+        <extracomment>Published tool tip, Gnutella: the table of the words of the shared files (QRP) with this file has not gone to an ultrapeer yet, so searches through the ultrapeers do not reach it yet</extracomment>
+        <translation>ожидает: таблица поиска с этим файлом еще не отправлена ультрапиру</translation>
+    </message>
+    <message>
+        <source>not logged in</source>
+        <extracomment>Published tool tip, Soulseek: not logged in to the server</extracomment>
+        <translation>вход не выполнен</translation>
+    </message>
+    <message>
+        <source>not offered: another file has the same path %1</source>
+        <extracomment>Published tool tip, Soulseek: %1 is the path another shared file already has in the share list</extracomment>
+        <translation>не предлагается: путь %1 уже занят другим файлом</translation>
+    </message>
+    <message numerus="yes">
+        <source>not offered: beyond the %n file(s) the OctoMX network answers from</source>
+        <extracomment>Published tool tip, OctoMX network: it answers searches from at most %n files</extracomment>
+        <translation>
+            <numerusform>не предлагается: сеть OctoMX отвечает не более чем по %n файлу</numerusform>
+            <numerusform>не предлагается: сеть OctoMX отвечает не более чем по %n файлам</numerusform>
+            <numerusform>не предлагается: сеть OctoMX отвечает не более чем по %n файлам</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>waiting for its BLAKE3 tree to be read</source>
+        <extracomment>Published tool tip, ed3k: the file is read once more for its BLAKE3 tree before it is published</extracomment>
+        <translation>ожидает чтения дерева BLAKE3</translation>
+    </message>
+    <message>
+        <source>listed by name only: your node is not reachable</source>
+        <extracomment>Published tool tip, ed3k: the node is not reachable from outside: others find the file by its name only</extracomment>
+        <translation>известен только по имени: ваш узел недоступен</translation>
+    </message>
+    <message>
+        <source>waiting: the first stores after a start are spread over 4 hours</source>
+        <extracomment>Published tool tip, ed3k: after a start the first stores are spread over 4 hours</extracomment>
+        <translation>ожидает: первые сохранения после запуска распределяются на 4 часа</translation>
+    </message>
+    <message>
+        <source>waiting</source>
+        <extracomment>Published tool tip: it will be done (no reason known)</extracomment>
+        <translation>ожидает</translation>
+    </message>
+    <message>
+        <source>off</source>
+        <extracomment>Published tool tip: the network is off (no reason known)</extracomment>
+        <translation>выключено</translation>
+    </message>
+    <message>
+        <source>not offered</source>
+        <extracomment>Published tool tip: not offered on this network (no reason known)</extracomment>
+        <translation>не предлагается</translation>
+    </message>
+    <message>
+        <source>not known</source>
+        <extracomment>Published tool tip: the network cannot tell whether the file is published (it keeps no record)</extracomment>
+        <translation>неизвестно</translation>
+    </message>
+    <message>
+        <source>%1 at %2</source>
+        <extracomment>Published tool tip: a state and when it began, %1 &quot;stored on 9 nodes&quot;, %2 the time (&quot;14:02&quot;)</extracomment>
+        <translation>%1 в %2</translation>
+    </message>
+    <message>
+        <source>%1, until %2</source>
+        <extracomment>Published tool tip: until when the network keeps it, %1 &quot;stored on 9 nodes at 14:02&quot;, %2 &quot;19:02&quot;</extracomment>
+        <translation>%1, до %2</translation>
+    </message>
+    <message>
+        <source>%1 (due at %2)</source>
+        <extracomment>Published tool tip: when a waiting file&apos;s turn comes, %1 &quot;waiting for its turn&quot;, %2 &quot;14:02&quot;</extracomment>
+        <translation>%1 (в %2)</translation>
+    </message>
+    <message>
+        <source>%1: %2</source>
+        <extracomment>Published tool tip, one line per network: %1 the network&apos;s name (&quot;Kad&quot;), %2 what is known
+----------
+a folder&apos;s tool tip, one line per network: %1 the network (&quot;Kad&quot;), %2 the counts</extracomment>
+        <translation>%1: %2</translation>
+    </message>
+    <message numerus="yes">
+        <source>asked for %n time(s)</source>
+        <extracomment>Published tool tip, what other users did: %n requests for the file</extracomment>
+        <translation>
+            <numerusform>запрошен %n раз</numerusform>
+            <numerusform>запрошен %n раза</numerusform>
+            <numerusform>запрошен %n раз</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>last asked for %1 ago</source>
+        <extracomment>Published tool tip: %1 is a time span (&quot;12 min&quot;)</extracomment>
+        <translation>последний запрос %1 назад</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n upload(s)</source>
+        <extracomment>Published tool tip: uploads of the file that started</extracomment>
+        <translation>
+            <numerusform>%n отдача</numerusform>
+            <numerusform>%n отдачи</numerusform>
+            <numerusform>%n отдач</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>%1 uploaded</source>
+        <extracomment>Published tool tip: %1 is an amount (&quot;1.2 GB&quot;)</extracomment>
+        <translation>отдано %1</translation>
+    </message>
+    <message>
+        <source>Where this file is published is not known.</source>
+        <extracomment>Published tool tip when no network serves files or the program cannot tell</extracomment>
+        <translation>Где опубликован этот файл, неизвестно.</translation>
+    </message>
+    <message>
+        <source>    %1: %2</source>
+        <extracomment>Published tool tip, below a network&apos;s line: %1 the network, %2 what other users did</extracomment>
+        <translation>    %1: %2</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n confirmed</source>
+        <extracomment>Shared Files, a folder&apos;s tool tip: %n files confirmed by the network&apos;s nodes</extracomment>
+        <translation>
+            <numerusform>подтвержден %n</numerusform>
+            <numerusform>подтверждено %n</numerusform>
+            <numerusform>подтверждено %n</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n sent</source>
+        <extracomment>a folder&apos;s tool tip: %n files sent to a server that confirms nothing</extracomment>
+        <translation>
+            <numerusform>отправлен %n</numerusform>
+            <numerusform>отправлено %n</numerusform>
+            <numerusform>отправлено %n</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n in your list</source>
+        <extracomment>a folder&apos;s tool tip: %n files in the list searches are answered from</extracomment>
+        <translation>
+            <numerusform>в вашем списке %n</numerusform>
+            <numerusform>в вашем списке %n</numerusform>
+            <numerusform>в вашем списке %n</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n waiting</source>
+        <extracomment>a folder&apos;s tool tip: %n files waiting</extracomment>
+        <translation>
+            <numerusform>ожидает %n</numerusform>
+            <numerusform>ожидают %n</numerusform>
+            <numerusform>ожидают %n</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n off</source>
+        <extracomment>a folder&apos;s tool tip: %n files not offered because the network is off or not connected</extracomment>
+        <translation>
+            <numerusform>выключено %n</numerusform>
+            <numerusform>выключено %n</numerusform>
+            <numerusform>выключено %n</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n not possible</source>
+        <extracomment>a folder&apos;s tool tip: %n files a rule keeps from the network</extracomment>
+        <translation>
+            <numerusform>невозможно %n</numerusform>
+            <numerusform>невозможно %n</numerusform>
+            <numerusform>невозможно %n</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n not known</source>
+        <extracomment>a folder&apos;s tool tip: %n files whose state the network cannot tell</extracomment>
+        <translation>
+            <numerusform>неизвестно %n</numerusform>
+            <numerusform>неизвестно %n</numerusform>
+            <numerusform>неизвестно %n</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%1 (of %n file(s))</source>
+        <extracomment>a folder&apos;s tool tip: %1 the counts (&quot;3 confirmed, 37 waiting&quot;), %n all files of the folder</extracomment>
+        <translation>
+            <numerusform>%1 (из %n файла)</numerusform>
+            <numerusform>%1 (из %n файлов)</numerusform>
+            <numerusform>%1 (из %n файлов)</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Counting the files of this folder...</source>
+        <extracomment>Shared Files, a folder&apos;s Published tool tip while its files are counted (it takes a moment)</extracomment>
+        <translation>Подсчет файлов этой папки...</translation>
+    </message>
+    <message>
+        <source>No shared files in this folder or below it.</source>
+        <extracomment>a folder&apos;s Published tool tip: no shared file is in it or below it</extracomment>
+        <translation>В этой папке и ниже нет общих файлов.</translation>
+    </message>
+    <message>
+        <source>This folder and its sub folders:</source>
+        <extracomment>a folder&apos;s Published tool tip, the first line; the lines per network follow</extracomment>
+        <translation>Эта папка и вложенные папки:</translation>
+    </message>
+    <message>
+        <source>Published</source>
+        <extracomment>Shared Files, the header of the column that shows per network whether a file is published</extracomment>
+        <translation>Публикация</translation>
+    </message>
+    <message>
+        <source>Per network whether other users can find the file there: a name alone, they can; %1 waiting; %2 not there; ? not known; %3 a folder partly; a grey name, hashing (Gnut: Gnutella, MX: OctoMX network, Slsk: Soulseek). Point at a row for the words.</source>
+        <extracomment>Shared Files, the tool tip of the Published column&apos;s header. A network&apos;s short name alone means other users can find the file there; a mark follows it only where something is still to happen or not possible; a grey name without a mark: the file&apos;s hashes are still being made. Keep the marks and the short names (Gnut, MX, Slsk) as they are.</extracomment>
+        <translation>По сетям: могут ли другие пользователи найти там файл. Одно название: могут; %1 ожидает; %2 отсутствует; ? неизвестно; %3 у папки частично; серое название: идет хеширование (Gnut: Gnutella, MX: сеть OctoMX, Slsk: Soulseek). Наведите указатель на строку, чтобы увидеть пояснения.</translation>
+    </message>
+</context>
+<context>
     <name>mx::ui::RemoveDownloadDialog</name>
     <message>
         <source>Do not ask again</source>
@@ -19774,10 +20925,6 @@ Use the name &quot;%2&quot; instead?</source>
         <translation>нет ответа</translation>
     </message>
     <message>
-        <source>The file list of &quot;%1&quot; could not be fetched: %2</source>
-        <translation>Не удалось получить список файлов «%1»: %2</translation>
-    </message>
-    <message>
         <source>Artist and / or Title</source>
         <translation>Исполнитель и/или название</translation>
     </message>
@@ -20074,6 +21221,24 @@ Use the name &quot;%2&quot; instead?</source>
         <translation>Получение списка файлов выбранной загрузки...</translation>
     </message>
     <message numerus="yes">
+        <source>Search stopped. Showing the first %1 of %n result(s): add a word to see others</source>
+        <extracomment>the status line when the search&apos;s list is full and the search was stopped. %1: the number of rows shown; %n: the number of files the networks found in all (it carries the plural)</extracomment>
+        <translation>
+            <numerusform>Поиск остановлен. Показаны первые %1 из %n результата: добавьте слово, чтобы увидеть другие</numerusform>
+            <numerusform>Поиск остановлен. Показаны первые %1 из %n результатов: добавьте слово, чтобы увидеть другие</numerusform>
+            <numerusform>Поиск остановлен. Показаны первые %1 из %n результатов: добавьте слово, чтобы увидеть другие</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>Showing the first %1 of %n result(s): add a word to see others</source>
+        <extracomment>the status line when the search&apos;s list is full. %1: the number of rows shown; %n: the number of files the networks found in all (it carries the plural)</extracomment>
+        <translation>
+            <numerusform>Показаны первые %1 из %n результата: добавьте слово, чтобы увидеть другие</numerusform>
+            <numerusform>Показаны первые %1 из %n результатов: добавьте слово, чтобы увидеть другие</numerusform>
+            <numerusform>Показаны первые %1 из %n результатов: добавьте слово, чтобы увидеть другие</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
         <source>%n match(es), %1 fetched</source>
         <translation>
             <numerusform>%n совпадение, получено %1</numerusform>
@@ -20192,6 +21357,10 @@ Files like this are often mislabelled, damaged or harmful.  Download it all the 
         <translation>У этого результата нет источника или ссылки для скачивания.</translation>
     </message>
     <message>
+        <source>%1: its file list is fetched first; then you choose the files to download.</source>
+        <translation>%1: сначала будет получен список файлов, затем вы выберете файлы для скачивания.</translation>
+    </message>
+    <message>
         <source>Downloading %1: the file list comes with the torrent (right-click it in Transfers and pick Select Files... to choose files).</source>
         <translation>Скачивается %1: список файлов придет вместе с торрентом (чтобы выбрать файлы, щелкните его правой кнопкой мыши на странице «Передачи» и выберите «Выбрать файлы...»).</translation>
     </message>
@@ -20210,10 +21379,6 @@ The file is larger than the download, cannot be read, or is already used by anot
 %1
 
 Файл больше загрузки, не читается или уже используется другой загрузкой.</translation>
-    </message>
-    <message>
-        <source>Fetching the file list of &quot;%1&quot;...</source>
-        <translation>Получение списка файлов «%1»...</translation>
     </message>
     <message>
         <source>Select a file in the list first, then press Download.</source>
@@ -20238,6 +21403,34 @@ The file is larger than the download, cannot be read, or is already used by anot
     <message>
         <source>Other Files Of This Torrent...</source>
         <translation>Другие файлы этого торрента...</translation>
+    </message>
+    <message>
+        <source>Files Of This Torrent...</source>
+        <translation>Файлы этого торрента...</translation>
+    </message>
+    <message>
+        <source>The torrent &quot;%1&quot; holds this one file only: it has no other files.</source>
+        <translation>Торрент «%1» содержит только этот файл: других файлов в нем нет.</translation>
+    </message>
+    <message>
+        <source>Other Files Of This Torrent</source>
+        <translation>Другие файлы этого торрента</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n file(s)</source>
+        <translation>
+            <numerusform>%n файл</numerusform>
+            <numerusform>%n файла</numerusform>
+            <numerusform>%n файлов</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>%1 (%2)</source>
+        <translation>%1 (%2)</translation>
+    </message>
+    <message>
+        <source>See the files of this torrent and choose which to download</source>
+        <translation>Показать файлы этого торрента и выбрать, какие скачать</translation>
     </message>
     <message>
         <source>Browse</source>
@@ -20851,6 +22044,14 @@ Incoming files:  %6</source>
             <numerusform>%1 файлов, %2</numerusform>
         </translation>
     </message>
+    <message>
+        <source>%1 (not available)</source>
+        <translation>%1 (недоступна)</translation>
+    </message>
+    <message>
+        <source>Not available now: its files are not offered until the folder is back, and nothing of them is lost.</source>
+        <translation>Сейчас недоступна: её файлы не раздаются, пока папка не вернётся, и ничего из них не теряется.</translation>
+    </message>
 </context>
 <context>
     <name>mx::ui::SharedFoldersBox</name>
@@ -21014,12 +22215,22 @@ Incoming files:  %6</source>
         <translation>Открыть папку с файлом</translation>
     </message>
     <message>
+        <source>Show per network whether other users can find this file there, since when, and why not</source>
+        <extracomment>Shared Files, context menu of a file: the tool tip of &quot;Where Is This Shared?&quot;</extracomment>
+        <translation>Показать по сетям, могут ли другие пользователи найти там этот файл, с какого времени и если нет, то почему</translation>
+    </message>
+    <message>
         <source>Copy Magnet Link</source>
         <translation>Копировать magnet-ссылку</translation>
     </message>
     <message>
         <source>Copy ed3k Link</source>
         <translation>Копировать ed3k-ссылку</translation>
+    </message>
+    <message>
+        <source>Copy Torrent Magnet Link</source>
+        <extracomment>[iss-47] round 3, menu entry of Shared Files beside &quot;Copy Magnet Link&quot;: the magnet link (BitTorrent info-hash) of the torrent this program seeds the file as. Keep &quot;Magnet&quot; as in &quot;Copy Magnet Link&quot;</extracomment>
+        <translation>Копировать magnet-ссылку торрента</translation>
     </message>
     <message>
         <source>Copy ed2k Link</source>
@@ -21085,6 +22296,11 @@ Incoming files:  %6</source>
             <numerusform>Хеш вычислен для %1 из %n файлов</numerusform>
         </translation>
     </message>
+    <message>
+        <source>Show per network how many files of this folder other users can find there, and which ones not and why</source>
+        <extracomment>Shared Files, context menu of a folder: the tool tip of &quot;Where Is This Shared?&quot;</extracomment>
+        <translation>Показать по сетям, сколько файлов этой папки другие пользователи могут там найти, какие нет и почему</translation>
+    </message>
     <message numerus="yes">
         <source>Un-share %n Items</source>
         <translation>
@@ -21108,6 +22324,15 @@ Incoming files:  %6</source>
             <numerusform>%n элемента</numerusform>
             <numerusform>%n элементов</numerusform>
         </translation>
+    </message>
+    <message>
+        <source>Other Files Of This Torrent...</source>
+        <translation>Другие файлы этого торрента...</translation>
+    </message>
+    <message>
+        <source>Show the files of the torrent this came from: the ones that are here are ticked and marked; tick more to download them into the same folder</source>
+        <extracomment>Shared Files, context menu of a file or folder that came from a torrent of several files</extracomment>
+        <translation>Показать файлы торрента, из которого получен этот объект: уже имеющиеся отмечены и помечены; отметьте другие, чтобы скачать их в ту же папку</translation>
     </message>
 </context>
 <context>
@@ -21202,6 +22427,65 @@ Incoming files:  %6</source>
     <message>
         <source>Name (extensions in brackets, e.g. Audio (.mp3 .ogg)):</source>
         <translation>Название (расширения в скобках, например Аудио (.mp3 .ogg)):</translation>
+    </message>
+</context>
+<context>
+    <name>mx::ui::TorrentFilesWindow</name>
+    <message>
+        <source>Try Again</source>
+        <translation>Повторить</translation>
+    </message>
+    <message>
+        <source>Ask the networks for the file list of this torrent once more.</source>
+        <translation>Еще раз запросить у сетей список файлов этого торрента.</translation>
+    </message>
+    <message>
+        <source>Fetching the file list... (%1 s)</source>
+        <translation>Получение списка файлов... (%1 с)</translation>
+    </message>
+    <message>
+        <source>This program cannot fetch the file list of a torrent.</source>
+        <translation>Эта программа не может получить список файлов торрента.</translation>
+    </message>
+    <message>
+        <source>Fetching the file list of the torrent &quot;%1&quot;...</source>
+        <translation>Получение списка файлов торрента «%1»...</translation>
+    </message>
+    <message>
+        <source>Fetching the file list...</source>
+        <translation>Получение списка файлов...</translation>
+    </message>
+    <message>
+        <source>Asked now:</source>
+        <translation>Сейчас опрашиваются:</translation>
+    </message>
+    <message>
+        <source>The file list of the torrent &quot;%1&quot; is not known.</source>
+        <translation>Список файлов торрента «%1» неизвестен.</translation>
+    </message>
+    <message>
+        <source>The file list could not be fetched.</source>
+        <translation>Не удалось получить список файлов.</translation>
+    </message>
+    <message>
+        <source>The file you chose is not in this list, so nothing is ticked.</source>
+        <translation>Выбранного вами файла нет в этом списке, поэтому ничего не отмечено.</translation>
+    </message>
+    <message>
+        <source>The torrent &quot;%1&quot; holds %2. Check the files you want to download:</source>
+        <translation>В торренте «%1» %2. Отметьте файлы, которые хотите скачать:</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n file(s)</source>
+        <translation>
+            <numerusform>%n файл</numerusform>
+            <numerusform>%n файла</numerusform>
+            <numerusform>%n файлов</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>The torrent &quot;%1&quot; holds %2. %3</source>
+        <translation>В торренте «%1» %2. %3</translation>
     </message>
 </context>
 <context>
@@ -21304,6 +22588,10 @@ Incoming files:  %6</source>
     <message>
         <source>Ratio</source>
         <translation>Рейтинг</translation>
+    </message>
+    <message>
+        <source>BitTorrent: how fast this user sends to us now. Other networks: how fast this file is downloaded now, from all networks together</source>
+        <translation>BitTorrent: с какой скоростью этот пользователь отправляет нам сейчас. Другие сети: с какой скоростью этот файл скачивается сейчас, из всех сетей вместе</translation>
     </message>
     <message>
         <source>How fast this file is downloaded now, from all networks together</source>
@@ -21661,6 +22949,14 @@ The file is larger than the download, cannot be read, or is already used by anot
 Файл больше загрузки, не читается или уже используется другой загрузкой.</translation>
     </message>
     <message>
+        <source>The torrent &quot;%1&quot; holds this one file only: it has no other files.</source>
+        <translation>Торрент «%1» содержит только этот файл: других файлов в нем нет.</translation>
+    </message>
+    <message>
+        <source>The download could not be started.</source>
+        <translation>Не удалось начать загрузку.</translation>
+    </message>
+    <message>
         <source>Open Torrent File</source>
         <translation>Открыть торрент-файл</translation>
     </message>
@@ -21937,6 +23233,20 @@ Everything is then downloaded again from zero, with the same sources, folder, na
         <translation>Другие файлы этого торрента...</translation>
     </message>
     <message>
+        <source>Force Reannounce</source>
+        <extracomment>[iss-51] Transfers, menu of a torrent download (as in other BitTorrent programs): ask its trackers and the DHT for peers now</extracomment>
+        <translation>Принудительно анонсировать</translation>
+    </message>
+    <message>
+        <source>Cannot ask for peers now: %1</source>
+        <extracomment>[iss-51] tool tip of Force Reannounce. &quot;minimum interval&quot;: the shortest time a tracker wants between two requests</extracomment>
+        <translation>Сейчас нельзя запросить пиров: %1</translation>
+    </message>
+    <message>
+        <source>Ask the trackers of the torrent and the DHT for peers now. A tracker is asked when its minimum interval since the last request is over; the status line says what was done</source>
+        <translation>Запросить пиров у трекеров торрента и в DHT сейчас. Трекер опрашивается, когда с последнего запроса прошел его минимальный интервал; строка состояния сообщает, что сделано</translation>
+    </message>
+    <message>
         <source>Change Destination of %1...</source>
         <translation>Изменить папку назначения (загрузок: %1)...</translation>
     </message>
@@ -22130,6 +23440,20 @@ Everything is then downloaded again from zero, with the same sources, folder, na
             <numerusform>%n торрент сохраняет прежний режим I2P: изменение отклонено.</numerusform>
             <numerusform>%n торрента сохраняют прежний режим I2P: изменение отклонено.</numerusform>
             <numerusform>%n торрентов сохраняют прежний режим I2P: изменение отклонено.</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Ticked: the complete files you untick are deleted from the disk for good when you press OK. Not ticked: they stay on the disk and stay shared. What this download wrote of other files you unticked is deleted when the download is complete, where it is certain that it is its own; such files are never shared. Files that were on the disk before the download are never deleted.</source>
+        <extracomment>Select Files, the tool tip of the tick box that deletes the complete files that are unticked</extracomment>
+        <translation>С флажком: завершенные файлы, с которых вы сняли отметку, удаляются с диска навсегда при нажатии ОК. Без флажка: они остаются на диске и в общем доступе. То, что эта загрузка записала из других файлов, с которых вы сняли отметку, удаляется после завершения загрузки, если точно известно, что это ее данные; такие файлы никогда не попадают в общий доступ. Файлы, которые были на диске до загрузки, никогда не удаляются.</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n unticked file(s) complete (%1): delete them from the disk</source>
+        <extracomment>Select Files of a torrent of several files, a tick box under the totals; it shows while files that are complete are unticked. %1 is their size (&quot;2.86 MB&quot;). Not ticked: they stay on the disk</extracomment>
+        <translation>
+            <numerusform>Удалить с диска %n завершенный неотмеченный файл (%1)</numerusform>
+            <numerusform>Удалить с диска %n завершенных неотмеченных файла (%1)</numerusform>
+            <numerusform>Удалить с диска %n завершенных неотмеченных файлов (%1)</numerusform>
         </translation>
     </message>
 </context>

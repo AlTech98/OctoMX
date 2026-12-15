@@ -749,6 +749,80 @@ DiagGroup DiagnosticsManager::generalGroup(const QList<NetFacts> &nets) const
     return g;
 }
 
+// [fw-ui] a network's reachability: its own evidence, with the public checker and the overlay probe (networkGroup(),
+// reachNotes())
+DiagnosticsManager::Merged DiagnosticsManager::mergedReach(const NetFacts &n) const
+{
+    Merged m;
+    m.tcp = n.d.tcpIn;
+    m.udp = n.d.udpIn;
+    m.tcpEv = n.d.tcpEvidence;
+    m.udpEv = n.d.udpEvidence;
+    for (const PortBinding &b : n.d.bindings) {
+        if (!b.ok) continue;
+        if (b.proto == QLatin1String("TCP") && m_portChecks.contains(b.port)) {
+            const Timed &t = m_portChecks.value(b.port);
+            if (t.r.answered) {
+                const Reach r = t.r.ok ? Reach::Yes : Reach::No;
+                if (m.tcp == Reach::Unknown || r == Reach::Yes || (r == Reach::No && m.tcp == Reach::No)) {
+                    m.tcp = r;
+                    m.tcpEv = MX_TT("%1 says port %2 is %3 (%4)").user(t.what).num(b.port).arg(t.r.ok ? MX_TT("open") : MX_TT("closed")).arg(ago(t.when));
+                    if (r == Reach::No) {
+                        const diag::RouterInfo ri = m_mapper->router();
+                        for (const PortMapping &pm : m_mapper->mappings())
+                            if (pm.proto == QLatin1String("TCP") && pm.internalPort == b.port && pm.result == PortMapping::Mapped && ri.isGateway())
+                                m.blockedPort = pm.externalPort;
+                    }
+                }
+            }
+        }
+        for (const PortProbe &pr : m_probes) {
+            if (pr.proto != b.proto || pr.port != b.port || pr.reach == Reach::Unknown) continue;
+            Reach &dst = b.proto == QLatin1String("TCP") ? m.tcp : m.udp;
+            TypedText &ev = b.proto == QLatin1String("TCP") ? m.tcpEv : m.udpEv;
+            if (dst == Reach::Unknown || pr.reach == Reach::Yes) {
+                dst = pr.reach;
+                ev = (pr.reach == Reach::Yes ? MX_TT("%1 reached port %2 (%3)") : MX_TT("%1 could not reach port %2 (%3)"))
+                         .user(pr.helper).num(pr.port).arg(ago(m_probeWhen));   // [lang-1] review 2: whole texts
+            }
+        }
+    }
+    for (const PortBinding &b : n.d.bindings) {
+        if (b.proto == QLatin1String("TCP") && b.ok) m.hasTcp = true;
+        if (b.proto == QLatin1String("UDP") && b.ok) m.hasUdp = true;
+    }
+    return m;
+}
+
+diag::ReachFacts DiagnosticsManager::reachFactsOf(const NetFacts &n, const Merged &m) const
+{
+    diag::ReachFacts f;
+    f.net = n.plugin->net();
+    f.tcp = m.tcp;
+    f.udp = m.udp;
+    f.hasTcp = m.hasTcp;
+    for (const DiagItem &it : n.d.items)
+        if (it.id == QLatin1String("kad.buddy")) f.kadBuddy = it.result == QLatin1String("Yes");
+    return f;
+}
+
+QList<ReachNote> DiagnosticsManager::reachNotes() const
+{
+    QList<ReachNote> out;
+    for (const NetFacts &n : gatherNets()) {
+        if (!n.enabled || !n.running || n.st.state != ConnState::Connected) continue;
+        const diag::ReachFacts f = reachFactsOf(n, mergedReach(n));
+        if (!diag::closedToOthers(f)) continue;
+        ReachNote r;
+        r.net = f.net;
+        r.rowWords = diag::reachRowWords(f);
+        r.tip = diag::reachTip(f);
+        r.clause = diag::reachClause(f);
+        out << r;
+    }
+    return out;
+}
+
 DiagGroup DiagnosticsManager::networkGroup(const NetFacts &n) const
 {
     const Net net = n.plugin->net();
@@ -816,43 +890,11 @@ DiagGroup DiagnosticsManager::networkGroup(const NetFacts &n) const
                         MX_TT("by the network itself"));
     }
     // reachability, with the public checker and the overlay probe as extra evidence
-    Reach tcp = n.d.tcpIn, udp = n.d.udpIn;
-    TypedText tcpEv = n.d.tcpEvidence, udpEv = n.d.udpEvidence;
-    int blockedPort = 0;   // forwarded by the router, yet closed from the outside
-    for (const PortBinding &b : n.d.bindings) {
-        if (!b.ok) continue;
-        if (b.proto == QLatin1String("TCP") && m_portChecks.contains(b.port)) {
-            const Timed &t = m_portChecks.value(b.port);
-            if (t.r.answered) {
-                const Reach r = t.r.ok ? Reach::Yes : Reach::No;
-                if (tcp == Reach::Unknown || r == Reach::Yes || (r == Reach::No && tcp == Reach::No)) {
-                    tcp = r;
-                    tcpEv = MX_TT("%1 says port %2 is %3 (%4)").user(t.what).num(b.port).arg(t.r.ok ? MX_TT("open") : MX_TT("closed")).arg(ago(t.when));
-                    if (r == Reach::No) {
-                        const diag::RouterInfo ri = m_mapper->router();
-                        for (const PortMapping &pm : m_mapper->mappings())
-                            if (pm.proto == QLatin1String("TCP") && pm.internalPort == b.port && pm.result == PortMapping::Mapped && ri.isGateway())
-                                blockedPort = pm.externalPort;
-                    }
-                }
-            }
-        }
-        for (const PortProbe &pr : m_probes) {
-            if (pr.proto != b.proto || pr.port != b.port || pr.reach == Reach::Unknown) continue;
-            Reach &dst = b.proto == QLatin1String("TCP") ? tcp : udp;
-            TypedText &ev = b.proto == QLatin1String("TCP") ? tcpEv : udpEv;
-            if (dst == Reach::Unknown || pr.reach == Reach::Yes) {
-                dst = pr.reach;
-                ev = (pr.reach == Reach::Yes ? MX_TT("%1 reached port %2 (%3)") : MX_TT("%1 could not reach port %2 (%3)"))
-                         .user(pr.helper).num(pr.port).arg(ago(m_probeWhen));   // [lang-1] review 2: whole texts
-            }
-        }
-    }
-    bool hasTcp = false, hasUdp = false;
-    for (const PortBinding &b : n.d.bindings) {
-        if (b.proto == QLatin1String("TCP") && b.ok) hasTcp = true;
-        if (b.proto == QLatin1String("UDP") && b.ok) hasUdp = true;
-    }
+    const Merged m = mergedReach(n);   // [fw-ui] shared with reachNotes()
+    const Reach tcp = m.tcp, udp = m.udp;
+    const TypedText tcpEv = m.tcpEv, udpEv = m.udpEv;
+    const int blockedPort = m.blockedPort;
+    const bool hasTcp = m.hasTcp, hasUdp = m.hasUdp;
     const TypedText advice = forwardAdvice(n.d.bindings);
     auto reachItem = [&](const QString &proto, Reach r, const TypedText &ev) {
         const DiagLevel lv = r == Reach::Yes ? DiagLevel::Ok : r == Reach::No ? DiagLevel::Limited : DiagLevel::Unknown;
@@ -861,6 +903,9 @@ DiagGroup DiagnosticsManager::networkGroup(const NetFacts &n) const
             explain = MX_TT("Your router forwards port %1, but it is still closed from the internet: your provider (or a firewall in the router) blocks it. "
                                      "Ports 6881 to 6889 and 4444 are often blocked. Choose another port in the settings (for example one between 20000 and 60000).")
                           .num(blockedPort);
+        else if (r == Reach::No && proto == QLatin1String("TCP") && net == Net::BitTorrent && udp == Reach::Yes)   // [fw-ui]
+            explain = /*: Connection Test, BitTorrent, Reachable from the internet (TCP): No while UDP is reachable. %1: the forwarding advice ("In your router, forward TCP port 6881 and UDP port 6881 to pc-1.") */
+                MX_TT("Peers cannot connect to you over TCP, but peers that use uTP still can: it runs over UDP, which comes in. Downloads work. %1").arg(advice);
         else if (r == Reach::No)
             explain = MX_TT("Others cannot connect to you over %1 on %2: downloads work, but with fewer sources (two firewalled users cannot connect to each other). %3")
                           .user(proto).user(netName(net)).arg(advice);
@@ -949,6 +994,8 @@ DiagGroup DiagnosticsManager::networkGroup(const NetFacts &n) const
                         t.r.ok ? MX_TT("Reachable (%1)").user(t.r.detail) : MX_TT("Not reachable"), t.r.ok ? TypedText() : TypedText::either(t.r.error));
     }
     g.items << n.d.items;
+    // [fw-ui] rows that are good news only while others can reach us
+    diag::markReachLimits(g.items, reachFactsOf(n, m), m_started.secsTo(QDateTime::currentDateTime()));
     // group level and line
     DiagLevel lv = DiagLevel::Unknown;
     const DiagItem *firstBad = nullptr;
@@ -1120,7 +1167,7 @@ DiagReport DiagnosticsManager::report() const
     r.groups << generalGroup(nets);
     for (const NetFacts &n : nets) r.groups << networkGroup(n);
     r.groups << downloadGroups();
-    const diag::Verdict s = diag::reportSummary(r.groups);
+    const diag::Verdict s = diag::reportSummary(r.groups, m_network ? m_network->sharedFileCount() : -1);   // [fw-ui]
     r.level = s.level;
     r.summary = s.sentence;
     r.logLines = recentProblems(200);
@@ -1129,7 +1176,29 @@ DiagReport DiagnosticsManager::report() const
     r.testPercent = m_testPercent;
     r.testStep = m_testText;
     r.lastTest = m_lastTest;
+    r.privateValues = privateValuesOf(m_env, m_mapper->router());   // [res-1]
     return r;
+}
+
+DiagPrivateValues DiagnosticsManager::privateValuesOf(const diag::NetEnv &env, const diag::RouterInfo &router)
+{
+    DiagPrivateValues p;
+    for (const diag::AdapterInfo &a : env.adapters) {
+        p.ownAddresses << a.ipv4 << a.ipv6;
+        for (const QString &n : {a.name, a.humanName})
+            if (!genericAdapterName(n)) p.adapterNames << n;
+    }
+    p.ownAddresses << env.defaultSource << router.localAddress;
+    if (!genericAdapterName(env.defaultAdapter)) p.adapterNames << env.defaultAdapter;
+    p.routerAddresses << (env.gateway.isNull() ? QString() : env.gateway.toString()) << router.gateway << router.address << router.otherAddresses;
+    p.routerNames << router.friendlyName << router.manufacturer << router.model << router.otherNames;
+    p.routerUrls << router.location << router.controlUrl;
+    p.hostNames << QSysInfo::machineHostName();
+    for (QStringList *l : {&p.ownAddresses, &p.routerAddresses, &p.routerNames, &p.routerUrls, &p.adapterNames, &p.hostNames}) {
+        l->removeAll(QString());
+        l->removeDuplicates();
+    }
+    return p;
 }
 
 QString DiagnosticsManager::startupBlock() const

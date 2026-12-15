@@ -1383,7 +1383,8 @@ rather than removing it. Proposed relabellings (old → new):
 * Title: `WinMX v3.53  <Online P=5 S=12 spm=4284>` → `OctoMX v<ver>  <Online P=<p> S=<s>
   spm=<n>>` where P = overlay peers we route for / connected "primary" links (incl. DHT routing
   table "good" nodes is too big, use overlay links + eD2k server + Gnutella ultrapeers count),
-  S = incoming connections accepted, spm = search requests per minute we answered/forwarded.
+  S = incoming connections accepted, spm = search requests per minute we answered/forwarded
+  ([res-1] answered with our shared files; a Soulseek search seen but not answered does not count).
   Secondary mode: `<Online h:mm:ss>`. Uploads suffix unchanged. OpenNap suffix becomes
   `<Networks: 4 nets online, 1 pending 1234567 users ...>` (users/files where known).
 * News bar: our own status/news line ("Ready, 4 networks online"), same yellow-on-black.
@@ -1401,7 +1402,9 @@ rather than removing it. Proposed relabellings (old → new):
   *secondary* = leaf/client-only (NAT, Low-ID). Replace "File listings and search queries will be
   routed through another user with a primary connection", still true for our overlay; keep.
 * Status bar: `Online  5 Primary Connections  12 Incoming Secondary Connections  4284 / 4284 SPPM`
-  → same fields with our counts.
+  → same fields with our counts. [fw-ui] The third field is `12 Transfer Peers`: it counts the download sources
+  in contact (connected or waiting in their queue) and the uploads (NetworkSummary::secondary), most of them
+  connections OctoMX opened, never only incoming ones; its tool tip says so.
 * Sub-tab 2 `OpenNap Protocol Networks` → **`Other Protocol Networks`**. Same black server list, one
   row per network/server, OpenNap row grammar:
   ```
@@ -1438,6 +1441,12 @@ checked)`. A sixth button, `Pause Hashing` / `Resume Hashing`, is shown only the
 is paused: right of the 682-px band, in a narrow window the six buttons share the band. Settings ▸
 Library ▸ Hashing: `Hashing threads` (1), `Hashing speed limit` (MB/s, 0 = none), `Hash slower while
 downloads run or are checked` (on), `Pause hashing of shared files` (off).
+[iss-47] A shared folder that is not there (a disk or network drive that is not connected) is offline:
+its row reads `<path> (not available)` with the tooltip `Not available now: its files are not offered
+until the folder is back, and nothing of them is lost.` Its files are not offered on any network, but
+their hashes, their shared-file torrents and the rest are kept; they are offered again, without being
+read again, as soon as the folder is back (the library looks every 10 s). Unshare Folder still removes
+it for good.
 
 ### 8.4 Search
   The network rows start folded (their servers and peers open with the plus sign; owner's request:
@@ -1500,7 +1509,9 @@ no longer applies). Entry template `<user> <network>`: network = `OctoMX`, `eD2k
   `File/User Unavailable` (source no longer has it / tracker 404), `Disconnected`, `Connection
   Reset by Peer`, `Both Users Firewalled` (both Low-ID / both NATed without relay), `File Mismatch
   (002/004)` (hash check failed, piece/part retried), `Complete`. Add only if needed: `Paused`
-  (white), `Seeding` (blue, same as Complete, for torrents still uploading after completion),
+  (white), `Seeding` (blue, same as Complete, for torrents still uploading after completion: [iss-47] round 3, not a
+  state of its own; the row stays `Complete` and its text says it: `Complete, seeding`, `Complete, paused`,
+  `Complete, not seeding: <why>`),
   `Checking...` (yellow, hash check).
 * Upload list: one row per remote peer actually receiving data (BT unchoked peers, eD2k upload
   slots, overlay/Gnutella uploads); `Queued` rows = eD2k/overlay queue entries.
@@ -1588,8 +1599,9 @@ Fidelity checks must treat these as intentional (the classic forms stay reachabl
   pixel-exact classic layout; above it fonts are antialiased (ui/smoothFonts) and drawn from outlines.
 * **Search box**: a drop-down arrow (and Alt+Down / F4) with the recent searches and
   "Clear Search History"; Ctrl+V outside the text boxes downloads a pasted link.
-* **Feedback**: a bundle whose file list is unknown starts downloading at once (files can be chosen
-  later with Select Files...); refused actions say why in the status bar / a message box; a completed
+* **Feedback**: a bundle whose file list is unknown fetches its list first and asks for its files
+  ([ask-files], below; with `transfers/askTorrentFiles` off it starts downloading at once and files can be
+  chosen later with Select Files...); refused actions say why in the status bar / a message box; a completed
   download shows a tray notification (ui/notifyDownloadDone).
 * **Icons and logo**: original pixel art in the same subjects and palette (not copies of the original
   bitmaps); drawn again at every interface size.
@@ -1814,6 +1826,17 @@ Fidelity checks must treat these as intentional (the classic forms stay reachabl
   `TLS on 1 of 3 ultrapeer links` + transfer figures, OctoMX / Rats `Always on`, web indexes `HTTPS for
   6 of 6 indexes`). Gnutella source and upload rows add ` [TLS]` to the client name (User column tool
   tip), as eD2k rows show `[obf]`; BitTorrent rows already show `uTP (encrypted)` in the Network column.
+* **Web indexes that fail** [small-604] (issue 52): the Networks row of an index says what can be known,
+  `nyaa.si (timed out, not reachable from this connection)`, `(HTTP 403, refused by the site's bot
+  protection)` (a `cf-mitigated: challenge` or DDoS-Guard answer), `(HTTP 403, refused by the site)`,
+  `(HTTP 451, blocked for legal reasons)`, `(HTTP 503, error of the site)`; the Connection Test row
+  `Index <name>` says `Not reachable` / `Refused` / `Fails` with an explanation for each kind. An index
+  whose last request failed is left out of searches; one probe asks it again when its wait ends (30 s,
+  doubling, at most 6 hours), and an answer brings it back. Connect on its Networks row asks it at once.
+  While no enabled index answers at all (each one "not reachable": the computer has no connection), it
+  is our connection: no wait grows past 2 minutes and a search asks every index; the first answer of any
+  index asks the others at once. A start of the network (also the restart for a new adapter or
+  connection setting) asks every failing index once.
 * **Columns fill the list** [ui-g] (owner: "the columns have to occupy the entire width, without
   leaving white space on the right"): in every MxListView the visible columns end exactly at the right
   edge of the viewport, at every size and scale, and there is never a horizontal scroll bar. Dragging a
@@ -2111,25 +2134,154 @@ Fidelity checks must treat these as intentional (the classic forms stay reachabl
   that are not wanted are never created; a file unticked in Select Files that holds no byte yet and that
   this session made (a widening or Select Files wanted it while it was not on the disk) is removed from the
   disk with the folders made for it that are empty, the edges of its pieces stay in the torrent's part
-  file; a file with any byte, and a file of the user's (a torrent seeded in place), stays. While a
+  file; a file with any byte, and a file of the user's (a torrent seeded in place), stays. **A file of a
+  torrent that is not complete is never listed, hashed or offered** [hot-603b] (owner, 6.02: the fragments
+  of the files unticked while a season torrent ran were white in Shared Files, hashed and offered to every
+  network as complete files): complete is the torrent's own count (every piece of it checked), not the
+  size on the disk (an unticked file may have its whole length with holes in it). It holds in every state
+  of the row (downloading, finished, paused, stopped by its seed limit, out of the session) and also in
+  the moments after a start before the torrent's state is known (then every file the row does not want
+  is held back); an unwanted file that is complete (all its pieces came with its neighbours) may be
+  shared. A row that leaves the list (Clear, Remove keeping the files, cleared by itself) leaves its
+  incomplete files withheld: stored in the profile (`withheld-files.json`), never offered while they stay
+  as they were; a file that changes (same path, other size or time: completed again by a download or by
+  the user) or goes is forgotten and is the library's again. Fragments that 6.02 offered already are
+  taken back from every network at the first start (as a file that becomes busy); fragments of rows
+  that 6.02 cleared cannot be told from the user's files and stay shared. An empty file (0 bytes) is
+  never shared. While a
   widened row downloads, its Network column names a network of another file's copy only while that file is
   wanted and missing (a complete first file's eD2k copy is not named). Select Files with every file ticked
   wants every file (before 6.01 it wanted none and the row stayed `Complete`); with no file ticked its OK
   is disabled (an empty choice means every file; to download nothing, pause or remove the row). A row that was cleared or removed is not widened: the request
   is a new download that checks what is on the disk. Not for a download in I2P only, while it is moved,
   renamed, verified or still waiting for its metadata (then the old way: a new row or the join).
-  **Other Files Of This Torrent...** (Search and Transfers, one row; only on a file that is part of a
-  torrent of several files: a Search result with a `BT (inside "...")` source whose torrent's row is in
-  the same search, or one of its source rows; a Transfers row of one file of such a torrent) opens
-  `Select Files To Download` for that torrent with the file ticked (Transfers: the files the row wants);
-  OK asks for the ticked files (Search: the torrent with them, as Download on the torrent's row would;
-  Transfers: the row wants them), Cancel asks for nothing. A torrent whose file list the search does not
-  know yet is asked for first: the status bar says `Fetching the file list of "<torrent>"...` and the
-  window opens when it arrives, or the status bar says `The file list of "<torrent>" could not be
-  fetched: <reason>`. **Tool tips**: the Search row (File, Network, Status) and the Transfers row (File,
+  **Other Files Of This Torrent...** [parent-files] (owner, 6.10: "If it's a torrent (any type) should work
+  always. If you don't have the torrent, when clicked you should retrieve it"). On every Search row and
+  source row that is or comes from a torrent, whatever the network: a BitTorrent source (also the BT
+  source row of a mixed result, and the collapsed mixed row), a web index, Rats, the OctoMX network or
+  any source that names a v1 or v2 info hash, a magnet link or a `.torrent` address, a file whose own
+  hashes name a torrent, a `BT (inside "...")` source. On the torrent's own row it says **Files Of This
+  Torrent...**. Greyed, with the tool tip `The torrent "<name>" holds this one file only: it has no other
+  files.`, when the list is known and holds that one file. A row whose sources name several torrents has
+  the sub menu **Other Files Of This Torrent** with one entry per torrent, `<name> (<size>, <n> files)`
+  (size and count as far as known). One row at a time. In Transfers: on a download (and on the BT source
+  row of a download) whose file is one of a torrent, or whose file has a torrent's info hash; not on
+  uploads or on the torrent's own row (Select Files is there).
+  It opens `Select Files To Download` **at once**. While the list is not known the window says `Fetching
+  the file list of the torrent "<name>"...`, `Fetching the file list... (<n> s)` and `Asked now:` with one
+  line per source, in this order from the cheapest: what is known (the searches, their cache, a
+  download in the list, a list fetched before: no wait at all), the `.torrent` file of a web index
+  (`The .torrent file at <host>`), `Rats users who know this torrent`, and after 3 s (at once when none of
+  these is there or the `.torrent` failed) `The BitTorrent swarm: DHT, trackers and peers (this can take a
+  minute or two)`. The first list whose info hash is the torrent's wins; a list of another torrent is
+  dropped. The list, OK, Select All, Select None and the filter are off while it fetches (an empty choice is
+  never taken for "every file"). The list fills in when it arrives (10,000 files within a second); the
+  clicked file is ticked, found by its file index, else by its size and name; when it is not in the list
+  nothing is ticked and the window says `The file you chose is not in this list, so nothing is ticked.`
+  When nothing answers: `The file list could not be fetched.` with the reason in plain words (`No peer of
+  the swarm sent the file list within 120 s.`, `BitTorrent is switched off, so the swarm is not asked.`,
+  `Nobody answered in time.`, ...) and **Try Again**. Cancel (or closing the window) stops the fetch.
+  OK asks for the ticked files (Search: the torrent with them, with the other networks' sources of the
+  clicked file for that file; a download of that torrent in the list is widened as above; Transfers: the
+  row wants them, or the torrent is asked for with them).
+  **The swarm fetch**: the torrent is added to the BitTorrent session for its metadata only (no file is
+  wanted, upload mode, never in Transfers, never saved, nothing created on the disk), and removed as soon
+  as the metadata is there or after 120 s; at most 3 at once (the others wait), the trackers and peers of
+  the links go along. The metadata is kept for an hour (16 torrents), so a download that follows starts
+  with it. The rules of the network hold: the proxy and the adapter as for any torrent; with "Only over
+  I2P" for new torrents it runs in the I2P session and no `.torrent` is fetched from the web; with
+  BitTorrent off the swarm is not asked and the window says so. Why 120 s: the metadata of a torrent with
+  live peers arrives in a few seconds; DHT lookups for a rare torrent take up to a minute; past two
+  minutes an answer is rare and the window should end.
+  **Tool tips**: the Search row (File, Network, Status) and the Transfers row (File,
   Status) have the line `Part of the torrent: <name>, <n> files, <size>`. **Mark**: the Network column
   of the collapsed Search row says `BT (in torrent)` instead of `BT` when its only BitTorrent source is
-  a larger torrent that holds it (`BT (in torrent)+eD2k`); no new column, no colour.
+  a larger torrent that holds it (`BT (in torrent)+eD2k`); no new column, no colour. A list that a fetch
+  learns teaches the rows of the open searches the same way (the mark and the tool tip follow).
+* **The files of a torrent are chosen before its data** [ask-files] (owner, 6.10: "when a torrent is a
+  multi-file ... you should ask the user to choose the files to download ... Otherwise the user starts a 100GB
+  transfer without knowing what's inside"). A torrent that the user starts in the window (Download or a double
+  click in Search, Add Link..., a magnet or .torrent from the system, a second instance or the command line, a
+  pasted or dropped link) and whose files are not chosen yet (not the window of Search, not Other Files Of This
+  Torrent..., not one file inside a torrent) first fetches only its file list. Its row is in Transfers at once:
+  `Fetching its file list from 3 peers`, `Fetching its file list: looking for peers (DHT, trackers)`, after the
+  metadata timeout `Fetching its file list: no peer has sent it yet, still asking` (no time limit removes it).
+  While the list is fetched nothing of the torrent's data is asked for (libtorrent wants no file of it from the
+  add on, `{-1}`), the other networks' sources, the search by hash and the search by name and size wait. A list
+  of one file (pad files do not count) downloads at once. A list of several files: the row waits (`Waiting:
+  choose its files`, state Queued; nothing downloaded, no file or folder made, no place in the queue, not counted
+  as a running download by the exit question), its torrent is paused, and `Select Files To Download` opens by
+  itself with every file ticked. OK starts the ticked files (every file ticked: every file); Cancel or closing
+  the window leaves the row waiting; a double click on it or `Select Files...` opens the window again; Remove is
+  the way to say no. Pause and Resume keep it waiting; a row chosen while paused stays paused. After a restart or
+  a crash it still waits (the engine state `askFiles`; the BitTorrent session keeps the empty wish, also before
+  the names of its files were decided), the window does not open again by itself. The window is never in the
+  way: not modal; several torrents open one after the other in the order their lists came; it never takes the
+  keyboard focus from another program, nor from a text field of OctoMX the user types in (shown without being
+  made active; a click into it makes it active); while the main window is minimised or in the tray nothing
+  opens: the tray message `Choose the files to download` (`<torrent>: its list of files is here. The window
+  opens when you come back to OctoMX.`) says it, the window opens when the main window comes back or the message
+  is clicked. The window has the tick box `Ask this for every torrent of several files`, the setting
+  `transfers/askTorrentFiles` (default on; Settings ▸ File Transfers ▸ Downloads `Ask which files of a torrent
+  of several files to download`). Off: as before 6.10. A request for the whole torrent while a download of it
+  wants some of its files (Search, Download on the torrent's row) asks first too: the window opens with the
+  files it would want ticked, and nothing is added before OK; a request for a torrent whose row waits opens
+  that row's window. Not asked: rows restored at a start, a torrent the engine promotes or adds itself, a
+  stream, and the local API (docs/API.md), which keeps its behaviour.
+  **The window** `Select Files To Download` (560 x 450 at 100 %): the files in their folders (the folder every
+  file is in, the torrent's own, is not a row; a folder ticks and unticks its files and shows partly ticked;
+  large lists open with their folders closed), `Filter by name` (shows the files whose path contains the
+  text; Select All and Select None act on the files shown), a click on `File` or `Bytes` sorts (sizes start
+  with the largest; a second click reverses), the line `2 of 3 files selected, 4.29 MB; 120 GB free on the
+  target disk` (`; only 3.1 GB free on the target disk` when the ticked files do not fit), files that are
+  here already (italic, ticked, their bytes not counted: `... to download (8.79 KB here already)`), a free
+  line under it for the callers' tick boxes, OK disabled while nothing is ticked. 20,000 files open in about
+  0.1 s.
+* **What a torrent of several files leaves on the disk, and more of its files later** [after-files] (owner,
+  6.02: a season torrent, all files but two unticked while it ran; after it completed the folder held the
+  two files, a 5.56 MB piece of a video, small subtitle files and every other file at 0 bytes, all of them
+  in Shared Files, and there was no way to get more of its files). Since 6.10:
+  **The disk.** When the row completes, the files of its torrent that it does not want and that are not
+  complete are deleted for good (not to the trash: a fragment is worth nothing), with the folders of the
+  torrent that are empty then; the pieces they share with the wanted files stay in the torrent's part file,
+  so the wanted files stay complete, seeded and whole after a recheck and after a start. A file is deleted
+  only when (a) this download made it (the record taken when the torrent's metadata came: which of its files
+  were on the disk before; not the name), (b) it is not complete by the torrent's own count, (c) its size and
+  time are still what OctoMX last saw written (stored with the row before the delete; a later start deletes
+  only a file that is still so), (d) no other download claims it and the library does not list it, (e) no
+  link or junction on the way below the save folder, and it is strictly below that folder, a plain file, not
+  larger than the torrent's file. Anything not known: it stays, withheld from sharing as above. Rows of 6.02
+  recorded no size and time: what they left stays (withheld, not deleted). A complete file that is not
+  wanted is never deleted unless the user asks in Select Files (below). The deletes run on the engine's
+  disposer, off the window's thread; the log says what went and what stays and why.
+  **[after2] What it holds decides** (reviewer, 6.10: a user's own copy of an unticked file, put there while the
+  torrent ran, was taken "as it is"): on top of the rules above a file goes only when this download ever gave it a
+  priority above 0 (stored with the row before libtorrent could write; rows of older versions: nothing goes) and
+  when its content is the torrent's: every piece the torrent has that touches it is on the disk as the torrent
+  verified it (the v1 hash of a piece inside the file, the verified bytes of a piece across its edge), every other
+  byte is zero, at least one piece verified; a 0 byte file goes when the torrent's file is larger, it was wanted and
+  it is still empty. Read and deleted through one descriptor (Linux, macOS: a folder descriptor walked down from the
+  save folder without following a link, the last look on the same descriptor, exactly one hard link, no extended
+  attributes beside the system's labels, the same device, inode, size and times as when libtorrent closed it, at
+  least 2 s later, Linux: not open in another program); Windows: one handle opened alone with delete access (its
+  own file, proven_remove_win.cpp). A read error, a short read, a stop, a v2-only torrent, a piece that libtorrent
+  wrote only in part (data where the torrent has no piece): the file stays, withheld from sharing. The complete
+  files of the tick box: the same content check, of the torrent's size and as the window showed them.
+  **Select Files... on a completed row** (Transfers, the row's menu): the window shows the files the row
+  wants ticked, the complete ones among them marked (italic, `here already, complete`, not counted in what
+  will be downloaded); Select All / Select None; OK downloads what was added (the row goes back to
+  downloading; the files that are here are not fetched again). Also after a start of the program. Under the
+  totals, while complete files are unticked: `<n> unticked file(s) complete (<size>): delete them from the
+  disk`, not ticked by default (they stay on the disk and shared); ticked, OK deletes them by the rules
+  above (a complete file of the user's, of a torrent seeded in place or not made by this download stays).
+  Double click on a completed row keeps its meaning (opens the file).
+  **Shared Files: Other Files Of This Torrent...** (one row; a file or folder of a torrent of several files
+  that came through OctoMX): its row in Transfers: the same window as Select Files there; its row cleared:
+  the torrent's file list as stored when the row completed or left the list (`torrent-origins.json` in the
+  profile: info hash, name, folder, files, a magnet link; the newest 300), the files of it the library lists
+  ticked and marked; OK downloads the ticked files that are not here into the same folder (a new row of the
+  torrent wanting them; what is here is checked, not fetched). A file of no such torrent has no entry. A
+  torrent that 6.02 completed and cleared has no stored list: the entry is not shown for its files.
 * **The name OctoMX** [ren-1] (owner: "as a name I choose OctoMX"; "OctoMX is the only version and
   name we use"): every place where the program names itself says OctoMX (title `OctoMX v6.00`,
   `About OctoMX...`, `Exit OctoMX`, message box titles, the `OctoMX Peer Network` tabs and pages, the
@@ -2165,13 +2317,32 @@ Fidelity checks must treat these as intentional (the classic forms stay reachabl
   planned) the new colour `colors/progressActive` (`#00FF00`, the transferring green of the original WinMX;
   light theme `#2EA02E`; Settings ▸ Appearance ▸ Transfers Window ▸ `Parts Arriving Now`, which made that page
   two columns, so `Finding Sources / Connecting` is now `Finding / Connecting`), missing parts the bar
-  background, and a column whose cells are only partly verified one intermediate tone, a third of the way
-  from the background to the bar colour (dark `#002B55`, light `#AAC5E5`): never drawn full while a byte is
-  missing, never empty while a byte is there. A column that touches a cell in progress is drawn green, so a
+  background, and a column whose cells are only partly verified one of 7 flat tones by its verified share
+  [bar-1] (1 to 14 % the first, ... 86 to 99 % the seventh; the tones cut the mix of the background and the
+  bar colour at 1/8 ... 7/8 of the way a person sees, CIELAB distance, in the user's own colours too: dark
+  `#000F1D #001B36 #002A53 #003A73 #004A94 #005BB6 #006DDA`, light `#DDE8F4 #BBD0EA #9ABAE0 #79A3D6
+  #598DCB #3977C2 #1C63B9`; before bar-1 one tone, a third of the way, for every share, so a torrent,
+  whose parts come from all over the file, looked the same at 10 % and at 80 %): never drawn full while a
+  byte is missing, never empty while a byte is there. A column that touches a cell in progress is drawn green, so a
   single part in progress stays visible at any width. The percentage (or, for a paused, queued, waiting or
   checked download that has data, its status text in its state colour) stays centred in the bar, inverted
-  as before: the text colour over the missing and partly there parts, the background colour over the
-  verified parts and the outline, black (light theme) / background colour (dark theme) over the green.
+  as before: the text colour over the missing parts, the background colour over the verified parts and the
+  outline, black (light theme) / background colour (dark theme) over the green. [bar-1] Over the tones at
+  most two colours per bar, chosen for the parts under the text: the classic pair while it reads at 4.5:1
+  (or as well as over the classic parts, with the user's own colours), else the pair of the text colour,
+  the background colour, black and white that reads best, one over the parts nearer the background and one
+  over those nearer the bar colour (dark theme: white and black, light theme: black and white; at least
+  4.5:1 over every part in both themes, checked by calculation for every set of parts in tst_piece_bar).
+  [bar-1] Under the map, a progress line as in eMule's bar (owner: "it's not clear from the bar that we're
+  at 41 %"): 2 design px high along the bottom of the bar, one chrome line of the background above it, the
+  bar colour from the left edge to the percentage, the background after it: the whole download at one
+  look, the map above it says which parts. Along the bottom because the centred percentage does not reach
+  it at 125 and 150 % (along the top the digits reached into it at every scale); at 100 % the bar's inside
+  is 10 px and the digits 8, so their last row lies on the line's first, in the colour that reads there. No
+  line where the bar has no map (it fills from the left already) or at 100 %; at 1 % at least one pixel,
+  at 99 % one pixel short of the end. The status tool tip of such a row has one more line: `The line along
+  the bottom is the whole download; above it, the full colour is complete, fainter shades are partly
+  complete, green is arriving now and the background is missing.`
   Deviations from the classic look, and why: the bar is no longer 68 px but the column's width; it shows
   where the data is instead of how much; one more colour (green) for "arriving now" and one derived tone for
   "partly there" (one tone, not a gradient: every column stays one flat colour, so the inverted text keeps
@@ -2208,7 +2379,19 @@ Fidelity checks must treat these as intentional (the classic forms stay reachabl
   else is in it, else its files and the folders they leave empty), with its resume data and its record
   in the profile; files that were there before the download, a row that only points to a library file
   (`Complete (already in your library)`) and a finished file whose size changed since are never deleted
-  (the question names them). The classic `Confirm File Delete` (`Are you sure you want to send ... to
+  (the question names them). [del-1] What goes is decided when the files are free (a torrent: once it has left
+  libtorrent's session, so a file libtorrent made after the click goes too; when that takes more than 10 s, what is
+  there goes then and the files are looked at once more when it has), not at the click, and the files go on a thread
+  of their own (one delete after the other; the folder the download made goes as one item): the row leaves the list
+  at once, the window is never held, and until the files are gone the library
+  neither hashes nor offers them. A delete not finished when OctoMX closes (`<profile>/pending-deletes.json`) is
+  finished at the next start. [del2] When in doubt, the file stays: a delete whose list holds a path that is empty,
+  absolute or outside the download's folder deletes nothing; it never takes a folder at a file's path, a file below
+  a symbolic link or junction, nor a file another download claims; once it has looked at the files it takes each only
+  while it is exactly as it was then (size and time), also on the retry and at the next start; a second look (after
+  the fallback) and the next start without such a look take only files not modified after the torrent left or the
+  delete was written down (5 s allowance); the next start finishes only deletes written on this computer within 7
+  days. The classic `Confirm File Delete` (`Are you sure you want to send ... to
   the Recycle Bin?` `Yes` / `No`) and the setting `Confirm cancel` are gone: this question replaces both.
   `Clear Complete` (and the automatic clearing of finished downloads) keeps its classic meaning: it tidies
   the list, never asks and never deletes a file; the upload buttons never touch the shared files. Del on
@@ -2317,7 +2500,10 @@ Fidelity checks must treat these as intentional (the classic forms stay reachabl
   that network (every row of the uploads list is one upload to one user; its tool tip says so). BitTorrent lists one
   row per peer we sent pieces to while it still wants pieces (`Queued` while our choker serves other peers); it ends
   15 s after the peer stopped wanting pieces or at once when it leaves, and a later upload to the same peer is a new
-  row.
+  row. [iss-48] (issue #48) On such a BitTorrent row `Down Speed` is that peer's own too: how fast it sends to us now
+  (libtorrent's payload download rate of that peer); the uploads of the other networks know no such figure and show
+  the file's. `Uploaded (session)`, `Uploaded (total)` and `Ratio` stay the file's on every row. The header's tool tip
+  of `Down Speed` in the uploads list says both.
 * **Soulseek** [slsk-1]: Settings ▸ Other Networks ▸ Soulseek. Group `Soulseek Network`: `Enable Soulseek` (on),
   `User name`, `Password` (dots), a text that says where the account comes from (the first login with a name
   nobody has creates it) and that a lost password cannot be replaced, `Server`, the button `Log In` with the
@@ -2327,6 +2513,9 @@ Fidelity checks must treat these as intentional (the classic forms stay reachabl
   `Log In` or the Networks page's Connect. The row on the Networks page says `Needs a user name and a password
   (Settings, Soulseek)` instead of `Disabled`. Search: `Soulseek` in the network menu and column; source rows show the
   user's speed and free slots. Private messages, Whois, Browse, Hotlist and Ignore work for its users; no rooms.
+  [share-gnut] What others see of a shared file there is its whole folder path below the share: `OctoMX\`, the
+  shared folder's own name and every folder under it (never the part of the path above the shared folder), in
+  search results, in Browse and in the transfer; no text on the page says so.
 * **I2P** [i2p-1] (issue #21; off by default, nothing below is shown in the menus while it is off):
   * Networks page, Connection Status box: a third line `I2P: Off` / `Starting` / `Connecting to the I2P network` / `Ready`
     / the reason of an error.

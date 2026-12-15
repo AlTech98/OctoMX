@@ -239,7 +239,10 @@ QStringList knownNames(Core *core)
             add(t.name);
             l << t.savePath;
             if (t.files.size() <= 200)
-                for (const BundleFile &f : t.files) add(f.path);
+                for (const BundleFile &f : t.files) {
+                    add(f.path);
+                    if (const QString n = QDir::toNativeSeparators(f.path); n != f.path) add(n);   // as the log has it on Windows
+                }
             user(t.peer);
             for (const TransferSource &s : t.sources) user(s.user);
         }

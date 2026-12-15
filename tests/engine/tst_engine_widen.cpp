@@ -28,11 +28,33 @@
 #include "bt_node.h"
 #include "engine_env.h"
 #include "torrent_files.h"
+#include "core/engine/disposer.h"
+#include <cstdio>
+#ifdef Q_OS_WIN   // [win-604] MoveFileExW
+#include <windows.h>
+#endif
 
 using namespace mx;
 using namespace mx::etest;
 
 namespace {
+
+// [win-604] a new file put over an existing one, as a copy program does: std::rename refuses an existing target on
+// Windows, MoveFileEx replaces it (also one libtorrent holds open: it shares delete)
+unsigned long g_renameError = 0;   // Windows: GetLastError() of the last renameOver that failed
+bool renameOver(const QString &from, const QString &to)
+{
+#ifdef Q_OS_WIN
+    if (MoveFileExW(reinterpret_cast<LPCWSTR>(QDir::toNativeSeparators(from).utf16()),
+                    reinterpret_cast<LPCWSTR>(QDir::toNativeSeparators(to).utf16()), MOVEFILE_REPLACE_EXISTING))
+        return true;
+    g_renameError = GetLastError();
+    return false;
+#else
+    return std::rename(QFile::encodeName(from).constData(), QFile::encodeName(to).constData()) == 0;
+#endif
+}
+
 
 const QString kTorrentName = QStringLiteral("Sample Show Season 1");
 const QStringList kFiles = {QStringLiteral("Sample Show 1x01 Pilot.bin"), QStringLiteral("Sample Show 1x02 Second.bin"),
@@ -207,7 +229,8 @@ QStringList &lines()
 QtMessageHandler g_prev = nullptr;
 void keep(QtMsgType type, const QMessageLogContext &ctx, const QString &msg)
 {
-    if (msg.contains(QLatin1String("names decided"))) {
+    if (msg.contains(QLatin1String("names decided")) || msg.contains(QLatin1String("unwanted files stay"))
+        || msg.contains(QLatin1String("unwanted files removed for good"))) {
         QMutexLocker lock(&mutex());
         lines() << msg;
     }
@@ -414,11 +437,20 @@ private slots:
     void selectAllInTransfers();
     void insideWithOtherNetworksThenWhole();
     void widenThenUntick();
+    void tickUntickBeforeMade();   // [iss-47] round 3
     void wantedBeforeMetadata();
     void untickKeeps_data();
     void untickKeeps();
     void fileIntoPausedRow();
     void fileIntoRowWithoutPeers();
+    void untickedFragmentsNotShared_data();
+    void untickedFragmentsNotShared();
+    void untickedFragmentsGo_data();
+    void untickedFragmentsGo();
+    void moreFilesAfterCompletion_data();
+    void moreFilesAfterCompletion();
+    void leftoversByContent_data();
+    void leftoversByContent();
 };
 
 void TstEngineWiden::insideThenWhole_data()
@@ -715,6 +747,45 @@ void TstEngineWiden::widenThenUntick()
     QCOMPARE(rowsOf(r.env, r.f).size(), 1);
 }
 
+// [iss-47] round 3 (seen in widenThenUntick's runs): a file ticked and unticked again before libtorrent's disk job of
+// the tick had made it. The untick found nothing to remove, the job made the file afterwards, and it stayed on the
+// disk, empty. Now it is looked at after the untick and goes once it is there and holds nothing.
+void TstEngineWiden::tickUntickBeforeMade()
+{
+    Rig r(QStringLiteral("widen-quick"), true);
+    QVERIFY(r.up());
+    const int seen = namesDecidedSeen(r.f.tid);
+    r.b.ctl->setRateLimits(20 * 1000, 0);   // still downloading file 1 at the pause (see widenThenUntick)
+    const QString id = r.env.engine->download(selectedRequest(r.f, {1}));
+    QVERIFY(r.peer());
+    QVERIFY2(QTest::qWaitFor([&] { return r.b.be->snapshot(r.f.tid).hasMetadata; }, 60000), qPrintable(describe(r.env, r.f)));
+    QVERIFY2(waitNamesDecided(r.f.tid, seen), "the names of the torrent were not decided");
+    r.env.engine->pause(id);
+    QVERIFY2(waitEvent(QStringLiteral("row paused"), [&] { return r.env.engine->transfer(id).state == TransferState::Paused; }), "the row did not pause");
+    QVERIFY(!QFileInfo::exists(r.fileOnDisk(2)));
+    // ticked and unticked at once: both reach the worker before the disk job of the tick has run
+    r.env.engine->setWantedFiles(id, {1, 2});
+    r.env.engine->setWantedFiles(id, {1});
+    QVERIFY2(waitPriority(r.b.be, r.f.tid, 2, false), "file 2 still wanted in the snapshot");
+    // the tick's disk job makes the file (Linux: one hole of its size) some time after; then it must go
+    QElapsedTimer t;
+    t.start();
+    bool everMade = false;
+    while (t.elapsed() < 8000) {
+        everMade = everMade || QFileInfo::exists(r.fileOnDisk(2));
+        QTest::qWait(50);
+    }
+    qInfo("ticked and unticked: file 2 seen on the disk meanwhile: %s; now: %s; disk: %s", everMade ? "yes" : "no",
+          QFileInfo::exists(r.fileOnDisk(2)) ? "there" : "gone", qPrintable(filesUnder(r.inc).join(QStringLiteral(", "))));
+    QVERIFY2(!QFileInfo::exists(r.fileOnDisk(2)), "a file ticked and unticked before it was made stayed on the disk");
+    r.b.ctl->setRateLimits(0, 0);
+    r.env.engine->resume(id);
+    r.b.ctl->addPeer(r.f.tid, r.a.endpoint());
+    QVERIFY2(QTest::qWaitFor([&] { return r.env.engine->transfer(id).state == TransferState::Completed && r.whole(1); }, 120000),
+             qPrintable(describe(r.env, r.f)));
+    QVERIFY(!QFileInfo::exists(r.fileOnDisk(2)));
+}
+
 // a torrent added for all its files whose wish changes before its metadata came (the files chosen, or "nothing yet"
 // as a fallback to a part file does): when its names are decided it gets that wish at once; before, every file was
 // wanted for a moment, so libtorrent made all of them (Linux: hollow, full size; Windows: empty) and they stayed
@@ -942,4 +1013,608 @@ void TstEngineWiden::fileIntoRowWithoutPeers()
 }
 
 QTEST_MAIN(TstEngineWiden)
+// [hot-603b] The owner's case: the whole torrent started, then all but two files unticked in Select Files while it ran.
+// The unticked file holds a fragment (what came before, and the edges of the pieces it shares with the wanted files):
+// it is never hashed, listed or offered, whatever the row's state, while the two wanted files are shared as before.
+//   finished   the row is finished and listed
+//   restart    the engine starts again without its torrent backend (the time before the torrent's state is known)
+//   cleared    the row was cleared from the list, the files stay (the engine keeps the incomplete files withheld)
+//   upgrade    a 6.02 profile that hashed and offered the fragment: it is withdrawn at the engine's start
+void TstEngineWiden::untickedFragmentsNotShared_data()
+{
+    QTest::addColumn<QString>("mode");
+    for (const char *m : {"finished", "restart", "cleared", "upgrade"}) QTest::newRow(m) << QString::fromLatin1(m);
+}
+
+void TstEngineWiden::untickedFragmentsNotShared()
+{
+    QFETCH(QString, mode);
+    Rig r(QStringLiteral("fragments-") + mode, true, true);
+    r.env.settings.setValue(QString(keys::transfers::ShareCompleted), true);
+    r.env.tuning.dropUnwanted = false;   // [after-files] the fragment stays here (as 6.02 and every file not proven ours)
+    QVERIFY(r.up());
+    r.b.ctl->setRateLimits(300 * 1000, 0);
+    const QString id = r.env.engine->downloadHit(bundleHit(r.f));
+    QVERIFY(!id.isEmpty());
+    QVERIFY(r.peer());
+    // some of the first file came: it is unticked now (Select Files on the running row)
+    QVERIFY2(waitEvent(QStringLiteral("a part of file 0 arrived"), [&] {
+                 const TorrentFile f0 = r.b.be->snapshot(r.f.tid).files.value(0);
+                 return f0.done >= 4 * kPiece;
+             }), qPrintable(describe(r.env, r.f)));
+    r.env.engine->setWantedFiles(id, {1, 2});
+    QVERIFY(waitPriority(r.b.be, r.f.tid, 0, false));
+    r.b.ctl->setRateLimits(0, 0);
+    QVERIFY2(r.env.waitDone(id, 120000), qPrintable(describe(r.env, r.f)));
+    const QString frag = r.fileOnDisk(0);
+    const TorrentFile f0 = r.b.be->snapshot(r.f.tid).files.value(0);
+    qInfo("finished: %s; disk: %s; file 0 done %lld of %lld", qPrintable(describe(r.env, r.f)),
+          qPrintable(filesUnder(r.inc).join(QStringLiteral(", "))), f0.done, f0.size);
+    QVERIFY2(QFileInfo(frag).isFile() && f0.done < f0.size, "the case needs a fragment of file 0 on the disk");
+    // an empty file beside them: nothing to offer either
+    const QString empty = r.inc + QLatin1Char('/') + kTorrentName + QStringLiteral("/Sample Show extra.bin");
+    writeFile(empty, QByteArray());
+    Library *lib = r.env.library.get();
+    auto sharedPath = [&](const QString &p) {
+        for (const SharedFile &sf : lib->sharedFiles())
+            if (QFileInfo(sf.path).absoluteFilePath() == QFileInfo(p).absoluteFilePath()) return true;
+        return false;
+    };
+    auto listedPath = [&](const QString &p) {
+        for (const SharedFile &sf : lib->files())
+            if (QFileInfo(sf.path).absoluteFilePath() == QFileInfo(p).absoluteFilePath()) return true;
+        return false;
+    };
+    QVERIFY2(waitEvent(QStringLiteral("the wanted files shared"), [&] { return sharedPath(r.fileOnDisk(1)) && sharedPath(r.fileOnDisk(2)); }),
+             qPrintable(describe(r.env, r.f)));
+    if (mode == QLatin1String("cleared")) {
+        r.env.engine->clearCompleted();
+        QVERIFY(QTest::qWaitFor([&] { return r.env.engine->transfer(id).id.isEmpty(); }, 10000));
+        QVERIFY2(QFileInfo(frag).isFile(), "the fragment stays on the disk when the row is cleared");
+    } else if (mode == QLatin1String("restart")) {
+        r.env.engineDown(true);
+        lib->setBusyPaths({});   // nothing of the old engine is left
+        r.env.engineUp(nullptr, nullptr);   // its torrent's state is not known
+    } else if (mode == QLatin1String("upgrade")) {
+        // what 6.02 did: the finished row made nothing busy, the scan hashed the fragment and every network got it
+        r.env.engineDown(true);
+        lib->setBusyPaths({});
+        lib->rescan();
+        QVERIFY2(waitEvent(QStringLiteral("the fragment hashed and shared as 6.02 did"), [&] { return sharedPath(frag); }), "the 6.02 state was not made");
+        QSignalSpy pushes(lib, &Library::sharedFilesUpdated);
+        r.env.engineUp(r.b.be, r.b.plugin.get());
+        QVERIFY2(!pushes.isEmpty(), "no list went to the networks at the start");
+        bool offered = false;
+        for (const SharedFile &sf : pushes.last().value(0).value<QList<SharedFile>>())
+            offered = offered || QFileInfo(sf.path).absoluteFilePath() == QFileInfo(frag).absoluteFilePath();
+        QVERIFY2(!offered, "the fragment was still in the list the networks got");
+    }
+    lib->rescan();
+    QVERIFY(QTest::qWaitFor([&] { return !lib->isScanning(); }, 30000));
+    QTest::qWait(3000);   // a hash of it would be done now
+    lib->waitIdle(30000);
+    qInfo("%s: shared %s; fragment listed %d shared %d busy %d; empty file listed %d", qPrintable(mode),
+          qPrintable([&] { QStringList l; for (const SharedFile &sf : lib->sharedFiles()) l << QFileInfo(sf.path).fileName(); return l.join(QStringLiteral(", ")); }()),
+          int(listedPath(frag)), int(sharedPath(frag)), int(lib->isBusy(frag)), int(listedPath(empty)));
+    QVERIFY2(!listedPath(frag), "the fragment is listed in Shared Files");
+    QVERIFY2(!sharedPath(frag), "the fragment is offered to the networks");
+    QVERIFY2(!lib->findByHash(hashesOf(readFile(frag), 2), nullptr), "the fragment can be found by its hash");
+    QVERIFY2(!listedPath(empty), "an empty file is listed");
+    QVERIFY2(sharedPath(r.fileOnDisk(1)) && sharedPath(r.fileOnDisk(2)), "the wanted files are not shared any more");
+    if (mode == QLatin1String("restart")) {
+        // the torrent's state comes: the same
+        r.env.engineDown(true);
+        lib->setBusyPaths({});   // as a library that starts anew
+        r.env.engineUp(r.b.be, r.b.plugin.get());
+        QTest::qWait(1500);   // the engine's first second with the torrent's state
+        lib->rescan();
+        QVERIFY(QTest::qWaitFor([&] { return !lib->isScanning(); }, 30000));
+        QTest::qWait(3000);
+        lib->waitIdle(30000);
+        const TorrentSnapshot later = r.b.be->snapshot(r.f.tid);
+        qInfo("the torrent's state after the start: %d files, file 0 done %lld priority %d; row %s", int(later.files.size()),
+              later.files.value(0).done, later.files.value(0).priority, qPrintable(describe(r.env, r.f)));
+        QVERIFY2(!sharedPath(frag) && !listedPath(frag), "the fragment is offered once the torrent's state is known");
+        QVERIFY2(waitEvent(QStringLiteral("the wanted files shared"), [&] { return sharedPath(r.fileOnDisk(1)) && sharedPath(r.fileOnDisk(2)); }), "wanted files");
+    }
+    if (mode == QLatin1String("cleared")) {
+        // and after a restart of the engine (the list is stored in the profile)
+        r.env.engineDown(true);
+        lib->setBusyPaths({});
+        r.env.engineUp(r.b.be, r.b.plugin.get());
+        lib->rescan();
+        QVERIFY(QTest::qWaitFor([&] { return !lib->isScanning(); }, 30000));
+        QTest::qWait(3000);
+        QVERIFY2(!sharedPath(frag) && !listedPath(frag), "the fragment of a cleared row is offered after a restart");
+        // the folder is away for a while (a drive that is not there at a start): the entry stays, and holds when it is back
+        const QString folder = r.inc + QLatin1Char('/') + kTorrentName;
+        QVERIFY(QDir().rename(folder, folder + QStringLiteral(" away")));
+        r.env.engineDown(true);
+        lib->setBusyPaths({});
+        r.env.engineUp(r.b.be, r.b.plugin.get());   // its look at the list at the start
+        QTest::qWait(1500);
+        QVERIFY(QDir().rename(folder + QStringLiteral(" away"), folder));
+        lib->rescan();
+        QVERIFY(QTest::qWaitFor([&] { return !lib->isScanning(); }, 30000));
+        QTest::qWait(3000);
+        lib->waitIdle(30000);
+        QVERIFY2(!sharedPath(frag) && !listedPath(frag), "the fragment is offered after its folder was away for a while");
+        // the file changes (completed by some other way): it is the user's file now, shared again
+        QFile f(frag);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write(r.f.data.at(0));
+        f.setFileTime(QDateTime::currentDateTime().addSecs(5), QFileDevice::FileModificationTime);
+        f.close();
+        r.env.engineDown(true);   // the check of the kept list at the start
+        lib->setBusyPaths({});
+        r.env.engineUp(r.b.be, r.b.plugin.get());
+        lib->rescan();
+        QVERIFY2(waitEvent(QStringLiteral("the changed file shared"), [&] { return sharedPath(frag); }), "a changed file stays withheld");
+    }
+}
+
+// [after-files] The owner's case again, now for the disk: the files unticked while the torrent ran are gone when the row
+// completes (only what this download made, never a file of the user's), the folder holds exactly the wanted files, and
+// the pieces the gone file shared with them stay: a recheck finds the wanted files complete, a second peer gets them
+// whole from this node alone. A file is deleted only when (a) this download made it (its record, not its name), (b) it
+// is not complete by the torrent's count, (c) at a later start its size and time are what was recorded, (d) nothing
+// else claims it, (e) no link on the way; else it stays, withheld from sharing.
+//   completion  the fragment goes when the row completes; recheck; a peer C fetches the wanted files from B only
+//   hold        a stop between the record and the delete: it goes at the next start (its size and time recorded)
+//   upgrade     a profile of 6.02 (the fragment left at completion, nothing recorded): it stays, not shared
+//   changed     recorded, then its time changed (someone wrote it): it stays
+//   link        recorded, then the torrent's folder became a link to another folder: it stays
+//   userFile    file 0 was on the disk before the download (the user's): it stays
+//   larger      recorded, then the fragment grew beyond the torrent's file (changed by someone): it stays
+//   complete    file 0 was complete and unticked before the row completed: it stays
+//   asked       the same, then the user ticks "delete them" in Select Files: file 0 goes, the wanted files stay whole
+void TstEngineWiden::untickedFragmentsGo_data()
+{
+    QTest::addColumn<QString>("mode");
+    for (const char *m : {"completion", "late", "chosen", "chosenSome", "hold", "upgrade", "changed", "link", "userFile", "larger", "complete", "asked"})
+        QTest::newRow(m) << QString::fromLatin1(m);
+}
+
+void TstEngineWiden::untickedFragmentsGo()
+{
+    QFETCH(QString, mode);
+    auto is = [&](const char *m) { return mode == QLatin1String(m); };
+#ifdef Q_OS_WIN   // [win-604]
+    if (is("link")) QSKIP("Windows: QFile::link makes a shortcut (.lnk), not a link the path goes through; junctions are checked on real Windows");
+#endif
+    Rig r(QStringLiteral("fragments-go-") + mode, true, true);
+    // complete: not shared, so that only rule (b) keeps file 0 (a file the library lists stays by rule (d) too)
+    r.env.settings.setValue(QString(keys::transfers::ShareCompleted), mode != QLatin1String("complete"));
+    const bool old602 = is("upgrade");
+    const bool held = is("hold") || is("changed") || is("link") || is("larger");
+    r.env.tuning.dropUnwanted = !old602;
+    r.env.tuning.dropHold = held;
+    r.env.tuning.dropLateLooks = is("late") ? 2 : 0;   // the backend says "finished" only after the completion: nothing went
+    const QString frag = r.fileOnDisk(0);
+    // the user's: a file of the torrent's name and size that was there before (libtorrent takes it and writes into it), and
+    // a file of the user's in the torrent's folder
+    const QString notes = r.inc + QLatin1Char('/') + kTorrentName + QStringLiteral("/Sample Show notes.txt");
+    if (is("userFile")) {
+        writeFile(frag, randomBytes(kSizes.at(0), 4711));
+        writeFile(notes, QByteArrayLiteral("notes"));
+    }
+    QVERIFY(r.up());
+    r.b.ctl->setRateLimits(300 * 1000, 0);
+    const QString id = r.env.engine->downloadHit(bundleHit(r.f), QString(), is("chosen") || is("chosenSome"));
+    QVERIFY(!id.isEmpty());
+    QVERIFY(r.peer());
+    // the files chosen in the question window, as every torrent of several files starts, and only unticked after it (a file
+    // ticked later is recorded by the widening): every file, or files 0 and 1
+    if (is("chosen") || is("chosenSome")) {
+        QVERIFY2(waitEvent(QStringLiteral("the row waits for the choice"), [&] { return r.env.engine->transfer(id).chooseFiles == 2; }, 60000),
+                 qPrintable(describe(r.env, r.f)));
+        r.env.engine->setWantedFiles(id, is("chosen") ? QList<int>{0, 1, 2} : QList<int>{0, 1});
+        QVERIFY(waitPriority(r.b.be, r.f.tid, 0, true));
+        r.b.ctl->addPeer(r.f.tid, r.a.endpoint());
+    }
+    if (is("chosenSome")) {
+        QVERIFY2(waitEvent(QStringLiteral("a part of file 0 arrived"), [&] { return r.b.be->snapshot(r.f.tid).files.value(0).done >= 4 * kPiece; }),
+                 qPrintable(describe(r.env, r.f)));
+        r.env.engine->setWantedFiles(id, {1});
+        QVERIFY(waitPriority(r.b.be, r.f.tid, 0, false));
+        r.b.ctl->setRateLimits(0, 0);
+        QVERIFY2(r.env.waitDone(id, 120000), qPrintable(describe(r.env, r.f)));
+        QVERIFY2(waitEvent(QStringLiteral("the fragment gone"), [&] { return !QFileInfo::exists(frag); }, 30000),
+                 qPrintable(filesUnder(r.inc + QLatin1Char('/') + kTorrentName).join(QStringLiteral(", "))));
+        QVERIFY(r.whole(1));
+        return;
+    }
+    if (is("complete") || is("asked")) {   // file 0 alone first, complete; then 1 and 2 instead
+        r.env.engine->setWantedFiles(id, {0});
+        QVERIFY(waitPriority(r.b.be, r.f.tid, 1, false));
+        r.b.ctl->setRateLimits(0, 0);
+        QVERIFY2(r.env.waitDone(id, 120000), qPrintable(describe(r.env, r.f)));
+        QVERIFY(r.whole(0));
+        r.env.engine->setWantedFiles(id, {1, 2});
+        QVERIFY(waitPriority(r.b.be, r.f.tid, 0, false));
+        QVERIFY(waitEvent(QStringLiteral("the row runs again"), [&] { return r.env.engine->transfer(id).state != TransferState::Completed; }, 10000));
+        QVERIFY2(r.env.waitDone(id, 120000), qPrintable(describe(r.env, r.f)));
+    } else {
+        QVERIFY2(waitEvent(QStringLiteral("a part of file 0 arrived"), [&] { return r.b.be->snapshot(r.f.tid).files.value(0).done >= 4 * kPiece; }),
+                 qPrintable(describe(r.env, r.f)));
+        r.env.engine->setWantedFiles(id, {1, 2});
+        QVERIFY(waitPriority(r.b.be, r.f.tid, 0, false));
+        r.b.ctl->setRateLimits(0, 0);
+        QVERIFY2(r.env.waitDone(id, 120000), qPrintable(describe(r.env, r.f)));
+    }
+    const QString folder = r.inc + QLatin1Char('/') + kTorrentName;
+    const QStringList onlyWanted = {kFiles.at(1) + QLatin1Char(' ') + QString::number(kSizes.at(1)), kFiles.at(2) + QLatin1Char(' ') + QString::number(kSizes.at(2))};
+    auto wantedWhole = [&] { return r.whole(1) && r.whole(2); };
+    // libtorrent has every piece of the wanted files again (the shared ones written back after the check)
+    auto seedOfWanted = [&] {
+        const TorrentSnapshot sn = r.b.be->snapshot(r.f.tid);
+        return sn.finished && sn.files.value(1).done == kSizes.at(1) && sn.files.value(2).done == kSizes.at(2) && sn.state != TransferState::Verifying;
+    };
+    Library *lib = r.env.library.get();
+    auto sharedPath = [&](const QString &p) {
+        for (const SharedFile &sf : lib->sharedFiles())
+            if (QFileInfo(sf.path).absoluteFilePath() == QFileInfo(p).absoluteFilePath()) return true;
+        return false;
+    };
+    // A goes at once: a piece B lost could not come back from the network, only from what B kept
+    if (!is("complete") && !is("userFile")) r.a.be->removeTorrent(r.f.tid, false);
+    qInfo("completed: disk %s", qPrintable(filesUnder(folder).join(QStringLiteral(", "))));
+    if (old602 || held) {   // the fragment is there after the completion; the engine starts again
+        QTest::qWait(4000);
+        QVERIFY2(QFileInfo(frag).isFile(), "the case needs the fragment after the completion");
+        r.env.engineDown(true);
+        if (is("larger")) {
+            QFile f(frag);
+            QVERIFY(f.open(QIODevice::Append));
+            f.write(QByteArray(100, 'x'));
+            f.close();
+        } else if (is("changed")) {   // the same size, another time: written by someone
+            QFile f(frag);
+            QVERIFY(f.open(QIODevice::ReadWrite));
+            QVERIFY(f.setFileTime(QFileInfo(frag).lastModified().addSecs(-3600), QFileDevice::FileModificationTime));
+            f.close();
+        } else if (is("link")) {   // the torrent's folder now a link to a folder elsewhere (its files as they were)
+            const QString away = r.env.root + QStringLiteral("/elsewhere");
+            QVERIFY(QDir().mkpath(away));
+            QVERIFY(QDir().rename(folder, away + QLatin1Char('/') + kTorrentName));
+            QVERIFY(QFile::link(away + QLatin1Char('/') + kTorrentName, folder));
+        }
+        r.env.tuning.dropUnwanted = true;
+        r.env.tuning.dropHold = false;
+        lib->setBusyPaths({});
+        r.env.engineUp(r.b.be, r.b.plugin.get());
+    }
+    if (is("completion") || is("late") || is("chosen") || is("hold") || is("asked")) {
+        const int checks0 = r.b.be->snapshot(r.f.tid).checksDone;
+        if (is("asked")) {
+            QTest::qWait(3000);
+            QVERIFY2(r.whole(0), "file 0 complete and kept until the user asks");
+            r.env.engine->dropCompleteUnwanted(id, r.env.engine->unwantedFileStamps(id));
+        }
+        QVERIFY2(waitEvent(QStringLiteral("the fragment gone"), [&] { return !QFileInfo::exists(frag); }, 30000),
+                 qPrintable(filesUnder(folder).join(QStringLiteral(", "))));
+        // the check that follows the removal ended, and the shared pieces are back
+        QVERIFY2(waitEvent(QStringLiteral("the wanted files seeded whole again"), [&] { return r.b.be->snapshot(r.f.tid).checksDone > checks0 && seedOfWanted(); }, 60000),
+                 qPrintable(describe(r.env, r.f)));
+        QCOMPARE(filesUnder(folder), onlyWanted);
+        QVERIFY(wantedWhole());
+        QCOMPARE(r.env.engine->transfer(id).state, TransferState::Completed);
+        // a recheck: still complete, nothing missing
+        const int checks = r.b.be->snapshot(r.f.tid).checksDone;
+        r.b.be->recheck(r.f.tid);
+        QVERIFY(waitEvent(QStringLiteral("the recheck ended"), [&] { return r.b.be->snapshot(r.f.tid).checksDone > checks; }, 60000));
+        QVERIFY2(waitEvent(QStringLiteral("complete after the recheck"), seedOfWanted, 30000), qPrintable(describe(r.env, r.f)));
+        QCOMPARE(filesUnder(folder), onlyWanted);
+        if (is("completion")) {
+            // a peer C gets the wanted files from B alone (A is gone), the pieces B shared with the gone file included
+            BtNode c(r.env.root + QStringLiteral("/nodeC"));
+            QVERIFY(c.start());
+            QString err;
+            const QString cdir = r.env.root + QStringLiteral("/nodeC-files");
+            QVERIFY(!c.be->addTorrent(QString(), r.f.tor, cdir, false, {1, 2}, &err).isEmpty());
+            QVERIFY(QTest::qWaitFor([&] { return c.be->torrents().contains(r.f.tid); }, 30000));
+            c.ctl->addPeer(r.f.tid, r.b.endpoint());
+            QVERIFY2(waitEvent(QStringLiteral("C has the wanted files"), [&] { return c.be->snapshot(r.f.tid).finished; }, 120000),
+                     qPrintable(QStringLiteral("C: %1 of %2").arg(c.be->snapshot(r.f.tid).totalDone).arg(c.be->snapshot(r.f.tid).totalSize)));
+            QCOMPARE(readFile(cdir + QLatin1Char('/') + kTorrentName + QLatin1Char('/') + kFiles.at(1)), r.f.data.at(1));
+            QCOMPARE(readFile(cdir + QLatin1Char('/') + kTorrentName + QLatin1Char('/') + kFiles.at(2)), r.f.data.at(2));
+            c.be->removeTorrent(r.f.tid, false);
+        }
+        // the engine and libtorrent start again (B anew on its profile: its resume data and part file): nothing comes back,
+        // the row is complete, the torrent finished without "missing files"
+        r.env.engineDown(true);
+        pluginGoes(r.b.plugin.get());
+        r.b.plugin.reset();
+        BtNode b2(r.env.root + QStringLiteral("/nodeB"), true);
+        QVERIFY(b2.start());
+        QVERIFY(QTest::qWaitFor([&] { return b2.be->torrents().contains(r.f.tid); }, 30000));
+        r.env.engineUp(b2.be, b2.plugin.get());
+        auto seedB2 = [&] {
+            const TorrentSnapshot sn = b2.be->snapshot(r.f.tid);
+            return sn.finished && sn.files.value(1).done == kSizes.at(1) && sn.files.value(2).done == kSizes.at(2);
+        };
+        QVERIFY2(waitEvent(QStringLiteral("finished after libtorrent's restart"), seedB2, 60000), qPrintable(describe(r.env, r.f)));
+        QTest::qWait(6000);
+        QVERIFY2(b2.be->snapshot(r.f.tid).errorText.isEmpty(), qPrintable(b2.be->snapshot(r.f.tid).errorText));
+        QVERIFY(seedB2());
+        const int checks2 = b2.be->snapshot(r.f.tid).checksDone;   // and a recheck from the files and the part file
+        b2.be->recheck(r.f.tid);
+        QVERIFY(waitEvent(QStringLiteral("the recheck after the restart ended"), [&] { return b2.be->snapshot(r.f.tid).checksDone > checks2; }, 60000));
+        QVERIFY2(waitEvent(QStringLiteral("complete after that recheck"), seedB2, 30000), qPrintable(describe(r.env, r.f)));
+        QCOMPARE(filesUnder(folder), onlyWanted);
+        QCOMPARE(r.env.engine->transfer(id).state, TransferState::Completed);
+        r.env.engineDown(true);
+        return;
+    }
+    // never removed
+    const qint64 sizeBefore = QFileInfo(frag).size();
+    const QDateTime timeBefore = QFileInfo(frag).lastModified();
+    QTest::qWait(12000);   // two looks of a finished row and the completion
+    qInfo("%s: disk %s", qPrintable(mode), qPrintable(filesUnder(folder).join(QStringLiteral(", "))));
+    QVERIFY2(QFileInfo(frag).isFile(), "a file that is not proven ours was removed");
+    if (is("userFile")) QVERIFY2(QFileInfo(notes).isFile(), "a file of the user's in the torrent's folder was removed");
+    QCOMPARE(QFileInfo(frag).size(), sizeBefore);
+    QCOMPARE(QFileInfo(frag).lastModified(), timeBefore);
+    QVERIFY(wantedWhole());
+    if (is("complete")) {
+        QVERIFY(r.whole(0));
+    } else if (!is("userFile")) {   // an incomplete file that stays: never offered
+        lib->rescan();
+        QTest::qWait(3000);
+        QVERIFY2(!sharedPath(frag), "a fragment that stays is shared");
+    }
+}
+
+// [after-files] More files of a completed row, "another file (or many or all)": Select Files on the completed row (as the
+// Transfers page gives it: TransferInfo::files with what it wants and what is here) adds files; the row downloads them,
+// the files that are here are not fetched again and stay shared.
+//   listed   the row as it completed
+//   restart  after a start of the engine (the row has no store then: its files come from the record and the backend)
+void TstEngineWiden::moreFilesAfterCompletion_data()
+{
+    QTest::addColumn<QString>("mode");
+    QTest::newRow("listed") << QStringLiteral("listed");
+    QTest::newRow("restart") << QStringLiteral("restart");
+}
+
+void TstEngineWiden::moreFilesAfterCompletion()
+{
+    QFETCH(QString, mode);
+    Rig r(QStringLiteral("more-files-") + mode, false, true);
+    r.env.settings.setValue(QString(keys::transfers::ShareCompleted), true);
+    QVERIFY(r.up());
+    const QString id = r.env.engine->download(selectedRequest(r.f, {1}));
+    QVERIFY(!id.isEmpty());
+    QVERIFY(r.peer());
+    QVERIFY2(r.env.waitDone(id, 120000), qPrintable(describe(r.env, r.f)));
+    QVERIFY(r.whole(1));
+    if (mode == QLatin1String("restart")) {
+        r.env.engineDown(true);
+        r.env.engineUp(r.b.be, r.b.plugin.get());
+        QVERIFY(QTest::qWaitFor([&] { return r.env.engine->transfer(id).state == TransferState::Completed; }, 10000));
+    }
+    // what Select Files shows: file 1 wanted and here, 0 and 2 not wanted and not here
+    const TransferInfo t = r.env.engine->transfer(id);
+    QStringList shown;
+    for (const BundleFile &b : t.files)
+        shown << QStringLiteral("%1:%2:%3").arg(b.index).arg(b.wanted ? QStringLiteral("wanted") : QStringLiteral("-"))
+                     .arg(b.size > 0 && b.done >= b.size ? QStringLiteral("here") : QStringLiteral("-"));
+    qInfo("Select Files shows: %s", qPrintable(shown.join(QLatin1Char(' '))));
+    QCOMPARE(shown.join(QLatin1Char(' ')), QStringLiteral("0:-:- 1:wanted:here 2:-:-"));
+    // the user ticks all: the row downloads 0 and 2, 1 is not fetched again and stays shared
+    SharedFile sf;
+    QVERIFY(QTest::qWaitFor([&] { return r.env.library->findByHash(hashesOf(r.f.data.at(1), 2), &sf); }, 30000));
+    const qint64 upBefore = r.settledUploadByA();
+    r.env.engine->setWantedFiles(id, {});
+    QVERIFY2(QTest::qWaitFor([&] { return r.env.engine->transfer(id).state != TransferState::Completed; }, 10000) || r.whole(0),
+             qPrintable(describe(r.env, r.f)));
+    QVERIFY2(QTest::qWaitFor([&] { return r.env.engine->transfer(id).state == TransferState::Completed && r.whole(0) && r.whole(2); }, 120000),
+             qPrintable(describe(r.env, r.f)));
+    const qint64 up = r.settledUploadByA() - upBefore;
+    qInfo("A sent %lld bytes for files 0 and 2 (%lld bytes)", up, kSizes.at(0) + kSizes.at(2));
+    QVERIFY(r.whole(1));
+    QVERIFY2(up <= kSizes.at(0) + kSizes.at(2) + 4LL * kPiece, "the file that was here was fetched again");
+    QCOMPARE(rowsOf(r.env, r.f).size(), 1);
+    // Shared Files, Other Files Of This Torrent...: a file finds its torrent through the row, after Clear and after a
+    // start through what was stored (its folder, its files and a link of it)
+    TorrentOrigin o = r.env.engine->torrentOfPath(r.fileOnDisk(1));
+    QVERIFY(o.found);
+    QCOMPARE(o.rowId, id);
+    QCOMPARE(o.fileIndex, 1);
+    QCOMPARE(r.env.engine->torrentOfPath(r.inc + QLatin1Char('/') + kTorrentName).fileIndex, -1);
+    QVERIFY(!r.env.engine->torrentOfPath(r.inc + QStringLiteral("/Big Buck Bunny.bin")).found);
+    r.env.engine->clearCompleted();
+    QVERIFY(QTest::qWaitFor([&] { return rowsOf(r.env, r.f).isEmpty(); }, 10000));
+    for (int pass = 0; pass < 2; ++pass) {
+        o = r.env.engine->torrentOfPath(r.fileOnDisk(2));
+        QVERIFY2(o.found, pass ? "after a start" : "after Clear");
+        QVERIFY(o.rowId.isEmpty());
+        QCOMPARE(o.fileIndex, 2);
+        QCOMPARE(QString::fromLatin1(o.btih.toHex()), r.f.tid);
+        QCOMPARE(o.files.size(), 3);
+        QCOMPARE(o.saveDir, QDir::cleanPath(r.inc));
+        QVERIFY(o.link.contains(r.f.tid));
+        if (pass == 0) {
+            r.env.engineDown(true);
+            r.env.engineUp(r.b.be, r.b.plugin.get());
+        }
+    }
+}
+
+// [after2] A leftover goes only by what it holds (and only when this download ever wanted it): every byte outside the pieces
+// the torrent has is zero, every had piece is on the disk as the torrent verified it, one at least. The user's own files
+// at those paths stay, byte for byte. Each "stays" row deleted the user's file with the rules of after-files.
+//   copySame        the user's own copy of the unticked file, its full size, put there while the torrent runs
+//   copySmaller     the same, 100 KB
+//   openElsewhere   a real fragment that another program has open at the delete: it stays (Linux: the lease; Windows:
+//                   opened alone), on a Mac it goes
+//   changedWhile    a real fragment that is written while it is read: it stays
+//   zeroEdgeHad     an empty file put at the path of a file it wanted, where the torrent has the piece it shares with
+//                   file 1: libtorrent cannot read that piece back, nothing is released, it stays (the empty file
+//                   that goes is a row of engine_delete contentRule)
+//   tickAfter       the row is complete, the real fragment went; then the user's own copy is put there and the tick box
+//                   asks for the complete unticked files: it stays
+//   widenAfter      a row that wanted file 1 only is complete; the user puts their own file 0 there and ticks file 2:
+//                   file 0 was never wanted by this download: it stays
+//   zeroNeverWanted the same with an empty file of the user's
+//   unfinished      a recorded fragment with data in a piece the torrent does not have (a piece written in part): stays
+//   byteChanged     a recorded fragment with one byte changed inside a piece the torrent has: it stays
+void TstEngineWiden::leftoversByContent_data()
+{
+    QTest::addColumn<QString>("mode");
+    for (const char *m : {"copySame", "copySmaller", "openElsewhere", "changedWhile", "zeroEdgeHad", "tickAfter", "widenAfter",
+                          "zeroNeverWanted", "unfinished", "byteChanged"})
+        QTest::newRow(m) << QString::fromLatin1(m);
+}
+
+void TstEngineWiden::leftoversByContent()
+{
+    QFETCH(QString, mode);
+    auto is = [&](const char *m) { return mode == QLatin1String(m); };
+    Rig r(QStringLiteral("by-content-") + mode, true, true);
+    r.env.settings.setValue(QString(keys::transfers::ShareCompleted), false);
+    const bool held = is("unfinished") || is("byteChanged");
+    const bool never = is("widenAfter") || is("zeroNeverWanted");
+    r.env.tuning.dropHold = held;
+    const QString frag = r.fileOnDisk(0);
+    const QString folder = r.inc + QLatin1Char('/') + kTorrentName;
+    // the user's file put at a path as a copy does (a new file renamed over it; libtorrent keeps what it has open)
+    auto putUserFile = [&](const QByteArray &bytes) {
+        const QString tmp = frag + QStringLiteral(".user");
+        writeFile(tmp, bytes);
+        return renameOver(tmp, frag);
+    };
+    QVERIFY(r.up());
+    r.b.ctl->setRateLimits(300 * 1000, 0);
+    const QString id = never ? r.env.engine->download(selectedRequest(r.f, {1})) : r.env.engine->downloadHit(bundleHit(r.f));
+    QVERIFY(!id.isEmpty());
+    QVERIFY(r.peer());
+    // [after2] the engine decided (a line saying what stayed or what went), counted from `base`
+    auto decided = [] { return logwait::count(QStringLiteral("unwanted files stay")) + logwait::count(QStringLiteral("removed for good")); };
+    int base = decided();
+    QByteArray user;   // what the user's file holds (empty: the row has no user's file)
+    QFile other(frag);
+    bool hookCalled = false, hookOpened = false;
+    struct HookReset { ~HookReset() { engine::g_contentReadHook = nullptr; } } hookReset;
+    if (never) {
+        r.b.ctl->setRateLimits(0, 0);
+        QVERIFY2(r.env.waitDone(id, 120000), qPrintable(describe(r.env, r.f)));
+        user = is("zeroNeverWanted") ? QByteArray() : randomBytes(kSizes.at(0), 9001);
+        QVERIFY(putUserFile(user));
+        r.b.ctl->setRateLimits(300 * 1000, 0);
+        QTest::qWait(3000);   // what the first completion decided is logged
+        base = decided();
+        r.env.engine->setWantedFiles(id, {1, 2});
+        QVERIFY(waitEvent(QStringLiteral("the row runs again"), [&] { return r.env.engine->transfer(id).state != TransferState::Completed; }, 10000));
+        r.b.ctl->setRateLimits(0, 0);
+        QVERIFY2(r.env.waitDone(id, 120000), qPrintable(describe(r.env, r.f)));
+    } else {
+        QVERIFY2(waitEvent(QStringLiteral("a part of file 0 arrived"), [&] { return r.b.be->snapshot(r.f.tid).files.value(0).done >= 4 * kPiece; }),
+                 qPrintable(describe(r.env, r.f)));
+        r.env.engine->setWantedFiles(id, {1, 2});
+        QVERIFY(waitPriority(r.b.be, r.f.tid, 0, false));
+        const int edge = int((kSizes.at(0) - 1) / kPiece);   // the piece file 0 shares with file 1: libtorrent writes it
+        r.b.ctl->setRateLimits(0, 0);
+        QVERIFY(waitEvent(QStringLiteral("the edge piece is had"), [&] {
+            const QBitArray h = r.b.be->snapshot(r.f.tid).have;
+            return h.size() > edge && h.testBit(edge);
+        }));
+        if (is("copySame")) user = randomBytes(kSizes.at(0), 9002);
+        if (is("copySmaller")) user = randomBytes(100 * 1000, 9003);
+        if (is("copySame") || is("copySmaller") || is("zeroEdgeHad")) {
+            const bool put = putUserFile(user);
+#ifdef Q_OS_WIN
+            // [win-604] libtorrent may hold the fragment open (the edge piece it shares with file 1) without sharing
+            // delete: then no program can put another file over it on Windows, and the case cannot happen there
+            if (!put && (g_renameError == ERROR_SHARING_VIOLATION || g_renameError == ERROR_ACCESS_DENIED))
+                QSKIP(qPrintable(QStringLiteral("Windows: the fragment is open in libtorrent, no file can be put over it (error %1)").arg(g_renameError)));
+#endif
+            QVERIFY2(put, qPrintable(QStringLiteral("error %1").arg(g_renameError)));
+        }
+        if (is("openElsewhere")) QVERIFY(other.open(QIODevice::ReadOnly));
+        if (is("changedWhile"))
+            engine::g_contentReadHook = [&](const QString &) {   // written while it is read (the same bytes, a new time)
+                hookCalled = true;
+                QFile w(frag);
+                if (w.open(QIODevice::ReadWrite)) {
+                    hookOpened = true;
+                    const QByteArray b = w.read(1);
+                    w.seek(0);
+                    w.write(b);
+                }
+            };
+        QVERIFY2(r.env.waitDone(id, 120000), qPrintable(describe(r.env, r.f)));
+    }
+    r.a.be->removeTorrent(r.f.tid, false);
+    if (is("tickAfter")) {
+        QVERIFY2(waitEvent(QStringLiteral("the real fragment gone"), [&] { return !QFileInfo::exists(frag); }, 30000),
+                 qPrintable(filesUnder(folder).join(QStringLiteral(", "))));
+        QTest::qWait(3000);
+        user = randomBytes(kSizes.at(0), 9004);
+        QVERIFY(putUserFile(user));
+        base = decided();
+        r.env.engine->dropCompleteUnwanted(id, r.env.engine->unwantedFileStamps(id));
+    }
+    if (held) {   // recorded and not deleted; then changed in a way size and time do not show
+        QTest::qWait(4000);
+        QVERIFY2(QFileInfo(frag).isFile(), "the case needs the fragment");
+        r.env.engineDown(true);
+        const QBitArray have = r.b.be->snapshot(r.f.tid).have;
+        int hadPiece = -1, holePiece = -1;
+        for (int p = 0; p + 1 < int((kSizes.at(0)) / kPiece); ++p) {
+            if (have.size() > p && have.testBit(p) && hadPiece < 0) hadPiece = p;
+            if (have.size() > p && !have.testBit(p) && holePiece < 0) holePiece = p;
+        }
+        QVERIFY(hadPiece >= 0 && holePiece >= 0);
+        const QDateTime t = QFileInfo(frag).lastModified();
+        {
+            QFile w(frag);
+            QVERIFY(w.open(QIODevice::ReadWrite));
+            if (is("unfinished")) {   // blocks of a piece the torrent does not have
+                w.seek(qint64(holePiece) * kPiece);
+                w.write(QByteArray(4096, char(0x55)));
+            } else {
+                w.seek(qint64(hadPiece) * kPiece + 100);
+                const char c = w.read(1).at(0);
+                w.seek(qint64(hadPiece) * kPiece + 100);
+                w.write(QByteArray(1, char(c ^ 0x01)));
+            }
+            QVERIFY(w.flush());   // written before the time is set back
+            QVERIFY(w.setFileTime(t, QFileDevice::FileModificationTime));
+        }
+        QCOMPARE(QFileInfo(frag).lastModified(), t);   // size and time as recorded: only the content tells
+        user = readFile(frag);
+        r.env.tuning.dropHold = false;
+        r.env.library->setBusyPaths({});
+        base = decided();
+        r.env.engineUp(r.b.be, r.b.plugin.get());
+    }
+    if (never)   // a file never wanted is not asked for at all (no line): as long as a delete takes (with the rule off: 4 s)
+        QTest::qWait(10000);
+    else
+        QVERIFY2(waitEvent(QStringLiteral("the engine decided"), [&] { return decided() > base; }, 30000), "no line on what stays");
+    QTest::qWait(1000);
+    qInfo("%s: disk %s", qPrintable(mode), qPrintable(filesUnder(folder).join(QStringLiteral(", "))));
+#ifdef Q_OS_WIN
+    if (is("changedWhile")) {   // [win-604] removeIfProven reads with share mode 0: the write cannot happen, the fragment goes rightly
+        QVERIFY2(hookCalled, "the read did not start");
+        QVERIFY2(!hookOpened, "another program could open the file for writing while it was read");
+        QVERIFY2(!QFileInfo(frag).isFile(), "the unchanged fragment stayed");
+        QVERIFY(r.whole(1));
+        return;
+    }
+#endif
+#ifdef Q_OS_MACOS
+    if (is("openElsewhere")) {   // no write lease there: a fragment another program only reads goes (its content is the torrent's own)
+        QVERIFY2(!QFileInfo(frag).isFile(), "the fragment stayed");
+        QVERIFY(r.whole(1));
+        return;
+    }
+#endif
+    QVERIFY2(QFileInfo(frag).isFile(), "the file at the path was deleted");
+    if (!user.isNull() || is("zeroNeverWanted")) QCOMPARE(readFile(frag), user);   // the user's bytes, every one
+    QVERIFY(r.whole(1));
+}
+
 #include "tst_engine_widen.moc"
+

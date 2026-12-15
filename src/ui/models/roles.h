@@ -42,6 +42,9 @@ enum ItemRole : int {
     // [ui-i] QColor: the text over the missing part of a progress bar (default: the bar colour); a status
     // text drawn in the bar keeps its state colour there
     BarTextColorRole,
+    // [pubview] bool: elide an overlong text in the middle ("in your share list as Videos\...\Stomp.mp3"), keeping
+    // its start and its end (a path, a file name with its extension)
+    ElideMiddleRole,
     // free for follow-up models
     UserRoleBase = Qt::UserRole + 200,
 };

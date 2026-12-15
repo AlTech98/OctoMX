@@ -20,6 +20,7 @@ add_library(mxnet_bt STATIC
     bt_i2p.cpp
     bt_rename.h
     bt_rename.cpp
+    bt_probe.cpp   # [parent-files]
 )
 target_include_directories(mxnet_bt PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(mxnet_bt

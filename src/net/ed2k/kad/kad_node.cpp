@@ -10,6 +10,7 @@
 #include "../ed2k_util.h"
 #include "mx/log_text.h"
 
+#include <QtCore/QDataStream>
 #include <QtCore/QDir>
 #include <QtCore/QFile>
 #include <QtCore/QJsonDocument>
@@ -18,6 +19,7 @@
 #include <QtCore/QRandomGenerator>
 #include <QtCore/QSaveFile>
 #include <algorithm>
+#include <limits>
 
 namespace mx::ed2k::kad {
 
@@ -26,9 +28,50 @@ static constexpr int KADEMLIAFIREWALLCHECKS = 4;
 static constexpr qint64 KADEMLIAREPUBLISHTIMEK = 24 * 3600;
 static constexpr qint64 KADEMLIAREPUBLISHTIMES = 5 * 3600;
 static constexpr qint64 KADEMLIAREASKTIME = 3600;
-static constexpr int KADEMLIATOTALSTOREKEY = 2, KADEMLIATOTALSTORESRC = 3, KADEMLIATOTALFILE = 5;
+static constexpr int KADEMLIATOTALFILE = 5;
 static constexpr int UDP_FIREWALLTEST_CLIENTSTOASK = 2;
 static constexpr int EXTERNAL_PORT_ASKIPS = 3;
+
+// [share-kad] publishing. eMule (opcodes.h, SharedFileList.cpp Publish): one keyword and one source store lookup may
+// start every KADEMLIAPUBLISHTIME (2 s), at most KADEMLIATOTALSTOREKEY (2) and KADEMLIATOTALSTORESRC (3) at once,
+// counting those that wait 15 s to be removed. A store lookup lasts d seconds (10 nodes answered or 120 s, then 15 s),
+// so eMule stores at most 3 / d sources a second: with d = 40 s (25 s to the 10th answer, then 15 s) 1,350 files in the
+// 5 hours a source entry lives, with d = 135 s 400. OctoMX keeps eMule's pace (one start each 2 s per kind, only for an
+// entry that is due: what a node receives from us is what it receives from an eMule publishing at full pace) and lets
+// more run at once, so that the pace, not the wait for slow nodes, is the limit: 20 source and 10 keyword lookups
+// (only those still storing count). Table in docs/status/share-kad.md.
+// eMule's 3 at once also keep its start rate low (about 4.5 a minute), and with it the KADEMLIA2_REQ each contact gets:
+// every lookup opens with one to the ALPHA_QUERY contacts nearest its target, and may ask one of them twice (the "more"
+// request). With hundreds of contacts that is about one a minute per contact; with a few (after a start, a sparse view)
+// all go to the same nodes, and eMule and aMule take 10 a minute from one address and ban it above 50 (PacketTracking;
+// seen with aMule 2.3.3). So a store lookup starts only while each of its first nodes, and the next ALPHA_QUERY behind
+// them, can take 2 more with 3 left for our searches and node lookups; otherwise its turn waits 2 s.
+static constexpr int kStoreReqPerNode = 2;          // KADEMLIA2_REQ one lookup may send to one node
+static constexpr int kStoreReqHeadroom = 3;         // of the receiver's 10 a minute, kept for the other lookups
+static constexpr int kPublishPaceSecs = 2;          // eMule KADEMLIAPUBLISHTIME
+static constexpr int kStoreSrcAtOnce = 20;          // eMule 3
+static constexpr int kStoreKeyAtOnce = 10;          // eMule 2
+static constexpr qint64 kRepublishLead = 600;       // an alive entry is stored again 10 min before it expires
+static constexpr qint64 kRetryNoAnswer = 3600;      // a store no node answered: again after an hour (eMule: 5 h / 24 h)
+static constexpr qint64 kKeywordFollowUp = 300;     // files of a keyword that did not fit: the next lookup 5 min later
+static constexpr int kKeywordFilesAlive = 150;      // eMule: 150 files per keyword publish, then the list rotates
+// [share-kad] a keyword's PUBLISH_KEY_REQ to one node: at most 3 (an eMule / aMule receiver drops the 4th of a minute
+// from one IP and bans at 16, PacketTracking.cpp), at most 50 entries each (eMule, Search.cpp STOREKEYWORD), and each
+// datagram at most 4,000 bytes packed (eMule receives into 5,000 bytes, ClientUDPSocket.cpp; obfuscation adds < 40)
+static constexpr int kKeyPacketsPerNode = 3;
+static constexpr int kKeyEntriesPerPacket = 50;
+static constexpr int kMaxKadFrame = 4000;
+// [share-kad] buddy search. eMule (Kademlia.cpp, ClientList.cpp): first after 5 min, then every 20 min, always around
+// the same target (our ID inverted), each search up to 11 FINDBUDDY_REQ (SEARCHFINDBUDDY_TOTAL 10): 33 an hour to the
+// same ~11 nodes. OctoMX: the first search as eMule; after a search without an offer every 10 min around another
+// region of the ID space (a region where we know a node), never more than 66 requests in an hour, and one node asked
+// at most once in 20 min (so a node gets fewer than from eMule). At once again when the buddy is lost (as eMule)
+static constexpr qint64 kBuddySearchEvery = 600;
+static constexpr int kBuddyRequestsPerHour = 66;
+static constexpr int kBuddyRequestsPerSearch = 11;
+static constexpr qint64 kBuddyAskSameNodeSecs = 1200;
+static constexpr qint64 kBuddyOfferMaxAge = 120;    // the offering node expects us for 2 min (our side: kadIncomingBuddy)
+static constexpr qint64 kBuddyConnectTimeout = 90;  // a buddy connect that the host never reports: failed
 
 static bool isTrackedRequest(quint8 op)
 {
@@ -48,6 +91,7 @@ KadNode::KadNode(KadHost *host, const KadConfig &cfg, QObject *parent)
     qRegisterMetaType<mx::ed2k::kad::KadSource>();
     qRegisterMetaType<QList<mx::ed2k::kad::KadSource>>();
     loadPrefs();
+    loadPublishState();   // [share-kad]
 }
 
 KadNode::~KadNode()
@@ -91,7 +135,15 @@ void KadNode::start()
     m_lookupsUnanswered = 0;
     m_tokens = m_cfg.maxPacketsPerSec;
     m_tokenMs = m_host->kadNowMs();
-    emit logMessage(QStringLiteral("started: KadID %1, %2 contacts from nodes.dat").arg(m_id.toHex()).arg(contacts()));
+    m_buddySeries = 0;   // [share-kad]
+    m_buddyRegions.clear();
+    m_buddyOffers.clear();
+    m_buddyConnectPending = false;
+    m_nextSummary = now + 1800;
+    m_summaryMark = m_ctr;
+    m_lastGateOpen = true;
+    // [share-kad] log privacy: the first 8 characters of an ID at most
+    emit logMessage(QStringLiteral("started: KadID %1..., %2 contacts from nodes.dat").arg(m_id.toHex().left(8), QString::number(contacts())));
     // warm start: tell a few known contacts that we are back (refreshes them and us in their tables)
     if (m_cfg.warmStartHellos > 0) {
         QList<const Contact *> all = m_routing->all();
@@ -113,7 +165,11 @@ void KadNode::stop()
     if (!m_running) return;
     saveNodesDat();
     savePrefs();
+    savePublishState();   // [share-kad]
     m_running = false;
+    m_storeJobs.clear();
+    m_buddyOffers.clear();
+    m_buddyConnectPending = false;
     for (auto it = m_queries.begin(); it != m_queries.end(); ++it)
         if (!it->done) { it->done = true; emit searchDone(it.key()); }
     m_queries.clear();
@@ -228,21 +284,36 @@ QList<mx::MemoryUse> KadNode::memoryUse() const
     const qint64 stored = qint64(m_index.keywordEntries()) + m_index.sourceEntries();
     qint64 pubFiles = 0;
     for (const PubKeyword &k : m_keywords) pubFiles += k.files.size();
+    qint64 kwFiles = 0;   // [share-kad] the publish state: ~80 bytes a source, ~40 a keyword's file
+    for (const KwPub &k : m_kwPub) kwFiles += k.fileStoredAt.size();
     return {{QStringLiteral("Kad contacts"), qint64(contacts()), qint64(contacts()) * 250},
             {QStringLiteral("Kad lookups"), qint64(m_lookups.size()), qint64(m_lookups.size()) * 16 * 1024},
             {QStringLiteral("Kad entries stored for others"), stored, stored * 400},
-            {QStringLiteral("Kad published"), qint64(m_shared.size()) + m_keywords.size(), (qint64(m_shared.size()) + pubFiles) * 300}};
+            {QStringLiteral("Kad published"), qint64(m_shared.size()) + m_keywords.size(),
+             (qint64(m_shared.size()) + pubFiles) * 300 + qint64(m_srcPub.size()) * 80 + kwFiles * 40}};
 }
 
 // [iss-11] the keywords of the shared files that a node stored, of publishedKeywordCount()
+// [share-kad] a keyword counts while one of its files is stored under it and alive
 int KadNode::storedKeywordCount() const
 {
     int n = 0;
     const qint64 now = m_host->kadNowSecs();
     for (auto it = m_keywords.cbegin(); it != m_keywords.cend(); ++it) {
-        auto s = m_storedKeywords.constFind(it.key());
-        if (s != m_storedKeywords.cend() && now - s.value() < KADEMLIAREPUBLISHTIMEK) ++n;
+        auto k = m_kwPub.constFind(it.key());
+        if (k == m_kwPub.cend()) continue;
+        for (const QByteArray &f : it->files)
+            if (kwFileAlive(*k, f, now)) { ++n; break; }
     }
+    return n;
+}
+
+int KadNode::runningStoreLookups(bool keywords) const
+{
+    int n = 0;
+    const LookupType t = keywords ? LookupType::StoreKeyword : LookupType::StoreFile;
+    for (const Lookup *l : std::as_const(m_lookups))
+        if (l->type() == t && !l->stopping()) ++n;
     return n;
 }
 
@@ -258,20 +329,118 @@ QString KadNode::lookupSummary() const
 
 int KadNode::publishedFileCount() const
 {
+    if (!m_running) return 0;
     int n = 0;
     const qint64 now = m_host->kadNowSecs();
     for (auto it = m_shared.cbegin(); it != m_shared.cend(); ++it) {
-        auto s = m_storedSources.constFind(KadId::fromHash(it.key()));
-        if (s != m_storedSources.cend() && now - s.value() < KADEMLIAREPUBLISHTIMES) ++n;   // [iss-11] M2: expired ones do not count
+        auto s = m_srcPub.constFind(it.key());
+        if (s != m_srcPub.cend() && srcAlive(*s, now)) ++n;   // [iss-11] M2: expired ones do not count; [share-kad] nor stale ones
     }
     return n;
 }
 
 bool KadNode::filePublished(const QByteArray &ed2kHash) const
 {
-    if (!m_shared.contains(ed2kHash)) return false;
-    auto s = m_storedSources.constFind(KadId::fromHash(ed2kHash));
-    return s != m_storedSources.cend() && m_host->kadNowSecs() - s.value() < KADEMLIAREPUBLISHTIMES;
+    if (!m_running || !m_shared.contains(ed2kHash)) return false;
+    auto s = m_srcPub.constFind(ed2kHash);
+    return s != m_srcPub.cend() && srcAlive(*s, m_host->kadNowSecs());
+}
+
+// ---------------------------------------------------------------- [share-kad] publish state
+KadNode::Reach KadNode::currentReach() const
+{
+    using V = KadPublishState::Via;
+    Reach r;
+    if (!firewalled()) {
+        r.via = quint8(V::Open);
+        r.ip = ourEd2kIp();
+        r.port = m_host->kadTcpPort();
+    } else if (directCallbackPossible()) {
+        r.via = quint8(V::DirectCallback);
+        r.ip = ourEd2kIp();
+        r.port = m_host->kadTcpPort();
+    } else if (hasBuddy()) {
+        r.via = quint8(V::Buddy);
+        r.ip = m_buddyIp;
+        r.port = m_buddyPort;
+    }
+    return r;
+}
+
+// a source entry is alive while it lives (5 h) and still says how to reach us: an open entry names our address as the
+// storing node saw it (and our TCP port), a buddy entry the buddy's. Our address unknown (0) on either side: taken as the same
+bool KadNode::srcAlive(const SrcPub &s, qint64 now) const
+{
+    if (!s.storedAt || now - s.storedAt >= KADEMLIAREPUBLISHTIMES || s.storedAt > now + 600) return false;
+    const Reach c = currentReach();
+    if (!c.via || c.via != s.reach.via || c.port != s.reach.port) return false;
+    return !c.ip || !s.reach.ip || c.ip == s.reach.ip;
+}
+
+bool KadNode::kwFileAlive(const KwPub &k, const QByteArray &file, qint64 now) const
+{
+    const qint64 t = k.fileStoredAt.value(file);
+    return t && now - t < KADEMLIAREPUBLISHTIMEK && t <= now + 600;
+}
+
+// the files of a keyword to store now: those not alive, then those that expire within kRepublishLead, the longest
+// waiting first, while fewer than kKeywordFilesAlive of its files are alive (eMule's 150, so one publisher's share of a
+// word stays what eMule's is: the receiving node rates a word with many entries from one address as spam)
+QList<QByteArray> KadNode::kwDueFiles(const KadId &target, qint64 now, int max) const
+{
+    const auto pk = m_keywords.constFind(target);
+    if (pk == m_keywords.cend()) return {};
+    const KwPub k = m_kwPub.value(target);
+    int keep = 0;
+    QList<QPair<qint64, QByteArray>> due;
+    for (const QByteArray &f : pk->files) {
+        if (!m_shared.contains(f)) continue;
+        const qint64 t = k.fileStoredAt.value(f);
+        if (kwFileAlive(k, f, now) && now < t + KADEMLIAREPUBLISHTIMEK - kRepublishLead) ++keep;
+        else due.append({kwFileAlive(k, f, now) ? t : 0, f});
+    }
+    std::sort(due.begin(), due.end());
+    QList<QByteArray> out;
+    const int room = qMin(max, kKeywordFilesAlive - keep);
+    for (int i = 0; i < due.size() && i < room; ++i) out.append(due[i].second);
+    return out;
+}
+
+KadPublishState KadNode::publishState(const mx::SharedFile &f) const
+{
+    using R = KadPublishState::Reason;
+    KadPublishState st;
+    if (f.hashes.ed2k.size() != 16 || f.size <= 0 || f.name.isEmpty()) { st.reason = R::NoHashOrName; return st; }
+    const QByteArray h = f.hashes.ed2k;
+    const qint64 now = m_host->kadNowSecs();
+    const auto s = m_srcPub.constFind(h);
+    const bool alive = m_running && s != m_srcPub.cend() && srcAlive(*s, now);
+    if (s != m_srcPub.cend() && s->storedAt) {
+        st.storedAt = s->storedAt;
+        st.nodes = s->nodes;
+        st.via = KadPublishState::Via(s->reach.via);
+        st.expiresAt = s->storedAt + KADEMLIAREPUBLISHTIMES;
+    }
+    if (s != m_srcPub.cend()) st.dueAt = alive ? s->next : (s->retryAt > now ? s->retryAt : 0);
+    for (const QString &w : kadGetWords(f.name)) {
+        ++st.keywords;
+        const auto k = m_kwPub.constFind(kadKeywordHash(w));
+        if (k == m_kwPub.cend() || !kwFileAlive(*k, h, now)) continue;
+        ++st.keywordsAlive;
+        const qint64 t = k->fileStoredAt.value(h);
+        if (!st.keywordsStoredAt || t < st.keywordsStoredAt) st.keywordsStoredAt = t;
+        if (!st.keywordsExpireAt || t + KADEMLIAREPUBLISHTIMEK < st.keywordsExpireAt) st.keywordsExpireAt = t + KADEMLIAREPUBLISHTIMEK;
+    }
+    st.published = alive && m_shared.contains(h);
+    if (!m_shared.contains(h)) st.reason = R::NotShared;
+    else if (st.published) st.reason = R::None;
+    else if (!m_cfg.publish) st.reason = R::PublishingOff;
+    else if (!m_running || !connected()) st.reason = R::NotConnected;
+    else if (!m_publishAllowed) st.reason = R::SelfLookupPending;
+    else if (publishWaitsForBuddy()) st.reason = m_buddyWasLost ? R::BuddyLost : R::FirewalledNoBuddy;
+    else if (m_lookups.contains(KadId::fromHash(h)) && m_lookups.value(KadId::fromHash(h))->type() == LookupType::StoreFile) st.reason = R::Publishing;
+    else st.reason = R::WaitingForTurn;
+    return st;
 }
 
 QString KadNode::statusText() const
@@ -345,6 +514,128 @@ void KadNode::savePrefs() const
         j.write(QJsonDocument(o).toJson(QJsonDocument::Compact));
         j.commit();
     }
+}
+
+// [share-kad] kadpublish.dat: what nodes stored, so that a start does not begin from scratch. eMule keeps the next
+// source publish time per file in known.met (FT_KADLASTPUBLISHSRC) and nothing of the keywords. Big-endian, versioned:
+//   "MXKP" u32 version=1
+//   u32 n; n × { hash[16] i64 storedAt u16 nodes u8 via u32 ip u16 port i64 lastTry i64 next i64 retryAt }
+//   u32 k; k × { u32 target[4] i64 lastTry i64 next u16 nodes u32 m; m × { hash[16] i64 storedAt } }
+// Only what can still matter is written: entries stored or tried in the last 24 h.
+static constexpr quint32 kPubMagic = 0x4D584B50, kPubVersion = 1;
+
+bool KadNode::savePublishState()
+{
+    if (m_cfg.dataDir.isEmpty()) return false;
+    const qint64 now = m_host->kadNowSecs();
+    // what can no longer matter goes: files no longer shared and keywords no longer ours, nothing alive or tried in 24 h
+    for (auto it = m_srcPub.begin(); it != m_srcPub.end();) {
+        if (!m_shared.contains(it.key()) && now - qMax(it->storedAt, it->lastTry) >= KADEMLIAREPUBLISHTIMEK) it = m_srcPub.erase(it);
+        else ++it;
+    }
+    for (auto it = m_kwPub.begin(); it != m_kwPub.end();) {
+        for (auto f = it->fileStoredAt.begin(); f != it->fileStoredAt.end();) {
+            if (now - f.value() >= KADEMLIAREPUBLISHTIMEK) f = it->fileStoredAt.erase(f); else ++f;
+        }
+        if (!m_keywords.contains(it.key()) && it->fileStoredAt.isEmpty() && now - it->lastTry >= KADEMLIAREPUBLISHTIMEK) it = m_kwPub.erase(it);
+        else ++it;
+    }
+    QByteArray out;
+    {
+        QDataStream ds(&out, QIODevice::WriteOnly);
+        ds.setVersion(QDataStream::Qt_5_15);
+        ds << kPubMagic << kPubVersion;
+        QList<QByteArray> keys;
+        for (auto it = m_srcPub.cbegin(); it != m_srcPub.cend(); ++it)
+            if (now - qMax(it->storedAt, it->lastTry) < KADEMLIAREPUBLISHTIMEK) keys << it.key();
+        ds << quint32(keys.size());
+        for (const QByteArray &h : std::as_const(keys)) {
+            const SrcPub &s = m_srcPub[h];
+            ds.writeRawData(h.constData(), 16);
+            ds << qint64(s.storedAt) << quint16(s.nodes) << quint8(s.reach.via) << quint32(s.reach.ip) << quint16(s.reach.port)
+               << qint64(s.lastTry) << qint64(s.next) << qint64(s.retryAt);
+        }
+        QList<KadId> kws;
+        for (auto it = m_kwPub.cbegin(); it != m_kwPub.cend(); ++it)
+            if (!it->fileStoredAt.isEmpty() || now - it->lastTry < KADEMLIAREPUBLISHTIMEK) kws << it.key();
+        ds << quint32(kws.size());
+        for (const KadId &t : std::as_const(kws)) {
+            const KwPub &k = m_kwPub[t];
+            ds << t.chunk(0) << t.chunk(1) << t.chunk(2) << t.chunk(3) << qint64(k.lastTry) << qint64(k.next) << quint16(k.nodes);
+            QList<QPair<QByteArray, qint64>> files;
+            for (auto f = k.fileStoredAt.cbegin(); f != k.fileStoredAt.cend(); ++f)
+                if (now - f.value() < KADEMLIAREPUBLISHTIMEK && f.key().size() == 16) files.append({f.key(), f.value()});
+            ds << quint32(files.size());
+            for (const auto &f : std::as_const(files)) {
+                ds.writeRawData(f.first.constData(), 16);
+                ds << qint64(f.second);
+            }
+        }
+    }
+    QDir().mkpath(m_cfg.dataDir);
+    QSaveFile f(QDir(m_cfg.dataDir).filePath(QStringLiteral("kadpublish.dat")));
+    if (!f.open(QIODevice::WriteOnly) || f.write(out) != out.size() || !f.commit()) return false;
+    m_pubDirty = false;
+    return true;
+}
+
+void KadNode::loadPublishState()
+{
+    if (m_cfg.dataDir.isEmpty()) return;
+    QFile f(QDir(m_cfg.dataDir).filePath(QStringLiteral("kadpublish.dat")));
+    if (!f.open(QIODevice::ReadOnly) || f.size() > 64 * 1024 * 1024) return;
+    QDataStream ds(&f);
+    ds.setVersion(QDataStream::Qt_5_15);
+    quint32 magic = 0, version = 0, n = 0;
+    ds >> magic >> version;
+    if (magic != kPubMagic || version != kPubVersion) return;
+    const qint64 now = m_host->kadNowSecs();
+    // a time in the future (the clock went back): not trusted
+    auto sane = [now](qint64 t) { return (t > 0 && t <= now + 600) ? t : qint64(0); };
+    QHash<QByteArray, SrcPub> src;
+    QHash<KadId, KwPub> kw;
+    ds >> n;
+    for (quint32 i = 0; i < n && ds.status() == QDataStream::Ok && i < 1000000; ++i) {
+        QByteArray h(16, '\0');
+        if (ds.readRawData(h.data(), 16) != 16) break;
+        SrcPub s;
+        qint64 storedAt = 0, lastTry = 0, next = 0, retryAt = 0;
+        quint16 nodes = 0, port = 0;
+        quint8 via = 0;
+        quint32 ip = 0;
+        ds >> storedAt >> nodes >> via >> ip >> port >> lastTry >> next >> retryAt;
+        s.storedAt = sane(storedAt);
+        s.nodes = nodes;
+        s.reach.via = via <= quint8(KadPublishState::Via::Buddy) ? via : 0;
+        s.reach.ip = ip;
+        s.reach.port = port;
+        s.lastTry = sane(lastTry);
+        s.next = s.storedAt ? qMin(next, s.storedAt + KADEMLIAREPUBLISHTIMES) : 0;
+        s.retryAt = qMin(retryAt, now + kRetryNoAnswer);
+        if (ds.status() == QDataStream::Ok) src.insert(h, s);
+    }
+    ds >> n;
+    for (quint32 i = 0; i < n && ds.status() == QDataStream::Ok && i < 1000000; ++i) {
+        quint32 c0 = 0, c1 = 0, c2 = 0, c3 = 0, m = 0;
+        KwPub k;
+        qint64 lastTry = 0, next = 0;
+        quint16 nodes = 0;
+        ds >> c0 >> c1 >> c2 >> c3 >> lastTry >> next >> nodes >> m;
+        k.lastTry = sane(lastTry);
+        k.next = qMin(next, now + KADEMLIAREPUBLISHTIMEK);
+        k.nodes = nodes;
+        for (quint32 j = 0; j < m && ds.status() == QDataStream::Ok && j < 100000; ++j) {
+            QByteArray h(16, '\0');
+            if (ds.readRawData(h.data(), 16) != 16) break;
+            qint64 t = 0;
+            ds >> t;
+            if (sane(t)) k.fileStoredAt.insert(h, t);
+        }
+        if (ds.status() == QDataStream::Ok) kw.insert(KadId(c0, c1, c2, c3), k);
+    }
+    if (ds.status() != QDataStream::Ok) return;   // a damaged file: start from nothing, as before
+    m_srcPub = src;
+    m_kwPub = kw;
 }
 
 void KadNode::loadNodesFile()
@@ -471,6 +762,13 @@ bool KadNode::sendKad(quint32 hostIp, quint16 port, quint8 opcode, const QByteAr
         if (!obf.isEmpty()) { wire = obf; ++m_ctr.obfuscatedOut; }
     }
     if (isTrackedRequest(opcode)) trackOut(hostIp, opcode);
+    if (opcode == KADEMLIA2_PUBLISH_KEY_REQ || opcode == KADEMLIA2_PUBLISH_SOURCE_REQ || opcode == KADEMLIA_FINDBUDDY_REQ
+        || opcode == KADEMLIA2_REQ) {
+        QList<qint64> &sent = m_floodOut[(quint64(hostIp) << 8) | opcode];   // [share-kad] outAllowed()
+        const qint64 ms = m_host->kadNowMs();
+        while (!sent.isEmpty() && ms - sent.first() > 61000) sent.removeFirst();
+        sent.append(ms);
+    }
     if (m_contactedIps.size() < 100000) m_contactedIps.insert(hostIp);
     ++m_ctr.packetsOut;
     m_ctr.bytesOut += quint64(wire.size());
@@ -545,6 +843,29 @@ bool KadNode::onOutTrackList(quint32 ip, quint8 opcode, bool remove)
     return true;
 }
 
+// [share-kad] the receiver's side is inFloodAllowed() below (eMule's and aMule's rule): a counter that falls by one every
+// 60 / limit seconds, the packet dropped above the limit. Counting our own sends of the last 61 s against the same limit
+// never exceeds it (whatever falls out of our window has fallen out of theirs). In LAN mode a LAN address is not limited
+// there, nor here.
+bool KadNode::outAllowed(quint32 ip, quint8 opcode, int count) const
+{
+    int perMinute = 0;
+    switch (opcode) {
+    case KADEMLIA2_PUBLISH_KEY_REQ: perMinute = 3; break;
+    case KADEMLIA2_PUBLISH_SOURCE_REQ: case KADEMLIA_FINDBUDDY_REQ: perMinute = 2; break;
+    case KADEMLIA2_REQ: perMinute = 10; break;
+    default: return true;
+    }
+    if (m_cfg.allowLan && isLanIp(ip)) return true;
+    int recent = 0;
+    const auto it = m_floodOut.constFind((quint64(ip) << 8) | opcode);
+    if (it != m_floodOut.cend()) {
+        const qint64 ms = m_host->kadNowMs();
+        for (qint64 t : *it) if (ms - t <= 61000) ++recent;
+    }
+    return recent + count <= perMinute;
+}
+
 bool KadNode::inFloodAllowed(quint32 ip, quint8 opcode)
 {
     int perMinute = 0;
@@ -606,7 +927,11 @@ void KadNode::handleDatagram(quint32 ed2kIp, quint16 port, const QByteArray &pla
     if (obfuscated) ++m_ctr.obfuscatedIn; else ++m_ctr.plainIn;
     const bool hadContact = connected();
     m_lastContact = m_host->kadNowSecs();
-    if (!inFloodAllowed(ip, op)) { ++m_ctr.droppedFlood; return; }
+    if (!inFloodAllowed(ip, op)) {
+        ++m_ctr.droppedFlood;
+        if (op == KADEMLIA2_PUBLISH_KEY_REQ || op == KADEMLIA2_PUBLISH_SOURCE_REQ) ++m_ctr.droppedFloodPublish;   // [share-kad]
+        return;
+    }
     Ctx c{ip, port, obfuscated, validReceiverKey, SenderKey{senderVerifyKey, ourEd2kIp()}};
     process(c, op, payload);
     if (!hadContact && connected()) {
@@ -865,11 +1190,11 @@ void KadNode::onSearchRes(const Ctx &c, const QByteArray &p)
 
 void KadNode::onPublishKeyReq(const Ctx &c, const QByteArray &p)
 {
-    if (udpFirewalled()) return;   // we must not index: give no (false) report
+    if (udpFirewalled()) { ++m_ctr.publishRefused; return; }   // we must not index: give no (false) report
     PublishKeyReq q;
     if (!decodePublishKeyReq(p, &q)) { ++m_ctr.droppedMalformed; return; }
     const KadId dist = m_id ^ q.keyword;
-    if (dist.chunk(0) > m_cfg.searchTolerance && !(m_cfg.allowLan && isLanIp(c.ip))) return;
+    if (dist.chunk(0) > m_cfg.searchTolerance && !(m_cfg.allowLan && isLanIp(c.ip))) { ++m_ctr.publishRefused; return; }
     quint8 load = 100;
     const qint64 now = m_host->kadNowSecs();
     for (const PublishKeyEntry &e : std::as_const(q.entries)) {
@@ -886,15 +1211,15 @@ void KadNode::onPublishKeyReq(const Ctx &c, const QByteArray &p)
 
 void KadNode::onPublishSourceReq(const Ctx &c, const QByteArray &p)
 {
-    if (udpFirewalled()) return;
+    if (udpFirewalled()) { ++m_ctr.publishRefused; return; }
     PublishSourceReq q;
     if (!decodePublishSourceReq(p, &q)) { ++m_ctr.droppedMalformed; return; }
     const KadId dist = m_id ^ q.file;
-    if (dist.chunk(0) > m_cfg.searchTolerance && !(m_cfg.allowLan && isLanIp(c.ip))) return;
+    if (dist.chunk(0) > m_cfg.searchTolerance && !(m_cfg.allowLan && isLanIp(c.ip))) { ++m_ctr.publishRefused; return; }
     quint8 load = 100;
     bool stored = !m_cfg.storeIndex;   // not storing: answer as eMule does under full load
     if (m_cfg.storeIndex) stored = m_index.addSource(q.file, q.source, c.ip, c.port, q.tags, m_host->kadNowSecs(), &load);
-    if (!stored) return;
+    if (!stored) { ++m_ctr.publishRefused; return; }
     PublishRes r;
     r.target = q.file;
     r.load = load;
@@ -910,13 +1235,37 @@ void KadNode::onPublishRes(const Ctx &c, const QByteArray &p)
     PublishRes r;
     if (!decodePublishRes(p, &r)) { ++m_ctr.droppedMalformed; return; }
     if (Lookup *l = m_lookups.value(r.target)) {
-        if (l->type() == LookupType::StoreKeyword || l->type() == LookupType::StoreFile) {
-            if (l->answers() == 0) {
+        auto j = m_storeJobs.find(l->id());
+        // [share-kad] an answer counts once per node (by address): a keyword goes to a node in up to 3 packets, each
+        // answered, and before three answers of one node made "10 answers" after four nodes
+        if ((l->type() == LookupType::StoreKeyword || l->type() == LookupType::StoreFile) && j != m_storeJobs.end()
+            && j->asked.contains(c.ip) && !j->answered.contains(c.ip)) {
+            const qint64 now = m_host->kadNowSecs();
+            j->answered.insert(c.ip);
+            if (!j->firstAnswer) {
+                j->firstAnswer = now;
                 if (l->type() == LookupType::StoreKeyword) ++m_ctr.keywordsPublished; else ++m_ctr.filesPublished;
             }
-            if (l->type() == LookupType::StoreFile) m_storedSources.insert(r.target, m_host->kadNowSecs());   // [iss-11]
-            else m_storedKeywords.insert(r.target, m_host->kadNowSecs());
+            if (l->type() == LookupType::StoreFile) {
+                SrcPub &s = m_srcPub[j->file];
+                if (s.storedAt < j->started || !s.storedAt) {   // the first answer of this store
+                    s.storedAt = now;
+                    s.reach = j->reach;
+                    s.next = now + KADEMLIAREPUBLISHTIMES - kRepublishLead;
+                    s.retryAt = 0;
+                }
+                s.nodes = quint16(qMin(j->answered.size(), 65535));
+            } else {
+                KwPub &k = m_kwPub[r.target];
+                const int cls = j->askedCls.value(c.ip, 0) == 1 ? 1 : 0;   // the packets it got: with or without AICH
+                for (const QByteArray &f : std::as_const(j->carried[cls]))
+                    if (k.fileStoredAt.value(f) < j->started) k.fileStoredAt.insert(f, now);
+                k.nodes = quint16(qMin(j->answered.size(), 65535));
+            }
+            m_pubDirty = true;
             l->addAnswers();
+        }
+        if (l->type() == LookupType::StoreKeyword || l->type() == LookupType::StoreFile) {
             l->load += r.load;
             ++l->loadResponses;
         }
@@ -1003,15 +1352,74 @@ void KadNode::onFindBuddyRes(const Ctx &c, const QByteArray &p)
     if (!decodeFindBuddyRes(p, &r)) { ++m_ctr.droppedMalformed; return; }
     if ((r.check ^ KadId::allOnes()) != m_id || hasBuddy()) return;
     ++m_ctr.buddyOffers;
-    emit logMessage(QStringLiteral("buddy offer from %1:%2").arg(userText(kadIpToString(c.ip)), QString::number(r.tcpPort)));
-    m_host->kadRequestBuddy(kadIpToEd2k(c.ip), r.tcpPort, c.port, r.userHash.toHash(), r.connectOptions);
+    // [share-kad] every offer of a search waits its turn: one connect at a time, the next when it fails
+    const quint32 ed2kIp = kadIpToEd2k(c.ip);
+    for (const BuddyOffer &o : std::as_const(m_buddyOffers)) if (o.ed2kIp == ed2kIp) return;
+    if (m_buddyConnectPending && m_buddyConnectIp == ed2kIp) return;
+    BuddyOffer o;
+    o.ed2kIp = ed2kIp;
+    o.tcpPort = r.tcpPort;
+    o.udpPort = c.port;
+    o.userHash = r.userHash.toHash();
+    o.crypt = r.connectOptions;
+    o.at = m_host->kadNowSecs();
+    m_buddyOffers.append(o);
+    emit logMessage(QStringLiteral("buddy offer received (search %1, %2 offer(s) this session)").arg(QString::number(m_buddySeries), QString::number(m_ctr.buddyOffers)));
+    tryNextBuddyOffer(o.at);
+}
+
+// [share-kad] connect to the oldest waiting offer that is still fresh; the host refusing at once is a failure too
+void KadNode::tryNextBuddyOffer(qint64 now)
+{
+    if (m_buddyConnectPending || hasBuddy() || !m_running) return;
+    while (!m_buddyOffers.isEmpty()) {
+        const BuddyOffer o = m_buddyOffers.takeFirst();
+        if (now - o.at > kBuddyOfferMaxAge) {
+            ++m_ctr.buddyConnectFailures;
+            emit logMessage(QStringLiteral("buddy connect failed: the offer is %1 s old, the node no longer waits for us").arg(now - o.at));
+            continue;
+        }
+        if (m_host->kadRequestBuddy(o.ed2kIp, o.tcpPort, o.udpPort, o.userHash, o.crypt)) {
+            m_buddyConnectPending = true;
+            m_buddyConnectIp = o.ed2kIp;
+            m_buddyConnectSince = now;
+            return;
+        }
+        ++m_ctr.buddyConnectFailures;
+        emit logMessage(QStringLiteral("buddy connect failed: not started, %1 more offer(s) waiting").arg(m_buddyOffers.size()));
+    }
+}
+
+void KadNode::buddyConnectFailed(quint32 ed2kIp, const QString &why)
+{
+    if (!m_buddyConnectPending || ed2kIp != m_buddyConnectIp) return;
+    m_buddyConnectPending = false;
+    m_buddyConnectIp = 0;
+    ++m_ctr.buddyConnectFailures;
+    emit logMessage(QStringLiteral("buddy connect failed: %1, %2 more offer(s) waiting").arg(why, QString::number(m_buddyOffers.size())));
+    tryNextBuddyOffer(m_host->kadNowSecs());
+    emit statusChanged();
+}
+
+void KadNode::noteCallback(CallbackEvent e)
+{
+    switch (e) {
+    case CallbackEvent::Relayed: ++m_ctr.callbacksRelayed; break;
+    case CallbackEvent::Taken: ++m_ctr.callbacksTaken; break;
+    case CallbackEvent::Dropped: ++m_ctr.callbacksDropped; break;
+    case CallbackEvent::Connected: ++m_ctr.callbackConnects; break;
+    case CallbackEvent::ConnectFailed: ++m_ctr.callbackConnectFailures; break;
+    }
 }
 
 void KadNode::onCallbackReq(const Ctx &c, const QByteArray &p)
 {
     CallbackReq q;
     if (!decodeCallbackReq(p, &q)) { ++m_ctr.droppedMalformed; return; }
-    if (m_host->kadRelayCallback(q.buddyId.toWire(), q.fileId.toWire(), c.ip, q.tcpPort)) ++m_ctr.answeredBuddy;
+    if (m_host->kadRelayCallback(q.buddyId.toWire(), q.fileId.toWire(), c.ip, q.tcpPort)) {
+        ++m_ctr.answeredBuddy;
+        ++m_ctr.callbacksRelayed;   // [share-kad] the plugin logs it
+    }
 }
 
 void KadNode::onPing(const Ctx &c)
@@ -1123,9 +1531,21 @@ void KadNode::buddyConnected(quint32 ed2kIp, quint16 udpPort)
     m_buddyIp = ed2kIp;
     m_buddyPort = udpPort;
     m_buddySearchFailed = false;
-    if (firewalled()) m_storedSources.clear();   // [iss-11] M2: entries made before name another buddy (or none)
-    emit logMessage(QStringLiteral("buddy %1 (UDP %2), we can be reached through it").arg(userText(ipToString(ed2kIp)), QString::number(udpPort)));
-    for (auto it = m_nextSrcPublish.begin(); it != m_nextSrcPublish.end(); ++it) it.value() = 0;   // republish sources
+    m_buddyWasLost = false;
+    // [share-kad] the search is over: the offers left are not needed, running buddy lookups stop
+    m_buddyConnectPending = false;
+    m_buddyConnectIp = 0;
+    m_buddyOffers.clear();
+    const qint64 now = m_host->kadNowSecs();
+    for (Lookup *l : std::as_const(m_lookups)) if (l->type() == LookupType::FindBuddy) l->prepareToStop(now);
+    ++m_ctr.buddiesFound;
+    // [iss-11] M2 entries made before name another buddy (or none): no longer alive (srcAlive compares what an entry
+    // says with currentReach()), so they are due, the longest waiting first; [share-kad] a file that got no answer
+    // through the old buddy is tried again too
+    for (auto it = m_srcPub.begin(); it != m_srcPub.end(); ++it) it->retryAt = 0;
+    emit logMessage(QStringLiteral("buddy found after %1 search(es), we can be reached through it").arg(qMax(1, m_buddySeries)));
+    m_buddySeries = 0;
+    m_buddyRegions.clear();
     emit statusChanged();
 }
 
@@ -1134,14 +1554,16 @@ void KadNode::buddyLost()
     if (!m_buddyIp) return;
     m_buddyIp = 0;
     m_buddyPort = 0;
-    m_nextFindBuddy = m_host->kadNowSecs() + 30;
+    ++m_ctr.buddiesLost;
+    m_buddyWasLost = true;
+    // [share-kad] look for another at once (eMule: ClientList.cpp SetFindBuddy when the buddy goes; 6.01 waited 30 s)
+    m_nextFindBuddy = m_host->kadNowSecs();
+    m_buddySeries = 0;
+    m_buddyRegions.clear();
     // [iss-11] M2: the source entries we stored while firewalled point at this buddy: nobody can call us through
-    // them any more. Forgotten (and published again with the next buddy: buddyConnected republishes)
-    if (firewalled() && !directCallbackPossible()) {
-        m_storedSources.clear();
-        for (auto it = m_nextSrcPublish.begin(); it != m_nextSrcPublish.end(); ++it) it.value() = 0;
-    }
-    emit logMessage(QStringLiteral("buddy lost"));
+    // them any more (srcAlive: no longer alive); published again with the next buddy
+    for (auto it = m_srcPub.begin(); it != m_srcPub.end(); ++it) it->retryAt = 0;
+    emit logMessage(QStringLiteral("buddy lost, looking for another one now"));
     emit statusChanged();
 }
 
@@ -1155,7 +1577,9 @@ bool KadNode::checkCallback(const QByteArray &checkWire, const QByteArray &fileW
     // came through and was dropped here (kad-4, aMule 2.3.3). Both are our buddy ID: either is taken.
     const KadId buddy = buddyId();
     if (checkWire != buddy.toWire() && checkWire != buddy.toHash()) return false;
-    return m_shared.contains(KadId::fromWire(fileWire).toHash());
+    // [share-ed2k] 1c as eMule (OP_CALLBACK: the shared files, else the download queue): a file still downloading too
+    const QByteArray file = KadId::fromWire(fileWire).toHash();
+    return m_shared.contains(file) || m_host->kadServesFile(file);
 }
 
 bool KadNode::sendCallbackRequest(quint32 buddyEd2kIp, quint16 buddyPort, const QByteArray &buddyIdWire, const QByteArray &fileHash)
@@ -1216,67 +1640,79 @@ void KadNode::lookupReached(Lookup &l, const KadPeer &peer)
     case LookupType::StoreKeyword: {
         if (l.answers() > l.total()) { l.prepareToStop(m_host->kadNowSecs()); return; }
         if (peer.version < 2) return;
-        PublishKeyReq q;
-        q.keyword = l.target();
-        auto flush = [&] {
-            if (q.entries.isEmpty()) return;
-            sendToPeer(peer, KADEMLIA2_PUBLISH_KEY_REQ, encodePublishKeyReq(q), true);
-            q.entries.clear();
-        };
-        int bytes = 18;
-        for (const KadId &fid : std::as_const(l.fileIds)) {
-            auto it = m_shared.constFind(fid.toHash());
-            if (it == m_shared.cend()) continue;
-            PublishKeyEntry e;
-            e.file = fid;
-            e.tags = keywordTagsFor(*it, peer.version);
-            Writer w;
-            writeKadTagList(w, e.tags);
-            const int esz = 16 + int(w.size());
-            // eMule receives into a 5000-byte buffer: keep every datagram well below that
-            if ((bytes + esz > 3800 || q.entries.size() >= 50) && !q.entries.isEmpty()) { flush(); bytes = 18; }
-            q.entries.append(e);
-            bytes += esz;
-        }
-        flush();
+        auto j = m_storeJobs.find(l.id());
+        if (j == m_storeJobs.end()) { l.prepareToStop(m_host->kadNowSecs()); return; }
+        if (j->asked.contains(peer.ip)) return;
+        ++j->reached;
+        const int cls = peer.version >= KADEMLIA_VERSION9_50a ? 1 : 0;   // AICH tags for 0.50a and later
+        if (!j->built[cls]) buildKeywordPackets(l, *j, cls);
+        const QList<QByteArray> &payloads = j->payloads[cls];
+        if (payloads.isEmpty()) { l.prepareToStop(m_host->kadNowSecs()); return; }
+        // [share-kad] all of this keyword's packets or none: a node that got packets of ours of this kind in the last
+        // minute takes only what its limit leaves, and a part would be dropped there
+        if (!outAllowed(peer.ip, KADEMLIA2_PUBLISH_KEY_REQ, int(payloads.size()))) return;
+        for (const QByteArray &pl : payloads) sendToPeer(peer, KADEMLIA2_PUBLISH_KEY_REQ, pl, true);
+        j->asked.insert(peer.ip);
+        j->askedCls.insert(peer.ip, cls);
         return;
     }
     case LookupType::StoreFile: {
         if (l.answers() > l.total()) { l.prepareToStop(m_host->kadNowSecs()); return; }
         if (peer.version < 4) return;
         auto it = m_shared.constFind(l.target().toHash());
-        if (it == m_shared.cend()) { l.prepareToStop(m_host->kadNowSecs()); return; }
+        auto j = m_storeJobs.find(l.id());
+        if (it == m_shared.cend() || j == m_storeJobs.end()) { l.prepareToStop(m_host->kadNowSecs()); return; }
+        // [share-kad] the entry says how to reach us: the way of the lookup's start, or the lookup ends (an entry made
+        // with another way would be recorded as this one)
+        const Reach r = currentReach();
+        if (!r.via || r.via != j->reach.via || r.port != j->reach.port || (r.ip && j->reach.ip && r.ip != j->reach.ip)) {
+            l.prepareToStop(m_host->kadNowSecs());
+            return;
+        }
+        if (!j->reach.ip) j->reach.ip = r.ip;   // learned meanwhile
+        if (j->asked.contains(peer.ip)) return;
+        ++j->reached;
+        if (!outAllowed(peer.ip, KADEMLIA2_PUBLISH_SOURCE_REQ)) return;
         const mx::SharedFile &f = *it;
         TagList tags;
         const bool big = f.size > OLD_MAX_FILE_SIZE;
-        if (!firewalled()) {
+        using V = KadPublishState::Via;
+        if (r.via == quint8(V::Open)) {
             tags << Tag::makeInt(TAG_SOURCETYPE, big ? 4 : 1) << Tag::makeInt(TAG_SOURCEPORT, m_host->kadTcpPort());
-        } else if (directCallbackPossible()) {
+        } else if (r.via == quint8(V::DirectCallback)) {
             tags << Tag::makeInt(TAG_SOURCETYPE, 6) << Tag::makeInt(TAG_SOURCEPORT, m_host->kadTcpPort());
-        } else if (hasBuddy()) {
+        } else {
             tags << Tag::makeInt(TAG_SOURCETYPE, big ? 5 : 3) << Tag::makeInt(TAG_SERVERIP, m_buddyIp)
                  << Tag::makeInt(TAG_SERVERPORT, m_buddyPort)
                  << Tag::makeStr(TAG_BUDDYHASH, buddyHashTag())
                  << Tag::makeInt(TAG_SOURCEPORT, m_host->kadTcpPort());
-        } else {
-            l.prepareToStop(m_host->kadNowSecs());
-            return;
         }
         tags << Tag::makeInt(TAG_FILESIZE, quint64(f.size)) << Tag::makeInt(TAG_ENCRYPTION, connectOptions(true));
         PublishSourceReq q;
         q.file = l.target();
         q.source = KadId::fromHash(m_host->kadUserHash());
         q.tags = tags;
-        sendToPeer(peer, KADEMLIA2_PUBLISH_SOURCE_REQ, encodePublishSourceReq(q), true);
+        if (sendToPeer(peer, KADEMLIA2_PUBLISH_SOURCE_REQ, encodePublishSourceReq(q), true)) j->asked.insert(peer.ip);
         return;
     }
     case LookupType::FindBuddy: {
-        if (l.answers() > l.total()) { l.prepareToStop(m_host->kadNowSecs()); return; }
+        if (l.answers() > l.total() || hasBuddy()) { l.prepareToStop(m_host->kadNowSecs()); return; }
+        // [share-kad] a node asked in the last 20 min is not asked again (another search's region can overlap), and
+        // never more than kBuddyRequestsPerHour in an hour
+        const qint64 nowMs = m_host->kadNowMs();
+        const auto asked = m_buddyAsked.constFind(peer.ip);
+        if (asked != m_buddyAsked.cend() && nowMs - asked.value() < kBuddyAskSameNodeSecs * 1000) return;
+        if (buddyRequestsLastHour(nowMs) >= kBuddyRequestsPerHour) { l.prepareToStop(m_host->kadNowSecs()); return; }
+        if (!outAllowed(peer.ip, KADEMLIA_FINDBUDDY_REQ)) return;
         FindBuddyReq q;
-        q.buddyId = l.target();
+        // the ID the buddy keeps for us and a downloader names in its callback (TAG_BUDDYHASH): always our ID inverted,
+        // whatever region the lookup went to (eMule sends its target, which is that ID: Search.cpp FINDBUDDY)
+        q.buddyId = buddyId();
         q.userHash = KadId::fromHash(m_host->kadUserHash());
         q.tcpPort = m_host->kadTcpPort();
-        sendToPeer(peer, KADEMLIA_FINDBUDDY_REQ, encodeFindBuddyReq(q), true);
+        if (!sendToPeer(peer, KADEMLIA_FINDBUDDY_REQ, encodeFindBuddyReq(q), true)) return;
+        m_buddyAsked.insert(peer.ip, nowMs);
+        m_buddyReqTimes.append(nowMs);
         ++m_ctr.buddyRequests;
         l.addAnswers();
         return;
@@ -1324,10 +1760,17 @@ void KadNode::lookupFinished(Lookup *l)
         break;
     }
     case LookupType::FindBuddy:   // [iss-11] evidence: how many asked, how many offered
-        if (!hasBuddy()) m_buddySearchFailed = true;   // L-c
-        emit logMessage(QStringLiteral("buddy search done: %1 asked, %2 offer(s) so far, %3")
-                            .arg(mx::countNoun(l->answers(), QStringLiteral("node")), QString::number(m_ctr.buddyOffers),
-                                 hasBuddy() ? QStringLiteral("buddy found") : QStringLiteral("no buddy yet")));
+        // [share-kad] an offer still being tried is not a failed search
+        if (!hasBuddy() && !m_buddyConnectPending && m_buddyOffers.isEmpty()) m_buddySearchFailed = true;   // L-c
+        // [share-kad] with the totals the Connection Test's Buddy row shows (the search number restarts with each buddy)
+        emit logMessage(QStringLiteral("buddy search %1 done: %2 asked, %3 (since start: %4 searches, %5 requests, %6 offers)")
+                            .arg(QString::number(m_buddySeries), mx::countNoun(l->answers(), QStringLiteral("node")),
+                                 hasBuddy() ? QStringLiteral("buddy found") : QStringLiteral("no buddy yet"),
+                                 QString::number(m_ctr.buddySearches), QString::number(m_ctr.buddyRequests), QString::number(m_ctr.buddyOffers)));
+        break;
+    case LookupType::StoreFile:
+    case LookupType::StoreKeyword:
+        storeFinished(*l, now);   // [share-kad]
         break;
     // [kad-3] NodeFwCheckUdp: no new lookup when one ends without a tester. aMule and eMule start one per test
     // (ReCheckFirewallUDP at the start and the hourly recheck, or Connected() at the first contact,
@@ -1335,6 +1778,86 @@ void KadNode::lookupFinished(Lookup *l)
     // rest of the hour sent a small network about 3 KADEMLIA2_REQ a minute for nothing
     default:
         break;
+    }
+}
+
+// [share-kad] the PUBLISH_KEY_REQ payloads of a keyword lookup, for nodes with (cls 1) or without AICH tags: at most
+// kKeyPacketsPerNode packets of at most kKeyEntriesPerPacket entries, each at most kMaxKadFrame bytes as sent (packed).
+// Files that do not fit go in the keyword's next lookup (kKeywordFollowUp later); before, a keyword of 150 files with
+// long names went to one node in up to 13 packets of 3,800 bytes, of which an eMule or aMule receiver took 3
+void KadNode::buildKeywordPackets(Lookup &l, StoreJob &j, int cls)
+{
+    const bool first = !j.built[0] && !j.built[1];
+    j.built[cls] = true;
+    QList<PublishKeyEntry> entries;
+    QList<QByteArray> hashes;
+    for (const KadId &fid : std::as_const(l.fileIds)) {
+        const QByteArray h = fid.toHash();
+        auto it = m_shared.constFind(h);
+        if (it == m_shared.cend()) continue;
+        PublishKeyEntry e;
+        e.file = fid;
+        e.tags = keywordTagsFor(*it, cls ? KADEMLIA_VERSION9_50a : KADEMLIA_VERSION8_49b);
+        entries.append(e);
+        hashes.append(h);
+    }
+    int i = 0;
+    while (i < entries.size() && j.payloads[cls].size() < kKeyPacketsPerNode) {
+        int n = qMin<int>(kKeyEntriesPerPacket, int(entries.size()) - i);
+        QByteArray payload;
+        int size = 0;
+        for (;;) {
+            PublishKeyReq q;
+            q.keyword = l.target();
+            q.entries = entries.mid(i, n);
+            payload = encodePublishKeyReq(q);
+            size = int(kadFrame(KADEMLIA2_PUBLISH_KEY_REQ, payload).size());
+            if (size <= kMaxKadFrame || n == 1) break;
+            n = qMax(1, qMin(n - 1, int(qint64(n) * kMaxKadFrame / size)));   // shrink in proportion, at least by one
+        }
+        if (size > kMaxKadFrame) { ++i; continue; }   // one entry alone too big (a name of thousands of bytes): left out
+        j.payloads[cls].append(payload);
+        j.carried[cls] += hashes.mid(i, n);
+        i += n;
+    }
+    if (first) m_ctr.keywordFilesDeferred += quint64(entries.size() - j.carried[cls].size());
+}
+
+// [share-kad] a store lookup ended: the state of its file or keyword, a debug line and the counters
+void KadNode::storeFinished(Lookup &l, qint64 now)
+{
+    auto it = m_storeJobs.find(l.id());
+    if (it == m_storeJobs.end()) return;
+    const StoreJob j = *it;
+    m_storeJobs.erase(it);
+    ++m_ctr.storesDone;
+    m_ctr.storeNodes += quint64(j.answered.size());
+    if (j.answered.isEmpty()) ++m_ctr.storesUnanswered;
+    static const char *const kVia[] = {"-", "open", "direct callback", "buddy"};
+    const QString took = QString::number(now - j.started);
+    // nodes in reach, none asked (each one's limit for our packets was full): soon again; else (no answer, or no node
+    // in reach) in an hour
+    const qint64 retry = now + (j.asked.isEmpty() && j.reached > 0 ? kKeywordFollowUp : kRetryNoAnswer);
+    if (l.type() == LookupType::StoreFile) {
+        SrcPub &s = m_srcPub[j.file];
+        // a lookup ended by a change of the way we are reached (a buddy change) did not fail: due at once, the new way
+        const Reach cur = currentReach();
+        const bool sameWay = cur.via == j.reach.via && cur.port == j.reach.port && (!cur.ip || !j.reach.ip || cur.ip == j.reach.ip);
+        if (j.answered.isEmpty() && sameWay) s.retryAt = retry;
+        m_pubDirty = true;
+        emit debugMessage(QStringLiteral("source %1: stored on %2 of %3 nodes asked, %4 s, %5")
+                              .arg(QString::fromLatin1(j.file.toHex().left(8)), QString::number(j.answered.size()),
+                                   QString::number(j.asked.size()), took, QLatin1String(kVia[qMin<int>(j.reach.via, 3)])));
+    } else {
+        KwPub &k = m_kwPub[l.target()];
+        // the files that did not fit follow kKeywordFollowUp later (the same nodes: their limit counts a minute); a
+        // keyword no node took is tried again in an hour; the rest when its entries are due (computed in publishTick)
+        k.next = j.answered.isEmpty() ? retry : now + kKeywordFollowUp;
+        m_pubDirty = true;
+        const int carried = int(qMax(j.carried[0].size(), j.carried[1].size()));
+        emit debugMessage(QStringLiteral("keyword %1: %2 of %3 files stored on %4 of %5 nodes asked, %6 s")
+                              .arg(l.target().toHex().left(8), QString::number(carried), QString::number(l.fileIds.size()),
+                                   QString::number(j.answered.size()), QString::number(j.asked.size()), took));
     }
 }
 
@@ -1483,7 +2006,8 @@ void KadNode::processSourceResult(Lookup &l, const SearchResEntry &e)
     case 6: usable = !firewalled() && (s.cryptOptions & 0x08) && hostIp && s.udpPort && s.tcpPort; break;
     default: break;
     }
-    if (!usable || s.userHash == m_host->kadUserHash()) return;
+    // [share-ed2k] round 2 never ourselves: our user hash, or a record that names our Kad ID
+    if (!usable || s.userHash == m_host->kadUserHash() || e.answer == m_id) return;
     l.addAnswers();
     if (!d || d->known.contains(s.userHash) || d->known.size() >= 2000) return;
     d->known.insert(s.userHash);
@@ -1529,6 +2053,23 @@ void KadNode::cancelSearch(quint32 queryId)
     m_queries.erase(it);
 }
 
+// [search-1] the search's list is full: its keyword lookups ask no further node (the answers on their way still count,
+// a stopping lookup waits 15 s for them) and the lookups not started yet are dropped
+void KadNode::searchFull(quint32 queryId)
+{
+    auto it = m_queries.find(queryId);
+    if (it == m_queries.end()) return;
+    for (int i = int(m_pendingKeywordLookups.size()) - 1; i >= 0; --i)
+        if (m_pendingKeywordLookups[i].first == queryId) m_pendingKeywordLookups.removeAt(i);
+    for (quint32 lid : std::as_const(it->lookups))
+        for (Lookup *l : std::as_const(m_lookups)) if (l->id() == lid) l->prepareToStop(m_host->kadNowSecs());
+    if (it->lookups.isEmpty() && !it->done) {   // every lookup was still waiting for contacts
+        it->done = true;
+        m_queries.erase(it);
+        QMetaObject::invokeMethod(this, [this, queryId] { emit searchDone(queryId); }, Qt::QueuedConnection);
+    }
+}
+
 void KadNode::findSources(const QString &downloadId, const QByteArray &ed2kHash, qint64 size, const QString &name)
 {
     if (ed2kHash.size() != 16 || size <= 0) return;
@@ -1569,66 +2110,220 @@ void KadNode::setSharedFiles(const QList<mx::SharedFile> &files)
             if (k.word.isEmpty()) {
                 k.word = w;
                 k.target = t;
-                k.next = m_keywords.contains(t) ? m_keywords.value(t).next : 0;
             }
             if (k.files.size() < 1000) k.files.append(it.key());
         }
     }
+    // [share-kad] the publish state is kept per file and per keyword (m_srcPub, m_kwPub, also across restarts): a new
+    // list changes nothing of it. A keyword whose file list changed is looked at again at the next tick (next = 0);
+    // before, every new list (one each 2 s while the library hashes) set the walk back to the first file in hash order
+    for (auto it = kw.cbegin(); it != kw.cend(); ++it) {
+        const auto old = m_keywords.constFind(it.key());
+        if (old == m_keywords.cend() || old->files != it->files) {
+            auto k = m_kwPub.find(it.key());
+            if (k != m_kwPub.end() && k->next > m_host->kadNowSecs() + kKeywordFollowUp) k->next = 0;
+        }
+    }
     m_keywords = kw;
-    m_keywordOrder = m_keywords.keys();
-    std::sort(m_keywordOrder.begin(), m_keywordOrder.end());
-    m_keywordCursor = 0;
-    m_sharedOrder = m_shared.keys();
-    std::sort(m_sharedOrder.begin(), m_sharedOrder.end());
-    m_srcCursor = 0;
-    for (auto it = m_nextSrcPublish.begin(); it != m_nextSrcPublish.end();)
-        if (!m_shared.contains(it.key())) it = m_nextSrcPublish.erase(it); else ++it;
 }
 
 // ---------------------------------------------------------------- periodic
+// [share-kad] one keyword and one source lookup may start each kPublishPaceSecs (eMule's pace), while fewer than
+// kStoreKeyAtOnce / kStoreSrcAtOnce of that kind still store; each time the one that waited longest (never tried
+// first, then the oldest try) among those due. A source is due when its entry is not alive (never stored, expired, or
+// it names another way to reach us: a buddy change) or expires within kRepublishLead; a keyword when one of its files is
 void KadNode::publishTick(qint64 now)
 {
     if (!m_cfg.publish || !m_publishAllowed || !connected() || m_shared.isEmpty()) return;
-    if (firewalled() && !hasBuddy() && !directCallbackPossible()) return;   // nobody could download from us
-    int storeKey = 0, storeSrc = 0;
-    for (Lookup *l : std::as_const(m_lookups)) {
-        if (l->type() == LookupType::StoreKeyword) ++storeKey;
-        else if (l->type() == LookupType::StoreFile) ++storeSrc;
+    const bool gateOpen = !(firewalled() && !hasBuddy() && !directCallbackPossible());   // nobody could download from us
+    if (gateOpen != m_lastGateOpen) {   // [share-kad] said once per change, not per tick
+        m_lastGateOpen = gateOpen;
+        emit logMessage(gateOpen ? QStringLiteral("publishing resumed: %1 of %2 files published").arg(QString::number(publishedFileCount()), QString::number(m_shared.size()))
+                                 : QStringLiteral("publishing held: firewalled without a buddy, nobody could reach us (as eMule)"));
     }
-    if (storeKey < KADEMLIATOTALSTOREKEY && now >= m_nextPublishKey && !m_keywordOrder.isEmpty()) {
-        m_nextPublishKey = now + 2;
-        for (int n = 0; n < m_keywordOrder.size(); ++n) {
-            const KadId t = m_keywordOrder[m_keywordCursor % m_keywordOrder.size()];
-            m_keywordCursor = (m_keywordCursor + 1) % int(m_keywordOrder.size());
-            auto it = m_keywords.find(t);
-            if (it == m_keywords.end() || it->next > now) continue;
-            if (m_lookups.contains(t)) continue;
-            Lookup *l = startLookup(LookupType::StoreKeyword, t);
-            if (!l) break;
-            l->name = it->word;
-            // ≤ 150 files per keyword publish, rotating through longer lists
-            const int nFiles = int(it->files.size());
-            for (int i = 0; i < qMin(150, nFiles); ++i) l->fileIds.append(KadId::fromHash(it->files[(it->rotate + i) % nFiles]));
-            it->rotate = nFiles > 150 ? (it->rotate + 150) % nFiles : 0;
-            it->next = now + KADEMLIAREPUBLISHTIMEK;
-            break;
+    if (!gateOpen) return;
+    const auto keywordTurn = [&]() -> bool {   // true: a store lookup started
+        bool started = false;
+        if (now >= m_nextPublishKey && runningStoreLookups(true) < kStoreKeyAtOnce && !m_keywords.isEmpty()) {
+            m_nextPublishKey = now + kPublishPaceSecs;
+            KadId best;
+            qint64 bestTry = std::numeric_limits<qint64>::max();
+            for (auto it = m_keywords.cbegin(); it != m_keywords.cend(); ++it) {
+                KwPub &k = m_kwPub[it.key()];
+                if (k.next > now || m_lookups.contains(it.key())) continue;
+                if (kwDueFiles(it.key(), now, 1).isEmpty()) {
+                    // nothing due: look again when the first alive file's entry comes into its lead time
+                    qint64 first = std::numeric_limits<qint64>::max();
+                    for (const QByteArray &f : it->files) {
+                        const qint64 t = k.fileStoredAt.value(f);
+                        if (t) first = qMin(first, t + KADEMLIAREPUBLISHTIMEK - kRepublishLead);
+                    }
+                    k.next = first == std::numeric_limits<qint64>::max() ? now + kRetryNoAnswer : qMax(first, now + 1);
+                    continue;
+                }
+                if (k.lastTry < bestTry || (k.lastTry == bestTry && it.key() < best)) { bestTry = k.lastTry; best = it.key(); }
+            }
+            if (bestTry != std::numeric_limits<qint64>::max() && !storeStartFits(best)) {
+                ++m_ctr.storeStartsHeld;   // the same keyword gets the next turn
+            } else if (bestTry != std::numeric_limits<qint64>::max()) {
+                if (Lookup *l = startLookup(LookupType::StoreKeyword, best)) {
+                    started = true;
+                    l->name = m_keywords.value(best).word;
+                    for (const QByteArray &f : kwDueFiles(best, now, kKeywordFilesAlive)) l->fileIds.append(KadId::fromHash(f));
+                    KwPub &k = m_kwPub[best];
+                    k.lastTry = now;
+                    k.next = now + KADEMLIAREPUBLISHTIMEK;   // set again when the lookup ends
+                    StoreJob j;
+                    j.started = now;
+                    m_storeJobs.insert(l->id(), j);
+                    m_pubDirty = true;
+                }
+            }
+        }
+        return started;
+    };
+    const auto sourceTurn = [&]() -> bool {   // true: a store lookup started
+        bool started = false;
+        if (now >= m_nextPublishSrc && runningStoreLookups(false) < kStoreSrcAtOnce) {
+            m_nextPublishSrc = now + kPublishPaceSecs;
+            QByteArray best;
+            qint64 bestTry = std::numeric_limits<qint64>::max();
+            for (auto it = m_shared.cbegin(); it != m_shared.cend(); ++it) {
+                const SrcPub s = m_srcPub.value(it.key());
+                const bool due = srcAlive(s, now) ? now >= s.next : now >= s.retryAt;
+                if (!due || m_lookups.contains(KadId::fromHash(it.key()))) continue;
+                if (s.lastTry < bestTry || (s.lastTry == bestTry && it.key() < best)) { bestTry = s.lastTry; best = it.key(); }
+            }
+            if (!best.isEmpty() && !storeStartFits(KadId::fromHash(best))) {
+                ++m_ctr.storeStartsHeld;
+            } else if (!best.isEmpty()) {
+                if (Lookup *l = startLookup(LookupType::StoreFile, KadId::fromHash(best))) {
+                    started = true;
+                    l->name = m_shared.value(best).name;
+                    m_srcPub[best].lastTry = now;
+                    StoreJob j;
+                    j.file = best;
+                    j.started = now;
+                    j.reach = currentReach();
+                    m_storeJobs.insert(l->id(), j);
+                    m_pubDirty = true;
+                }
+            }
+        }
+        return started;
+    };
+    // [share-kad] the two kinds share the nodes' request budget (a small routing table has room for a few lookups a
+    // minute): the kind that did not start last goes first. Not an alternation per turn: the budget frees 60 s after a
+    // send, 30 turns later, so every freed turn would fall to the same kind
+    bool src = false, key = false;
+    if (m_sourceFirst) { src = sourceTurn(); key = keywordTurn(); }
+    else { key = keywordTurn(); src = sourceTurn(); }
+    if (src != key) m_sourceFirst = key;
+}
+
+// [share-kad] the nodes a store lookup for `target` asks first (as startLookup and Lookup::start pick them), and the next
+// ALPHA_QUERY behind them (asked when the first do not answer, and in a small table all there is): each can take
+// kStoreReqPerNode more KADEMLIA2_REQ this minute with kStoreReqHeadroom to spare
+bool KadNode::storeStartFits(const KadId &target) const
+{
+    QList<KadPeer> first = m_routing->closest(target, 3, 2 * ALPHA_QUERY, true);
+    if (first.isEmpty()) first = m_routing->closest(target, 3, 2 * ALPHA_QUERY, false);
+    for (const KadPeer &p : std::as_const(first))
+        if (!outAllowed(p.ip, KADEMLIA2_REQ, kStoreReqPerNode + kStoreReqHeadroom)) return false;
+    return true;
+}
+
+// [share-kad] every 30 min, when something happened: where publishing stands, in numbers (the per-lookup lines are
+// debug lines)
+void KadNode::publishSummaryTick(qint64 now)
+{
+    if (now < m_nextSummary) return;
+    m_nextSummary = now + 1800;
+    const KadCounters &c = m_ctr, &m = m_summaryMark;
+    const quint64 stores = c.storesDone - m.storesDone;
+    if (!stores && c.buddyRequests == m.buddyRequests && c.callbacksTaken == m.callbacksTaken && c.callbacksRelayed == m.callbacksRelayed) return;
+    int due = 0;
+    for (auto it = m_shared.cbegin(); it != m_shared.cend(); ++it) {
+        const SrcPub s = m_srcPub.value(it.key());
+        if (!srcAlive(s, now)) ++due;
+    }
+    emit logMessage(QStringLiteral("publishing: %1 of %2 files and %3 of %4 keywords published, %5 waiting; last 30 min: %6 stores "
+                                   "(%7 unanswered, %8 node answers), %9 keyword files deferred, %10 store requests of others refused")
+                        .arg(QString::number(publishedFileCount()), QString::number(m_shared.size()), QString::number(storedKeywordCount()),
+                             QString::number(m_keywords.size()), QString::number(due), QString::number(stores),
+                             QString::number(c.storesUnanswered - m.storesUnanswered), QString::number(c.storeNodes - m.storeNodes),
+                             QString::number(c.keywordFilesDeferred - m.keywordFilesDeferred))
+                        .arg(c.publishRefused - m.publishRefused));
+    m_summaryMark = m_ctr;
+}
+
+// [share-kad] the buddy search (eMule: Kademlia.cpp / ClientList.cpp Process). Needed when connected and firewalled
+// for TCP and UDP without a buddy. Offers wait in m_buddyOffers and are tried one after the other
+void KadNode::buddyTick(qint64 now)
+{
+    const qint64 nowMs = m_host->kadNowMs();
+    while (!m_buddyReqTimes.isEmpty() && nowMs - m_buddyReqTimes.first() >= 3600 * 1000) m_buddyReqTimes.removeFirst();
+    if (m_buddyAsked.size() > 200) {
+        for (auto it = m_buddyAsked.begin(); it != m_buddyAsked.end();) {
+            if (nowMs - it.value() >= kBuddyAskSameNodeSecs * 1000) it = m_buddyAsked.erase(it); else ++it;
         }
     }
-    if (storeSrc < KADEMLIATOTALSTORESRC && now >= m_nextPublishSrc && !m_sharedOrder.isEmpty()) {
-        m_nextPublishSrc = now + 2;
-        for (int n = 0; n < m_sharedOrder.size(); ++n) {
-            const QByteArray h = m_sharedOrder[m_srcCursor % m_sharedOrder.size()];
-            m_srcCursor = (m_srcCursor + 1) % int(m_sharedOrder.size());
-            if (m_nextSrcPublish.value(h) > now) continue;
-            const KadId t = KadId::fromHash(h);
-            if (m_lookups.contains(t)) continue;
-            Lookup *l = startLookup(LookupType::StoreFile, t);
-            if (!l) break;
-            l->name = m_shared.value(h).name;
-            m_nextSrcPublish.insert(h, now + KADEMLIAREPUBLISHTIMES);
-            break;
-        }
+    if (m_buddyConnectPending && now - m_buddyConnectSince > kBuddyConnectTimeout)
+        buddyConnectFailed(m_buddyConnectIp, QStringLiteral("no result after %1 s").arg(kBuddyConnectTimeout));
+    if (!(m_cfg.buddies && connected() && firewalled() && udpFirewalled() && !hasBuddy())) return;
+    if (m_buddyConnectPending) return;
+    if (!m_buddyOffers.isEmpty()) { tryNextBuddyOffer(now); return; }
+    if (now < m_nextFindBuddy) return;
+    for (const Lookup *l : std::as_const(m_lookups)) if (l->type() == LookupType::FindBuddy) return;
+    if (buddyRequestsLastHour(nowMs) + kBuddyRequestsPerSearch > kBuddyRequestsPerHour) {
+        m_nextFindBuddy = now + 60;   // the hour's requests are used: when room comes
+        return;
     }
+    // the first search of a series is eMule's, around our ID inverted; after one without a buddy another region
+    const KadId target = m_buddySeries == 0 ? buddyId() : nextBuddyTarget();
+    if (!startLookup(LookupType::FindBuddy, target)) { m_nextFindBuddy = now + 10; return; }
+    ++m_buddySeries;
+    ++m_ctr.buddySearches;
+    m_lastBuddyTarget = target;
+    m_buddyRegions.insert(quint8(target.chunk(0) >> 24));
+    m_nextFindBuddy = now + kBuddySearchEvery;
+    if (m_buddySeries == 1)
+        emit logMessage(QStringLiteral("firewalled, looking for a buddy (search 1, near our ID inverted, as eMule)"));
+    else
+        emit logMessage(QStringLiteral("firewalled, looking for a buddy (search %1, in another region: %2...)")
+                            .arg(QString::number(m_buddySeries), target.toHex().left(8)));
+}
+
+// a region (the first 8 bits: the search tolerance) not asked in this series, where a node of our table lives (so the
+// lookup has someone to reach); none left: any region not asked; all asked: start over
+KadId KadNode::nextBuddyTarget()
+{
+    const quint8 own = quint8(buddyId().chunk(0) >> 24);
+    if (m_buddyRegions.size() >= 256) m_buddyRegions.clear();
+    QList<KadId> candidates;
+    QSet<quint8> seen;
+    if (m_routing)
+        for (const Contact *c : m_routing->all()) {
+            const quint8 r = quint8(c->id.chunk(0) >> 24);
+            if (r == own || m_buddyRegions.contains(r) || seen.contains(r)) continue;
+            seen.insert(r);
+            candidates.append(c->id);
+        }
+    if (!candidates.isEmpty())
+        return KadId::randomWithPrefix(candidates[int(QRandomGenerator::global()->bounded(int(candidates.size())))], 8);
+    for (int tries = 0; tries < 1024; ++tries) {
+        const KadId t = KadId::random();
+        const quint8 r = quint8(t.chunk(0) >> 24);
+        if (r != own && !m_buddyRegions.contains(r)) return t;
+    }
+    return KadId::random();
+}
+
+int KadNode::buddyRequestsLastHour(qint64 nowMs) const
+{
+    int n = 0;
+    for (qint64 t : m_buddyReqTimes) if (nowMs - t < 3600 * 1000) ++n;
+    return n;
 }
 
 void KadNode::sourceSearchTick(qint64 now)
@@ -1793,14 +2488,10 @@ void KadNode::tick()
         qit->lookups.insert(l->id());
     }
     firewallTick(now);
-    // buddy search when we are firewalled on both TCP and UDP
-    if (m_cfg.buddies && connected() && firewalled() && udpFirewalled() && !hasBuddy() && now >= m_nextFindBuddy) {
-        m_nextFindBuddy = now + 20 * 60;
-        if (startLookup(LookupType::FindBuddy, m_id ^ KadId::allOnes()))
-            emit logMessage(QStringLiteral("firewalled, looking for a buddy"));
-    }
+    buddyTick(now);   // [share-kad] buddy search when we are firewalled on both TCP and UDP
     sourceSearchTick(now);
     publishTick(now);
+    publishSummaryTick(now);
     m_index.clean(now);
     // housekeeping
     if (nowMs - m_lastInCleanup > 12 * 60 * 1000) {
@@ -1819,11 +2510,16 @@ void KadNode::tick()
             while (!it->isEmpty() && nowMs - it->first() > 180000) it->removeFirst();
             if (it->isEmpty()) it = m_outTrack.erase(it); else ++it;
         }
+        for (auto it = m_floodOut.begin(); it != m_floodOut.end();) {   // [share-kad]
+            while (!it->isEmpty() && nowMs - it->first() > 61000) it->removeFirst();
+            if (it->isEmpty()) it = m_floodOut.erase(it); else ++it;
+        }
     }
     if (now >= m_nextSave) {
         m_nextSave = now + 600;
         saveNodesDat();
         savePrefs();
+        if (m_pubDirty) savePublishState();   // [share-kad]
     }
     if (wasConnected != connected()) emit statusChanged();
 }

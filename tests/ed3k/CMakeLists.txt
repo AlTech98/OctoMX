@@ -20,6 +20,19 @@ target_link_libraries(tst_ed3k_router PRIVATE mxnet_ed3k Qt6::Test Qt6::Network)
 add_test(NAME ed3k_router COMMAND tst_ed3k_router)
 set_tests_properties(ed3k_router PROPERTIES TIMEOUT 900)
 
+# [hot-603] stopped, deleted or restarted while it works (issue 54); freed memory is filled (glibc), so a use after
+# free does not pass by chance
+add_executable(tst_ed3k_stop tst_ed3k_stop.cpp ed3k_test_util.h)
+target_link_libraries(tst_ed3k_stop PRIVATE mxnet_ed3k Qt6::Test Qt6::Network)
+add_test(NAME ed3k_stop COMMAND tst_ed3k_stop)
+set_tests_properties(ed3k_stop PROPERTIES TIMEOUT 300 ENVIRONMENT "MALLOC_PERTURB_=165")
+
+# [ed3k-avail] how many sources a found file has, over every record of a search
+add_executable(tst_ed3k_avail tst_ed3k_avail.cpp ed3k_test_util.h)
+target_link_libraries(tst_ed3k_avail PRIVATE mxnet_ed3k Qt6::Test Qt6::Network)
+add_test(NAME ed3k_avail COMMAND tst_ed3k_avail)
+set_tests_properties(ed3k_avail PROPERTIES TIMEOUT 300)
+
 add_executable(tst_ed3k_kinds tst_ed3k_kinds.cpp ed3k_test_util.h)
 target_link_libraries(tst_ed3k_kinds PRIVATE mxnet_ed3k Qt6::Test Qt6::Network)
 add_test(NAME ed3k_kinds COMMAND tst_ed3k_kinds)
@@ -43,6 +56,14 @@ if(TARGET mxcore)
                    ${CMAKE_SOURCE_DIR}/tests/core/fake_plugin.h)
     target_link_libraries(tst_ed3k_core PRIVATE mxnet_ed3k mxcore Qt6::Test)
     target_include_directories(tst_ed3k_core PRIVATE ${CMAKE_SOURCE_DIR}/tests/engine ${CMAKE_SOURCE_DIR}/tests/core)
+    # [ed3k-avail] the sources of a download: all used, the row's count, a later source found soon, source exchange
+    add_executable(tst_ed3k_sources tst_ed3k_sources.cpp ed3k_test_util.h ed3k_fake_up.h ${CMAKE_SOURCE_DIR}/tests/engine/engine_fakes.h
+                   ${CMAKE_SOURCE_DIR}/tests/core/fake_plugin.h)
+    target_link_libraries(tst_ed3k_sources PRIVATE mxnet_ed3k mxcore Qt6::Test Qt6::Network)
+    target_include_directories(tst_ed3k_sources PRIVATE ${CMAKE_SOURCE_DIR}/tests/engine ${CMAKE_SOURCE_DIR}/tests/core)
+    add_test(NAME ed3k_sources COMMAND tst_ed3k_sources)
+    set_tests_properties(ed3k_sources PROPERTIES TIMEOUT 300
+        ENVIRONMENT "MX_PORT_MAPPING=0;QT_QPA_PLATFORM=offscreen;HOME=${CMAKE_BINARY_DIR}/test-home;XDG_DOWNLOAD_DIR=${CMAKE_BINARY_DIR}/test-home/Downloads;XDG_CONFIG_HOME=${CMAKE_BINARY_DIR}/test-home/.config;XDG_DATA_HOME=${CMAKE_BINARY_DIR}/test-home/.local/share;MX_OS_ROOT=${CMAKE_BINARY_DIR}/os-root")
     add_test(NAME ed3k_core COMMAND tst_ed3k_core)
     # 39 functions, most of them engine downloads that wait out a size trial: 330 s alone on a loaded machine
     set_tests_properties(ed3k_core PROPERTIES TIMEOUT 900

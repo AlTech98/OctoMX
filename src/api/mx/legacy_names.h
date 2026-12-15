@@ -32,6 +32,10 @@ inline constexpr const char *kLegacyI2pTrackers[] = {"http://w7tpbzncbcocrqtwwm3
 inline constexpr int kLegacyWebMaxResults = 200;        // web/maxResults
 inline constexpr int kLegacyRatsMaxResults = 500;       // rats/maxResults
 inline constexpr const char *kLegacyLimitsVersion = "5.12";   // the last version with these defaults
+// [small-604] issue 56: the defaults of ed2k/serverListUrl and kad/nodesDatUrl until 6.02 (plain http; the same
+// host serves the same files over https now): a stored copy follows the current default
+inline constexpr const char *kLegacyServerListUrl = "http://upd.emule-security.org/server.met";
+inline constexpr const char *kLegacyNodesDatUrl = "http://upd.emule-security.org/nodes.dat";
 // current names
 inline constexpr const char *kDatabase = "octomx.db";
 inline constexpr const char *kDownloadFolder = "OctoMX";
@@ -58,7 +62,8 @@ QString defaultIncomingDir(const QString &downloadsDir);
 // Stored settings that hold a legacy default follow the current one: updates/url equal to
 // kLegacyUpdateUrl, an http/userAgent of the form kLegacyUserAgentPrefix + <version>, kLegacyNetName
 // in search/networks, kLegacyFontFamily in ui/font*, and (internal/lastVersion empty or at most
-// kLegacyLimitsVersion) web/maxResults == kLegacyWebMaxResults, rats/maxResults == kLegacyRatsMaxResults.
+// kLegacyLimitsVersion) web/maxResults == kLegacyWebMaxResults, rats/maxResults == kLegacyRatsMaxResults,
+// ed2k/serverListUrl == kLegacyServerListUrl, kad/nodesDatUrl == kLegacyNodesDatUrl.
 // Values the user chose stay. Returns the keys it changed (for the log).
 QStringList migrateSettings(Settings *s);
 

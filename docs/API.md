@@ -27,6 +27,7 @@ The API is **off by default**. Nothing listens until you switch it on.
   [streams and downloads together](#streams-and-downloads-together), [limits and
   warnings](#limits-and-warnings), [walk-through: search, pick, download, watch,
   remove](#walk-through-search-pick-download-watch-remove)
+* [Shared files: where they are published](#shared-files-where-they-are-published)
 * [What changed since 5.9: only additions](#what-changed-since-59-only-additions)
 
 ## Switching it on
@@ -64,7 +65,10 @@ is treated as a door:
   (`503`), a request head must arrive within 10 s, an idle connection is closed after 30 s, a client
   that reads nothing of a stream for 5 minutes is closed.
 * The API reads and writes nothing but its own streams and the downloads of the Transfers list: it
-  cannot read or change settings, reach the shared folders or any other file. A download goes where a
+  cannot read or change settings, reach the shared folders or any other file. One exception reads: the
+  [shared files calls](#shared-files-where-they-are-published) say where a shared file or folder named in
+  the request is published, and whether a path is shared; they never list a folder and never look at the
+  disk. A download goes where a
   download of the window goes (the incoming folder, under the name its network gives): no request
   names a folder or a path, a link is a magnet:, ed2k:// or http(s):// link (never a file of this
   computer), ids from the path are looked up in the list (never used as a path). The one call that
@@ -101,6 +105,7 @@ Every answer is JSON. An error has a code and a sentence a person can read:
 | `DELETE /api/v1/streams/<id>` | Stop a stream: its cache is deleted (or kept as a download, see the setting) |
 | `GET`, `HEAD /stream/<id>/<key>/<file name>` | The stream link a player opens |
 | `/api/v1/downloads...` | Downloads: see [Downloads](#downloads) |
+| `GET /api/v1/shared/published...` | Where the shared files are published: see [Shared files](#shared-files-where-they-are-published) |
 
 ### GET /api/v1/status
 
@@ -109,22 +114,33 @@ Every answer is JSON. An error has a code and a sentence a person can read:
     {
         "api": "on",
         "networks": [
-            {"name": "BitTorrent", "peers": 61, "state": "connected"},
-            {"name": "eD2k", "peers": 1, "state": "connected"},
-            {"name": "Kad", "peers": 240, "state": "connected"},
-            {"name": "Gnutella", "peers": 4, "state": "connected"},
-            {"name": "HTTP", "peers": 0, "state": "connected"},
-            {"name": "OctoMX", "peers": 0, "state": "connected"}
+            {"name": "BitTorrent", "peers": 61, "searchesPerMinute": 0, "state": "connected"},
+            {"name": "eD2k", "peers": 1, "searchesPerMinute": 0, "state": "connected"},
+            {"name": "Kad", "peers": 240, "searchesPerMinute": 0, "state": "connected"},
+            {"name": "Gnutella", "peers": 4, "searchesPerMinute": 3, "state": "connected"},
+            {"name": "HTTP", "peers": 0, "searchesPerMinute": 0, "state": "connected"},
+            {"name": "OctoMX", "peers": 0, "searchesPerMinute": 1, "state": "connected"}
         ],
         "searches": 0,
         "streams": 0,
         "version": "5.15"
     }
 
+Each network also has `uploadedBytes` and `uploads` (the file data it sent and the uploads that
+sent any, over every run since the version that added them) and `uploadedBytesThisRun`, `uploadsThisRun` (since this start).
+BitTorrent's bytes are libtorrent's count of the file data every torrent sent (the number the Uploaded column of
+Transfers shows), its `uploads` the peers' uploads that ended.
+BitTorrent, whose `peers` are the nodes of its DHT, also has `dhtMessagesIn` (DHT messages received since it started),
+`dhtQueriesDropped` (questions of other DHT nodes that got no answer because the DHT's send budget was used up; the
+Connection Test shows a row for them when there are any) and `dhtSendBudget` (that budget, bytes a second).
+
 After 5.9 the status also has `downloads` (how many downloads the list holds, per [state
 word](#state-words), and their total speeds), `types` (every type code a search takes, with what it
 matches) and `deleteFilesAllowed` (the setting "Programs may delete downloaded files"); `cache` (the
 stream caches) is there since 5.7. See [the status for downloads](#get-apiv1status-for-downloads).
+Since 6.10 each network also has `searchesPerMinute`: the searches of other users it answered with your
+shared files in the last minute (the title's `spm` is their sum). eD2k and Kad always say 0: an eD2k
+server or the Kad nodes that keep the index answer those searches, never the computer that shares the file.
 
 ### POST /api/v1/searches
 
@@ -492,6 +508,11 @@ Fields:
   no `ftp:`, no `ed3k:node` or `ed3k:nodes` link (`400 link`; a source of ed3k node lists is taken only in
   the window, after the user accepted it [ed3k-12]). `files` cannot go with a link (the file list is not known yet): change the
   wanted files later with `POST /api/v1/downloads/<id>`.
+* [ask-files] A download started here never waits for the user's choice of its files: the question of the
+  window (`transfers/askTorrentFiles`, UI_SPEC "The files of a torrent are chosen before its data") is for the
+  downloads the user starts in OctoMX's window. A torrent of several files started here downloads every file
+  (or the `files` given), as before 6.10. A download that waits for the choice (started in the window) shows
+  `"state": "queued"` and its status text; setting its wanted files here is the choice.
 * `paused`: `true` = it is added paused (nothing is fetched until `resume`).
 * `priority`: `-1` low, `0` normal (default), `1` high.
 * A field that names a place (`saveDir`, `path`, `folder`, `dir`, `directory`, `target`, `name`,
@@ -675,7 +696,7 @@ A link:
 | `speedBps`, `uploadBps` | Bytes per second now, down and up (a torrent uploads while it downloads) |
 | `etaSec` | Seconds left at the speed now, or `null` |
 | `sources`, `sourcesActive` | Sources known, sources sending now |
-| `peers`, `seeds` | BitTorrent: peers and seeds connected now; `peersTotal`, `seedsTotal`: the swarm as trackers or the DHT report it. `null` where a network does not tell them (eD2k, Gnutella, HTTP: see `sources`) |
+| `peers`, `seeds` | BitTorrent: peers and seeds connected now; `peersTotal`, `seedsTotal`: what a tracker counted in its last answer (libtorrent's `num_incomplete` / `num_complete`): that tracker's own peers, not the ones found through the DHT, PEX or other trackers, so `seeds` can be higher than `seedsTotal`. `null` where a network does not tell them (eD2k, Gnutella, HTTP: see `sources`) |
 | `networks` | The networks it is fetched from now / has sources on |
 | `priority` | -1 low, 0 normal, 1 high |
 | `paused` | Paused by the user or a program |
@@ -1221,6 +1242,89 @@ What step 4 showed every 10 s in the run behind these examples (an Ubuntu disc i
 | resume+0 s | connecting | 714866688 | 9459 | 84 | 0 | 0 | 0 |
 | resume+10 s | transferring | 716439552 | 177621 | 85 | 23 | 12 | 12 |
 
+## Shared files: where they are published
+
+What the Shared Files window shows in its Published column and in "Where Is This Shared?", for programs:
+per network, whether other users can find a shared file there, and why not. A state is only as strong as
+what the network confirmed: `confirmed` only where nodes of the network acknowledged the file.
+
+| Call | What it gives |
+|---|---|
+| `GET /api/v1/shared/published` | Every shared file: per network, how many files are in each state |
+| `GET /api/v1/shared/published?folder=<path>` | The same for a shared folder (or a folder below one) and everything below it |
+| `GET /api/v1/shared/published/file?path=<path>` | One shared file: per network its state, the reason, times and counts |
+| `GET /api/v1/shared/published/file?ed2k=<32 hex digits>` | The same, the file found by its ed2k hash |
+
+Only `GET` (`405` otherwise). A path or folder is given in full (absolute) and percent-encoded, `/` or `\` as
+separators, on Windows with its drive (`C:/Users/me/Videos/...`); letters in the case the shared folder has on the
+disk (also on Windows and macOS, where the disk does not mind the case). It is only compared with the list of shared
+files and folders, never looked up on the disk: one that is not shared
+gets `404` with the error `not_shared`, whether it exists or not. No call lists the files of a folder.
+Wrong queries get `400` (`query`): neither or both of `path` and `ed2k`, an `ed2k` that is not 32 hex
+digits.
+
+    curl -s -H "Authorization: Bearer $T" "$A/shared/published"
+
+    {
+        "folder": null,
+        "ready": true,
+        "countedAt": "2026-12-14T13:40:05Z",
+        "networks": [
+            {"network": "eD2k", "files": 1300, "states": {"notKnown": 0, "notPossible": 2, "off": 0,
+             "waiting": 498, "inOurList": 0, "sent": 800, "confirmed": 0}},
+            {"network": "Kad", "files": 1300, "states": {"notKnown": 0, "notPossible": 1300, "off": 0,
+             "waiting": 0, "inOurList": 0, "sent": 0, "confirmed": 0}}
+        ]
+    }
+
+The totals are counted when asked, a few hundred files at a time, and kept a few seconds: the answer holds
+the last count (`countedAt`) and a newer one starts when it is older than 5 seconds. `"ready": false` with
+an empty `networks` means the first count runs: ask again a second later. `networks` lists every network
+that serves files, switched on or not, in a fixed order; `states` always names all seven states.
+
+    curl -s -H "Authorization: Bearer $T" "$A/shared/published/file?path=%2Fhome%2Fme%2FVideos%2Fbig_buck_bunny_1080p.mp4"
+
+    {
+        "path": "/home/me/Videos/big_buck_bunny_1080p.mp4",
+        "name": "big_buck_bunny_1080p.mp4",
+        "size": 276134947,
+        "hashed": true,
+        "networks": [
+            {"network": "eD2k", "state": "sent", "reason": null, "args": [], "since": null, "due": null,
+             "expires": null, "confirmedBy": null, "outOf": null, "where": "eDonkey Server No1",
+             "evidence": {"requests": null, "uploadsStarted": null, "bytesUploaded": null,
+                          "lastRequest": null, "lastUpload": null}},
+            {"network": "Kad", "state": "notPossible", "reason": "kad.firewalledNoBuddy", "args": [], ...}
+        ]
+    }
+
+Fields of a network: `state` (below), `reason` (why it waits or is kept out, or what kind of entry it is;
+`null`: none), `args` (the reason's values), `since` (when the state began), `due` (when a waiting file's
+turn comes), `expires` (until when the network keeps it), `confirmedBy` and `outOf` (how many nodes,
+trackers or ultrapeers acknowledged it, of how many it went to), `where` (the eD2k server's name, a
+Soulseek path), `evidence` (what other users did with the file there). A time is ISO 8601 in UTC; `null`
+for a time or a count means the network does not keep it, never 0.
+
+| State | Meaning |
+|---|---|
+| `confirmed` | Nodes of the network acknowledged it (a Kad or ed3k store, a tracker's reply to the announce) |
+| `sent` | Given to a server that confirms nothing (the eD2k server's list; a torrent announced to the DHT) |
+| `inOurList` | In the list searches are answered from (Gnutella, OctoMX, Soulseek); nobody confirmed anything |
+| `waiting` | It will be done: being hashed, its turn in a paced queue |
+| `off` | The network is off or not connected |
+| `notPossible` | A rule of the network or of OctoMX keeps it out (`reason` says which) |
+| `notKnown` | The network cannot tell |
+
+Reasons common to every network: `networkOff`, `notConnected`, `networkBlocked`, `notHashed`, `noEd2kHash`,
+`emptyFile`, `i2pOnly`, `downloading`, `folderNotAvailable`. The others start with the network:
+`ed2k.offerQueue`, `ed2k.tooLarge`, `ed2k.noLargeFiles`, `ed2k.overServerLimit`, `kad.publishingOff`,
+`kad.selfLookup`, `kad.firewalledNoBuddy`, `kad.buddyLost`, `kad.publishQueue`, `kad.viaBuddy`,
+`bt.seedingPaused`, `bt.librarySeedingOff`, `bt.hashingForTorrent`, `bt.duplicateOfDownload`,
+`bt.notInSession`, `bt.librarySeed`, `bt.ownTorrent`, `bt.notSeeding`, `bt.torrentPaused`, `bt.queued`,
+`bt.noDhtNodes`, `gnutella.noUltrapeer`, `gnutella.noPushProxy`, `soulseek.notLoggedIn`,
+`soulseek.sameVirtualPath`, `overlay.overLimit`, `ed3k.treeNotDone`, `ed3k.notReachable`,
+`ed3k.firstStores`, `ed3k.storeQueue`. A program should show an unknown reason as it is: new ones come.
+
 ## What changed since 5.9: only additions
 
 A program written for the 5.7 to 5.9 API works unchanged: no path, method, field name, field type,
@@ -1232,7 +1336,11 @@ this document shows for it.
   files" (off).
 * New after 5.15: `POST /api/v1/downloads/<id>/rename`; the download forms gained `renaming` and, for a
   renamed download, `originalName`.
-* `GET /api/v1/status`: gained `downloads`, `types`, `deleteFilesAllowed`.
+* New in 6.10: `GET /api/v1/shared/published` and `/shared/published/file` (where the shared files are
+  published). They read the state of shared files and folders, by a path the program gives; before, the
+  API could not reach the shared folders at all.
+* `GET /api/v1/status`: gained `downloads`, `types`, `deleteFilesAllowed`; in 6.10 `searchesPerMinute` for
+  each network.
 * `POST /api/v1/searches`: gained `types`; the answer gained `networks`, `skipped` and `note`. `networks`
   left out or empty now means every network as this document always said (before, the Advanced setting
   "Networks to search" applied to API searches too).

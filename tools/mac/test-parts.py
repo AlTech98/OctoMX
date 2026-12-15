@@ -14,6 +14,9 @@ every command here reads it:
   summary ...                        the job summary of a part (Markdown), and the check that the
                                      part ran exactly the tests it was given
   plan <junit.xml>...                share the tests out again from the durations of a real run
+  add <test> <linux seconds> ...     [pkg-604] list new tests before a Mac run has measured them: each
+                                     goes, with its Linux duration times LINUX_TO_MAC, to the part
+                                     that ends first (not a part with a machine set-up, unless --part)
 
 <all-tests> is a file with one ctest name per line (tools/mac/test.sh writes it from ctest -N), or
 the output of ctest -N itself. Python 3 standard library only: it runs on the macOS runners and here.
@@ -31,6 +34,9 @@ DEFAULT_SKIPS = os.path.join(ROOT, 'tools', 'mac', 'test-skips.txt')
 NAME_RE = re.compile(r'^[A-Za-z0-9_.+-]+$')
 PART_RE = re.compile(r'^[a-z0-9][a-z0-9-]*$')
 RUN_KINDS = ('offscreen', 'cocoa', 'live')
+# [pkg-604] a test's macOS seconds before a Mac run measured it: its Linux duration times this (ed3k_router's
+# arm64 to Linux ratio, the larger of the two measured in run 49176835941; see the head of test-parts.txt)
+LINUX_TO_MAC = 1.66
 
 
 class PartsError(Exception):
@@ -450,6 +456,65 @@ def cmd_plan(args):
     return 0
 
 
+def cmd_add(args):
+    """[pkg-604] Put new tests into the list with an estimate from their Linux durations, without moving any
+    other test: each goes to the part (offscreen, no machine set-up, unless --part) whose estimate ends first
+    with it, after the tests of that part that take longer. The next `plan` from a real run replaces the
+    estimate with the Mac's own durations."""
+    p = load(args)
+    if p.errors:
+        for e in p.errors:
+            print('test-parts: ' + e, file=sys.stderr)
+        return 1
+    pairs = args.pairs
+    if not pairs or len(pairs) % 2:
+        print('test-parts: add takes pairs: <ctest name> <Linux seconds> ...', file=sys.stderr)
+        return 1
+    new = []
+    for name, secs in zip(pairs[0::2], pairs[1::2]):
+        if not NAME_RE.match(name):
+            print('test-parts: %r is not a ctest name' % name, file=sys.stderr)
+            return 1
+        if name in p.tests:
+            print('test-parts: %s is already in part %s' % (name, p.tests[name][0]), file=sys.stderr)
+            return 1
+        try:
+            linux = float(secs)
+        except ValueError:
+            print('test-parts: the seconds of %s are not a number: %r' % (name, secs), file=sys.stderr)
+            return 1
+        new.append((name, max(1, round(linux * LINUX_TO_MAC))))
+    if args.part and args.part not in p.opts:
+        print('test-parts: no part %s (parts: %s)' % (args.part, ' '.join(p.parts)), file=sys.stderr)
+        return 1
+    targets = [args.part] if args.part else [q for q in p.parts
+                                             if 'offscreen' in p.opts[q]['run'] and not p.opts[q]['setup']]
+    members = {q: [t for t in p.order if p.tests[t][0] == q] for q in p.parts}
+    with open(args.file, encoding='utf-8') as f:
+        lines = f.read().split('\n')
+    for name, mac in sorted(new, key=lambda x: -x[1]):
+        p.tests[name] = (None, float(mac), False)
+        best = min(targets, key=lambda q: (estimate(p, q, members[q] + [name]), q))
+        p.tests[name] = (best, float(mac), False)
+        # the line goes after the last test of that part that takes at least as long, else before its first
+        idx = [i for i, l in enumerate(lines) if l.split('\t')[0] in members[best] and len(l.split('\t')) > 1]
+        after = [i for i in idx if p.tests[lines[i].split('\t')[0]][1] >= mac]
+        at = (after[-1] + 1) if after else (idx[0] if idx else len(lines))
+        lines.insert(at, '%s\t%s\t%d' % (name, best, mac))
+        members[best].append(name)
+        print('%s: %s s on Linux, about %d s on macOS: part %s (about %.0f min now)'
+              % (name, dict(zip(pairs[0::2], pairs[1::2]))[name], mac, best, estimate(p, best, members[best]) / 60),
+              file=sys.stderr)
+    text = '\n'.join(lines)
+    if args.write:
+        with open(args.file, 'w', encoding='utf-8') as f:
+            f.write(text)
+        print('written: %s' % args.file, file=sys.stderr)
+    else:
+        sys.stdout.write(text)
+    return 0
+
+
 def main(argv):
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     ap.add_argument('--file', default=DEFAULT_FILE, help='the parts file (default tools/mac/test-parts.txt)')
@@ -468,10 +533,12 @@ def main(argv):
     s.add_argument('--extra', action='append', help='label=file: the last line of the file goes into the table')
     s.add_argument('--retried-out', help='write the retried tests here (name<TAB>first result)')
     s = sub.add_parser('plan'); s.add_argument('junit', nargs='+'); s.add_argument('--write', action='store_true')
+    s = sub.add_parser('add'); s.add_argument('pairs', nargs='+'); s.add_argument('--part')
+    s.add_argument('--write', action='store_true')
     args = ap.parse_args(argv)
     try:
         return {'parts-json': cmd_parts_json, 'info': cmd_info, 'check': cmd_check, 'select': cmd_select,
-                'costdata': cmd_costdata, 'summary': cmd_summary, 'plan': cmd_plan}[args.cmd](args)
+                'costdata': cmd_costdata, 'summary': cmd_summary, 'plan': cmd_plan, 'add': cmd_add}[args.cmd](args)
     except (OSError, PartsError) as e:
         print('test-parts: %s' % e, file=sys.stderr)
         return 1

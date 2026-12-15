@@ -295,8 +295,9 @@ void TstEngine::queuePauseResumeCancelPriority()
     env.engine->cancel(ids[2], true);
     QCOMPARE(removed.size(), 1);
     QVERIFY(env.engine->transfer(ids[2]).id.isEmpty());
-    QTest::qWait(100);
-    QVERIFY(!QFile::exists(env.engine->incompleteDir() + QLatin1Char('/') + ids[2] + QStringLiteral(".part")));
+    // [rare-604] the part file is deleted on a thread (del-1): wait for it to go, with a limit that fails
+    const QString cancelledPart = env.engine->incompleteDir() + QLatin1Char('/') + ids[2] + QStringLiteral(".part");
+    QVERIFY2(QTest::qWaitFor([&] { return !QFile::exists(cancelledPart); }, 10000), "the part file of the cancelled download stayed");
     // the rest completes one after the other; clearCompleted removes the rows, keeps the files
     QVERIFY(env.waitDone(ids[0], 30000));
     QVERIFY(env.waitDone(ids[1], 30000));

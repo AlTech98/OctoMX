@@ -540,6 +540,7 @@ void OverlayPlugin::start()
 
 void OverlayPlugin::stop()
 {
+    m_hlUsersSinceMs = 0;   // [iss-47] B11 links published from now on are held until users are here again
     // [i2p-1] the times heard by this identity, in this run. [i2p-2] Forgotten after the bye, which follows them
     // too (it used to go with the own clock)
     // [i2p-3] and the presences it holds for later links: the other identity never passes on what this one heard
@@ -1578,6 +1579,10 @@ void OverlayPlugin::tick()
     const bool helloPeer = std::any_of(m_peers.cbegin(), m_peers.cend(), [](const PeerState &p) { return p.hello; });
     if (havePeers && (m_lastPresenceMs == 0 ? helloPeer && m_startedAt.elapsed() > 1000 : now - m_lastPresenceMs >= m_t.presenceMs))
         announcePresence();
+    // [iss-47] B11 hash links nobody could hear when they were published: once users are here for 2 s (their topics known)
+    if (!helloPeer) m_hlUsersSinceMs = 0;
+    else if (m_hlUsersSinceMs == 0) m_hlUsersSinceMs = now;
+    if (!m_hlHeld.isEmpty() && m_hlUsersSinceMs != 0 && now - m_hlUsersSinceMs >= 2000) sendHeldHashLinks();
     // [set-1] the connection type others see changed by itself (Settings > Queuing: another type while
     // this many uploads run): told at once, not at the next announcement a minute later
     if (const QString conn = connectionLabel(); conn != m_announcedConn) {

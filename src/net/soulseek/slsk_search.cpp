@@ -8,6 +8,7 @@
 #include "mx/ui_text.h"
 
 #include <QtCore/QCoreApplication>
+#include <QtCore/QDateTime>
 #include <QtCore/QRandomGenerator>
 
 namespace mx::slsk {
@@ -171,18 +172,20 @@ void SoulseekPlugin::flushHits()
 void SoulseekPlugin::answerSearch(const QString &user, quint32 token, const QString &terms)
 {
     if (user == m_user || user.isEmpty() || !m_sharesReady || m_shares->files() == 0) return;
-    ++m_seenSearches;
-    if (m_answering >= kMaxAnswering || isIgnored(user) || !m_shares->mayMatch(terms)) return;
+    if (isIgnored(user) || !m_shares->mayMatch(terms)) return;
+    if (m_answering >= kMaxAnswering) { ++m_answerStats.busy; return; }   // [share-gnut] counted: not looked at
     // every answer makes us ask the server for that user: so many per second, not as many as a parent sends
-    if (!m_answerPace.take(m_clock.elapsed())) return;
+    if (!m_answerPace.take(m_clock.elapsed())) { ++m_answerStats.busy; return; }
     int brief = 0;
     for (const PeerLink *l : std::as_const(m_links)) if (l->brief) ++brief;
-    if (brief >= kMaxAnswering) return;
+    if (brief >= kMaxAnswering) { ++m_answerStats.busy; return; }
     ++m_answering;
     work([this, user, token, terms, me = m_user, idx = m_shares, excluded = m_excluded, free = m_uploads->slotFree(),
           queued = m_uploads->queued()]() -> std::function<void()> {
         const auto found = idx->search(terms, kMaxAnswerFiles, excluded);
         QByteArray z;
+        QStringList files;   // [share-gnut] for the counts of each file
+        for (const ShareIndex::Entry *e : found) files << e->file.path;
         if (!found.isEmpty()) {
             Writer w;
             w.str(me).u32(token).u32(quint32(found.size()));
@@ -190,14 +193,25 @@ void SoulseekPlugin::answerSearch(const QString &user, quint32 token, const QStr
             w.u8(free ? 1 : 0).u32(0).u32(quint32(queued)).u32(0).u32(0);
             z = deflateZ(w.d);
         }
-        return [this, user, z] {
-            if (z.isEmpty() || m_login != LoggedIn) { m_answering = qMax(0, m_answering - 1); return; }
-            const bool had = existingPeer(user) != nullptr;
-            withPeer(user, 'P', this, [this, z, had](PeerLink *l, const QString &) {
+        return [this, user, z, files] {
+            if (!z.isEmpty()) noteAnswer(files, 0);
+            if (z.isEmpty() || m_login != LoggedIn) {
+                if (!z.isEmpty()) noteAnswer(files, -1);
                 m_answering = qMax(0, m_answering - 1);
-                if (!l) return;
+                return;
+            }
+            const bool had = existingPeer(user) != nullptr;
+            withPeer(user, 'P', this, [this, z, had, files](PeerLink *l, const QString &why) {
+                m_answering = qMax(0, m_answering - 1);
+                if (!l) {
+                    noteAnswer(files, -1);
+                    qCDebug(lcSlsk).noquote() << "an answer with" << files.size() << "files did not go out:" << why;
+                    return;
+                }
                 l->brief = !had && !isPartner(l->user());
                 l->send(peer::SearchResponse, z);
+                ++m_answeredSearches;   // [res-1] an answer sent, not a search seen
+                noteAnswer(files, 1);
             });
         };
     });
@@ -227,9 +241,9 @@ void SoulseekPlugin::buildShares()
     m_sharesBuilding = true;
     m_sharesDirty = false;
     QByteArray salt = setting(keys::internal::InstallId).toUtf8();
-    work([this, files = m_shared, salt]() -> std::function<void()> {
+    work([this, files = m_shared, salt, roots = m_sharedRoots]() -> std::function<void()> {
         auto idx = std::make_shared<ShareIndex>();
-        idx->set(files, salt);
+        idx->set(files, salt, roots);
         return [this, idx] {
             m_sharesBuilding = false;
             m_sharesReady = true;
@@ -237,6 +251,9 @@ void SoulseekPlugin::buildShares()
             dropOnWorker(old);
             old.reset();
             m_sharesMessage.clear();
+            // [share-gnut] the counts of files no longer shared go
+            for (auto it = m_fileTraces.begin(); it != m_fileTraces.end();)
+                it = m_shares->findFile(it.key()) ? std::next(it) : m_fileTraces.erase(it);
             sendShareCounts();
             m_uploads->dropRefused();
             const auto held = m_held.keys();
@@ -357,6 +374,104 @@ mx::RangeSource *SoulseekPlugin::openSource(const QString &, const mx::FileHashe
     }
     m_sources << s;
     return s;
+}
+
+// ---------------------------------------------------------------- [share-gnut] counts of sharing
+namespace {
+qint64 nowMs() { return QDateTime::currentMSecsSinceEpoch(); }
+QString fileTag(const mx::SharedFile &f)   // the first 8 hex digits of the SHA-1: no name in the log
+{
+    const QByteArray h = !f.hashes.sha1.isEmpty() ? f.hashes.sha1 : f.hashes.md5;
+    return h.isEmpty() ? QStringLiteral("(no hash)") : QString::fromLatin1(h.toHex().left(8));
+}
+}
+
+// how = 0: files in an answer, 1: the answer went out, -1: it did not
+void SoulseekPlugin::noteAnswer(const QStringList &files, int how)
+{
+    const qint64 now = nowMs();
+    if (how == 0) ++m_answerStats.matched;
+    else if (how > 0) ++m_answerStats.delivered;
+    else ++m_answerStats.lost;
+    for (const QString &p : files) {
+        if (!m_shares->findFile(p)) continue;   // unshared meanwhile
+        FileTrace &t = m_fileTraces[p];
+        if (how == 0) { ++t.searchesMatched; t.lastMatch = now; }
+        else if (how > 0) ++t.answersDelivered;
+        else ++t.answersLost;
+    }
+}
+
+void SoulseekPlugin::noteUploadStarted(const mx::SharedFile &f, qint64 from)
+{
+    if (m_shares->findFile(f.path)) {
+        FileTrace &t = m_fileTraces[f.path];
+        ++t.uploadsStarted;
+        t.lastUpload = nowMs();
+    }
+    log(QStringLiteral("upload of file %1 started at byte %2").arg(fileTag(f), QString::number(from)));
+}
+
+void SoulseekPlugin::noteUploadBytes(const mx::SharedFile &f, qint64 n)
+{
+    auto it = m_fileTraces.find(f.path);
+    if (it == m_fileTraces.end()) {
+        if (!m_shares->findFile(f.path)) return;
+        it = m_fileTraces.insert(f.path, FileTrace());
+    }
+    it->bytesUp += n;
+    it->lastUpload = nowMs();
+}
+
+void SoulseekPlugin::noteUploadEnded(const mx::SharedFile &f, bool completed, const QString &how, qint64 sent, qint64 ms)
+{
+    if (completed && m_shares->findFile(f.path)) ++m_fileTraces[f.path].uploadsCompleted;
+    log(QStringLiteral("upload of file %1 ended: %2, %3 bytes in %4 s")
+            .arg(fileTag(f), how, QString::number(sent), QString::number((ms + 500) / 1000)));
+}
+
+// [share-gnut] [pubview] where a shared file stands on Soulseek. In our list = in the share index searches and
+// browses are answered from (`where` = its virtual path, `since` = when the share counts went to the server last);
+// a file another file's virtual path keeps out cannot be had. While the index is being built after a change a
+// file not in the old one is not known yet. O(1), no I/O.
+mx::PublishInfo SoulseekPlugin::publishInfo(const mx::SharedFile &f) const
+{
+    using mx::PublishInfo;
+    using mx::PublishReason;
+    using mx::PublishState;
+    if (m_login != LoggedIn) return PublishInfo::make(mx::Net::Soulseek, PublishState::Off, PublishReason::SlskNotLoggedIn);
+    const ShareIndex::Entry *e = m_shares->findFile(f.path);
+    if (!e) {
+        const QString taken = m_shares->takenPath(f.path);
+        if (taken.isEmpty() || m_sharesBuilding || m_sharesDirty) return PublishInfo::make(mx::Net::Soulseek, PublishState::NotKnown);
+        PublishInfo i = PublishInfo::make(mx::Net::Soulseek, PublishState::NotPossible, PublishReason::SlskSameVirtualPath);
+        i.args << taken;
+        return i;
+    }
+    PublishInfo i = PublishInfo::make(mx::Net::Soulseek, PublishState::InOurList);
+    i.where = e->path;
+    if (m_countsTrace.sentAt > 0) i.since = QDateTime::fromMSecsSinceEpoch(m_countsTrace.sentAt);
+    const FileTrace t = m_fileTraces.value(f.path);
+    i.evidence.requests = t.searchesMatched;   // searches of others it was in the answer to (upload requests are not counted per file)
+    if (t.lastMatch > 0) i.evidence.lastRequest = QDateTime::fromMSecsSinceEpoch(t.lastMatch);
+    i.evidence.uploadsStarted = t.uploadsStarted;
+    i.evidence.bytesUploaded = t.bytesUp;
+    if (t.lastUpload > 0) i.evidence.lastUpload = QDateTime::fromMSecsSinceEpoch(t.lastUpload);
+    return i;
+}
+
+void SoulseekPlugin::logAnswerSummary()
+{
+    const qint64 now = m_clock.elapsed();
+    const AnswerStats &n = m_answerStats, &o = m_answerStatsLogged;
+    const qint64 secs = m_answerLoggedAt > 0 ? (now - m_answerLoggedAt + 500) / 1000 : (now + 500) / 1000;
+    m_answerLoggedAt = qMax<qint64>(1, now);
+    if (n.matched == o.matched && n.delivered == o.delivered && n.lost == o.lost && n.busy == o.busy) return;
+    log(QStringLiteral("searches of others in the last %1 s: %2 matched our files, %3 answers delivered, "
+                       "%4 not delivered (the user could not be reached), %5 not looked at (too many at once)")
+            .arg(QString::number(secs), QString::number(n.matched - o.matched), QString::number(n.delivered - o.delivered),
+                 QString::number(n.lost - o.lost), QString::number(n.busy - o.busy)));
+    m_answerStatsLogged = m_answerStats;
 }
 
 } // namespace mx::slsk

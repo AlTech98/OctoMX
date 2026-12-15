@@ -96,6 +96,7 @@ public:
         ctx.library = library.get();
         ctx.uploads = uploads.get();
         for (NetworkPlugin *p : std::as_const(plugins)) ctx.plugins << p;
+        for (NetworkPlugin *p : std::as_const(realPlugins)) ctx.plugins << p;   // [iss-47] round 3
         if (torrentPlugin && !ctx.plugins.contains(torrentPlugin)) ctx.plugins << torrentPlugin;
         ctx.torrents = backend;
         ctx.torrentPlugin = torrentPlugin;
@@ -133,6 +134,7 @@ public:
     std::unique_ptr<UploadTracker> uploads;
     std::unique_ptr<Library> library;
     QList<TestPlugin *> plugins;
+    QList<NetworkPlugin *> realPlugins;   // [iss-47] round 3: real plugins the test owns (an OctoMX network node)
     std::unique_ptr<DownloadEngine> engine;
     std::unique_ptr<QSignalSpy> completed;
     engine::Tuning tuning = fastTuning();

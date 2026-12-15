@@ -52,8 +52,10 @@ asset matching `^OctoMX-[0-9.]+-<platform>\.(zip|tar\.xz)$` (v5.15.0
 `src/api/update_download.cpp:80-88`, `src/api/update_install.cpp:645-651`); it then installs only an
 archive that holds exactly one folder `OctoMX-<major>.<minor>-<platform>` with plain numbers
 (v5.15.0 `src/api/update_install.cpp:637-643` and `:827-847`). So `OctoMX-6.00-win64.zip` holds
-`OctoMX-6.0-win64/`, 6.1.0 is `OctoMX-6.01-win64.zip` holding `OctoMX-6.1-win64/` and 6.2.0
-`OctoMX-6.02-win64.zip` holding `OctoMX-6.2-win64/`: a 5.x copy may update straight to any later
+`OctoMX-6.0-win64/`, 6.1.0 is `OctoMX-6.01-win64.zip` holding `OctoMX-6.1-win64/`, 6.2.0
+`OctoMX-6.02-win64.zip` holding `OctoMX-6.2-win64/` and 6.10.0 `OctoMX-6.10-win64.zip` holding
+`OctoMX-6.10-win64/` (there is no 6.3.0 to 6.9.0: minors may be skipped, the updater compares numbers and asks
+only for the newest release) [pkg-604]: a 5.x copy may update straight to any later
 release. 6.00 and later accept both spellings of the folder
 (`checkStagedTree()`), so the rule can only be dropped once no 5.x has to be served. Because the 5.x
 takes the first matching asset, `tools/release.sh` checks (`tools/release/check-assets.py`, step

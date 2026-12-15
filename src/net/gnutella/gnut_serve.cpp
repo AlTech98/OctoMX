@@ -13,6 +13,7 @@
 #include <QtCore/QRunnable>
 #include <QtCore/QThreadPool>
 #include <QtNetwork/QHostAddress>
+#include <QtNetwork/QNetworkInterface>
 #include <QtNetwork/QTcpServer>
 #include <QtNetwork/QTcpSocket>
 
@@ -42,19 +43,66 @@ HostPort GnutellaPlugin::selfAddress() const
     return h;
 }
 
+bool GnutellaPlugin::isSelf(const HostPort &a, const QByteArray &guid) const
+{
+    if (guid.size() == 16 && guid == m_guid) return true;
+    if (!a.isValid() || !m_port) return false;
+    if (a.port != m_port && !m_mappedPorts.contains(a.port)) return false;
+    if (a.ip == m_externalIp || (a.ip >> 24) == 127) return true;
+    if (!m_localIpsAge.isValid() || m_localIpsAge.elapsed() > 60000) {   // an adapter can come and go
+        m_localIps.clear();
+        for (const QHostAddress &h : QNetworkInterface::allAddresses()) {
+            bool ok = false;
+            const quint32 v4 = h.toIPv4Address(&ok);
+            if (ok) m_localIps.insert(v4);
+        }
+        m_localIpsAge.start();
+    }
+    return m_localIps.contains(a.ip);
+}
+
+void GnutellaPlugin::portMappingChanged(const mx::PortMapping &m)
+{
+    if (m.proto != QLatin1String("TCP") || m.internalPort != m_port) return;
+    if (m.result == mx::PortMapping::Mapped && m.externalPort > 0) m_mappedPorts.insert(quint16(m.externalPort));
+    else m_mappedPorts.clear();
+}
+
 void GnutellaPlugin::noteReachable(quint32 peerIp, const QString &how)
 {
-    if (m_reachable) return;
     // a connection from the outside proves we are reachable; a private peer only counts when our
     // ultrapeers are private too (LAN / loopback tests)
     bool privateUps = false;
     for (UltrapeerConnection *c : m_conns) if (!isRoutableIp(c->address().ip)) privateUps = true;
     if (!isRoutableIp(peerIp) && !privateUps) return;
+    m_evidence.start();            // [share-gnut] fresh evidence, also while reachable already
+    m_reachCheck.invalidate();
+    if (m_reachable) return;
     m_reachable = true;
     m_reachableHow = how;
     m_browseCache.clear();
     log(QStringLiteral("incoming connection (%1) from %2: not firewalled").arg(how, userText(ipToString(peerIp))));
     emitStatus();
+}
+
+// [share-gnut] the evidence of being reachable is gone (checkReachability)
+void GnutellaPlugin::noteFirewalledAgain(const QString &why)
+{
+    if (!m_reachable) return;
+    m_reachable = false;
+    m_reachableHow.clear();
+    ++m_stats.reachableLost;
+    m_browseCache.clear();         // our hits say "firewalled" now
+    log(QStringLiteral("firewalled again: %1; uploads need PUSH now").arg(why));
+    emitStatus();
+    askPushProxies(true);
+}
+
+int GnutellaPlugin::pushProxyCount() const
+{
+    int n = 0;
+    for (UltrapeerConnection *c : connectedUps()) if (c->pushProxyAddr.isValid()) ++n;
+    return n;
 }
 
 void GnutellaPlugin::onNewConnection()
@@ -217,6 +265,13 @@ void GnutellaPlugin::handleGiv(QTcpSocket *s, const QByteArray &lineIn)
     QByteArray g;
     if (colon > 0) g = guidFromHex(QString::fromLatin1(line.mid(colon + 1, (slash > 0 ? slash : int(line.size())) - colon - 1)));
     if (g.size() != 16) { s->abort(); s->deleteLater(); return; }
+    if (g == m_guid) {   // [share-gnut] round 2: we pushed ourselves: no download from our own files
+        ++m_stats.selfDropped;
+        qCDebug(lcGnut).noquote() << "GIV with our own servent GUID dropped";
+        s->abort();
+        s->deleteLater();
+        return;
+    }
     // the GIV may carry bytes after the blank line? (no: the pusher waits for our request)
     auto it = m_pushWaits.find(g);
     while (it != m_pushWaits.end() && it.key() == g) {
@@ -281,6 +336,7 @@ void GnutellaPlugin::dropUnshared()
 
 void GnutellaPlugin::rebuildShareIndex()
 {
+    const QHash<QByteArray, int> before = m_bySha1;
     m_sharedLower.clear();
     m_byIndex.clear();
     m_bySha1.clear();
@@ -300,8 +356,93 @@ void GnutellaPlugin::rebuildShareIndex()
         m_sharedLower << splitKeywords(f.name).join(QLatin1Char(' '));
         m_qrp.addFileName(f.name);
     }
-    m_qrpDigest = QCryptographicHash::hash(QByteArray(reinterpret_cast<const char *>(m_qrp.present().bits()), (m_qrp.nslots() + 7) / 8),
-                                           QCryptographicHash::Sha1);
+    const QByteArray digest = QCryptographicHash::hash(QByteArray(reinterpret_cast<const char *>(m_qrp.present().bits()), (m_qrp.nslots() + 7) / 8),
+                                                       QCryptographicHash::Sha1);
+    // [share-gnut] a new generation when the table's content changed; a file that came now entered this
+    // one (a table is always sent whole, so a link that got this generation or a later one has the file)
+    if (digest != m_qrpDigest) ++m_qrpGeneration;
+    m_qrpDigest = digest;
+    for (auto it = m_traces.begin(); it != m_traces.end();) it = m_bySha1.contains(it.key()) ? std::next(it) : m_traces.erase(it);
+    for (auto it = m_bySha1.constBegin(); it != m_bySha1.constEnd(); ++it) {
+        FileTrace &t = m_traces[it.key()];
+        if (!before.contains(it.key()) || t.qrpGeneration == 0) t.qrpGeneration = m_qrpGeneration;
+    }
+}
+
+QrpReach GnutellaPlugin::qrpReach(const QByteArray &sha1) const
+{
+    QrpReach r;
+    r.generation = m_qrpGeneration;
+    r.fileGeneration = m_bySha1.contains(sha1) ? m_traces.value(sha1).qrpGeneration : 0;
+    for (UltrapeerConnection *c : connectedUps()) {
+        ++r.ultrapeers;
+        if (!r.fileGeneration || !c->qrpSentAt || c->qrpSentGeneration < r.fileGeneration) continue;
+        ++r.sentTo;
+        if (!r.firstSentAt || c->qrpSentAt < r.firstSentAt) r.firstSentAt = c->qrpSentAt;
+        r.lastSentAt = qMax(r.lastSentAt, c->qrpSentAt);
+    }
+    return r;
+}
+
+// [share-gnut] [pubview] where a shared file stands on Gnutella, from what this run counted. A file is in our
+// list once it is in the share index; it can be found by the ultrapeers' search tables only once a table that
+// holds it went out (confirmedBy / outOf = "in the table sent to N of M ultrapeers", since = the last such
+// send). Firewalled without a push proxy is said as the reason, not as "not possible": a downloader can still
+// reach us with a PUSH routed back along the path of our hit, for as long as the ultrapeers keep that route,
+// and the next ultrapeer may become a proxy. O(ultrapeers), no I/O.
+mx::PublishInfo GnutellaPlugin::publishInfo(const mx::SharedFile &f) const
+{
+    using mx::PublishInfo;
+    using mx::PublishReason;
+    using mx::PublishState;
+    if (!m_started || connectedCount() == 0) return PublishInfo::make(mx::Net::Gnutella, PublishState::Off, PublishReason::GnutNoUltrapeer);
+    if (f.hashes.sha1.size() != 20 || !m_bySha1.contains(f.hashes.sha1))
+        return PublishInfo::make(mx::Net::Gnutella, PublishState::NotKnown);   // not in our list (yet): we cannot tell more
+    const QrpReach r = qrpReach(f.hashes.sha1);
+    PublishInfo i = r.sentTo > 0 ? PublishInfo::make(mx::Net::Gnutella, PublishState::InOurList)
+                                 : PublishInfo::make(mx::Net::Gnutella, PublishState::Waiting, PublishReason::GnutTableNotSent);
+    i.confirmedBy = r.sentTo;
+    i.outOf = r.ultrapeers;
+    if (r.lastSentAt > 0) i.since = QDateTime::fromSecsSinceEpoch(r.lastSentAt);
+    if (r.sentTo > 0 && firewalled() && pushProxyCount() == 0) i.reason = PublishReason::GnutNoPushProxy;
+    const FileTrace t = m_traces.value(f.hashes.sha1);
+    // requests: every ask for this file we saw (a search we answered with it, a PUSH, a GET); a GET can still be
+    // queued, so uploads started are not counted here, the bytes are
+    i.evidence.requests = qint64(t.hitsSent) + t.pushes + t.gets;
+    const qint64 last = qMax(t.lastHit, qMax(t.lastPush, t.lastGet));
+    if (last > 0) i.evidence.lastRequest = QDateTime::fromSecsSinceEpoch(last);
+    i.evidence.bytesUploaded = t.bytesUp;
+    if (t.lastUpload > 0) i.evidence.lastUpload = QDateTime::fromSecsSinceEpoch(t.lastUpload);
+    return i;
+}
+
+QList<QrpLink> GnutellaPlugin::qrpLinks() const
+{
+    QList<QrpLink> l;
+    for (UltrapeerConnection *c : connectedUps()) l << QrpLink{c->id(), c->qrpSentAt, c->qrpSentGeneration};
+    return l;
+}
+
+void GnutellaPlugin::noteFileEvent(const QByteArray &sha1, FileEvent e)
+{
+    auto it = m_traces.find(sha1);
+    if (it == m_traces.end()) return;   // not one of the files shared now (a running download's data is served too)
+    const qint64 now = nowSecs();
+    switch (e) {
+    case FileEvent::Hit: ++it->hitsSent; it->lastHit = now; break;
+    case FileEvent::Push: ++it->pushes; it->lastPush = now; break;
+    case FileEvent::Get: ++it->gets; it->lastGet = now; break;
+    }
+}
+
+void GnutellaPlugin::noteFileRequest(const mx::SharedFile &f) { noteFileEvent(f.hashes.sha1, FileEvent::Get); }
+
+void GnutellaPlugin::noteFileBytes(const mx::SharedFile &f, qint64 bytes)
+{
+    auto it = m_traces.find(f.hashes.sha1);
+    if (it == m_traces.end() || bytes <= 0) return;
+    it->bytesUp += bytes;
+    it->lastUpload = nowSecs();
 }
 
 void GnutellaPlugin::scheduleQrpUpdate() { if (!m_qrpTimer.isActive()) m_qrpTimer.start(); }
@@ -386,7 +527,6 @@ void GnutellaPlugin::onQuery(UltrapeerConnection *c, const Message &m)
 {
     if (m_seenQueries.contains(m.guid)) return;         // duplicate (several ultrapeers route the same query)
     ++m_stats.queriesSeen;
-    emit incomingSearches(1);                           // [glue-2] SPM figure
     m_seenQueries.insert(m.guid);
     m_seenOrder << m.guid;
     while (m_seenOrder.size() > 20000) m_seenQueries.remove(m_seenOrder.takeFirst());
@@ -395,7 +535,10 @@ void GnutellaPlugin::onQuery(UltrapeerConnection *c, const Message &m)
     if (!parseQuery(m.payload, &q)) return;
     if (m_stats.queriesSeen <= 30)
         log(QStringLiteral("query routed to us by %1 (hops %2): \"%3\"%4").arg(userText(c->id()), QString::number(m.hops), userText(q.effectiveText().left(60)), q.sha1s.isEmpty() ? QString() : QStringLiteral(" + ") + sha1Urn(q.sha1s.first())));
-    if (q.firewalled() && firewalled()) return;          // neither side could connect
+    // [share-gnut] neither side could connect (both firewalled, and no firewall-to-firewall transfer here):
+    // not answered, but counted, and whether we had a file for it (the search stops at the first one)
+    const bool bothFirewalled = q.firewalled() && firewalled();
+    const int most = bothFirewalled ? 1 : 64;
     QList<int> matches;
     for (const QByteArray &sha1 : q.sha1s) {
         auto it = m_bySha1.constFind(sha1);
@@ -403,17 +546,22 @@ void GnutellaPlugin::onQuery(UltrapeerConnection *c, const Message &m)
     }
     if (matches.isEmpty()) {
         const QString text = q.effectiveText();
-        if (text.trimmed().isEmpty() || text == QLatin1String("\\")) return;   // index / urn-only queries
         const QStringList words = splitKeywords(text);
         int total = 0;
         for (const QString &w : words) total += int(w.size());
-        if (words.isEmpty() || total < 2 || words.size() > 16) return;
-        for (int i = 0; i < m_sharedLower.size() && matches.size() < 64; ++i) {
+        const bool searchable = !text.trimmed().isEmpty() && text != QLatin1String("\\") && !words.isEmpty() && total >= 2 && words.size() <= 16;
+        for (int i = 0; searchable && i < m_sharedLower.size() && matches.size() < most; ++i) {
             const QString &n = m_sharedLower[i];
             bool all = true;
             for (const QString &w : words) if (!n.contains(w)) { all = false; break; }
             if (all) matches << i;
         }
+    }
+    if (bothFirewalled) {
+        ++m_stats.queriesBothFirewalled;
+        if (!matches.isEmpty()) ++m_stats.queriesBothFirewalledMatched;
+        qCDebug(lcGnut).noquote() << "query not answered, both sides firewalled" << (matches.isEmpty() ? "(no file of ours)" : "(we have a file for it)");
+        return;
     }
     if (matches.isEmpty()) return;
     HitTrailer t;
@@ -430,12 +578,17 @@ void GnutellaPlugin::onQuery(UltrapeerConnection *c, const Message &m)
         self.ip = ipFromString(c->remoteIpSeen(), &ok);
     }
     QList<HitResult> batch;
-    int sent = 0;
+    int sent = 0, dropped = 0;
     const quint8 ttl = quint8(qBound(1, int(m.hops) + 2, 10));
     const auto flush = [&] {
         if (batch.isEmpty()) return;
-        c->send(Message::make(MsgQueryHit, buildQueryHitPayload(self, ourSpeedKbps(), batch, t), ttl, m.guid), true);
-        sent += int(batch.size());
+        // [share-gnut] only what the link took counts: a congested link drops hits (low priority)
+        if (c->send(Message::make(MsgQueryHit, buildQueryHitPayload(self, ourSpeedKbps(), batch, t), ttl, m.guid), true)) {
+            sent += int(batch.size());
+            for (const HitResult &r : std::as_const(batch)) noteFileEvent(r.hashes.sha1, FileEvent::Hit);
+        } else {
+            dropped += int(batch.size());
+        }
         batch.clear();
     };
     for (int i : matches) {
@@ -454,51 +607,143 @@ void GnutellaPlugin::onQuery(UltrapeerConnection *c, const Message &m)
         if (batch.size() >= 10) flush();
     }
     flush();
+    m_stats.hitsDropped += dropped;
+    if (sent == 0) {
+        qCDebug(lcGnut).noquote() << "query" << userText(q.effectiveText().left(60)) << "matched" << dropped << "files, every hit dropped: the link to" << userText(c->id()) << "is congested";
+        return;
+    }
     ++m_stats.queriesAnswered;
+    emit incomingSearches(1);   // [glue-2] SPM figure; [res-1] a query answered with our files, not one seen
     m_stats.hitsSent += sent;
     // [iss-6] one line a minute in the log (logAnsweredSummary), not one line per query (several a second)
     ++m_answeredSinceLog;
     m_hitsSinceLog += sent;
-    qCDebug(lcGnut).noquote() << "answered query" << userText(q.effectiveText().left(60)) << "with" << sent << "results via" << userText(c->id());
+    qCDebug(lcGnut).noquote() << "answered query" << userText(q.effectiveText().left(60)) << "with" << sent << "results via" << userText(c->id())
+                              << (dropped ? QStringLiteral("(%1 dropped: congested)").arg(dropped) : QString());
 }
 
 // ---------------------------------------------------------------- PUSH (we are the target)
+static constexpr int kMaxPushDials = 8;   // connect-backs at once
+
+// [share-gnut] One PUSH connect-back. It owns its socket (a child) and its timer until the socket is
+// connected, when an upload session takes the socket, or until it is given up. Whatever ends it, the
+// plugin's pushConnected() or pushGivenUp() runs once and takes it out of m_pushDials: the count of
+// connect-backs in flight is the size of that set. Before, the count went down only on "connected" or
+// "errorOccurred", and the timeout only aborted the socket: an abort() while connecting emits neither,
+// for a plain QTcpSocket (tst_gnutella_share plainAbortWhileConnectingIsSilent) as for our TlsSocket, so
+// every push whose SYN went unanswered kept one count and one socket, and after 8 of them every PUSH
+// was dropped until a restart.
+class PushDial : public QObject {
+public:
+    explicit PushDial(QObject *parent) : QObject(parent) { timer.setSingleShot(true); }
+    QTcpSocket *sock = nullptr;
+    QTimer timer;
+    QByteArray giv;
+    QString file;          // the first 8 characters of the file's SHA-1, or "index N"
+    bool tls = false;
+};
+
+static QString fileTag(const mx::SharedFile &f)
+{
+    return f.hashes.sha1.size() == 20 ? mx::hash::toBase32(f.hashes.sha1).left(8) : QString();
+}
+
 void GnutellaPlugin::onPush(UltrapeerConnection *c, const Message &m)
 {
-    Q_UNUSED(c)
     PushMsg p;
-    if (!parsePush(m.payload, &p) || p.serventGuid != m_guid) return;
+    if (!parsePush(m.payload, &p) || p.serventGuid != m_guid) { ++m_stats.pushesNotOurs; return; }
     ++m_stats.pushesReceived;
     const HostPort target{p.ip, p.port};
-    if (!target.isValid() || isBogonIp(target.ip)) return;
-    if (!isRoutableIp(target.ip) && isRoutableIp(c->address().ip)) return;   // private address from the Internet
+    // [share-gnut] every PUSH that does not lead to a connect-back is counted by its reason (one summary
+    // line a minute, logAnsweredSummary) and said at debug level
+    const auto drop = [&](int &counter, const char *why) {
+        ++counter;
+        qCDebug(lcGnut).noquote() << "PUSH for index" << p.index << "from" << userText(target.toString()) << "dropped:" << why;
+    };
+    if (!target.isValid() || isBogonIp(target.ip)) return drop(m_stats.pushesBadAddress, "no usable address");
+    if (!isRoutableIp(target.ip) && isRoutableIp(c->address().ip)) return drop(m_stats.pushesBadAddress, "a private address from the Internet");
     const QString key = target.toString() + QLatin1Char('/') + QString::number(p.index);
-    if (m_recentPushes.contains(key) || m_pushConnecting >= 8) return;
+    if (m_recentPushes.contains(key)) return drop(m_stats.pushesRepeated, "the same push within 30 s");
+    if (isSelf(target)) return drop(m_stats.selfDropped, "it asks us to connect to ourselves");   // [share-gnut] round 2
+    if (m_pushDials.size() >= kMaxPushDials) return drop(m_stats.pushesOverLimit, "8 connect-backs are running");
     m_recentPushes.insert(key, nowSecs());
     mx::SharedFile f;
     QString name = QStringLiteral("browse");
-    if (sharedByIndex(p.index, &f)) name = f.name;
-    log(QStringLiteral("PUSH from %1 for index %2: connecting back%3").arg(userText(target.toString()), QString::number(p.index), p.tls && tlsMode() != TlsMode::Off ? QStringLiteral(" with TLS") : QString()));
-    QTcpSocket *s = newSocket(p.tls, this);   // [enc-1]
-    ++m_pushConnecting;
-    const QByteArray giv = "GIV " + QByteArray::number(p.index) + ':' + guidHex(m_guid).toLatin1() + '/' + name.toUtf8() + "\n\n";
-    connect(s, &QTcpSocket::connected, this, [this, s, giv] {
-        --m_pushConnecting;
-        s->disconnect(this);
-        s->write(giv);
-        ++m_stats.givsSent;
-        if (m_sessions.size() >= kMaxSessions) { s->abort(); s->deleteLater(); return; }
-        auto *u = new UploadSession(this, s, QByteArray(), true, this);
-        m_sessions.insert(u);
-        connect(u, &UploadSession::finished, this, [this, u] { m_sessions.remove(u); });
+    const bool known = sharedByIndex(p.index, &f);
+    if (known) {
+        name = f.name;
+        noteFileEvent(f.hashes.sha1, FileEvent::Push);
+    } else {
+        // a browse (index 0 or a special one), or an index of an older list: the pusher asks by hash or
+        // browses on the connection; served like any other
+        ++m_stats.pushesUnknownIndex;
+    }
+    const bool tls = p.tls && tlsMode() != TlsMode::Off;
+    auto *d = new PushDial(this);
+    d->tls = tls;
+    d->file = known && !fileTag(f).isEmpty() ? QStringLiteral("file ") + fileTag(f) : QStringLiteral("index %1").arg(p.index);
+    d->giv = "GIV " + QByteArray::number(p.index) + ':' + guidHex(m_guid).toLatin1() + '/' + name.toUtf8() + "\n\n";
+    d->sock = newSocket(p.tls, d);   // [enc-1]
+    m_pushDials.insert(d);
+    log(QStringLiteral("PUSH for %1: connecting back%2").arg(d->file, tls ? QStringLiteral(" with TLS") : QString()));
+    qCDebug(lcGnut).noquote() << "PUSH for" << d->file << "from" << userText(target.toString());
+    QTcpSocket *s = d->sock;
+    connect(s, &QTcpSocket::connected, d, [this, d] { pushConnected(d); });
+    connect(s, &QTcpSocket::errorOccurred, d, [this, d](QAbstractSocket::SocketError) {
+        pushGivenUp(d, false, d->sock ? d->sock->errorString() : QString());
     });
-    connect(s, &QTcpSocket::errorOccurred, this, [this, s](QAbstractSocket::SocketError) {
-        --m_pushConnecting;
-        s->disconnect(this);
-        s->deleteLater();
+    // an abort() or close() while connecting says nothing else
+    connect(s, &QAbstractSocket::stateChanged, d, [this, d](QAbstractSocket::SocketState st) {
+        if (st == QAbstractSocket::UnconnectedState) pushGivenUp(d, false, QStringLiteral("closed"));
     });
+    connect(s, &QObject::destroyed, d, [this, d] { d->sock = nullptr; pushGivenUp(d, false, QStringLiteral("socket destroyed")); });
+    connect(&d->timer, &QTimer::timeout, d, [this, d] { pushGivenUp(d, true, QStringLiteral("timeout")); });
+    d->timer.start(m_pushTimeoutMs);
     s->connectToHost(QHostAddress(target.ip), target.port);
-    QTimer::singleShot(20000, s, [s] { if (s->state() != QAbstractSocket::ConnectedState) s->abort(); });
+}
+
+void GnutellaPlugin::pushConnected(PushDial *d)
+{
+    if (!m_pushDials.remove(d)) return;
+    d->timer.stop();
+    QTcpSocket *s = d->sock;
+    d->sock = nullptr;
+    d->deleteLater();
+    if (!s) return;
+    s->disconnect(d);
+    s->setParent(this);
+    s->write(d->giv);
+    ++m_stats.givsSent;
+    qCDebug(lcGnut).noquote() << "GIV sent for" << d->file << "to" << userText(s->peerAddress().toString()) << (d->tls ? "(TLS)" : "");
+    if (m_sessions.size() >= kMaxSessions) { s->abort(); s->deleteLater(); return; }
+    auto *u = new UploadSession(this, s, QByteArray(), true, this);
+    m_sessions.insert(u);
+    connect(u, &UploadSession::finished, this, [this, u] { m_sessions.remove(u); });
+}
+
+void GnutellaPlugin::pushGivenUp(PushDial *d, bool timedOut, const QString &why)
+{
+    if (!m_pushDials.remove(d)) return;
+    d->timer.stop();
+    if (timedOut) ++m_stats.pushTimedOut;
+    else ++m_stats.pushConnectFailed;
+    if (QTcpSocket *s = d->sock) {
+        qCDebug(lcGnut).noquote() << "PUSH connect-back for" << d->file << "to" << userText(s->peerName().isEmpty() ? s->peerAddress().toString() : s->peerName())
+                                  << (timedOut ? "timed out" : "failed:") << (timedOut ? QString() : userText(why));
+        s->disconnect(d);
+        s->abort();
+    }
+    d->deleteLater();   // the socket with it
+}
+
+void GnutellaPlugin::dropPushDials()
+{
+    const QSet<PushDial *> dials = std::exchange(m_pushDials, {});
+    for (PushDial *d : dials) {
+        d->timer.stop();
+        if (d->sock) { d->sock->disconnect(d); d->sock->abort(); }
+        d->deleteLater();
+    }
 }
 
 // ---------------------------------------------------------------- upload slots / queue

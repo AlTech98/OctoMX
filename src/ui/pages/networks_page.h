@@ -10,6 +10,7 @@
 
 #include <functional>
 
+#include "mx/diagnostics.h"
 #include "mx/types.h"
 #include "ui/pages/page.h"
 
@@ -17,6 +18,7 @@ class QGroupBox;
 class QLabel;
 class QRadioButton;
 class QStackedWidget;
+class QTimer;
 
 namespace mx::ui {
 
@@ -59,6 +61,9 @@ public:
     QString lastImportMessage() const { return m_lastImportMessage; }
     // [iss-7] how often the status box was refreshed (tests: not while the page is hidden)
     int statusRefreshes() const { return m_statusRefreshes; }
+    QStringList statusFieldTips() const override;   // [fw-ui]
+    // [fw-ui] the networks others cannot reach, as the page shows them (tests)
+    QList<mx::ReachNote> reachNotes() const { return m_reachNotes; }
 
 protected:
     void resizeEvent(QResizeEvent *) override;
@@ -72,6 +77,8 @@ private:
     void layoutOther();
     void refreshStatus();
     void refreshI2p();
+    void refreshReach();       // [fw-ui] at most once a second (the Connection Test's evidence of every network)
+    void applyReach();
     void changeScreenName();
     void addServer();
     void editServer();
@@ -111,6 +118,9 @@ private:
     ServerModel *m_model;
     QHash<QString, ServerMessagesWindow *> m_msgWindows;
     QString m_lastImportMessage;
+    QTimer *m_reachTimer = nullptr;      // [fw-ui]
+    bool m_reachDirty = false;
+    QList<mx::ReachNote> m_reachNotes;
 };
 
 } // namespace mx::ui

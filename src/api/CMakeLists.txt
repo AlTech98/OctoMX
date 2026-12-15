@@ -5,6 +5,9 @@ add_library(mxapi STATIC
     mx/types.h
     mx/services.h
     mx/plugin.h
+    # [pubview] where a shared file is really published, per network
+    mx/publish_info.h
+    publish_info.cpp
     # settings catalogue + in-memory Settings (added by the core task)
     mx/settings_keys.h
     mx/soulseek_account.h

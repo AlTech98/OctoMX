@@ -109,6 +109,7 @@ private slots:
     void condenseCells();
     void condenseSpans();
     void torrentMapOfSnapshot();
+    void padFilesWithEitherSeparator();
     void partDownloadInFlightOnly();
     void partDownloadRestoredMap();
     void torrentDownloadQueueAndPause();
@@ -173,6 +174,16 @@ void TstEngineMap::condenseSpans()
     QCOMPARE(int(x.state[1]), 0);
     QCOMPARE(int(x.state[2]), 2);           // axis [100, 150) = bytes [300, 350)
     QCOMPARE(int(x.state[3]), 0);
+}
+
+// libtorrent's paths have '\' on Windows: a pad file there was taken for a file no other network could fill, so the last
+// piece of the file before it waited for a BitTorrent peer
+void TstEngineMap::padFilesWithEitherSeparator()
+{
+    for (const char *pad : {".pad/0", ".pad\\0", "x/.pad/12", "x\\.pad\\12", "x/y.pad/.pad/3"})
+        QVERIFY2(engine::TorrentStore::padPath(QString::fromLatin1(pad)), pad);
+    for (const char *file : {"", ".pad", "x/.pad", "x/.padding/a", "x/a.pad/b", "x\\a.pad\\b", "notes.pad", "x/.pad.txt"})
+        QVERIFY2(!engine::TorrentStore::padPath(QString::fromLatin1(file)), file);
 }
 
 void TstEngineMap::torrentMapOfSnapshot()
@@ -312,7 +323,8 @@ void TstEngineMap::partDownloadRestoredMap()
     env.engineUp();
     const TransferInfo t = env.info(id);
     QCOMPARE(t.state, TransferState::Paused);
-    QCOMPARE(env.engine->debugInfo(id).value(QStringLiteral("store")).toString(), QStringLiteral("none"));   // not resumed
+    // not resumed, but its part file is open: the verified parts of a paused download are served (Download::openForServing)
+    QCOMPARE(env.engine->debugInfo(id).value(QStringLiteral("store")).toString(), QStringLiteral("part"));
     QVERIFY2(!t.pieceMap.isEmpty(), "a restored, paused download has no map");
     QCOMPARE(t.pieceMap, before.pieceMap);
     QCOMPARE(t.pieceFill, before.pieceFill);

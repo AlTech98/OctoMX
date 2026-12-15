@@ -128,6 +128,35 @@ per chi traduce sono in [docs/TRANSLATING.md](../docs/TRANSLATING.md).
 | user hash | hash utente | come nei testi eD2k |
 | hash values (di un file ed3k) | hash | "Nessun hash", "Hash sbagliati"; il "set di hash" resta quello di eD2k |
 
+## Dove è condiviso un file (colonna "Pubblicato", finestra "Dov'è condiviso?")
+
+Gli stati sono sette e si usano sempre con queste parole: nella colonna Stato, nei suggerimenti e nei conteggi delle
+cartelle ("%n confermati", "%n inviati" ...). Solo "Confermato" vuol dire pubblicato: "Inviato" e "Nella tua lista"
+non si traducono mai con parole come "pubblicato", "annunciato" o "condiviso in rete". I dettagli dopo "Rete:" sono
+frammenti minuscoli senza punto finale ("Kad: memorizzato su 9 nodi alle 14:02, fino alle 19:02").
+
+| Inglese | Italiano | Note |
+|---|---|---|
+| Confirmed | Confermato | i nodi della rete hanno confermato il file; l'unico stato "pubblicato"; conteggio "%n confermati", intestazione "Confermati" |
+| Sent | Inviato | dato a un server che non conferma nulla (la lista del server eD2k); "%n inviati" |
+| In your list | Nella tua lista | il file è nella lista da cui rispondiamo alle ricerche (Gnutella, OctoMX, Soulseek); "%n nella tua lista"; l'intestazione stretta "Sent or listed" è "Inviati o in lista" |
+| Waiting | In attesa | "%n in attesa" |
+| Off | Spento | la rete è spenta o non connessa; "%n spenti"; come "Spento" della pagina Reti |
+| Not possible | Impossibile | una regola tiene il file fuori dalla rete; "%n impossibili" |
+| Not known | Sconosciuto | la rete non lo può dire; "%n sconosciuti", intestazione "Sconosciuti", frammento "sconosciuto" |
+| Not there (intestazione dei conteggi) | Assenti | spenti o impossibili insieme |
+| Published (colonna di File condivisi) | Pubblicato | |
+| Where Is This Shared? | Dov'è condiviso? | voce di menu e titolo della finestra |
+| Since, Details, Why (colonne) | Da quando, Dettagli, Motivo | |
+| Check Again | Ricontrolla | |
+| offered / not offered | offerto / non offerto | "non offerto: il file è vuoto" |
+| store, stored (Kad, ed3k) | memorizzazione, memorizzato | "memorizzato su %n nodi", "fonte memorizzata" |
+| announce, announced (BitTorrent) | annuncio, annunciato | "annunciato a %1 di %2 tracker", "annunciato alla DHT" |
+| seeding, not seeding | in seed, non in seed | come nei testi dei trasferimenti |
+| share list (Soulseek, Gnutella) | lista di condivisione | |
+| search table (Gnutella QRP) | tabella di ricerca | |
+| push proxy | push proxy | invariato, come "push" e "buddy" |
+
 Nota: i comandi della chat (`/msg <user> <text>`) restano in inglese, come il server li vuole; si traduce solo la
 spiegazione. I nomi delle pagine di Windows e macOS si scrivono come li mostra il sistema in italiano
 ("Protezione firewall e della rete", "Privacy e sicurezza").

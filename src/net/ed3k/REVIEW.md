@@ -13,6 +13,35 @@ ed3k ships in OctoMX 6.02 as a preview, on by default (ed3k-12): the first conta
 (the list eMuleQt publishes, built into the program; eD2K peers with a derived user hash; node list sources the
 user accepted from an ed3k:nodes link), see "ed3k-12" below.
 
+## Your findings on 6.02 (issue 3, comment of 2026-12-14)
+Each was reproduced first: the test below failed on the 6.02 code at the line in brackets (findings 1 to 4, 6), or
+names the interface type 6.02 left out (5). The same line fails with the fix taken out again.
+
+| finding | done | test (failing line without the fix) |
+|---|---|---|
+| 2, Medium: a queued source shown as Ready (12.4, 12.5) | after a BUSY to a HashRequest the state changes only while the source holds a slot; queued, it stays `Queued` with its rank, so the engine does not ask it and does not drop it | queue hashBusyWhileQueuedStaysQueued: slot taken back (rank 3) while a HashRequest is under way, BUSY 0.6 s later: `Queued`, "Remotely Queued (3)", one stream (2664: was `Ready`) |
+| 3, Low: a late hash BUSY while queued read as "Queue is full" (rest of L2) | the late answer (BUSY or NOT_FOUND) of a HashRequest given up after 30 s is taken as such with or without a slot; the stream and the place stay | queue lateHashBusyWhileQueued: given up at 30 s, slot taken back (rank 2), BUSY at 35 s: `Queued`, "Remotely Queued (2)", one stream (2691: was "Queue is full, asks again later") |
+| 1, Medium: a wrong-size link fails when its sources only queue us (12.3) | the time of the trial in which a source was queued and none held a slot does not count (`Download::m_trialQueuedMs`, saved as `trialQueued`); `sizeTrialOver` looks again when that time is left. A trial whose sources are gone, or give slots, ends as before. Time with the program closed still counts (kept small: a crash loop does not extend the trial) | core linkWithAnotherSize "queued past the trial": two sources with the file's true size keep us queued 9 s of a 6 s trial, then give slots: one notice, completed at their size (387: back on the link's size "and keeps it"). The 11 other rows and sizeVotes (22 rows) unchanged |
+| 4, Low: a relay's BUSY without retry_after held 1 s (5.6) | 60 s without a value, at most 24 h | network relayBusyWithoutRetryHolds60s: BUSY with no value; asked again neither within its dial nor 20 s later, again after 70 s (361: asked twice within the first dial) |
+| 6, Low: an emptied bucket never refreshed (10.2) | a bucket that held a contact once stays a bucket to refresh (`Kad::m_bucketsHeld`, at most 129) | router emptiedBucketRefreshed: every contact of one bucket removed; past 60 min every bucket gets its lookup, that one too (2152) |
+| 5, Low: virtual interfaces gave no local signal (9.2, 10.2) | their addresses count like the others (`Kad::countsAsLocal`): a VPN going up or down is a local signal. Interfaces down, not running or loopback still do not count. A bridge of a container engine that comes up gives one signal too (a maintenance pass, nothing more) | router virtualInterfacesCount (2117: Virtual left out) |
+
+Not changed, as you wrote: one honest source alone does not correct a wrong link size (two votes), and one liar
+confirming the link's size blocks the correction.
+
+## ed3k-avail: availability in search results and the sources of a download (OctoMX 6.04)
+- A search counts every valid keyword record of every answer, page and level per file and publisher (10.3 Paging,
+  10.7, 10.8): complete = max(publishers with `sources` > 0 or 0/0, the highest `sources` one record claims, the
+  second highest `sites` of the nodes); partial likewise from `partial`. One publisher from many nodes counts once;
+  a later answer raises its row (same link) instead of adding one. 4,096 publishers per search, counts at most
+  100,000. Records that fail the signature or keyword check count nothing (`ed3k_avail.h`, tests/ed3k/tst_ed3k_avail).
+- Source lookups of a download: at its start and after 1, 3, 7 and 15 min, then every 15 min; the engine's own asks
+  at once, never two within a minute (tst_ed3k_sources laterSourceFoundSoon).
+- Source exchange (12.1): the downloader asks `want_sources` = 20 in its first FileRequest and again on an open
+  stream every 10 min, and takes the named peers through 10.3's checks (never itself nor the uploader). The
+  uploader names the peers that asked it for the file within the hour on a verified connection and said they hold a
+  piece, never the asker, at most once per 10 min to a later FileRequest (tst_ed3k_sources exchange*).
+
 ## ed3k-12: the first contact of a release (bootstrap.md 1 to 4, Protocol.md 14.1 and 14.2)
 - Source 5, the shipped list: src/net/ed3k/res/nodes.ed3knod, a Qt resource (eMuleQt's published list, NOTICE),
   read by the reader of a list the user opens (signature by the key in the file, net_tag, created <= now + 1 h,

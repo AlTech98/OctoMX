@@ -101,7 +101,10 @@ public:
     QByteArray id() const { return m_quic->identity().nodeId(); }
     bool named() const { return m_quic->namedNetwork(); }
     void start(QUdpSocket *s);
-    void shutdown();                                  // closes every connection
+    // [hot-603] closes every connection and is the end of every callback it runs for others: no lookup calls back
+    // after it (Kad::stop), no request is answered or started, a dial's waiter is told "not reached" (nullptr), from
+    // the node's own loop or the dial's, and checks its own life. Owners of callbacks may go once it returned.
+    void shutdown();
 
     // Reaches a peer: an open connection, a direct dial, or a punch through its relays.
     // outbound: a connection this node dialled (an inbound one does not do): the routing table verifies contacts
@@ -149,7 +152,10 @@ public:
     void declinePunchesForTests(bool d) { m_declinePunches = d; } // as a relay, a declining answer for every target
     void answerPunchesForTests(const Endpoint &e) { m_punchAnswer = e; }   // as a relay, this endpoint for every target
     int redialsForTests() const { return m_redials; }
-    void busyPunchesForTests(quint32 retry) { m_busyPunches = retry; }   // as a relay, BUSY with this retry_after
+    // [hot-603] tests: a request this returns true for (its type and body) is left open, never answered
+    std::function<bool(int type, const QByteArray &body)> holdForTests;
+    int heldForTests() const { return m_held; }
+    void busyPunchesForTests(qint64 retry) { m_busyPunches = retry; }   // as a relay, BUSY with this retry_after (0: none; <0: off)
     int punchesForTests() const { return m_punchesAsked; }      // Punches asked of it as a relay
     int probeDialsForTests() const { return m_probeDials; }     // PROBE sources dialled (9.5 step 4)
     bool unreachableForTests(const QByteArray &id) const { return m_unreachable.value(id, 0) > now(); }
@@ -227,7 +233,7 @@ private:
     QHash<QByteArray, qint64> m_unreachable;                   // node ID -> until
     // third audit, transport 2: a relay's BUSY to a Punch holds for (R, T) on the node, not on one dial
     QHash<QByteArray, qint64> m_relayBusy;                     // relay ID + target ID -> until
-    quint32 m_busyPunches = 0;
+    qint64 m_busyPunches = -1;
     int m_punchesAsked = 0, m_probeDials = 0;
     QHash<QByteArray, qint64> m_bans;                          // node ID -> until
     // new connections per node ID and host, reach tests and PROBEs, punches: per key and minute, O(1) a request
@@ -246,6 +252,7 @@ private:
     qint64 m_startedAt = 0;
     bool m_firstTestDone = false;
     int m_redials = 0;                                // `open` once evidence came, until testing again ends it
+    int m_held = 0;                                   // [hot-603] requests left open by holdForTests
     bool m_wasRouter = false, m_dropProbes = false;
     qint64 m_testBackoff = 30000;                              // 9.2: a test that asked no prober is retried after this
     QHash<QByteArray, qint64> m_testAsked;                     // site -> when a test was last asked there (in turn)
@@ -258,6 +265,7 @@ private:
     qint64 m_nextTest = 0;
     QTimer m_sweep;
     bool m_down = false;
+    std::shared_ptr<bool> m_live = std::make_shared<bool>(true);   // [hot-603] false from shutdown(); outlives the node
 signals:
     void probeSeen(quint64 nonce, const mx::ed3k::Endpoint &from);
 };

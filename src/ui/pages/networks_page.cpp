@@ -7,6 +7,7 @@
 #include <QtCore/QFile>
 #include <QtCore/QFileInfo>
 #include <QtCore/QTextStream>
+#include <QtCore/QTimer>
 #include <QtGui/QPainter>
 #include <QtWidgets/QFileDialog>
 #include <QtWidgets/QGroupBox>
@@ -119,6 +120,15 @@ NetworksPage::NetworksPage(mx::Core *core, MainWindow *mw, QWidget *parent)
     connect(net, &NetworkService::networkChanged, this, &NetworksPage::refreshStatus);
     connect(net, &NetworkService::summaryChanged, this, &NetworksPage::statusChanged);
     connect(net, &NetworkService::screenNameChanged, this, [this](const QString &n) { m_name->setText(n); });
+    // [fw-ui] whether others can reach each network: asked at most once a second, also when the Connection Test learns more
+    m_reachTimer = new QTimer(this);
+    m_reachTimer->setSingleShot(true);
+    m_reachTimer->setInterval(1000);
+    connect(m_reachTimer, &QTimer::timeout, this, [this] {
+        if (m_reachDirty) refreshReach();
+    });
+    if (core->diagnostics())
+        connect(core->diagnostics(), &DiagnosticsService::reportChanged, this, &NetworksPage::refreshReach);
     connect(core->settings(), &Settings::changed, this, [this](const QString &key, const QVariant &v) {
         if (key == keys::identity::PrimaryConnection) {
             (v.toBool() ? m_primary : m_secondary)->setChecked(true);
@@ -402,9 +412,45 @@ void NetworksPage::refreshStatus()
     m_lamp->setState(s == ConnState::Connected ? 2 : s == ConnState::Connecting ? 1 : 0);
     m_headline->setText(coreText(net->overallHeadline()));   // [lang-1] the core's English texts
     m_detail->setText(coreTextLines(net->overallDetail()));
+    m_detail->setToolTip(QString());
+    refreshReach();   // [fw-ui] the detail, when a network is closed to others
     m_connect->setEnabled(s != ConnState::Connected && s != ConnState::Connecting);
     m_disconnect->setEnabled(s == ConnState::Connected || s == ConnState::Connecting);
     emit statusChanged();
+}
+
+void NetworksPage::refreshReach()
+{
+    if (!isVisible()) {   // [iss-7] as the status: once when the page is shown again
+        m_statusStale = true;
+        return;
+    }
+    if (m_reachTimer->isActive()) {
+        m_reachDirty = true;
+        return;
+    }
+    m_reachDirty = false;
+    m_reachTimer->start();
+    DiagnosticsService *d = core()->diagnostics();
+    m_reachNotes = d ? d->reachNotes() : QList<ReachNote>();
+    applyReach();
+}
+
+void NetworksPage::applyReach()
+{
+    m_model->setReachNotes(m_reachNotes);
+    if (core()->network()->overallState() != ConnState::Connected || m_reachNotes.isEmpty())
+        return;
+    // [fw-ui] "Ready": searching and downloading work; that others can hardly reach you is said too, the networks
+    // in the tool tip (the same words as the Connection Test's summary)
+    QStringList what;
+    for (const ReachNote &n : std::as_const(m_reachNotes)) what << coreText(n.clause);
+    //: Networks page, OctoMX Peer Network, Connection Status, under "Ready" (one line, about 60 characters): connected, but a port is closed on some network
+    m_detail->setText(tr("You can search and download now; others can hardly reach you."));
+    //: the tool tip of that line. %1: what others can still get on each network whose port is closed ("eD2k only through the server, not to LowID users, Kad not at all (no buddy yet)")
+    m_detail->setToolTip(tr("Others can hardly get your shared files: %1.\nSearching and downloading work. Forward the ports in your "
+                            "router, or let OctoMX map them (Settings, Internet Connection, Incoming TCP Connections); the "
+                            "Connection Test names the ports.").arg(what.join(QStringLiteral(", "))));
 }
 
 QStringList NetworksPage::statusFields() const
@@ -420,8 +466,22 @@ QStringList NetworksPage::statusFields() const
     // primary: Online · <P> Primary Connections · <S> Incoming Secondary Connections · <n> / <n> SPPM
     const NetworkSummary sum = net->summary();
     return {tr("Online"), tr("%n Primary Connection(s)", nullptr, sum.primary),
+            // the original's label; what it counts here (peers of transfers) is in its tool tip, statusFieldTips()
             tr("%n Incoming Secondary Connection(s)", nullptr, sum.secondary),   // [ui-e] engine-4: NetworkSummary::secondary
             tr("%1 / %2 SPPM").arg(sum.searchesPerMinute).arg(sum.searchesPerMinute)};
+}
+
+QStringList NetworksPage::statusFieldTips() const
+{
+    // [fw-ui] the field of the peers of transfers (the third one of the primary status line)
+    if (statusFields().size() < 4)
+        return {};
+    return {QString(), QString(),
+            //: the tool tip of the status bar field "%n Incoming Secondary Connections"
+            tr("Peers you exchange file data with now: sources of your downloads (connected or waiting in their queue) and "
+               "users downloading from you. Most of them are connections OctoMX opened, so the number does not show that "
+               "others can reach you."),
+            QString()};
 }
 
 bool NetworksPage::selectSubTab(const QString &name)

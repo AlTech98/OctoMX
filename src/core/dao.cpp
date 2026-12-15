@@ -3,6 +3,7 @@
 #include "core/database.h"
 #include "core/log.h"
 
+#include <QtCore/QDir>
 #include <QtCore/QJsonArray>
 #include <QtCore/QJsonDocument>
 #include <QtCore/QJsonObject>
@@ -46,7 +47,7 @@ QList<BundleFile> filesFromJson(const QString &s)
     for (const QJsonValue &v : a) {
         const QJsonObject o = v.toObject();
         BundleFile f;
-        f.path = o.value(QStringLiteral("p")).toString();
+        f.path = QDir::fromNativeSeparators(o.value(QStringLiteral("p")).toString());   // records of 6.02 and before have '\\' on Windows
         f.size = qint64(o.value(QStringLiteral("s")).toDouble());
         f.index = o.value(QStringLiteral("i")).toInt(-1);
         out << f;

@@ -50,7 +50,7 @@ responsibility; the authors are not responsible for the content exchanged with i
 start the program asks you to accept these terms before it connects to any network. See
 [Legal](#legal).
 
-Version 6.02 for Windows 10/11 (64-bit), Linux (x86_64) and macOS 14.4 or newer. Website:
+Version 6.10 for Windows 10/11 (64-bit), Linux (x86_64) and macOS 14.4 or newer. Website:
 https://octomx.com (downloads, also as torrent, magnet and eD2k links). Project page:
 https://github.com/robtacconelli/OctoMX
 
@@ -89,6 +89,7 @@ table says it; everything else that is missing or untested is under [Known limit
 | The same file on several networks | One row (for example `BT+eD2k+Kad`), matched by hash, or by size, extension and name. |
 | File types | All, Audio, Video, Pictures, Documents, Software, Archives, Disc Images. |
 | Filter | A "Filter results" field narrows the list of results. |
+| Results | Up to 2,000 per search by default (50 to 20,000); when the list is full, the status line says how many files the networks found in all. |
 
 **Transfers**
 
@@ -112,6 +113,7 @@ table says it; everything else that is missing or untested is under [Known limit
 | Where | The OctoMX network, eD2k, Kad, Gnutella, Soulseek and ed3k. BitTorrent seeds your torrents. |
 | Torrents seeding at once | 50 of your finished torrents by default (0 to 500); shared files offered as torrents are not counted and seed for as long as they are shared. |
 | Who may browse your files | Everyone (default), your hotlist, or nobody. On Gnutella the hotlist choice means nobody. |
+| Where a file is published | Shared Files: the Published column and Where Is This Shared? (right-click) show for each network whether others can find the file, or why it waits or is left out. |
 | Without an open port | Searching and downloading work. On eD2k and Kad only users with an open port can download from you; Kad publishes your files only once a buddy is found. ed3k reaches users without an open port through its routers (hole punching). |
 
 **Privacy and safety**
@@ -213,9 +215,9 @@ built-in demo data:
 
 | | |
 |---|---|
-| **Windows** | Unzip `OctoMX-6.02-win64.zip` anywhere and double-click `octomx.exe`. Nothing is installed. Windows Firewall may ask whether OctoMX may accept connections. |
-| **Linux** | `tar xf OctoMX-6.02-linux-x86_64.tar.xz` and run `OctoMX-6.2-linux-x86_64/octomx` (the folder inside is named with 6.2, so that older copies can update to it by themselves). Qt does not need to be installed. Run `./install-desktop-entry.sh` once for a menu entry and icon. |
-| **macOS** | Unzip `OctoMX-6.02-macos-universal.zip` (one app for Apple Silicon and Intel Macs, macOS 14.4 or newer) and drag `OctoMX.app` into Applications. The first time, right-click `OctoMX.app` and choose **Open**, then **Open** again (on macOS 15: System Settings > Privacy & Security > **Open Anyway**): the app has no Apple Developer ID signature. `README-mac.txt` in the archive has the details. |
+| **Windows** | Unzip `OctoMX-6.10-win64.zip` anywhere and double-click `octomx.exe`. Nothing is installed. Windows Firewall may ask whether OctoMX may accept connections. |
+| **Linux** | `tar xf OctoMX-6.10-linux-x86_64.tar.xz` and run `OctoMX-6.10-linux-x86_64/octomx`. Qt does not need to be installed. Run `./install-desktop-entry.sh` once for a menu entry and icon. |
+| **macOS** | Unzip `OctoMX-6.10-macos-universal.zip` (one app for Apple Silicon and Intel Macs, macOS 14.4 or newer) and drag `OctoMX.app` into Applications. The first time, right-click `OctoMX.app` and choose **Open**, then **Open** again (on macOS 15: System Settings > Privacy & Security > **Open Anyway**): the app has no Apple Developer ID signature. `README-mac.txt` in the archive has the details. |
 
 `SHA256SUMS` next to the archives has their checksums.
 
@@ -232,7 +234,7 @@ libraries are too old, and changes nothing.
 1. Download the `.deb` of the release and, in its folder:
 
    ```sh
-   sudo apt install ./octomx_6.02_amd64.deb
+   sudo apt install ./octomx_6.10_amd64.deb
    ```
 
    The package also adds the OctoMX APT repository (`/etc/apt/sources.list.d/octomx.sources`,
@@ -305,7 +307,7 @@ where in the program it happened; log lines only if you tick them, and in them e
 came from you or from other users (file names, folders, addresses, user names, searches, links) is
 replaced.
 
-**Updates (privacy):** at start, at most once a day, OctoMX asks GitHub (`api.github.com`, the
+**Updates (privacy):** at most once a day (at start, or later while it runs), OctoMX asks GitHub (`api.github.com`, the
 project's latest release) whether a newer version exists; nothing else is sent (no id, no
 settings, no cookies, only the `OctoMX/<version>` user agent). A newer release is then
 downloaded in the background from GitHub's download hosts (`github.com` and the
@@ -319,7 +321,7 @@ in the folder stay as they are, and the old files are kept until the next start.
 folder OctoMX cannot write to (for example Program Files) or one from another source (a
 distribution package, a self-built one) is never changed: it only offers the download page. Choose
 how in Settings ▸ Miscellaneous ▸ System Integration ▸ Updates: install automatically (default),
-ask before downloading, only tell me, or do not check at start; Help ▸ Check for Updates... asks
+ask before downloading, only tell me, or do not check automatically; Help ▸ Check for Updates... asks
 at any time.
 
 ## Networks
@@ -333,7 +335,7 @@ Each network can be switched on and off on the Networks page and in the settings
 | **eD2k** | Connects to one eD2k server for search and sources: the one you choose (Connect on its row; when it fails, the row says why), else one with many users, since a server knows only the files offered to it. Downloads from and uploads to eMule/aMule-compatible clients. |
 | **Kad** | The eMule Kademlia DHT: serverless keyword search and source finding for eD2k files. |
 | **Gnutella** | A Gnutella 0.6 leaf: connects to ultrapeers, searches, downloads, serves files and browses a user's files, over TLS when the other side can. |
-| **Soulseek** | Searches, downloads, uploads, remote queue positions, browsing a user's files and private messages. It needs a user name and a password of your choice (Settings, Soulseek) and does nothing before. Soulseek knows no file hashes: a file only found there comes from one user, and where another network knows a hash every part of a Soulseek copy is checked against it. |
+| **Soulseek** | Searches, downloads, uploads, remote queue positions, browsing a user's files and private messages. It needs a user name and a password of your choice (Settings, Soulseek) and does nothing before. Soulseek knows no file hashes: a file only found there comes from one user, and where another network knows a hash every part of a Soulseek copy is checked against it. Others see your files as `OctoMX\<shared folder's name>\<folders below it>\<file>`, never the part of the path above the shared folder. |
 | **ed3k** (preview) | A new serverless network by eMule developers over encrypted QUIC: searches, downloads (every 256 KB block checked before it is used) and serves files. On by default since 6.02. It is a preview: its specification is a draft and can still change, so OctoMX may need an update to stay connected. It finds its first nodes by itself (a node list built into OctoMX, eD2k users who also run ed3k); see "ed3k" below. |
 | **HTTP** | Downloads from http(s):// links and from web mirrors found by the other networks, in parallel ranges. |
 | **Web** | Searches public torrent index sites and the Internet Archive over HTTPS (search only; the results are downloaded through BitTorrent / HTTP). |
@@ -341,7 +343,7 @@ Each network can be switched on and off on the Networks page and in the settings
 
 ### ed3k
 
-ed3k is a preview in 6.02: on by default, its specification still a draft. With nothing to do on your
+ed3k is a preview: on by default since 6.02, its specification still a draft. With nothing to do on your
 part it looks for its first nodes, in this order: the nodes it knew at the last run, the `ed3k:node`
 links in Settings > ed3k, eD2k users whose user hash shows they also run ed3k (dialled over ed3k while
 it knows fewer than 10 nodes, at most one a second, each address once in 10 minutes), and the node list
@@ -368,7 +370,8 @@ says why; the other networks are not affected.
   hashing and with its rules (Settings > Library > Hashing: pause, speed limit, slower while downloads
   run): one file at a time, at the lowest CPU and disk priority, without filling the disk cache; a
   restart goes on with the files not read yet. Each file is offered on ed3k as soon as it is read. The
-  Shared Files page shows no progress for it. Measured on a SATA SSD: 150 MB/s (68 MB/s while downloads
+  Shared Files page shows no progress bar for it; a file not read yet shows ed3k as waiting in its
+  `Published` column. Measured on a SATA SSD: 150 MB/s (68 MB/s while downloads
   run), so about 1 hour for 500 GB (2 hours while downloading); a hard disk takes longer.
 * **Publishing** your shared files on ed3k (measured with 5,000 files in a closed test network of 40
   nodes): a source record for each file, about 3 MB in all, spread over the first 4 hours after a start and
@@ -380,7 +383,7 @@ says why; the other networks are not affected.
 * **Router** (Settings > ed3k, on): only while others can reach you from outside, you carry part of the
   network (part of its search index, connection requests for users behind routers, port tests), within
   limits on memory, disk and upload.
-* **Your eD2k user hash:** a profile made with 6.02 takes one derived from its ed3k node, so eD2k users
+* **Your eD2k user hash:** a profile made with 6.02 or later takes one derived from its ed3k node, so eD2k users
   who also run ed3k reach it over ed3k. A profile made before keeps its hash and the credits other eD2k
   users keep for it.
 
@@ -405,11 +408,21 @@ says why; the other networks are not affected.
   download list, the files you tick, or the whole torrent asked for later, join that download: one
   row for the torrent, and what it has stays and is not downloaded again. In `Select Files`, OK
   stays disabled while no file is ticked.
+* **More files of a finished torrent:** `Select Files...` on the finished row in Transfers, or
+  `Other Files Of This Torrent...` in Shared Files on a file or folder that came from a torrent:
+  tick more files and they are downloaded into the same folder. Complete files you untick stay on
+  the disk and shared, unless you tick the box that deletes them.
 * **Verify File** checks a few files at a time: at most 2 at once and one per disk, the others
   say `Completed, waiting to verify`. A verification that was waiting when OctoMX closed runs after
   the next start.
 * **Preview** plays what is on the disk of a file that is still downloading with your preview
   player; `Download In Sequential Order` and `Download First And Last Pieces First` help with that.
+* **Torrents of several files, chosen first:** a torrent of several files started in the window
+  (Search, Add Link..., a link opened or pasted) first fetches only its list of files and shows it;
+  nothing is downloaded until you choose the files and click OK. Settings > File Transfers > Downloads >
+  `Ask which files of a torrent of several files to download` (on by default); off, every file is
+  downloaded at once and you can untick files later with `Select Files...`. Downloads started
+  through the local API do not ask.
 * **Limits:** download and upload limits for the whole program (Settings > Bandwidth Throttle, the
   Bandwidth page, the tray menu) and a weekly schedule with other limits (Settings > Bandwidth
   Schedule).
@@ -538,6 +551,11 @@ the internet: either leave **UPnP / NAT-PMP** on (the default; your router must 
 or forward the ports on your router yourself and allow them in your firewall (Windows Firewall,
 ufw, firewalld). The Gnutella module does not map its port itself.
 
+When a port is closed, the Networks page says so on the network's line ("firewalled", or "firewalled
+(UDP open)" when only its UDP port can be reached), and its tool tip says how others can still get
+your files on that network. The Connection Test's summary says the same, with the networks through
+which others can hardly get your shared files.
+
 ### I2P (optional, off by default)
 
 I2P hides your address from the people you exchange data with. Switch it on in Settings > I2P; OctoMX
@@ -641,7 +659,7 @@ Plainly, from the status reports of the people who built it:
   specification's optional extensions (chat, rooms, credits, markets, proxies); no LAN discovery. A peer
   reachable over both eD2k and ed3k is still used over both (the specification wants ed3k only). An eD2k
   user hash made before 6.02 stays as it is (it holds the credits other users keep for you), so eD2k
-  users who also run ed3k cannot find such a profile through it; a profile made with 6.02 can be found.
+  users who also run ed3k cannot find such a profile through it; a profile made with 6.02 or later can be found.
   When the sources of an ed3k download agree on another size than its link, it tries that size for up
   to 4 minutes, once (sources of other networks wait meanwhile); going back to the link's size deletes
   what came under the other size, and a link that is wrong is not always corrected. A few hosts spread
@@ -657,9 +675,12 @@ Plainly, from the status reports of the people who built it:
 * **Downloads:** a torrent whose metadata never arrives does not fall back to the other networks.
 * **Torrents of several files:** when a file you chose shares its last piece with a file you did
   not choose, and only BitTorrent has that other file, your file stays a few KB short until a
-  BitTorrent peer is there (no other network can give those bytes). A file you unticked in
-  `Select Files` is removed from the disk only when it was made in the same session and holds no
-  byte yet; one made before a restart stays on the disk.
+  BitTorrent peer is there (no other network can give those bytes). What a download wrote of files
+  you unticked is deleted when it is complete, where its content proves that it is the torrent's
+  own (the hashes of the pieces it holds, nothing else in it) and that no other program uses it; a
+  piece received only in part proves nothing, so such a file stays on the disk and is never
+  shared. The unticked files of torrents downloaded with 6.02 or older stay too, and under Windows
+  all of them on a network drive.
 * **A torrent and files already on the disk:** a file in the folder with the name of a torrent's
   file and exactly the same size is taken as that file's data, checked and rewritten where it
   differs, as BitTorrent programs do, also when OctoMX knows it as another torrent's complete file

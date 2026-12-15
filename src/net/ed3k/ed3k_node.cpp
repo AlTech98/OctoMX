@@ -194,8 +194,9 @@ void Node::shutdown()
 {
     if (m_down) return;
     m_down = true;
+    *m_live = false;                                           // [hot-603] the requests on their way answer nobody
     m_sweep.stop();
-    m_kad->stop();
+    m_kad->stop();                                             // its lookups end without calling back
     const auto conns = m_sessions.keys();
     for (QuicConn *c : conns) c->close(CloseNormal);
 }
@@ -376,6 +377,10 @@ void Node::onStream(QuicConn *c, QuicStream *q)
 
 void Node::dispatch(Exchange *x, QuicConn *c, int type, const QByteArray &body)
 {
+    if (holdForTests && holdForTests(type, body)) {           // [hot-603] tests: the exchange stays open, unanswered
+        ++m_held;
+        return;
+    }
     switch (Msg(type)) {
     case Msg::KadRequest: {
         KadRequestMsg m;
@@ -434,19 +439,21 @@ void Node::dispatch(Exchange *x, QuicConn *c, int type, const QByteArray &body)
 
 void Node::request(QuicConn *c, Msg type, const QByteArray &body, int timeoutMs, const Answer &cb)
 {
+    if (m_down) return;                                        // [hot-603] shut down: none starts, none answers
     QuicStream *q = c && c->isReady() ? c->openStream() : nullptr;
     if (!q) {
-        QTimer::singleShot(0, this, [cb] { cb(-1, {}); });
+        QTimer::singleShot(0, this, [cb, live = m_live] { if (*live) cb(-1, {}); });
         return;
     }
     touch(c);
     auto *x = new Exchange(q, q);
     auto over = std::make_shared<bool>(false);
-    const auto end = [over, cb, q](int t, const QByteArray &b) {
+    // [hot-603] the end of the node (its connections closed, or deleted with it) is no answer: the caller may be gone
+    const auto end = [over, cb, q, live = m_live](int t, const QByteArray &b) {
         if (*over) return;
         *over = true;
         q->deleteLater();
-        cb(t, b);
+        if (*live) cb(t, b);
     };
     connect(q, &QuicStream::failed, x, [end] { end(-1, {}); });
     connect(q, &QuicStream::readyRead, x, [end, q, x, c] {
@@ -845,7 +852,7 @@ void Node::onPunch(Exchange *x, QuicConn *c, const PunchMsg &p)
     const auto limited = [this](const QByteArray &key, int max) { return m_rate.add("p" + key, now()) > max; };
     if (p.seen == 0) {                                         // we are asked as a relay
         ++m_punchesAsked;
-        if (m_busyPunches) return x->error(Err::Busy, m_busyPunches);
+        if (m_busyPunches >= 0) return x->error(Err::Busy, quint32(m_busyPunches));
         if (m_declinePunches || m_punchAnswer.isValid()) {
             PunchMsg a;
             a.peerId = p.peerId;
@@ -1124,8 +1131,9 @@ void PeerDial::punch()
             if (type == int(Msg::Error)) {
                 ErrorMsg e;
                 if (e.parse(body) && e.code == Err::Busy)
+                    // [ed3k-avail] the authors' finding 4 (5.6): no retry_after is 60 s, more than 24 h is 24 h
                     self->m_node->m_relayBusy.insert(rid + self->m_peer.id,
-                                                     Node::now() + qint64(qMax<quint32>(e.retryAfter, 1)) * Node::second());
+                                                     Node::now() + qint64(e.retryAfter ? qMin<quint32>(e.retryAfter, 24 * 3600) : 60) * Node::second());
                 return self->nextRelay(false);
             }
             if (type != int(Msg::Punch) || !a.parse(body) || a.peerId != self->m_peer.id) return self->nextRelay(false);

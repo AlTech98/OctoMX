@@ -38,6 +38,8 @@
 #include "ui/kit/widgets.h"
 #include "ui/update_ui.h"
 #include "ui/restart.h"
+#include "ui/os_integration.h"
+#include "ui/tray.h"
 
 Q_DECLARE_METATYPE(mx::UpdateChecker::Result)
 
@@ -188,6 +190,11 @@ private slots:
         QCOMPARE(compareVersions(QStringLiteral("6.0"), QStringLiteral("6.00")), 0);   // one version: a skip of "6.0" is a skip of "6.00"
         QCOMPARE(compareVersions(QStringLiteral("6.00.1"), QStringLiteral("6.0.1")), 0);
         QCOMPARE(compareVersions(QStringLiteral("v6.0.0"), QStringLiteral("5.15")), 1);
+        // [pkg-604] 6.10 follows 6.02 (nothing between them): a 6.02 copy sees the tag v6.10.0 as newer
+        QCOMPARE(displayVersion(QStringLiteral("v6.10.0")), QStringLiteral("6.10"));
+        QCOMPARE(compareVersions(QStringLiteral("v6.10.0"), QStringLiteral("6.02")), 1);
+        QCOMPARE(compareVersions(QStringLiteral("6.02"), QStringLiteral("6.10")), -1);
+        QCOMPARE(compareVersions(QStringLiteral("6.10"), QStringLiteral("6.10.0")), 0);
         // the build's own shown version (CMake) is the same text as displayVersion() of its full version
         QCOMPARE(displayVersion(QStringLiteral(MX_VERSION_FULL)).section(QLatin1Char('.'), 0, 1), QStringLiteral(MX_VERSION_STRING));
         QVERIFY(isPrereleaseTag(QStringLiteral("v4.2.0-beta1")));
@@ -483,6 +490,143 @@ private slots:
         UpdateController::s_offerHook = {};
         UpdateController::s_messageHook = {};
         app.stop();
+    }
+
+    // [res-1] a program that keeps running checks again once a day: it looks every s_runningLookMs (an hour)
+    // whether a day has passed since the last automatic check. Never more than one check for a clock that
+    // jumped, never while a box of ours is open, never with the mode "off"; a box found while the window
+    // is in the tray or minimized waits for the window (one tray message meanwhile).
+    void checkWhileRunning()
+    {
+        static QStringList logged;
+        static QtMessageHandler prev = nullptr;
+        logged.clear();
+        prev = qInstallMessageHandler([](QtMsgType type, const QMessageLogContext &ctx, const QString &m) {
+            if (m.contains(QLatin1String("checking for updates")))
+                logged << m;
+            if (prev)
+                prev(type, ctx, m);
+        });
+        const int oldStart = UpdateController::s_startDelayMs, oldLook = UpdateController::s_runningLookMs;
+        UpdateController::s_startDelayMs = 3600 * 1000;   // only the looks while running in this test
+        UpdateController::s_runningLookMs = 30;
+        TrayController::setTrayAvailableOverride(1);
+        uib::App app;
+        app.start(m_dir.filePath(QStringLiteral("p-run")));
+        UpdateController *uc = UpdateController::of(app.mw);
+        Settings *s = app.core->settings();
+        QList<UpdateController::Offer> offers;
+        UpdateController::s_offerHook = [&](const UpdateController::Offer &o) {
+            offers << o;
+            return int(UpdateController::RemindLater);
+        };
+        QStringList balloons;
+        UpdateController::s_balloonHook = [&](const QString &t) { balloons << t; };
+        const auto lastCheck = [s] { return QDateTime::fromString(s->s(keys::updates::LastCheck), Qt::ISODate); };
+        const auto setLast = [s](qint64 secs) {
+            s->setValue(QString(keys::updates::LastCheck), QDateTime::currentDateTimeUtc().addSecs(secs).toString(Qt::ISODate));
+        };
+        const auto requests = [this] {
+            int n = 0;
+            for (const QByteArray &r : std::as_const(m_srv->requests))
+                n += r.startsWith("GET /newer ");
+            return n;
+        };
+        s->setValue(QString(keys::updates::Mode), QStringLiteral("notify"));
+        s->setValue(QString(keys::updates::SkipVersion), QString());
+        s->setValue(QString(keys::updates::Url), m_srv->url(QStringLiteral("/newer")));
+        m_srv->requests.clear();
+        QSignalSpy done(uc, &UpdateController::checkFinished);
+        // checked an hour ago: the looks find nothing due
+        setLast(-3600);
+        for (int i = 0; i < 5; ++i)
+            uc->lookWhileRunning();
+        QCOMPARE(requests(), 0);
+        // a day has passed while the program ran: the timer's look checks, once
+        setLast(-25 * 3600);
+        QVERIFY2(done.wait(5000), "no check while running");
+        QCOMPARE(requests(), 1);
+        QCOMPARE(offers.size(), 1);
+        QCOMPARE(int(offers.first().kind), int(UpdateController::Kind::Notify));
+        QVERIFY(qAbs(lastCheck().secsTo(QDateTime::currentDateTimeUtc())) < 60);
+        QVERIFY2(logged.size() == 1 && logged.first().contains(QLatin1String("(while running, mode notify)")), qPrintable(logged.join('|')));
+        QTest::qWait(200);   // the timer's looks go on
+        for (int i = 0; i < 5; ++i)
+            uc->lookWhileRunning();
+        QCOMPARE(requests(), 1);
+        // a clock that was set back (the last check 3 days ahead): one check, not one per look
+        setLast(3 * 24 * 3600);
+        QVERIFY(done.wait(5000));
+        QCOMPARE(requests(), 2);
+        QTest::qWait(200);
+        for (int i = 0; i < 5; ++i)
+            uc->lookWhileRunning();
+        QCOMPARE(requests(), 2);
+        // "off" never checks by itself
+        s->setValue(QString(keys::updates::Mode), QStringLiteral("off"));
+        setLast(-25 * 3600);
+        QTest::qWait(200);
+        for (int i = 0; i < 5; ++i)
+            uc->lookWhileRunning();
+        QCOMPARE(requests(), 2);
+        // the window in the tray: the box waits, one tray message says what it is; the box when the window returns
+        TrayController *tray = TrayController::of(app.mw);
+        QVERIFY(tray);
+        tray->hideToTray();
+        QVERIFY(tray->isHiddenToTray());
+        s->setValue(QString(keys::updates::Mode), QStringLiteral("notify"));
+        QVERIFY(done.wait(5000));
+        QCOMPARE(requests(), 3);
+        QCOMPARE(offers.size(), 2);
+        QCOMPARE(balloons.size(), 1);
+        QVERIFY2(balloons.first().startsWith(QStringLiteral("OctoMX %1 is available (you have").arg(displayVersion(QString::fromLatin1(bumped(1)).mid(1)))),
+                 qPrintable(balloons.first()));
+        setLast(-25 * 3600);   // a waiting box: no second check, no second message
+        QTest::qWait(200);
+        uc->lookWhileRunning();
+        QCOMPARE(requests(), 3);
+        QCOMPARE(balloons.size(), 1);
+        setLast(-3600);
+        tray->restore();
+        QTRY_COMPARE(offers.size(), 3);
+        QCOMPARE(int(offers.last().kind), int(UpdateController::Kind::Notify));
+        // minimized: the same
+        app.mw->showMinimized();
+        QTRY_VERIFY(app.mw->isMinimized());
+        setLast(-25 * 3600);
+        QVERIFY(done.wait(5000));
+        QCOMPARE(requests(), 4);
+        QCOMPARE(offers.size(), 3);
+        QCOMPARE(balloons.size(), 2);
+        app.mw->showNormal();
+        QTRY_COMPARE(offers.size(), 4);
+        // a real box still open: no second one, no check
+        UpdateController::s_offerHook = {};
+        setLast(-25 * 3600);
+        QVERIFY(done.wait(5000));
+        QCOMPARE(requests(), 5);
+        const auto boxes = [] {
+            int n = 0;
+            for (QWidget *w : QApplication::topLevelWidgets())
+                n += w->objectName() == QLatin1String("updateBox") && w->isVisible();
+            return n;
+        };
+        QTRY_COMPARE(boxes(), 1);
+        setLast(-25 * 3600);
+        QTest::qWait(200);
+        for (int i = 0; i < 5; ++i)
+            uc->lookWhileRunning();
+        QCOMPARE(requests(), 5);
+        QCOMPARE(boxes(), 1);
+        for (QWidget *w : QApplication::topLevelWidgets())
+            if (w->objectName() == QLatin1String("updateBox"))
+                w->close();
+        UpdateController::s_balloonHook = {};
+        app.stop();
+        TrayController::setTrayAvailableOverride(-1);
+        UpdateController::s_startDelayMs = oldStart;
+        UpdateController::s_runningLookMs = oldLook;
+        qInstallMessageHandler(prev);
     }
 
     // ================================================================== [upd-1] self-update

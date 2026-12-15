@@ -5,6 +5,7 @@
 #include <QtCore/QTimer>
 #include <memory>
 
+#include "ed3k_avail.h"
 #include "ed3k_fetch.h"
 #include "ed3k_plugin.h"
 #include "ed3k_share.h"
@@ -36,10 +37,12 @@ public:
     int importServers(const QByteArray &data) override;
     void search(const SearchQuery &q) override;
     void cancelSearch(quint32 queryId) override;
+    void searchFull(quint32 queryId) override;   // [search-1]
     void findSources(const QString &downloadId, const FileHashes &h, qint64 size, const QString &name) override;
     void stopFindSources(const QString &downloadId) override;
     RangeSource *openSource(const QString &downloadId, const FileHashes &h, qint64 size, const SearchSource &src) override;
     void setSharedFiles(const QList<SharedFile> &files) override;
+    PublishInfo publishInfo(const SharedFile &f) const override;   // [pubview]
     void cancelUpload(const QString &uploadId) override;
     PluginDiagnostics diagnostics() const override;
     void recheckConnectivity() override;
@@ -60,15 +63,34 @@ public:
     // [ed3k-12] review 2, Low 2: the UDP numbers the other enabled networks of this profile are set to bind
     QSet<int> udpOfOthers() const;
     NodeListFetch *fetcher() const { return m_fetch; }         // tests
+    // [ed3k-avail] the counting of the search `id` (running, or the last one that ended); the bound of publishers
+    void setPublisherBoundForTests(int n) { m_publisherBound = n; }
+    Availability availabilityForTests(quint32 id) const
+    {
+        const auto s = m_searches.constFind(id);
+        return s != m_searches.constEnd() ? s->avail : (m_lastAvailId == id ? m_lastAvail : Availability());
+    }
     std::shared_ptr<FileValues> valuesForTests(const QByteArray &root, qint64 size) const
     {
         return m_values.value(root + QByteArray::number(size)).lock();
     }
 private:
-    struct Search { SearchQuery q; QSet<QByteArray> seen; int hits = 0; int pages = 0; };
-    struct Wanted { QByteArray root; qint64 next = 0; bool running = false; };
+    // [ed3k-avail] a row per root, raised while records of further publishers come (answers, pages, levels)
+    struct Shown { SearchHit hit; Availability::Count count; };
+    struct Search {
+        SearchQuery q;
+        QSet<QByteArray> seen;
+        QHash<QByteArray, Shown> shown;
+        Availability avail;
+        int hits = 0, pages = 0, records = 0;
+        bool full = false;   // [search-1]
+    };
+    // [ed3k-avail] a download's source lookups: `gap` doubles from a minute to 15 (lookups at 0, 1, 3, 7 and 15 min,
+    // then every 15), never two within a minute (`last`)
+    struct Wanted { QByteArray root; qint64 next = 0, gap = 0, last = 0; bool running = false; };
+    static SearchSource sourceOf(const PeerAddr &p);
     void answerPage(quint32 id, const KadRequestMsg &op, const KadAnswerMsg &a, QuicConn *from, int page);
-    void addHits(quint32 id, const KadRequestMsg &op, const KadAnswerMsg &a);
+    void addHits(quint32 id, const KadRequestMsg &op, const KadAnswerMsg &a, const QByteArray &node);
     void finishSearch(quint32 id, qint64 latest);
     void lookForSources(const QString &downloadId);
     void badBlock(const QByteArray &node);
@@ -86,6 +108,9 @@ private:
     std::unique_ptr<Publisher> m_publish;
     std::unique_ptr<Uploads> m_uploads;
     QHash<quint32, Search> m_searches;
+    int m_publisherBound = Availability::kMaxPublishers;      // [ed3k-avail]
+    Availability m_lastAvail;                                  // [ed3k-avail] of the search that ended last (tests)
+    quint32 m_lastAvailId = 0;
     QHash<QString, Wanted> m_wanted;                           // download -> root
     QHash<QByteArray, std::weak_ptr<FileValues>> m_values;
     // second audit, 8: the values and size proof of the files used last outlive their sources (a pause, every

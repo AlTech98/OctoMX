@@ -52,6 +52,13 @@ struct BackendQuery {
 
 enum class BackendState { Unknown = 0, Ok, Failing, BackingOff, Disabled };
 
+// [small-604] #52 what kind of failure the last one was: the words and the Connection Test's advice follow it.
+// Unreachable: no answer, name not found, connection refused or closed, a secure connection that failed (all
+// "from this connection": a provider's block looks the same as a site that is down); Protected: the site's bot
+// protection refused us (Cloudflare "cf-mitigated: challenge", DDoS-Guard); Refused: HTTP 403 / 451 without one;
+// SlowDown: HTTP 429; Broken: the site answers, but with an error or a page we cannot read.
+enum class FailKind { None = 0, Unreachable, Protected, Refused, SlowDown, Broken };
+
 struct BackendHealth {
     BackendState state = BackendState::Unknown;
     QDateTime    lastOk;            // last successful answer (any number of results)
@@ -61,6 +68,7 @@ struct BackendHealth {
     QDateTime    backoffUntil;      // do not query before this time
     QString      lastError;         // English (lastWhy.english())
     TypedText    lastWhy;           // [lang-1] review 3: the same, typed
+    FailKind     lastKind = FailKind::None;   // [small-604]
     int          lastResultCount = -1;
 };
 
@@ -90,11 +98,26 @@ public:
     virtual void stopPaging(quint32 searchId, int limit) { Q_UNUSED(searchId) Q_UNUSED(limit) }
     // Cheap liveness check (a small query); updates health(). Optional.
     virtual void probe() {}
+    // [small-604] #52 whether probe() does something: a failing backend that can be probed is left out of
+    // searches until a probe finds it answering again (no search waits for an index that does not answer)
+    virtual bool canProbe() const { return false; }
 
     const BackendHealth &health() const { return m_health; }
     // True while the backend is in back-off after failures.
     bool isBackingOff() const { return m_health.backoffUntil.isValid() && QDateTime::currentDateTimeUtc() < m_health.backoffUntil; }
+    // [small-604] its last request failed (in back-off or waiting for the probe that tries it again)
+    bool isFailing() const { return m_health.consecutiveFailures > 0; }
     void resetHealth() { m_health = BackendHealth(); emit healthChanged(); }
+    // [small-604] review: the back-off ends at the latest in `secs` (no index answers: our connection is down)
+    void capBackoff(int secs) {
+        const QDateTime latest = QDateTime::currentDateTimeUtc().addSecs(secs);
+        if (m_health.backoffUntil.isValid() && m_health.backoffUntil > latest) m_health.backoffUntil = latest;
+    }
+    // [small-604] tests: the back-off ends now (the next probe may ask the index again)
+    void endBackoffForTest() { m_health.backoffUntil = QDateTime::currentDateTimeUtc(); emit healthChanged(); }
+    // [small-604] #52 the wait after `failures` failures in a row: 30 s doubling, at most 6 hours (an index
+    // blocked by the user's provider is asked a few times a day, by a probe, never by a search)
+    static qint64 backoffSecs(int failures);
 
 signals:
     void results(quint32 searchId, const QList<mx::web::TorrentRecord> &records);
@@ -108,7 +131,7 @@ protected:
     // Book-keeping helpers for implementations.
     void markOk(int latencyMs, int results);
     // minBackoffSec: wait at least this long (HTTP 429 "slow down", Retry-After) [diag-1]
-    void markFailed(const TypedText &error, int latencyMs = -1, int minBackoffSec = 0);
+    void markFailed(const TypedText &error, int latencyMs = -1, int minBackoffSec = 0, FailKind kind = FailKind::Broken);
 
     BackendHealth m_health;
     bool m_enabled = true;

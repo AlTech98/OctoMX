@@ -32,5 +32,17 @@ Core *createMockCoreWithOptions(const QString &profileDir, const MockOptions &op
 bool mockSetHotlistOnline(Core *core, const QString &name, bool online);
 // [bundle-1] tests: a download row as it is given (its id, state, files and torrentFiles kept)
 void mockInsertDownload(Core *core, const TransferInfo &t);
+// [parent-files] tests: the demo's file list fetches (SearchService::fetchTorrentFiles). *manual: no answer of its own (the
+// test emits torrentFilesReady / torrentFilesFailed); known: lists knownTorrentFiles() gives. A copy of the state now.
+struct MockTorrentFiles {
+    bool *manual = nullptr;
+    quint32 lastTicket = 0;
+    QHash<quint32, TorrentFilesAsk> asks;   // running
+    QList<quint32> cancelled;
+    QHash<QByteArray, QList<BundleFile>> *known = nullptr;
+};
+MockTorrentFiles *mockTorrentFiles(Core *core);
+// [after-files] tests: the torrent a file on the disk came from (TransferService::torrentOfPath)
+void mockAddTorrentOrigin(Core *core, const TorrentOrigin &o);
 
 } // namespace mx

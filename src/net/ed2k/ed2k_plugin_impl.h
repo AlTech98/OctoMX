@@ -6,6 +6,9 @@
 
 #include "mx/plugin.h"
 
+#include <QtCore/QElapsedTimer>
+#include <QtCore/QTimer>
+
 #include <memory>
 
 namespace mx::ed2k {
@@ -31,6 +34,7 @@ public:
     void stop() override;
     mx::NetworkStatus status() const override;
     bool fileOffered(const mx::SharedFile &f) const override;   // [iss-15] #41
+    mx::PublishInfo publishInfo(const mx::SharedFile &f) const override;   // [share-ed2k] round 2 (pubview)
 
     QList<mx::ServerEntry> servers() const override;
     void addServer(const QString &address, const QString &name) override;
@@ -41,6 +45,7 @@ public:
 
     void search(const mx::SearchQuery &q) override;
     void cancelSearch(quint32 queryId) override;
+    void searchFull(quint32 queryId) override;   // [search-1]
     void findSources(const QString &downloadId, const mx::FileHashes &h, qint64 size, const QString &name) override;
     void stopFindSources(const QString &downloadId) override;
     mx::RangeSource *openSource(const QString &downloadId, const mx::FileHashes &h, qint64 size,
@@ -57,6 +62,8 @@ public:
     void portMappingChanged(const mx::PortMapping &m) override;
 
     Ed2kCore *core() const { return m_core.get(); }   // shared with the Kad plugin and tests
+    // [share-ed2k] 4 requests, sessions and bytes of eD2k uploads, per file and in all, and the counted steps
+    const UploadTrace &uploadTrace() const { return m_core->trace(); }
     std::shared_ptr<Ed2kCore> sharedCore() const { return m_core; }
 
 private:
@@ -67,6 +74,9 @@ private:
     bool m_started = false;
     bool m_inited = false;
     bool m_reconnectedForMapping = false;   // [diag-1] once per session
+    bool reconnectIfPortOpen();             // [share-ed2k] point 6
+    QTimer *m_recheckWatch = nullptr;
+    QElapsedTimer m_recheckUntil;
 };
 
 } // namespace mx::ed2k

@@ -15,10 +15,13 @@
 
 #include "ui/pages/page.h"
 
+class QMenu;
+namespace mx { struct TorrentOrigin; }
 class QTimer;
 
 namespace mx::ui {
 
+class BundleFilesDialog;
 class MxListView;
 class SharedFilesModel;
 class SharedProxy;
@@ -42,10 +45,13 @@ public:
     void scanForMedia();
     void showContextMenu(const QModelIndex &viewIndex, const QPoint &globalPos);
     void reload();                      // rebuild the tree from the service now
+    void showPublished(const QString &path, bool folder);   // [pubview] "Where Is This Shared?"
+    void sortByPublished();             // [pubview] fetch every file's answer in steps, then sort
     // [ui-j] Delete File... / Delete Folder... (context menu, Del): the selected rows, or `only`
     void deleteSelected(const QStringList &only = QStringList());
     // tests: replaces the message box of a refused or failed delete
     static std::function<void(const QString &title, const QString &text)> s_messageHook;
+    static std::function<bool(BundleFilesDialog *)> s_filesHook;   // [after-files] tests: answer the window (false = Cancel)
 
 protected:
     void resizeEvent(QResizeEvent *) override;
@@ -53,6 +59,9 @@ protected:
 
 private:
     void launch(bool open, const QString &path);   // [ui-e]
+    // [after-files] Other Files Of This Torrent...
+    void addOtherTorrentFiles(QMenu *menu, const QString &path, int n);
+    void otherTorrentFiles(const mx::TorrentOrigin &o);
     void scheduleReload();
     void reloadSoon();                  // [hash-1] after something the user did
     void updatePause();
@@ -66,6 +75,7 @@ private:
     SharedProxy *m_proxy;
     QTimer *m_reloadTimer;
     ThinButton *m_pause;                // [hash-1]
+    QTimer *m_publishTimer;             // [pubview] draws the Published column again
     bool m_hashing = false;
     bool m_stale = false;               // the list changed while the page was not visible
     QString m_scan;                     // "Hashing 12 of 340: foo.mp3"

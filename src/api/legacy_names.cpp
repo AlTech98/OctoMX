@@ -131,6 +131,15 @@ QStringList migrateSettings(Settings *s)
             changed << key;
         }
     }
+    // [small-604] #56 the http addresses of the server list and nodes.dat (6.02 and older): the https default follows
+    for (const auto &[k, old] : {std::pair<K, const char *>{ed2k::ServerListUrl, kLegacyServerListUrl},
+                                 std::pair<K, const char *>{kad::NodesDatUrl, kLegacyNodesDatUrl}}) {
+        const QString key(k);
+        if (s->value(key).isValid() && s->s(key).trimmed() == QLatin1String(old)) {
+            s->setValue(key, QVariant());
+            changed << key;
+        }
+    }
     // [iss-2] the result limits of 5.12 and older, stored unchanged, follow the new defaults; a profile
     // a newer version has run keeps whatever it holds (from then on 200 / 500 are the user's choice)
     const QString last = s->s(internal::LastVersion);

@@ -82,6 +82,9 @@ private slots:
     void torrentIgnoresEd2kSets();
     void closeReasons();
     void rangeNotAvailableIsNoFailure();
+    void notAvailableAgainPauses();
+    void pausedServedAfterRestart();   // [share-ed2k] round 2 item 2
+    void pausedNotPromoted();          // [iss-47] round 3 review C
 };
 
 // The Library alone: a busy file in a shared folder is skipped by the scan and by every lookup;
@@ -385,6 +388,144 @@ void TstEngineServe::rangeNotAvailableIsNoFailure()
     QVERIFY(!srcInfo(dbg, QStringLiteral("part")).banned);
     QCOMPARE(srcInfo(dbg, QStringLiteral("part")).strikes, 0);
     qInfo("not-available answers: %d", ov->source(QStringLiteral("ovl://part"))->notAvailable);
+}
+
+// [ed3k2-604] a source of any network whose map and answers disagree: it claims a range and gives every request of
+// it back as not available, its map unchanged. The engine does not ask it again at once: at most a few asks a second
+// (a pause that grows), the file comes from where it is, the source is no failure; alone it is still
+// asked now and then, and its map changing ends the pause at once
+void TstEngineServe::notAvailableAgainPauses()
+{
+    Env env(QStringLiteral("serve-naloop"));
+    auto *ov = env.addPlugin(Net::Overlay, NetworkPlugin::CanFetchRanges);
+    const QByteArray data = randomBytes(2 * P + 777, 513);
+    SourceConfig liar;
+    liar.data = data;
+    liar.missing = {{0, data.size()}};                        // claims the whole file, sends nothing
+    liar.missingStays = true;
+    liar.bytesPerSec = 8 << 20;
+    liar.pref = 1 << 20;
+    const SearchSource sl = ov->addSource(QStringLiteral("ovl://liar"), liar, QStringLiteral("liar"));
+    env.engineUp();
+    const QString id = env.engine->download(req(QStringLiteral("naloop.bin"), data, hashesOf(data, 2), {sl}));
+    SourceStats *st = nullptr;
+    QTRY_VERIFY_WITH_TIMEOUT((st = ov->source(QStringLiteral("ovl://liar"))) && !st->notAvailableAt.isEmpty(), 20000);
+    const qint64 from = st->notAvailableAt.first();
+    QTest::qWait(4000);
+    st = ov->source(QStringLiteral("ovl://liar"));
+    int most = 0, later = 0, all = 0;                         // in any second; in any second from the second one on
+    for (const qint64 a : std::as_const(st->notAvailableAt)) {
+        if (a > from + 4000) continue;
+        ++all;
+        int in = 0;
+        for (const qint64 b : std::as_const(st->notAvailableAt)) in += b >= a && b < a + 1000;
+        most = qMax(most, in);
+        if (a >= from + 1000) later = qMax(later, in);
+    }
+    qInfo("alone: %d ranges given back in 4 s, at most %d in one second, %d after the first second", all, most, later);
+    // the first round may have all its requests out at once (maxPending), then a few pauses of 250 and 500 ms
+    QVERIFY2(most <= liar.maxPending + 3, qPrintable(QString("asked %1 times in one second").arg(most)));
+    QVERIFY2(later <= 2, qPrintable(QString("asked %1 times in a later second").arg(later)));
+    QVERIFY2(all >= 3, "not asked again at all");               // still asked now and then
+    QVERIFY(env.info(id).state != TransferState::Error);
+    // another source brings the rest; the liar is no failure
+    SourceConfig full;
+    full.data = data;
+    full.bytesPerSec = 4 << 20;
+    full.pref = 1 << 20;
+    ov->emitSources(id, {ov->addSource(QStringLiteral("ovl://full"), full, QStringLiteral("full"))});
+    QVERIFY2(env.waitDone(id, 60000), qPrintable(env.info(id).statusText));
+    QCOMPARE(readFile(env.info(id).savePath), data);
+    const QVariantMap dbg = env.engine->debugInfo(id);
+    QVERIFY(!srcInfo(dbg, QStringLiteral("liar")).banned);
+    QCOMPARE(srcInfo(dbg, QStringLiteral("liar")).strikes, 0);
+}
+
+// [share-ed2k] round 2 item 2: a part-file download paused with verified parts is served after a restart (its part
+// file opened while it stays paused) and listed as a partial share, with its trusted set: eMule offers the part files
+// of paused downloads too. Before, it was served only once resumed.
+void TstEngineServe::pausedServedAfterRestart()
+{
+    Env env(QStringLiteral("serve-paused"), true);
+    auto *ov = env.addPlugin(Net::Overlay, NetworkPlugin::CanFetchRanges);
+    const QByteArray data = randomBytes(3 * P + 4321, 507);
+    SourceConfig c;
+    c.data = data;
+    c.avail = {{0, 2 * P}};   // never completes
+    c.bytesPerSec = 6 << 20;
+    c.pref = 1 << 20;
+    c.hashSet = ed2kParts(data);
+    const SearchSource s = ov->addSource(QStringLiteral("ovl://seed"), c, QStringLiteral("seed"));
+    env.engineUp();
+    const FileHashes h = hashesOf(data, 2);
+    const QString id = env.engine->download(req(QStringLiteral("paused.bin"), data, h, {s}));
+    QList<QPair<qint64, qint64>> have;
+    QVERIFY(QTest::qWaitFor([&] { return env.library->partialRanges(h, &have) && covered(have) >= 2 * P; }, 30000));
+    env.engine->pause(id);
+    QVERIFY(env.waitState(id, TransferState::Paused, 10000));
+    env.engineDown(true);
+    QVERIFY(!env.library->partialRanges(h, nullptr));
+    env.engineUp();
+    QCOMPARE(env.info(id).state, TransferState::Paused);
+    have.clear();
+    QVERIFY2(QTest::qWaitFor([&] { return env.library->partialRanges(h, &have); }, 5000), "a paused download is not served after a restart");
+    QCOMPARE(covered(have), 2 * P);
+    QCOMPARE(env.library->read(h, P + 100, 4096), data.mid(int(P + 100), 4096));
+    QVERIFY(env.library->read(h, 2 * P + 100, 4096).isEmpty());   // not verified
+    const QList<QByteArray> set = env.library->ed2kPartHashes(h);
+    QCOMPARE(set.size(), hash::Ed2kHasher::partCount(data.size()));
+    QCOMPARE(md4Root(set), h.ed2k);
+    bool listed = false;
+    for (const SharedFile &f : env.library->partialShares())
+        if (f.hashes.ed2k == h.ed2k) listed = f.size == data.size() && f.name == QLatin1String("paused.bin");
+    QVERIFY(listed);
+    QCOMPARE(env.info(id).state, TransferState::Paused);   // still paused
+    // resumed: completes as far as the source has it, no harm from the part file opened early
+    env.engine->resume(id);
+    QVERIFY(QTest::qWaitFor([&] { return env.info(id).state != TransferState::Paused; }, 5000));
+}
+
+// [iss-47] round 3 review C: the part file of a paused download is opened for serving after a restart ([share-ed2k]),
+// and the promotion to a torrent took an open part file for a running download: a torrent named for it (an OctoMX
+// user's hint, a candidate magnet) added a torrent to the session while the user had it paused. Now the torrent is
+// tried when the download runs again.
+void TstEngineServe::pausedNotPromoted()
+{
+    FakeTorrentBackend be;
+    Env env(QStringLiteral("serve-paused-promote"), true);
+    auto *ov = env.addPlugin(Net::Overlay, NetworkPlugin::CanFetchRanges);
+    auto *bt = env.addPlugin(Net::BitTorrent, 0);
+    const QByteArray data = randomBytes(3 * P + 4321, 508);
+    const QString tid = be.makeTorrent(QStringLiteral("held.bin"), {{QStringLiteral("held.bin"), data}}, 256 * 1024);
+    SourceConfig c;
+    c.data = data;
+    c.avail = {{0, 2 * P}};   // never completes
+    c.bytesPerSec = 6 << 20;
+    c.pref = 1 << 20;
+    c.hashSet = ed2kParts(data);
+    const SearchSource s = ov->addSource(QStringLiteral("ovl://seed"), c, QStringLiteral("seed"));
+    env.engineUp(&be, bt);
+    const FileHashes h = hashesOf(data, 2);
+    const QString id = env.engine->download(req(QStringLiteral("held.bin"), data, h, {s}));
+    QVERIFY(QTest::qWaitFor([&] { return env.library->partialRanges(h, nullptr); }, 30000));
+    env.engine->pause(id);
+    QVERIFY(env.waitState(id, TransferState::Paused, 10000));
+    env.engineDown(true);
+    env.engineUp(&be, bt);
+    QVERIFY2(QTest::qWaitFor([&] { return env.library->partialRanges(h, nullptr); }, 5000), "the paused download is not served");
+    // a torrent that may hold the file is named while it is paused
+    SearchSource hint;
+    hint.net = Net::BitTorrent;
+    hint.uri = magnetFor(tid, QStringLiteral("held.bin"));
+    hint.extra.insert(QStringLiteral("hint"), true);
+    emit ov->sourcesFound(id, {hint});
+    QTest::qWait(3000);
+    QVERIFY2(!be.active.contains(tid), "a torrent was added for a paused download");
+    QCOMPARE(env.info(id).state, TransferState::Paused);
+    // running again: the torrent is tried now
+    env.engine->resume(id);
+    QVERIFY2(QTest::qWaitFor([&] { return be.active.contains(tid); }, 15000), "the named torrent is not tried once it runs");
+    env.engineDown(true);
 }
 
 QTEST_MAIN(TstEngineServe)

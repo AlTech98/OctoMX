@@ -12,6 +12,7 @@
 #include "core/library.h"
 #include "core/log.h"
 #include "core/network_manager.h"
+#include "core/publish_view.h"
 #include "core/pinger.h"
 #include "core/rate_limiter.h"
 #include "core/search_manager.h"
@@ -23,6 +24,9 @@
 #include "mx/app_paths.h"
 #include "mx/legacy_names.h"
 #include "mx/log_text.h"
+#include "mx/dht_counts.h"
+#include "mx/library_seeds.h"
+#include "mx/offline_files.h"
 #include "mx/settings_keys.h"
 #include "mx/upload_slots.h"
 
@@ -113,6 +117,7 @@ RealCore::RealCore(const QString &profileDir, const QList<NetworkPlugin *> &plug
     m_library->setSuggestHomeFolders(!isolated);
     m_network = new NetworkManager(m_settings, plugins, this);
     m_network->setUploadSlots(new UploadSlots(m_settings, this));   // [net-3] transfers/maxUploads: one total
+    m_library->setPublishView(new PublishView(m_network, m_library, this));   // [pubview] where each file is published
     m_search = new SearchManager(m_settings, m_network, m_userDao, this);
     m_uploads = new UploadTracker(m_settings, this);
     m_uploads->setLibrary(m_library);
@@ -145,9 +150,27 @@ RealCore::RealCore(const QString &profileDir, const QList<NetworkPlugin *> &plug
     // [str-1] the local streaming API (off by default)
     m_streams = new stream::StreamService(m_settings, m_search, m_engine, m_network, ctx.torrents, m_profile, this);
     connect(m_streams, &stream::StreamService::stateChanged, this, &Core::streamApiChanged);
+    m_streams->setUploads(m_uploads);   // [iss-47]
+    m_streams->setLibrary(m_library);   // [pubview]
+    for (NetworkPlugin *p : m_network->plugins())   // [iss-47] round 3: the DHT's counts in the status
+        if (const auto *d = dynamic_cast<const DhtCountsSource *>(p))
+            m_streams->setDhtCounts(p->net(), d);
 
     // ---- wiring
     connect(m_library, &Library::sharedFilesUpdated, m_network, &NetworkManager::setSharedFiles);
+    // [iss-47] B6 the files of shared folders that are offline, to the networks that keep something for them (BitTorrent),
+    // before the list that leaves them out
+    connect(m_library, &Library::offlineFilesChanged, this, [this](const QStringList &paths) {
+        for (NetworkPlugin *p : m_network->plugins())
+            if (auto *s = dynamic_cast<OfflineFilesSink *>(p))
+                s->setOfflineFiles(paths);
+    });
+    // [iss-47] round 3: the shared files seeded as torrents now, to the networks that name the torrent in their answers
+    connect(m_engine, &DownloadEngine::librarySeedsChanged, this, [this](const QHash<QString, QByteArray> &seeds) {
+        for (NetworkPlugin *p : m_network->plugins())
+            if (auto *s = dynamic_cast<LibrarySeedsSink *>(p))
+                s->setLibrarySeeds(seeds);
+    });
     m_network->setSourceCounter([this] { return m_engine->knownSourceCount(); });
     m_network->setSecondaryCounter([this] {   // [engine-4] S=: sources in contact + uploads
         return m_engine->connectedSourceCount() + m_uploads->inContactCount();   // [iss-6] no copy of the upload list
@@ -241,6 +264,7 @@ void RealCore::start()
     m_chat->start();
     m_library->start();
     m_bandwidth->start();
+    m_uploads->setDatabase(m_db);   // [iss-47] the upload totals per network, with the other totals
     m_network->startNetworks();
     m_engine->start();
     m_streams->start();   // [str-1] after the engine: old stream caches go, the API listens if switched on

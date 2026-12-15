@@ -10,6 +10,7 @@ add_library(mxnet_soulseek STATIC
     slsk_shares.h  slsk_shares.cpp
     slsk_source.h  slsk_source.cpp
     slsk_upload.h  slsk_upload.cpp
+    slsk_trace.h
     slsk_plugin_impl.h
     slsk_plugin.cpp
     slsk_server.cpp

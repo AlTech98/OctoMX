@@ -6,6 +6,9 @@
 
 #include <QtCore/QAbstractItemModel>
 
+#include <QtCore/QHash>
+
+#include "mx/diagnostics.h"
 #include "mx/types.h"
 
 namespace mx {
@@ -32,6 +35,12 @@ public:
 
     static QString serverStatusText(const mx::ServerEntry &e);
     static QString networkRowText(const mx::NetworkStatus &s, bool enabled);
+    // [fw-ui] the same, with the words a connected network whose port is closed adds ("firewalled")
+    static QString networkRowText(const mx::NetworkStatus &s, bool enabled, const mx::ShownText &reachWords);
+    // [fw-ui] what the Connection Test knows of the networks that others cannot reach (DiagnosticsService::reachNotes):
+    // the words in their rows and the rows' tool tips
+    void setReachNotes(const QList<mx::ReachNote> &notes);
+    mx::ReachNote reachNote(mx::Net n) const { return m_reach.value(n); }
 
 public slots:
     void reloadAll();
@@ -42,6 +51,7 @@ private:
     mx::NetworkService *m_net;
     QList<mx::NetworkStatus> m_nets;
     QList<QList<mx::ServerEntry>> m_servers;   // parallel to m_nets
+    QHash<mx::Net, mx::ReachNote> m_reach;     // [fw-ui]
 };
 
 } // namespace mx::ui

@@ -1,0 +1,35 @@
+--- a/src/librats/node/node.cpp
++++ b/src/librats/node/node.cpp
+@@ -39,6 +39,16 @@
+     return AddressFamily::IPv4;
+ }
+ 
++// OctoMX: bound to an address of one family (IPv6 off, or an adapter), no address of the other one is dialed: it
++// would leave by the system's route of that family, beside the adapter or a VPN. Nothing is sent, nothing counts as
++// failed; a hostname is not looked at here.
++bool other_family(const std::string& bind_address, const std::string& host) {
++    const AddressFamily family = family_for_bind(bind_address);
++    if (family == AddressFamily::DualStack) return false;
++    const auto ip = IpAddress::parse(host);
++    return ip && ip->is_v6() != (family == AddressFamily::IPv6);
++}
++
+ // A wildcard/empty IP is never a dialable endpoint; filter it out of identify.
+ bool is_unspecified_ip(const std::string& ip) {
+     return ip.empty() || ip == "0.0.0.0" || ip == "::";
+@@ -451,6 +461,7 @@
+ void Node::connect(const Address& address) { connect(address.ip.to_string(), address.port); }
+ 
+ void Node::connect(const std::string& host, uint16_t port) {
++    if (other_family(config_.bind_address, host)) return;   // OctoMX
+     // The dialer owns the transport choice: preferred first, the other raced in
+     // after the fallback delay, loser dropped. See node/dialer.h.
+     dialer_->dial(host, port);
+@@ -458,6 +469,7 @@
+ 
+ bool Node::dial_direct(const Address& addr, TransportKind kind, const DialProfile& profile) {
+     if (!addr.is_valid()) return false;
++    if (other_family(config_.bind_address, addr.ip.to_string())) return false;   // OctoMX
+     if (kind == TransportKind::Udp && !reactors_->has_udp()) return false;
+     if (kind == TransportKind::Tcp && !config_.enable_tcp)   return false;
+     // A relayed circuit is not dialed: it is negotiated with a third node and then

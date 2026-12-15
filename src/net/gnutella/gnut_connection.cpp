@@ -9,7 +9,7 @@
 
 namespace mx::gnut {
 
-static constexpr qint64 kCongested = 256 * 1024;      // drop low-priority output above this
+static qint64 s_congested = 256 * 1024;                // drop low-priority output above this ([share-gnut] tests set it)
 static constexpr qint64 kMaxBacklog = 2 * 1024 * 1024; // close above this
 static constexpr int kIdleTimeoutMs = 180000;
 static constexpr int kPingIntervalMs = 45000;
@@ -180,17 +180,20 @@ void UltrapeerConnection::processStream(const QByteArray &data)
     else if (m_framer.buffered() > MaxPayload + HeaderSize + 16) fail(MX_TR("framing overflow"));
 }
 
-void UltrapeerConnection::send(const Message &m, bool lowPriority)
+void UltrapeerConnection::setCongestedBytes(qint64 bytes) { s_congested = bytes; }
+
+bool UltrapeerConnection::send(const Message &m, bool lowPriority)
 {
-    if (m_state == Closed || m_closing) return;
-    if (lowPriority && m_sock && m_sock->bytesToWrite() + m_out.size() > kCongested) { ++m_dropped; return; }
+    if (m_state == Closed || m_closing) return false;
+    if (lowPriority && m_sock && m_sock->bytesToWrite() + m_out.size() > s_congested) { ++m_dropped; return false; }
     m_out.append(m.encode());
     ++m_msgsOut;
-    if (m_state != Connected) return;              // flushed after the handshake
+    if (m_state != Connected) return true;         // flushed after the handshake
     if (!m_flushScheduled) {
         m_flushScheduled = true;
         QTimer::singleShot(0, this, [this] { m_flushScheduled = false; flush(); });
     }
+    return true;
 }
 
 void UltrapeerConnection::flush()

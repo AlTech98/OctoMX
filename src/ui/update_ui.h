@@ -5,14 +5,18 @@
 // One UpdateController per MainWindow (child "updateController"). The manual check always answers
 // (a newer version, "You have the latest version", or why the check failed); the automatic one runs
 // at most once a day unless updates/mode is "off", stays quiet unless a newer version that was not
-// skipped exists, and logs one line otherwise. What a newer release does depends on updates/mode:
+// skipped exists, and logs one line otherwise. [res-1] It runs at start when a day has passed since the
+// last automatic check, and a program that keeps running looks every hour whether a day has passed
+// ("while running" in the log). What a check while running finds waits while the window is in the tray
+// or minimized: one tray message with the first line of the box, the box when the window is shown again.
+// What a newer release does depends on updates/mode:
 //   auto   (default) download it quietly, check the signature, unpack and check it next to the
 //          program, then the box "OctoMX 6.01 is ready to install" with Restart Now / Later / Skip
 //          This Version (Later: installed when OctoMX is closed, a tray balloon says so once)
 //   ask    the box "OctoMX 6.01 is available" with Update Now (progress bar, then the same restart
 //          question) / Remind Me Later / Skip This Version and the download page as a link
 //   notify the classic message box: Open Download Page / Remind Me Later / Skip This Version
-//   off    no check at start; Help ▸ Check for Updates... still asks
+//   off    no automatic check (at start or while running); Help ▸ Check for Updates... still asks
 // [pkg-1] Installed by a system package (system-package.txt in the program folder, the .deb): every
 // mode and Help ▸ Check for Updates... show the classic box with the reason (the package manager
 // installs new versions, with its command), nothing is downloaded, the folder is never touched.
@@ -43,6 +47,7 @@ class QDialog;
 class QLabel;
 class QMessageBox;
 class QProgressBar;
+class QTimer;
 
 namespace mx::upd {
 class UpdateDownloader;
@@ -90,6 +95,8 @@ public:
     // the automatic check: mode not off, allowed, and the last one more than a day ago
     bool startCheckDue() const;
     void scheduleStartCheck(int delayMs = -1);
+    // [res-1] the look of a running program (every s_runningLookMs; tests call it too)
+    void lookWhileRunning();
     bool isChecking() const;
     QString currentVersion() const;   // MX_VERSION_FULL, e.g. "6.0.0"
     QString mode() const;             // updates/mode: auto | ask | notify | off
@@ -157,6 +164,8 @@ public:
     static std::function<bool(const QString &exe, const QStringList &args)> s_startHook;
     static std::function<void()> s_quitHook;
     static int s_startDelayMs;   // default 6000
+    // [res-1] how often a running program looks whether the daily automatic check is due (default one hour)
+    static int s_runningLookMs;
 
 signals:
     void checkFinished(int outcome, bool manual);   // UpdateChecker::Outcome
@@ -164,7 +173,18 @@ signals:
     void updateReady(const QString &version);
     void updateFailed(const QString &error);
 
+protected:
+    bool eventFilter(QObject *o, QEvent *e) override;
+
 private:
+    enum class Origin { Manual, AtStart, WhileRunning };   // [res-1] who asked for the check
+    struct Held {                                          // [res-1] a box waiting for the window
+        bool valid = false;
+        Offer offer;
+        std::function<void(int)> answer;
+    };
+    void runCheck(Origin origin);
+    bool away() const;   // the window is in the tray or minimized
     void onResult(const mx::UpdateChecker::Result &r);
     void offer(const ReleaseInfo &r, Kind kind, const QString &reason = QString());
     void showBox(const Offer &o, const std::function<void(int)> &answer);
@@ -194,6 +214,9 @@ private:
     QPointer<QDialog> m_dialog;
     QPointer<QProgressBar> m_progress;
     QPointer<QLabel> m_progressText;
+    QTimer *m_look = nullptr;          // [res-1] the hourly look while running
+    Origin m_origin = Origin::AtStart;
+    Held m_held;
 };
 
 } // namespace mx::ui

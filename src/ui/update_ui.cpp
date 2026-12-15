@@ -14,6 +14,7 @@
 #include <QtCore/QProcess>
 #include <QtCore/QThread>
 #include <QtCore/QThreadPool>
+#include <QtCore/QEvent>
 #include <QtCore/QTimer>
 #include <QtCore/QUrl>
 #include <QtGui/QDesktopServices>
@@ -203,10 +204,12 @@ std::function<bool(qint64)> UpdateController::s_processRunningHook;   // [lang-1
 std::function<qint64(qint64)> UpdateController::s_processStartHook;   // [lang-1] review 3
 std::function<void()> UpdateController::s_quitHook;
 int UpdateController::s_startDelayMs = 6000;
+int UpdateController::s_runningLookMs = 3600 * 1000;   // [res-1]
 
 UpdateController::UpdateController(MainWindow *mw) : QObject(mw), m_mw(mw)
 {
     setObjectName(QStringLiteral("updateController"));
+    mw->installEventFilter(this);   // [res-1] a box that waited for the window
     static bool verbs = false;
     if (!verbs) {
         verbs = true;
@@ -304,12 +307,55 @@ void UpdateController::scheduleStartCheck(int delayMs)
 {
     QTimer::singleShot(delayMs >= 0 ? delayMs : s_startDelayMs, this, [this] {
         if (startCheckDue())
-            checkNow(false);
+            runCheck(Origin::AtStart);
     });
+    // [res-1] a program that keeps running for days checks again once a day: every hour it looks whether a day
+    // has passed since the last automatic check (a timer that missed hours in sleep fires once, not once per hour)
+    if (!m_look) {
+        m_look = new QTimer(this);
+        m_look->setInterval(s_runningLookMs);
+        connect(m_look, &QTimer::timeout, this, &UpdateController::lookWhileRunning);
+        m_look->start();
+    }
+}
+
+void UpdateController::lookWhileRunning()
+{
+    // [res-1] not while a check, a download or a ready update is under way (it keeps its state: a ready one is
+    // installed when OctoMX closes), and not while one of our boxes is open or waits for the window
+    if (m_state != State::Idle || isChecking() || m_box || m_dialog || m_held.valid || !startCheckDue())
+        return;
+    runCheck(Origin::WhileRunning);   // sets updates/lastCheck: due again a day later, whatever the clock did
+}
+
+bool UpdateController::away() const
+{
+    const TrayController *tray = TrayController::of(m_mw);
+    return (tray && tray->isHiddenToTray()) || m_mw->isMinimized();
+}
+
+bool UpdateController::eventFilter(QObject *o, QEvent *e)
+{
+    // [res-1] the window is back from the tray or from the task bar: the box that waited for it
+    if (o == m_mw && m_held.valid && (e->type() == QEvent::Show || e->type() == QEvent::WindowStateChange))
+        QTimer::singleShot(0, this, [this] {
+            if (!m_held.valid || away())
+                return;
+            const Held h = m_held;
+            m_held = {};
+            showBox(h.offer, h.answer);
+        });
+    return QObject::eventFilter(o, e);
 }
 
 void UpdateController::checkNow(bool manual)
 {
+    runCheck(manual ? Origin::Manual : Origin::AtStart);
+}
+
+void UpdateController::runCheck(Origin origin)
+{
+    const bool manual = origin == Origin::Manual;
     if (!networkAllowed()) {
         if (manual)
             message(g_demo ? tr("Update checks are off in demo mode.\n\nThe releases are listed at %1").arg(QString::fromLatin1(kReleasesPage))
@@ -325,12 +371,16 @@ void UpdateController::checkNow(bool manual)
     }
     if (m_checker->isRunning()) {
         m_manual = m_manual || manual;   // the running check answers the manual request too
+        if (manual)
+            m_origin = Origin::Manual;
         return;
     }
     m_manual = manual;
+    m_origin = origin;
     if (!manual)
         m_mw->core()->settings()->setValue(updates::LastCheck, QDateTime::currentDateTimeUtc().toString(Qt::ISODate));
-    qInfo("octomx: checking for updates (%s, mode %s)", manual ? "manual" : "at start", qPrintable(mode()));
+    qInfo("octomx: checking for updates (%s, mode %s)",
+          manual ? "manual" : origin == Origin::WhileRunning ? "while running" : "at start", qPrintable(mode()));
     if (m_state == State::Idle)   // a download or a ready update keeps its state
         setState(State::Checking);
     m_checker->check();
@@ -694,6 +744,15 @@ void UpdateController::showUpdated()
 
 void UpdateController::showBox(const Offer &o, const std::function<void(int)> &answer)
 {
+    // [res-1] what the check while running found waits while the window is in the tray or minimized: one tray
+    // message with the box's first line now, the box when the window is shown again (the user may be away;
+    // a ready update in the auto mode is installed when OctoMX closes all the same)
+    if (m_origin == Origin::WhileRunning && o.kind != Kind::Updated && away()) {
+        m_held = {true, o, answer};
+        balloon(o.text.section(QStringLiteral("\n\n"), 0, 0));
+        return;
+    }
+    m_held = {};
     if (s_offerHook) {
         answer(s_offerHook(o));
         return;

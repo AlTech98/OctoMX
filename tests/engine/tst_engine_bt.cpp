@@ -2,9 +2,11 @@
 // OctoMX engine: integration with the REAL BitTorrent plugin (libtorrent), offline on 127.0.0.1:
 // node A seeds a file; the engine (node B) downloads the same torrent from A AND from a fake HTTP
 // mirror at the same time; pieces from the mirror go through reservePieces + injectPiece.
+#include <QtCore/QElapsedTimer>
 #include <QtTest/QTest>
 
 #include "bt_plugin.h"
+#include "core/library.h"
 #include "engine_env.h"
 #include "mxhash/ed2k.h"
 #include "mx/download_order.h"
@@ -69,7 +71,9 @@ QStringList trackersOf(Env &env, const QString &id)
 {
     QSignalSpy spy(env.engine.get(), &TransferService::downloadTrackers);
     env.engine->requestTrackers(id);
-    if (!QTest::qWaitFor([&] { return !spy.isEmpty(); }, 10000)) return {QStringLiteral("no answer")};
+    // [rare-604] a wait for the answer, as ask() in tst_bt_trackers: the worker answers after the synced writes before it
+    // (each up to 1.5 s on a busy machine; with every sync made 500 ms long, 10 s were not enough)
+    if (!QTest::qWaitFor([&] { return !spy.isEmpty(); }, 60000)) return {QStringLiteral("no answer")};
     QStringList out;
     for (const Tracker &t : spy.last().at(1).value<TorrentTrackers>().list) out << t.url;
     return out;
@@ -89,6 +93,7 @@ private slots:
     void removeKeepResumeAndDelete();      // [ui-j]
     void verifyAndRestartWithRealLibtorrent();   // [ver-1]
     void editedTrackers();                       // [trk-1]
+    void repairOfASharedTorrent();               // [iss-47] round 2
 
 private:
     void run(bool withPeer);
@@ -664,6 +669,99 @@ void TstEngineBt::verifyAndRestartWithRealLibtorrent()
     QVERIFY(sent2 - sent1 >= qint64(data.size()));   // every byte again
 }
 
+// [iss-47] round 2 (audit, the "no longer shared" of issue 50): a finished torrent whose file lies in Shared Files and is
+// found damaged by Verify File downloads the damaged piece again. While it does, the file is busy and leaves the
+// library's list, and the BitTorrent worker took that for "no longer shared" and paused the torrent: the repair could
+// never end, and the file never came back to the list that would have let it run again. Here the library's list
+// reaches the plugin as in OctoMX (RealCore).
+void TstEngineBt::repairOfASharedTorrent()
+{
+    Env env(QStringLiteral("bt-repair-shared"), true);
+    env.settings.setValue(QString(keys::transfers::ShareCompleted), true);
+    const QByteArray data = randomBytes(6 * 1024 * 1024 + 99, 4747);
+    writeFile(env.root + QStringLiteral("/seed/Sample Show 07.mkv"), data);
+    BtNode a(env.root + QStringLiteral("/nodeA"));
+    QVERIFY(a.start());
+    QSignalSpy ready(a.ev, &BitTorrentEvents::seedReady);
+    QString err;
+    QVERIFY2(a.be->seedLocalFile(env.root + QStringLiteral("/seed/Sample Show 07.mkv"), &err), qPrintable(err));
+    QVERIFY(QTest::qWaitFor([&] { return ready.size() == 1; }, 60000));
+    const QString tid = ready.first().at(1).toString();
+    const QString torrentFile = env.root + QStringLiteral("/nodeA/bt/torrents/") + tid + QStringLiteral(".torrent");
+    QVERIFY(QTest::qWaitFor([&] { return QFileInfo(torrentFile).size() > 0; }, 10000));
+    BtNode b(env.root + QStringLiteral("/nodeB"), /*limitLan*/ true);
+    QVERIFY(b.start());
+    env.engineUp(b.be, b.plugin.get());
+    struct Down { Env &e; ~Down() { e.engineDown(true); } } down{env};
+    QObject wire;
+    QObject::connect(env.library.get(), &Library::sharedFilesUpdated, &wire, [&](const QList<SharedFile> &f) { b.plugin->setSharedFiles(f); });
+    b.plugin->setSharedFiles(env.library->sharedFiles());
+    QSignalSpy notices(env.engine.get(), &TransferService::downloadNotice);
+    DownloadRequest r;
+    r.uri = torrentFile;
+    const QString id = env.engine->download(r);
+    QVERIFY(QTest::qWaitFor([&] { return !b.be->snapshot(tid).id.isEmpty(); }, 10000));
+    b.ctl->addPeer(tid, a.endpoint());
+    QVERIFY2(env.waitDone(id, 120000), qPrintable(env.info(id).statusText));
+    const QString path = env.engine->incomingDir() + QStringLiteral("/Sample Show 07.mkv");
+    SharedFile sf;
+    QVERIFY(QTest::qWaitFor([&] { return env.library->sharedFileAt(path, &sf) && sf.hashed; }, 30000));
+    QTest::qWait(4000);   // the list with it reached the plugin (pushed at most every 2 s), its worker noted it as shared
+    QCOMPARE(env.info(id).sharing, 1);
+    const qint64 pl = b.be->snapshot(tid).pieceLength;
+
+    // ---- one damaged piece, found by Verify File: it is fetched again and the torrent seeds on
+    {
+        const QDateTime mtime = QFileInfo(path).lastModified();
+        QFile f(path);
+        QVERIFY(f.open(QIODevice::ReadWrite) && f.seek(3 * pl + 21));
+        f.write("XYZ");
+        f.setFileTime(mtime, QFileDevice::FileModificationTime);   // the library has no reason to read it again
+    }
+    // the damaged piece comes slowly until the file has left the list (the worker hears that at once)
+    b.ctl->setRateLimits(1024, 0);
+    QVERIFY(env.engine->verifyDownload(id));
+    QVERIFY(QTest::qWaitFor([&] { return !notices.isEmpty(); }, 60000));
+    const QString text = notices.last().at(1).toString();
+    QVERIFY2(text.contains(QStringLiteral("being downloaded again")), qPrintable(text));
+    QVERIFY(QTest::qWaitFor([&] { return !env.library->sharedFileAt(path, nullptr); }, 10000));   // busy: out of the list
+    QTest::qWait(3000);
+    b.ctl->setRateLimits(0, 0);
+    int n = 0;
+    const bool repaired = QTest::qWaitFor([&] {
+        if (n++ % 40 == 0) b.ctl->addPeer(tid, a.endpoint());
+        return env.info(id).state == TransferState::Completed;
+    }, 60000);
+    const TorrentSnapshot sn = b.be->snapshot(tid);
+    qInfo("after the repair began: row \"%s\"; torrent \"%s\", paused %d, %lld of %lld bytes", qPrintable(env.info(id).statusText),
+          qPrintable(sn.statusText), int(sn.paused), sn.totalDone, sn.totalSize);
+    QVERIFY2(repaired, "the repair of a shared file never ended");
+    QCOMPARE(readFile(path), data);
+    // shared again once hashed, and it seeds
+    QVERIFY2(QTest::qWaitFor([&] { return env.info(id).sharing == 1 && !b.be->snapshot(tid).paused; }, 30000),
+             qPrintable(env.info(id).statusText + QStringLiteral(" / ") + b.be->snapshot(tid).statusText));
+
+    QVERIFY(QTest::qWaitFor([&] { return env.library->sharedFileAt(path, &sf) && sf.hashed; }, 30000));   // hashed after the repair
+    QTest::qWait(4000);   // that list reached the plugin
+
+    // ---- its time stamp changes: the library reads it again, it is out of the list meanwhile ("no longer shared",
+    // the torrent stops), and when it is back the torrent seeds again by itself
+    {
+        QFile f(path);
+        QVERIFY(f.open(QIODevice::ReadWrite));
+        QVERIFY(f.setFileTime(QDateTime::currentDateTime().addSecs(-7200), QFileDevice::FileModificationTime));
+    }
+    env.settings.setValue(QString(keys::library::HashLimit), 1);   // 1 MB/s: 6 s, as a large file takes long
+    env.library->rescan();
+    QVERIFY2(QTest::qWaitFor([&] { return env.info(id).statusText.contains(QStringLiteral("not seeding: no longer shared")); }, 30000),
+             qPrintable(env.info(id).statusText));
+    QElapsedTimer away;
+    away.start();
+    QVERIFY2(QTest::qWaitFor([&] { return env.info(id).sharing == 1 && env.info(id).statusText == QStringLiteral("Complete, seeding") && !b.be->snapshot(tid).paused; }, 60000),
+             qPrintable(env.info(id).statusText + QStringLiteral(" / ") + b.be->snapshot(tid).statusText));
+    qInfo("read again after a new time stamp: \"no longer shared\" for %lld ms, then it seeds again by itself", away.elapsed());
+}
+
 // [trk-1] a changed tracker list holds for a download that has not started yet, over Restart Download
 // and over a restart of the program
 void TstEngineBt::editedTrackers()
@@ -676,7 +774,7 @@ void TstEngineBt::editedTrackers()
     auto edit = [&](const QString &id, const QStringList &list) {
         QSignalSpy spy(env.engine.get(), &TransferService::downloadTrackers);
         env.engine->requestTrackers(id);
-        if (!QTest::qWaitFor([&] { return !spy.isEmpty(); }, 10000)) return false;
+        if (!QTest::qWaitFor([&] { return !spy.isEmpty(); }, 60000)) return false;   // [rare-604] see trackersOf()
         QList<Tracker> l;
         for (const QString &u : list) l << Tracker(u);
         return env.engine->editTrackers(id, trackerEdit(spy.last().at(1).value<TorrentTrackers>(), l));
@@ -698,8 +796,11 @@ void TstEngineBt::editedTrackers()
 
     QVERIFY(edit(id, {t3}));
     QCOMPARE(trackersOf(env, id), QStringList{t3});
+    // [rare-604] the restarted torrent, not the old one that is still leaving: it left (torrentRemoved) and is in the session
+    // again (torrentAdded: libtorrent has it, after the synced writes of its record). Asked before, the answer waits for it
+    QSignalSpy left(b.ev, &TorrentEvents::torrentRemoved), back(b.ev, &TorrentEvents::torrentAdded);
     QVERIFY(env.engine->restartDownload(id));
-    QVERIFY(QTest::qWaitFor([&] { return b.be->torrents().contains(first); }, 30000));
+    QVERIFY(QTest::qWaitFor([&] { return left.contains(QVariantList{first}) && back.contains(QVariantList{first}); }, 60000));
     QCOMPARE(trackersOf(env, id), QStringList{t3});
 
     env.engineDown(false);

@@ -312,6 +312,22 @@ void SearchMerger::indexRow(int idx)
             if (it.value() == idx) { present = true; break; }
         if (!present) m_bySize.insert(id.size, idx);
     }
+    indexForFileLists(idx);
+}
+
+// [search-1] bundlesWorthFileList() looks rows up by size: a torrent without a file list, a plain file. A row is
+// put in once it is one of them; what it is now is checked when it is found (a torrent gets its list, a torrent
+// that met a plain file becomes that file and is put in the other map then)
+void SearchMerger::indexForFileLists(int idx)
+{
+    const SearchHit &h = m_hits.at(idx);
+    QMultiMap<qint64, int> *map = nullptr;
+    if (h.isBundle && h.files.isEmpty() && !h.hashes.btih.isEmpty()) map = &m_unknownBundlesBySize;
+    else if (!h.isBundle && h.size >= m_minCandidate) map = &m_plainBySize;
+    if (!map) return;
+    for (auto it = map->constFind(h.size); it != map->constEnd() && it.key() == h.size; ++it)
+        if (it.value() == idx) return;
+    map->insert(h.size, idx);
 }
 
 void SearchMerger::rebuildIndexes()
@@ -319,6 +335,8 @@ void SearchMerger::rebuildIndexes()
     m_hashIndex.clear();
     m_candIndex.clear();
     m_bySize.clear();
+    m_unknownBundlesBySize.clear();
+    m_plainBySize.clear();
     m_keys.clear();
     for (int i = 0; i < m_hits.size(); ++i) {
         m_keys.insert(m_hits.at(i).key, i);
@@ -336,6 +354,29 @@ QString SearchMerger::uniqueKey(const QString &base) const
 
 // ============================================================================ add
 
+// [search-1] whether relinkAll() can find anything new after `res`. A link of rule 3 joins an inner file of a torrent
+// with a known file list to a row that has a part of that size (m_bySize); the torrent's InnerMatch copies that row's
+// sources and networks, the row's derived sources copy the torrent's. So nothing changes when no row was removed or
+// rebuilt (the links hold row numbers), the row is no torrent with a file list, has no derived source and none of its
+// parts has the size of an inner file (m_innerSizes: every inner file relinkAll() looked at; a torrent gets a file
+// list only through a hit on its row or setBundleFiles(), and both make relinkAll() run again).
+bool SearchMerger::relinkNeeded(const Result &res) const
+{
+    ++s_work;   // [search-1] tests: the work per hit
+    if (m_relinkAlways) return true;
+    if (!res.removedKeys.isEmpty() || !res.changedKeys.isEmpty()) return true;
+    const SearchHit &row = m_hits.at(res.index);
+    if (row.isBundle && !row.files.isEmpty()) return true;
+    if (hasDerived(row)) return true;
+    if (m_innerSizes.isEmpty()) return false;
+    if (m_innerSizes.contains(row.size)) return true;
+    for (const Part &part : m_parts.at(res.index)) {
+        const Ident id = identOf(part.hit);
+        if (id.valid && m_innerSizes.contains(id.size)) return true;
+    }
+    return false;
+}
+
 SearchMerger::Result SearchMerger::add(const SearchHit &hit, bool allowNew)
 {
     Result res;
@@ -345,7 +386,9 @@ SearchMerger::Result SearchMerger::add(const SearchHit &hit, bool allowNew)
     }
     const SearchHit n = normalise(hit);
     addInternal(n, allowNew, QString(), &res);
-    if (res.index >= 0 && m_across) {
+    // [search-1] the links of rule 3 are made again only when this hit can change one: every hit did it, a pass
+    // over every row and source (a search of 20,000 rows spent 84 % of its time there)
+    if (res.index >= 0 && m_across && relinkNeeded(res)) {
         QStringList changed;
         relinkAll(&changed);
         const QString self = m_hits.at(res.index).key;
@@ -460,6 +503,7 @@ int SearchMerger::addInternal(const SearchHit &h, bool allowNew, const QString &
                 // a torrent that is probably one file met a plain file: the row is that one file
                 m.isBundle = false;
                 if (!h.isBundle) m.type = h.type != MediaType::Any ? h.type : m.type;
+                indexForFileLists(best);   // [search-1]
             }
             res->index = best;
             res->candidate = true;
@@ -631,12 +675,15 @@ void SearchMerger::relinkAll(QStringList *changed)
     // what every plain row gets: torrents of which one inner file is that same file
     QHash<int, QList<QPair<int, int>>> links;   // plain row → (bundle row, position in its files)
     QHash<int, QList<SearchHit::InnerMatch>> matches;   // bundle row → its inner matches
+    m_innerSizes.clear();   // [search-1] relinkNeeded()
+    s_work += m_hits.size();   // [search-1] tests: a pass over every row
     for (int b = 0; b < m_hits.size(); ++b) {
         const SearchHit &bh = m_hits.at(b);
         if (!bh.isBundle || bh.files.isEmpty() || bh.hashes.btih.isEmpty()) continue;
         for (int pos = 0; pos < bh.files.size(); ++pos) {
             const BundleFile &f = bh.files.at(pos);
             if (f.size < m_minCandidate || isPadFile(f.path)) continue;
+            m_innerSizes.insert(f.size);
             Ident fid;
             fid.valid = true;
             fid.name = baseName(f.path);
@@ -750,6 +797,8 @@ void SearchMerger::relinkAll(QStringList *changed)
     }
 }
 
+qint64 SearchMerger::s_work = 0;   // [search-1]
+
 bool SearchMerger::hasDerived(const SearchHit &h)
 {
     for (const SearchSource &s : h.sources)
@@ -767,8 +816,31 @@ QStringList SearchMerger::bundlesWorthFileList(int idx) const
     };
     // a folder holds the file plus a little more (subtitles, a poster, a sample)
     auto mayHold = [](qint64 bundle, qint64 file) { return bundle >= file && bundle <= file + file / 2 + (64LL << 20); };
-    if (unknownBundle(h)) {
+    if (m_relinkAlways) {   // [search-1] tests: every row, as before search-1
+        s_work += m_hits.size();
+        if (unknownBundle(h)) {
+            for (int i = 0; i < m_hits.size(); ++i) {
+                const SearchHit &p = m_hits.at(i);
+                if (i == idx || p.isBundle || p.size < m_minCandidate || !mayHold(h.size, p.size)) continue;
+                if (sameName(h.fileName, p.fileName)) { out << h.key; break; }
+            }
+            return out;
+        }
+        if (h.isBundle || h.size < m_minCandidate) return out;
         for (int i = 0; i < m_hits.size(); ++i) {
+            const SearchHit &b = m_hits.at(i);
+            if (i == idx || !unknownBundle(b) || !mayHold(b.size, h.size)) continue;
+            if (sameName(b.fileName, h.fileName)) out << b.key;
+        }
+        return out;
+    }
+    // [search-1] the rows of a size that can match, from the maps by size (every row was looked at for every hit)
+    if (unknownBundle(h)) {
+        // the file is at most the torrent's size and at least (size - 64 MiB) * 2 / 3
+        const qint64 lo = qMax<qint64>(0, (h.size - (64LL << 20)) * 2 / 3 - 1);
+        for (auto it = m_plainBySize.lowerBound(lo); it != m_plainBySize.constEnd() && it.key() <= h.size; ++it) {
+            ++s_work;
+            const int i = it.value();
             const SearchHit &p = m_hits.at(i);
             if (i == idx || p.isBundle || p.size < m_minCandidate || !mayHold(h.size, p.size)) continue;
             if (sameName(h.fileName, p.fileName)) { out << h.key; break; }
@@ -776,11 +848,17 @@ QStringList SearchMerger::bundlesWorthFileList(int idx) const
         return out;
     }
     if (h.isBundle || h.size < m_minCandidate) return out;
-    for (int i = 0; i < m_hits.size(); ++i) {
+    QList<int> rows;
+    const qint64 hi = h.size + h.size / 2 + (64LL << 20);
+    for (auto it = m_unknownBundlesBySize.lowerBound(h.size); it != m_unknownBundlesBySize.constEnd() && it.key() <= hi; ++it) {
+        ++s_work;
+        const int i = it.value();
         const SearchHit &b = m_hits.at(i);
         if (i == idx || !unknownBundle(b) || !mayHold(b.size, h.size)) continue;
-        if (sameName(b.fileName, h.fileName)) out << b.key;
+        if (sameName(b.fileName, h.fileName) && !rows.contains(i)) rows << i;
     }
+    std::sort(rows.begin(), rows.end());   // in the order of the rows, as before
+    for (int i : std::as_const(rows)) out << m_hits.at(i).key;
     return out;
 }
 

@@ -56,6 +56,7 @@
 #include <QtWidgets/QLineEdit>
 #include <QtWidgets/QMenu>
 #include <QtWidgets/QMessageBox>
+#include <QtWidgets/QToolTip>
 #include <QtWidgets/QWizard>
 
 #include "mock/mock_core.h"
@@ -72,6 +73,7 @@
 #include "ui/dialogs/legal_notice.h"
 #include "ui/dialogs/preview_dialog.h"
 #include "ui/dialogs/problem_report_dialog.h"
+#include "ui/dialogs/publish_dialog.h"
 #include "ui/dialogs/remove_dialogs.h"
 #include "ui/dialogs/rename_dialog.h"
 #include "ui/dialogs/server_messages.h"
@@ -80,6 +82,7 @@
 #include "ui/dialogs/setup_wizard.h"
 #include "ui/dialogs/share_dialogs.h"
 #include "ui/dialogs/simple_dialogs.h"
+#include "ui/dialogs/torrent_files_window.h"   // [parent-files]
 #include "ui/dialogs/trackers_dialog.h"
 #include "ui/dialogs/user_windows.h"
 #include "ui/kit/classic_style.h"
@@ -95,6 +98,9 @@
 #include "ui/main_window.h"
 #include "ui/pages/page.h"
 #include "ui/pages/search_page.h"
+#include "ui/pages/shared_page.h"
+#include "ui/models/roles.h"
+#include "ui/models/shared_model.h"
 #include "ui/pages/transfers_page.h"
 #include "ui/models/search_model.h"
 #include "ui/models/transfer_model.h"
@@ -480,6 +486,140 @@ void inspectEd3k(Core *core, MainWindow *mw)
     closeOthers(mw);
 }
 
+// [pubview] pictures for the owner (MX_PUBVIEW_PICTURES=1 with --shots): the Published column on chosen rows: a file
+// published everywhere, files with one network waiting or kept out, one not hashed yet, and their folder
+void picturesOfTheColumn()
+{
+    if (!qEnvironmentVariableIsSet("MX_PUBVIEW_PICTURES"))
+        return;
+    const QString dir = QStringLiteral("/home/demo/MX Shared/Big Buck Bunny");
+    SharedFolder root;
+    root.path = dir;
+    QList<SharedFile> files;
+    for (const char *n : {"big_buck_bunny_1080p.mp4", "big_buck_bunny_720p.mp4", "big_buck_bunny_480p.mp4",
+                          "big_buck_bunny_poster.jpg", "big_buck_bunny_sources.zip"}) {
+        SharedFile f;
+        f.path = dir + QLatin1Char('/') + QLatin1String(n);
+        f.name = QLatin1String(n);
+        f.size = 276134947;
+        f.hashed = !f.name.endsWith(QLatin1String(".zip"));
+        files << f;
+    }
+    auto infos = [](const QString &path) {
+        auto make = [](Net n, PublishState s, PublishReason r = PublishReason::None) { return PublishInfo::make(n, s, r); };
+        QList<PublishInfo> l{make(Net::ED2K, PublishState::Sent), make(Net::Kad, PublishState::Confirmed),
+                             make(Net::BitTorrent, PublishState::InOurList, PublishReason::BtLibrarySeed),
+                             make(Net::Gnutella, PublishState::InOurList), make(Net::Overlay, PublishState::InOurList),
+                             make(Net::Soulseek, PublishState::InOurList), make(Net::Ed3k, PublishState::Confirmed)};
+        if (path.contains(QLatin1String("720p")))
+            l[1] = make(Net::Kad, PublishState::Waiting, PublishReason::KadPublishQueue);
+        if (path.contains(QLatin1String("480p"))) {
+            l[0] = make(Net::ED2K, PublishState::NotPossible, PublishReason::Ed2kNoLargeFiles);
+            l[6] = make(Net::Ed3k, PublishState::Waiting, PublishReason::Ed3kFirstStores);
+        }
+        if (path.contains(QLatin1String("poster")))
+            l[5] = make(Net::Soulseek, PublishState::NotKnown);
+        if (path.endsWith(QLatin1String(".zip")))
+            for (PublishInfo &i : l)
+                i = make(i.net, PublishState::Waiting, PublishReason::NotHashed);
+        return l;
+    };
+    {
+        SharedFilesModel model;
+        model.setContent({root}, files);
+        model.setPublishSource(infos, [files, infos](const QString &) {
+            QHash<int, PublishTotals> sums;
+            QList<Net> order;
+            for (const SharedFile &f : files)
+                for (const PublishInfo &i : infos(f.path)) {
+                    if (!sums.contains(int(i.net)))
+                        order << i.net;
+                    PublishTotals &t = sums[int(i.net)];
+                    t.net = i.net;
+                    ++t.files;
+                    ++t.byState[int(i.state)];
+                    if (i.state == PublishState::Waiting && i.reason == PublishReason::NotHashed)
+                        ++t.notHashed;
+                }
+            QList<PublishTotals> out;
+            for (Net n : std::as_const(order))
+                out << sums.value(int(n));
+            return out;
+        });
+        SharedProxy proxy;
+        proxy.setSourceModel(&model);
+        MxListView view;
+        view.setTreeMode(true);
+        view.setTreeGeometry(5, 20, false, 2);
+        view.setRowHeight(17);
+        view.setModel(&proxy);
+        view.setDefaultColumnWidths({260, 122, 44, 48, 43, 230});
+        for (int c : {int(shared::Size), int(shared::Bitrate), int(shared::Time), int(shared::Freq)})
+            view.setColumnHidden(c, true);
+        view.resize(S(500), S(140));
+        view.expandAll();
+        view.show();
+        settle(80);
+        inspect(&view, QStringLiteral("pic-published-column"));
+    }
+}
+
+// [pubview] Shared Files: the Published column's header (the page is inspected with the column on the screen), its
+// longest tool tip as it shows (the demo core gives every network's longest words), and the Where Is This Shared?
+// window for a file and for a folder
+void inspectPublished(Core *core, MainWindow *mw)
+{
+    mw->showPage(QStringLiteral("shared"));
+    settle(60);
+    auto *sp = qobject_cast<SharedPage *>(mw->page(QStringLiteral("shared")));
+    if (!sp)
+        return;
+    MxListView *l = sp->list();
+    QAbstractItemModel *m = l->model();
+    QModelIndex folder, longest;
+    int longestSize = 0;
+    for (int r = 0; r < m->rowCount() && r < 20; ++r) {
+        const QModelIndex f = m->index(r, 0);
+        l->expand(f);
+        for (int c = 0; c < m->rowCount(f) && c < 12; ++c) {
+            const QModelIndex i = m->index(c, shared::Published, f);
+            const int n = int(i.data(Qt::ToolTipRole).toString().size());
+            if (n > longestSize) {
+                longestSize = n;
+                longest = i;
+                folder = f;
+            }
+        }
+    }
+    if (!longest.isValid())
+        return;
+    l->scrollTo(longest);
+    settle(60);
+    inspect(mw, QStringLiteral("main-shared-published"));
+    QToolTip::showText(l->viewport()->mapToGlobal(l->visualRect(longest).center()), longest.data(Qt::ToolTipRole).toString(),
+                       l->viewport());
+    settle(80);
+    for (QWidget *w : QApplication::topLevelWidgets())
+        if (w->isVisible() && w->inherits("QTipLabel"))
+            inspect(w, QStringLiteral("tip-shared-published"));
+    QToolTip::hideText();
+    const QString path = longest.sibling(longest.row(), 0).data(IdRole).toString();
+    dialog(new PublishDialog(core->library(), path, false, {}, mw), QStringLiteral("dlg-published-file"));
+    const QString key = sp->model()->folderKey(l->mapToSource(folder));
+    auto *d = new PublishDialog(core->library(), key, true, sp->model()->filesInFolder(key), mw);
+    d->setAttribute(Qt::WA_DeleteOnClose, false);
+    d->show();
+    QElapsedTimer t;
+    t.start();
+    while (d->checking() && t.elapsed() < 10000)
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
+    settle(80);
+    inspect(d, QStringLiteral("dlg-published-folder"));
+    delete d;
+    l->collapseAll();
+    settle(10);
+}
+
 TransferInfo firstDownload(Core *core)
 {
     const QList<TransferInfo> l = core->transfers()->downloads();
@@ -506,6 +646,10 @@ void runAll(Core *core, MainWindow *mw)
             }
         }
     }
+    // [search-1] the longest status line of the Search page: a full list ("Showing the first 9 of 23,412 results ...")
+    mw->startSearch(QStringLiteral("ubuntu linux"));
+    settle(600);
+    inspect(mw, QStringLiteral("main-search-full"));
     mw->startSearch(QStringLiteral("ubuntu"));
     settle(600);
     inspect(mw, QStringLiteral("main-search-results"));
@@ -529,6 +673,8 @@ void runAll(Core *core, MainWindow *mw)
     closeOthers(mw);
     inspectInsideMenus(core, mw);   // [bundle-1]
     inspectEd3k(core, mw);          // [lang-4]
+    inspectPublished(core, mw);     // [pubview]
+    picturesOfTheColumn();          // [pubview] part 3, only with MX_PUBVIEW_PICTURES
 
     // ---- the menus of the window
     inspectMenu(mw->helpMenu(), QStringLiteral("menu-help"));
@@ -735,6 +881,21 @@ void runAll(Core *core, MainWindow *mw)
             files << f;
         }
         dialog(new BundleFilesDialog(QStringLiteral("Big Buck Bunny"), files, {0, 1}, mw), QStringLiteral("dlg-bundle-files"));
+        // [parent-files] the same window while it fetches the list, and when the fetch failed (Try Again)
+        TorrentFilesAsk ask;
+        ask.hashes.btih = QByteArray(20, 'b');
+        ask.name = QStringLiteral("Big Buck Bunny");
+        ask.torrentUrls << QStringLiteral("https://index.example/big-buck-bunny.torrent");
+        if (MockTorrentFiles *m = mockTorrentFiles(core)) *m->manual = true;   // the demo core does not answer
+        for (const bool failed : {false, true}) {
+            auto *d = new BundleFilesDialog(ask.name, {}, {}, mw);
+            auto *w = new TorrentFilesWindow(d, core->search(), ask, TorrentPick());
+            w->setParent(d);
+            w->start({});
+            if (failed)
+                emit core->search()->torrentFilesFailed(w->ticket(), QStringLiteral("No peer of the swarm sent the file list within 120 s."));
+            dialog(d, failed ? QStringLiteral("dlg-torrent-files-failed") : QStringLiteral("dlg-torrent-files-fetching"));
+        }
     }
     {
         UserRef u;

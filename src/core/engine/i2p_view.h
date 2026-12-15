@@ -59,6 +59,8 @@ public:
     bool pathUsedByOther(const Download *self, const QString &p) const override { return m_real->pathUsedByOther(self, p); }
     QStringList torrentNamesIn(const Download *self, const QString &dir) const override { return m_real->torrentNamesIn(self, dir); }
     void restartWithSize(Download *d, qint64 size, const Sentence &text) override { m_real->restartWithSize(d, size, text); }
+    void disposeFiles(const DisposeJob &job, std::function<void(const DisposeDone &)> done) override { m_real->disposeFiles(job, std::move(done)); }   // [del-1]
+    void filesToChoose(Download *d, const QList<int> &proposed) override { m_real->filesToChoose(d, proposed); }   // [ask-files]
 
 private:
     // ---- TorrentBackend
@@ -96,6 +98,8 @@ private:
     void setWantedFiles(const QString &id, const QList<int> &i) override { if (sees(id)) be()->setWantedFiles(id, i); }
     void setTorrentPriority(const QString &id, int p) override { if (sees(id)) be()->setTorrentPriority(id, p); }
     void recheck(const QString &id) override { if (sees(id)) be()->recheck(id); }
+    void dropFiles(const QString &id, const QList<int> &f) override { if (sees(id)) be()->dropFiles(id, f); }   // [after-files]
+    void dropFilesDone(const QString &id, bool removed) override { if (sees(id)) be()->dropFilesDone(id, removed); }
     void reannounce(const QString &id) override { if (sees(id)) be()->reannounce(id); }
     void reservePieces(const QString &id, const QList<int> &p, bool on) override { if (sees(id)) be()->reservePieces(id, p, on); }
     void injectPiece(const QString &id, int piece, const QByteArray &data) override { if (sees(id)) be()->injectPiece(id, piece, data); }

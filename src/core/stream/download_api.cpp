@@ -829,7 +829,7 @@ void StreamService::startDownload(HttpResponse &resp, const QJsonObject &body)
                 error(resp, 400, QStringLiteral("files"), QStringLiteral("This result is one file, not a bundle: leave \"files\" out."));
                 return;
             }
-            if (hit.files.isEmpty()) {
+            if (!wholeFileList(hit.files)) {
                 m_search->requestBundleFiles(se->sid, hit.key);
                 error(resp, 409, QStringLiteral("files_unknown"),
                       QStringLiteral("The file list of this torrent is not known yet. It was asked for: start again in a few seconds, "

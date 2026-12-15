@@ -2,6 +2,7 @@
 #include "ui/models/shared_model.h"
 
 #include <QtCore/QDir>
+#include <QtCore/QTimer>
 #include <algorithm>
 
 #include "ui/kit/colors.h"
@@ -10,6 +11,7 @@
 #include "ui/kit/plain_text.h"
 #include "ui/models/roles.h"
 #include "ui/models/search_model.h"
+#include "ui/publish_texts.h"
 
 namespace mx::ui {
 
@@ -50,6 +52,7 @@ QString parentKey(const QString &filePath)
 
 SharedFilesModel::SharedFilesModel(QObject *parent) : QAbstractItemModel(parent)
 {
+    m_clock.start();
     connect(Colors::instance(), &Colors::changed, this, [this] {
         if (!m_folders.isEmpty())
             emit dataChanged(index(0, 0), index(int(m_folders.size()) - 1, ColumnCount - 1));
@@ -83,6 +86,7 @@ void SharedFilesModel::setContent(const QList<SharedFolder> &roots, const QList<
         const QString k = dirKey(r.path);
         m_roots << k;
         folderFor(k).root = true;
+        folderFor(k).offline = r.offline;   // [iss-47] B6
     }
     for (int i = 0; i < m_files.size(); ++i) {
         const SharedFile &f = m_files.at(i);
@@ -106,6 +110,13 @@ void SharedFilesModel::setContent(const QList<SharedFolder> &roots, const QList<
     }
     for (int i = 0; i < m_folders.size(); ++i)
         m_rowOfDir.insert(m_folders.at(i).key, i);
+    // [pubview] answers of files that are gone are dropped; a fetch for sorting starts again on the new list
+    for (auto it = m_pubFiles.begin(); it != m_pubFiles.end();)
+        it = m_fileOfPath.contains(it.key()) ? std::next(it) : m_pubFiles.erase(it);
+    for (auto it = m_pubFolders.begin(); it != m_pubFolders.end();)
+        it = m_rowOfDir.contains(it.key()) ? std::next(it) : m_pubFolders.erase(it);
+    if (m_sortNext >= 0)
+        m_sortNext = 0;
     endResetModel();
 }
 
@@ -163,8 +174,11 @@ QVariant SharedFilesModel::headerData(int section, Qt::Orientation o, int role) 
         case Bitrate: return tr("Bitrate");
         case Time: return tr("Time");
         case Freq: return tr("Freq");
+        case Published: return PublishTexts::columnTitle();   // [pubview]
         }
     }
+    if (role == Qt::ToolTipRole && section == Published)
+        return PublishTexts::columnTip();
     if (role == Qt::TextAlignmentRole)
         return int((section == Path ? Qt::AlignLeft : Qt::AlignRight) | Qt::AlignVCenter);
     return {};
@@ -175,10 +189,21 @@ QVariant SharedFilesModel::data(const QModelIndex &idx, int role) const
     if (!idx.isValid())
         return {};
     const int col = idx.column();
+    if (col == Published) {   // [pubview]
+        if (idx.internalId() == 0)
+            return publishData(m_folders.at(idx.row()).key, true, role);
+        const Folder &fo = m_folders.at(int(idx.internalId() - 1));
+        const SharedFile &f = m_files.at(fo.files.at(idx.row()));
+        if (role == Qt::ForegroundRole)
+            return f.hashed ? color(keys::colors::ListText) : color(ckeys::ListInactive);
+        return publishData(f.path, false, role);
+    }
     if (idx.internalId() == 0) {
         const Folder &fo = m_folders.at(idx.row());
         switch (role) {
         case Qt::DisplayRole:
+            if (col == Path && fo.offline)   // [iss-47] B6
+                return tr("%1 (not available)").arg(fo.display);
             return col == Path ? fo.display : QVariant();
         case Qt::DecorationRole:
             return col == Path ? QVariant(iconPixmap(IconId::Folder)) : QVariant();
@@ -187,6 +212,8 @@ QVariant SharedFilesModel::data(const QModelIndex &idx, int role) const
         case Qt::ToolTipRole:
             if (col != Path)
                 return QVariant();
+            if (fo.offline)   // [iss-47] B6
+                return tr("Not available now: its files are not offered until the folder is back, and nothing of them is lost.");
             // [qa-2] "%n file(s)" showed literally as "3 file(s)" (no translator loaded)
             return tr("%1 file(s), %2", nullptr, int(fo.files.size())).arg(fmt::number(fo.files.size()))
                 .arg(fmt::exactSizes() ? fmt::exactBytes(fo.bytes) : fmt::size(fo.bytes));
@@ -298,6 +325,203 @@ QStringList SharedFilesModel::filesInFolder(const QString &key) const
     for (int fi : m_folders.at(r).files)
         l << m_files.at(fi).path;
     return l;
+}
+
+// ------------------------------------------------------------------------------------ [pubview] Published
+
+void SharedFilesModel::setPublishSource(FileSource file, FolderSource folder)
+{
+    m_pubFile = std::move(file);
+    m_pubFolder = std::move(folder);
+    m_pubFiles.clear();
+    m_pubFolders.clear();
+}
+
+QList<PublishInfo> SharedFilesModel::publishOf(const QString &path) const
+{
+    if (!m_pubFile)
+        return {};
+    const qint64 now = m_clock.elapsed();
+    PubFile &e = m_pubFiles[path];
+    if (e.at <= 0 || now - e.at >= kPublishFreshMs) {
+        ++m_pubCalls;
+        e.infos = m_pubFile(path);
+        e.at = qMax<qint64>(1, now);
+    }
+    return e.infos;
+}
+
+QList<PublishTotals> SharedFilesModel::publishOfFolder(const QString &key) const
+{
+    if (!m_pubFolder)
+        return {};
+    const qint64 now = m_clock.elapsed();
+    PubFolder &e = m_pubFolders[key];
+    if (e.at <= 0 || now - e.at >= kPublishFreshMs) {
+        ++m_folderCalls;
+        e.totals = m_pubFolder(key);
+        e.at = qMax<qint64>(1, now);
+    }
+    return e.totals;
+}
+
+void SharedFilesModel::folderTotalsReady(const QString &folder)
+{
+    const QString key = dirKey(folder);
+    const int r = m_rowOfDir.value(key, -1);
+    if (r < 0)
+        return;
+    m_pubFolders.remove(key);   // asked again when drawn: the new count
+    const QModelIndex i = index(r, Published);
+    emit dataChanged(i, i);
+}
+
+namespace {
+// [pubview] the column's short network names (the tool tip and the window say the whole names)
+QString compactLabel(Net n)
+{
+    if (n == Net::Gnutella || n == Net::Overlay || n == Net::Soulseek)
+        return netShortName(n);   // "Gnut", "MX", "Slsk"
+    return search::netLabel(n);
+}
+
+int score(const QList<PublishInfo> &l)
+{
+    int s = 0;
+    for (const PublishInfo &i : l)
+        s += PublishTexts::weight(i.state);
+    return s;
+}
+} // namespace
+
+QVariant SharedFilesModel::publishData(const QString &key, bool folder, int role) const
+{
+    if (role == SortRole) {   // the cached answers only: sorting never asks (prepareSort fetched them)
+        if (!folder) {
+            const auto it = m_pubFiles.constFind(key);
+            return it == m_pubFiles.constEnd() ? -1 : score(it->infos);
+        }
+        const auto fit = m_rowOfDir.constFind(key);
+        if (fit == m_rowOfDir.constEnd())
+            return -1;
+        qint64 sum = 0, n = 0;   // the folder's own files, on average
+        for (int fi : m_folders.at(*fit).files) {
+            const auto it = m_pubFiles.constFind(m_files.at(fi).path);
+            if (it != m_pubFiles.constEnd()) {
+                sum += score(it->infos);
+                ++n;
+            }
+        }
+        return n > 0 ? qint64(sum * 1000 / n) : qint64(-1);
+    }
+    if (role != Qt::DisplayRole && role != SegmentsRole && role != Qt::ToolTipRole)
+        return {};
+    if (!folder) {
+        const QList<PublishInfo> l = publishOf(key);
+        if (role == Qt::ToolTipRole)
+            return PublishTexts::fileTip(l);
+        QList<Segment> segs;
+        QString plain;
+        // [pubview] part 4: a network where others can find the file is its name only; a mark, and the name in the
+        // mark's colour, only where the file waits, is kept out or is not known; waiting for the file's hashes (it
+        // passes by itself) is the name in grey without a mark
+        for (const PublishInfo &i : l) {
+            if (PublishTexts::networkWide(i))
+                continue;
+            const QString label = compactLabel(i.net);
+            QString mark;
+            QColor labelColor;   // invalid: the list's colour
+            if (i.state == PublishState::Waiting && i.reason == PublishReason::NotHashed) {
+                labelColor = color(ckeys::ListInactive);
+            } else if (!PublishTexts::published(i.state)) {
+                mark = PublishTexts::mark(i.state);
+                labelColor = PublishTexts::markColor(i.state);
+            }
+            segs << Segment{(segs.isEmpty() ? QString() : QStringLiteral(" ")) + label, labelColor, QString()};
+            if (!mark.isEmpty())
+                segs << Segment{mark, labelColor, QString()};
+            plain += (plain.isEmpty() ? QString() : QStringLiteral(" ")) + label + mark;
+        }
+        return role == SegmentsRole ? makeSegments(segs) : QVariant(plain);
+    }
+    const QList<PublishTotals> l = publishOfFolder(key);
+    if (role == Qt::ToolTipRole)
+        return PublishTexts::folderTip(l);
+    QList<Segment> segs;
+    QString plain;
+    for (const PublishTotals &t : l) {
+        if (t.files <= 0 || t.count(PublishState::Off) == t.files)
+            continue;   // off or not connected for every file: the tool tip says it
+        // [pubview] part 4: the files waiting for their hashes left out (that passes by itself): every other file
+        // published there: the name only; some: the name and the "partly" mark; none: the mark of the state most
+        // files are in, the name in its colour; nothing but files waiting for their hashes: the name in grey
+        int published = 0;
+        for (int s = 0; s < kPublishStates; ++s)
+            if (PublishTexts::published(PublishState(s)))
+                published += t.byState[s];
+        QString m;
+        QColor labelColor, c;   // invalid: the list's colour
+        if (t.notHashed >= t.files) {
+            labelColor = color(ckeys::ListInactive);
+        } else if (published >= t.files - t.notHashed) {
+        } else if (published > 0) {
+            m = PublishTexts::partlyMark();
+        } else {
+            int most = -1, mostCount = 0;
+            for (int s = 0; s < kPublishStates; ++s) {
+                const int n = t.byState[s] - (PublishState(s) == PublishState::Waiting ? t.notHashed : 0);
+                if (n > mostCount) {
+                    most = s;
+                    mostCount = n;
+                }
+            }
+            if (most < 0) {
+                labelColor = color(ckeys::ListInactive);
+            } else {
+                m = PublishTexts::mark(PublishState(most));
+                labelColor = c = PublishTexts::markColor(PublishState(most));
+            }
+        }
+        const QString label = compactLabel(t.net);
+        segs << Segment{(segs.isEmpty() ? QString() : QStringLiteral(" ")) + label, labelColor, QString()};
+        if (!m.isEmpty())
+            segs << Segment{m, c, QString()};
+        plain += (plain.isEmpty() ? QString() : QStringLiteral(" ")) + label + m;
+    }
+    return role == SegmentsRole ? makeSegments(segs) : QVariant(plain);
+}
+
+void SharedFilesModel::prepareSort(std::function<void()> done)
+{
+    m_sortDone = std::move(done);
+    if (m_sortNext >= 0)
+        return;   // the steps run already
+    m_sortNext = 0;
+    QTimer::singleShot(0, this, &SharedFilesModel::sortStep);
+}
+
+void SharedFilesModel::sortStep()
+{
+    if (m_sortNext < 0)
+        return;
+    const int end = qMin(int(m_files.size()), m_sortNext + kPublishStep);
+    int asked = 0;
+    for (int i = m_sortNext; i < end; ++i) {
+        const auto it = m_pubFiles.constFind(m_files.at(i).path);
+        if (it != m_pubFiles.constEnd() && m_clock.elapsed() - it->at < kPublishFreshMs)
+            continue;
+        publishOf(m_files.at(i).path);
+        ++asked;
+    }
+    m_largestStep = qMax(m_largestStep, asked);
+    m_sortNext = end;
+    if (m_sortNext < m_files.size()) {
+        QTimer::singleShot(0, this, &SharedFilesModel::sortStep);
+        return;
+    }
+    m_sortNext = -1;
+    if (const std::function<void()> done = std::exchange(m_sortDone, {}))
+        done();
 }
 
 // ------------------------------------------------------------------------------------ SharedProxy

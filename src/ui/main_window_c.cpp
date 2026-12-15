@@ -31,6 +31,7 @@
 #include "mx/services.h"
 #include "mx/settings_keys.h"
 #include "ui/dialogs/close_prompt.h"
+#include "ui/file_choice.h"
 #include "ui/dialogs/settings_binding.h"
 #include "ui/dialogs/settings_dialog.h"
 #include "ui/dialogs/settings_themes.h"
@@ -221,6 +222,7 @@ void MainWindow::openSettings(const QString &settingsPage)
 void MainWindow::setupTray()
 {
     new TrayController(this);
+    new FileChoice(this);   // [ask-files] after the tray: it uses its notifications
 }
 
 bool MainWindow::handleCloseRequest()
@@ -584,7 +586,7 @@ int TrayController::activeDownloads() const
 {
     int n = 0;
     for (const TransferInfo &t : m_mw->core()->transfers()->downloads())
-        if (isActive(t.state))
+        if (isActive(t.state) && t.chooseFiles != 2)   // [ask-files] one that waits for the choice of its files is not running
             ++n;
     return n;
 }

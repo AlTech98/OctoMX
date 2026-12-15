@@ -190,7 +190,8 @@ void MxItemDelegate::paint(QPainter *p, const QStyleOptionViewItem &opt, const Q
         const QVector<piecebar::Column> cols = map.isEmpty()
             ? piecebar::incremental(pct, g.inner.width())
             : piecebar::columns(map, idx.data(PieceFillRole).toByteArray(), g.inner.width());
-        piecebar::paint(p, r, cols, text.isEmpty() ? QStringLiteral("%1%").arg(pct) : text, pc);
+        // [bar-1] a bar with a map has the progress line of the whole download
+        piecebar::paint(p, r, cols, text.isEmpty() ? QStringLiteral("%1%").arg(pct) : text, pc, map.isEmpty() ? -1 : pct);
         return;
     }
 
@@ -246,7 +247,9 @@ void MxItemDelegate::paint(QPainter *p, const QStyleOptionViewItem &opt, const Q
         draw::text(p, wide, Qt::AlignLeft, fmt::elide(text, fm, wide.width()));
         return;
     }
-    const QString shown = clip ? text : fmt::elide(text, fm, tr.width());
+    const QString shown = clip                                ? text
+                          : idx.data(ElideMiddleRole).toBool() ? fmt::elideMiddle(text, fm, tr.width())   // [pubview]
+                                                               : fmt::elide(text, fm, tr.width());
     p->setPen(fg);
     if (clip) {
         p->save();
@@ -1120,19 +1123,121 @@ void MxListView::ensureFilterSetup()
     m_filterTimer = new QTimer(this);
     m_filterTimer->setSingleShot(true);
     m_filterTimer->setInterval(150);
-    connect(m_filterTimer, &QTimer::timeout, this, &MxListView::applyFilter);
+    connect(m_filterTimer, &QTimer::timeout, this, &MxListView::filterTick);
     // follow the model while filtering (new search results arriving, rows merged, sorting ...)
+    // [search-1] only the rows that came or changed are looked at, at once; the timer counts. Every change made the
+    // whole list be looked at again (20,000 search results: about 0.3 s each time, several times a second)
     auto refilter = [this] {
         if (!m_filterTimer->isActive())
             m_filterTimer->start();   // also the count of an empty filter follows the rows
     };
     if (model()) {
-        connect(model(), &QAbstractItemModel::rowsInserted, this, refilter);
-        connect(model(), &QAbstractItemModel::rowsRemoved, this, refilter);
-        connect(model(), &QAbstractItemModel::modelReset, this, refilter);
+        connect(model(), &QAbstractItemModel::rowsInserted, this, [this, refilter](const QModelIndex &parent, int first, int last) {
+            filterRows(parent, first, last);
+            refilter();
+        });
+        connect(model(), &QAbstractItemModel::rowsRemoved, this, [this, refilter](const QModelIndex &parent) {
+            if (parent.isValid() && parent != rootIndex())   // a parent that lost a child may lose its reason to show
+                filterRows(parent.parent(), parent.row(), parent.row());
+            refilter();
+        });
+        connect(model(), &QAbstractItemModel::modelReset, this, [this, refilter] {
+            m_filterFull = true;
+            refilter();
+        });
+        // the rows keep their hidden state through a new order (persistent indexes); a row whose text changed
+        // comes with dataChanged
         connect(model(), &QAbstractItemModel::layoutChanged, this, refilter);
-        connect(model(), &QAbstractItemModel::dataChanged, this, refilter);
+        connect(model(), &QAbstractItemModel::dataChanged, this, [this, refilter](const QModelIndex &tl, const QModelIndex &br) {
+            if (tl.isValid() && br.isValid())
+                filterRows(tl.parent(), tl.row(), br.row());
+            refilter();
+        });
     }
+}
+
+// [search-1] the timer: the whole list when the filter changed or the model was reset, otherwise only the counts
+void MxListView::filterTick()
+{
+    if (m_filterFull) {
+        applyFilter();
+        return;
+    }
+    QAbstractItemModel *m = model();
+    if (!m)
+        return;
+    const int total = m->rowCount(rootIndex());
+    int shown = total;
+    if (m_rowsFiltered)
+        for (int r = 0; r < total; ++r)
+            if (isRowHidden(r, rootIndex()))
+                --shown;
+    finishFilter(shown, total);
+}
+
+// [search-1] the rows first..last under `parent` changed or came: each row of the top level they belong to is looked
+// at again with what is under it, as applyFilter() does for every row
+void MxListView::filterRows(const QModelIndex &parent, int first, int last)
+{
+    QAbstractItemModel *m = model();
+    if (!m || m_filterFull || !m_rowsFiltered || m_filterQuery.isEmpty())
+        return;
+    const QModelIndex root = rootIndex();
+    if (parent != root) {
+        QModelIndex top = parent;
+        while (top.isValid() && top.parent() != root)
+            top = top.parent();
+        if (!top.isValid())
+            return;   // not under the list's root
+        filterRow(m_filterQuery, top, false);
+        return;
+    }
+    const int n = m->rowCount(root);
+    for (int r = qMax(0, first); r <= last && r < n; ++r)
+        filterRow(m_filterQuery, m->index(r, 0, root), false);
+}
+
+// one row and what is under it: true when it is shown
+bool MxListView::filterRow(const TextFilter &filter, const QModelIndex &idx, bool parentMatched)
+{
+    QAbstractItemModel *m = model();
+    const int cols = m->columnCount(idx.parent());
+    QString text;
+    if (!filter.isEmpty()) {
+        auto addColumn = [&](int c) {
+            if (c < cols)
+                text += idx.sibling(idx.row(), c).data(Qt::DisplayRole).toString() + QLatin1Char('\t');
+        };
+        if (m_filterColumns.isEmpty())
+            for (int c = 0; c < cols; ++c)
+                addColumn(c);
+        else
+            for (int c : std::as_const(m_filterColumns))
+                addColumn(c);
+    }
+    // [ui-j] an excluded word hides the row and what is under it: a child row without the
+    // word (a source of an excluded file) no longer keeps its parent visible, so a filter of
+    // exclusions only ("-word -other") works. The required words: the row, its parent or a child.
+    const bool excluded = !filter.isEmpty() && filter.excludes(text);
+    const bool self = !excluded && (parentMatched || filter.isEmpty() || filter.hasRequired(text));
+    bool kid = false;
+    if (!excluded && m->hasChildren(idx)) {
+        const int n = m->rowCount(idx);
+        for (int r = 0; r < n; ++r)
+            kid = filterRow(filter, m->index(r, 0, idx), self) || kid;
+    }
+    const bool vis = !excluded && (self || kid);
+    if (isRowHidden(idx.row(), idx.parent()) == vis)
+        setRowHidden(idx.row(), idx.parent(), !vis);
+    if (!vis && m->hasChildren(idx)) {
+        // [search-1] the rows under a hidden row are not hidden one by one: they are not seen anyway, and a hidden
+        // row is a persistent index the model and the proxy carry through every insert and every new order
+        const int n = m->rowCount(idx);
+        for (int r = 0; r < n; ++r)
+            if (isRowHidden(r, idx))
+                setRowHidden(r, idx, false);
+    }
+    return vis;
 }
 
 void MxListView::setFilterEdit(QLineEdit *edit, bool owner)
@@ -1143,6 +1248,7 @@ void MxListView::setFilterEdit(QLineEdit *edit, bool owner)
     m_filterEdit = edit;
     connect(edit, &QLineEdit::textChanged, this, [this](const QString &t) {
         m_filterText = t.trimmed();
+        m_filterFull = true;   // [search-1]
         m_filterTimer->start();
     });
     if (!owner) {   // [iss-5] one shortcut per key on the field (two would cancel each other)
@@ -1208,6 +1314,7 @@ void MxListView::showFilter()
         connect(close, &QPushButton::clicked, this, &MxListView::hideFilter);
         connect(m_filterEdit, &QLineEdit::textChanged, this, [this](const QString &t) {
             m_filterText = t.trimmed();
+            m_filterFull = true;   // [search-1]
             m_filterTimer->start();
         });
         auto *esc = new QShortcut(QKeySequence(Qt::Key_Escape), m_filterEdit, nullptr, nullptr, Qt::WidgetShortcut);
@@ -1275,60 +1382,34 @@ void MxListView::applyFilter()
     QAbstractItemModel *m = model();
     if (!m)
         return;
-    const TextFilter filter(m_filterText);
+    m_filterFull = false;   // [search-1]
+    m_filterQuery.setQuery(m_filterText);
+    const TextFilter &filter = m_filterQuery;
     if (filter.isEmpty() && !m_rowsFiltered) {   // nothing to hide or to show again: just count
-        m_filterMatches = m_filterTotal = m->rowCount(rootIndex());
-        if (m_filterInfo)
-            m_filterInfo->setText(QString());
-        emit filterApplied(m_filterMatches, m_filterTotal);
+        const int n = m->rowCount(rootIndex());
+        finishFilter(n, n);
         return;
     }
     m_rowsFiltered = !filter.isEmpty();
-    const int cols = m->columnCount();
-    QList<int> look = m_filterColumns;
-    if (look.isEmpty())
-        for (int c = 0; c < cols; ++c)
-            look << c;
-    auto rowText = [&](const QModelIndex &idx) {
-        QString text;
-        for (int c : std::as_const(look))
-            if (c < cols)
-                text += idx.sibling(idx.row(), c).data(Qt::DisplayRole).toString() + QLatin1Char('\t');
-        return text;
-    };
     int shown = 0, total = 0;
-    // returns true when the row (or one of its children) is visible
-    std::function<bool(const QModelIndex &, bool)> walk = [&](const QModelIndex &parent, bool parentMatched) {
-        bool any = false;
-        const int n = m->rowCount(parent);
-        for (int r = 0; r < n; ++r) {
-            const QModelIndex idx = m->index(r, 0, parent);
-            // [ui-j] an excluded word hides the row and what is under it: a child row without the
-            // word (a source of an excluded file) no longer keeps its parent visible, so a filter of
-            // exclusions only ("-word -other") works. The required words: the row, its parent or a child.
-            const QString text = filter.isEmpty() ? QString() : rowText(idx);
-            const bool excluded = !filter.isEmpty() && filter.excludes(text);
-            const bool self = !excluded && (parentMatched || filter.isEmpty() || filter.hasRequired(text));
-            bool kid = false;
-            if (!excluded && m->hasChildren(idx))
-                kid = walk(idx, self);
-            const bool vis = !excluded && (self || kid);
-            if (!parent.isValid()) {
-                ++total;
-                if (vis)
-                    ++shown;
-            }
-            if (isRowHidden(r, parent) == vis)
-                setRowHidden(r, parent, !vis);
-            any = any || vis;
-        }
-        return any;
-    };
-    walk(rootIndex(), false);
+    const int n = m->rowCount(rootIndex());
+    for (int r = 0; r < n; ++r) {
+        ++total;
+        if (filterRow(filter, m->index(r, 0, rootIndex()), false))
+            ++shown;
+    }
+    finishFilter(shown, total);
+}
+
+// [search-1] the end of applyFilter(), also after a change of a few rows
+void MxListView::finishFilter(int shown, int total)
+{
+    QAbstractItemModel *m = model();
     m_filterMatches = shown;
     m_filterTotal = total;
+    const bool empty = m_filterQuery.isEmpty();
     // [ui-g] what the filter hides is not selected: Download, Cancel ... act only on what is shown
-    if (!filter.isEmpty() && selectionModel() && selectionModel()->hasSelection()) {
+    if (!empty && selectionModel() && selectionModel()->hasSelection()) {
         QItemSelection drop;
         for (const QModelIndex &i : selectionModel()->selectedRows(0))
             if (isFilteredOut(i))
@@ -1337,7 +1418,7 @@ void MxListView::applyFilter()
             selectionModel()->select(drop, QItemSelectionModel::Deselect);
     }
     if (m_filterInfo)
-        m_filterInfo->setText(filter.isEmpty() ? QString() : tr("%1 of %2 shown").arg(fmt::number(shown), fmt::number(total)));
+        m_filterInfo->setText(empty ? QString() : tr("%1 of %2 shown").arg(fmt::number(shown), fmt::number(total)));
     emit filterApplied(shown, total);
 }
 

@@ -234,6 +234,30 @@ generales para traductores están en [docs/TRANSLATING.md](../docs/TRANSLATING.m
 | first nodes | primeros nodos |
 | hash values (de un usuario) | valores hash |
 
+## Dónde se comparte (estado de publicación)
+
+| Inglés | Español |
+|---|---|
+| Where Is This Shared? | ¿Dónde se comparte? |
+| Published (columna) | Publicado |
+| Confirmed (los nodos de la red lo reconocieron: el único estado "publicado") | Confirmado; recuento "%n confirmado(s)", columna "Confirmados" |
+| Sent (entregado a un servidor que no confirma nada) | Enviado; "%n enviado(s)". Nunca "publicado" |
+| In your list (está en la lista con la que respondemos) | En tu lista; "%n en tu lista" |
+| Waiting | En espera; "%n en espera"; en los detalles, "esperando..." |
+| Off | Desactivado; "%n desactivado(s)" |
+| Not possible (una regla lo aparta de la red) | Imposible; "%n imposible(s)" |
+| Not known | Desconocido; "%n desconocido(s)" |
+| Sent or listed / Not there (columnas de recuento) | Enviados o en lista / Ausentes |
+| Network, State, Since, Details, Files, Why | Red, Estado, Desde, Detalles, Archivos, Motivo |
+| Check Again | Volver a comprobar |
+| detalles tras "Red:" | fragmentos en minúscula sin punto final: "no ofrecido: ...", "no publicado: ...", "sin sembrar: ...", "almacenado en %n nodos" |
+| not offered / not published / not seeding | no ofrecido / no publicado / sin sembrar |
+| store (Kad, ed3k) | almacenar, almacenamiento |
+| announce (tracker) / announced to | anuncio / anunciado a |
+| search table (QRP) | tabla de búsqueda |
+| share list (Soulseek) | lista compartida |
+| push proxy | push proxy (sin cambios) |
+
 Nota: las órdenes del chat (`/msg <user> <text>`) se quedan en inglés, como las quiere el servidor; solo
 se traduce la explicación. Los nombres de las páginas de Windows y macOS se escriben como los muestra el
 sistema en español ("Firewall y protección de red", "Privacidad y seguridad").

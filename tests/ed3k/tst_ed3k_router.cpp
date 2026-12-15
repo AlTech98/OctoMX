@@ -1409,6 +1409,44 @@ private slots:
         QCOMPARE(down, 3);
     }
 
+    // [search-1] NetworkPlugin::searchFull: the search's list is full; the page on its way still counts, no further
+    // page is asked of the index node (250 files under the word: 100 an answer, two more pages otherwise)
+    void searchFullAsksNoFurtherPage()
+    {
+        IndexNode index;
+        RecordStore *m = index.n->kad()->records();
+        const qint64 t = QDateTime::currentSecsSinceEpoch();
+        for (int i = 0; i < 250; ++i) {
+            const auto id = Identity::generate();
+            QCOMPARE(m->putKeyword(keywordTarget("pageword"), 0,
+                                   keywordRecord(*id, "pageword", randomBytes(32), QString("Sample Show pageword part %1.mkv").arg(i), t + 3600),
+                                   id->publicKey(), site(i % 250 + 1, 1 + i / 250), t),
+                     Stored);
+        }
+        User b;
+        b.p->start();
+        b.p->addServer(nodeLink(index.contact), {});
+        QTRY_COMPARE_WITH_TIMEOUT(b.p->status().state, ConnState::Connected, 10000);
+        QSignalSpy hits(b.p.get(), &NetworkPlugin::searchHits), done(b.p.get(), &NetworkPlugin::searchDone);
+        const auto found = [&](quint32 id) {
+            int n = 0;
+            for (const auto &h : std::as_const(hits))
+                if (h[0].toUInt() == id) n += int(h[1].value<QList<SearchHit>>().size());
+            return n;
+        };
+        SearchQuery q;
+        q.id = 6;
+        q.text = "pageword";
+        b.p->search(q);
+        QTRY_COMPARE_WITH_TIMEOUT(done.size(), 1, 30000);
+        QCOMPARE(found(6), 250);   // three pages
+        q.id = 7;
+        b.p->search(q);
+        b.p->searchFull(q.id);
+        QTRY_COMPARE_WITH_TIMEOUT(done.size(), 2, 30000);
+        QCOMPARE(found(7), 100);   // the first page only
+    }
+
     // second audit, 3: a keyword search compares the words worked out when the record was stored; it never
     // normalises a held name again
     void searchUsesStoredWords()
@@ -2105,6 +2143,51 @@ private slots:
         Node::s_nowShift += 200 * 60000;                // past 60 min and the most spread since any lookup
         for (int i = 0; i < int(buckets.size()) + 3; ++i) k->maintainForTests();
         QCOMPARE(k->bucketRefreshes(), before + int(buckets.size()));   // each once, one a tick
+        Node::s_nowShift = 0;
+    }
+
+    // [ed3k-avail] the ed3k authors' finding 5 on 6.02 (9.2, 10.2): the addresses of a virtual interface (a VPN's
+    // tunnel) count for the local signal; those of an interface down, not running or loopback do not
+    void virtualInterfacesCount()
+    {
+        using NI = QNetworkInterface;
+        const NI::InterfaceFlags live = NI::IsUp | NI::IsRunning;
+        QVERIFY(Kad::countsAsLocal(live, NI::Virtual));
+        QVERIFY(Kad::countsAsLocal(live, NI::Ethernet));
+        QVERIFY(Kad::countsAsLocal(live, NI::Wifi));
+        QVERIFY(!Kad::countsAsLocal(NI::IsUp, NI::Virtual));
+        QVERIFY(!Kad::countsAsLocal(NI::IsRunning, NI::Ethernet));
+        QVERIFY(!Kad::countsAsLocal(live | NI::IsLoopBack, NI::Loopback));
+        QVERIFY(!Kad::countsAsLocal(live, NI::Loopback));
+    }
+
+    // [ed3k-avail] the ed3k authors' finding 6 on 6.02 (10.2 "Maintenance"): a bucket whose contacts all went is still
+    // a bucket of the table: it gets its lookup when no lookup touched it for 60 min (6.02 forgot it)
+    void emptiedBucketRefreshed()
+    {
+        auto n = leafNode();
+        Kad *k = n->kad();
+        for (int i = 2; i < 12; ++i) k->insertForTests({randomBytes(16), Endpoint::parse(QString("127.0.0.%1:4999").arg(i))});
+        const QByteArray own = k->ownRoutingForTests();
+        const auto common = [](const QByteArray &a, const QByteArray &b) {
+            for (int i = 0; i < 16; ++i)
+                if (const quint8 x = quint8(a[i] ^ b[i])) return i * 8 + int(qCountLeadingZeroBits(x));
+            return 128;
+        };
+        QHash<int, QList<QByteArray>> byBucket;
+        for (const Contact &c : k->tableForTests()) byBucket[common(own, routingId(c.id, c.ep, n->named()))] << c.id;
+        QVERIFY(byBucket.size() >= 2);
+        for (int i = 0; i < 5; ++i) {                   // the first lookups; buckets seen first
+            k->maintainForTests();
+            Node::s_nowShift += 5000;
+        }
+        const int emptied = byBucket.keys().first();
+        for (const QByteArray &id : byBucket.value(emptied)) k->removeForTests(id);
+        k->maintainForTests();
+        const int before = k->bucketRefreshes();
+        Node::s_nowShift += 200 * 60000;
+        for (int i = 0; i < int(byBucket.size()) + 3; ++i) k->maintainForTests();
+        QCOMPARE(k->bucketRefreshes(), before + int(byBucket.size()));   // the emptied one too
         Node::s_nowShift = 0;
     }
 

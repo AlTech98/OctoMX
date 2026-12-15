@@ -108,6 +108,7 @@ void BtPlugin::makeHiddenSide()
     connect(m_hidden, &NetworkPlugin::uploadChanged, this, &NetworkPlugin::uploadChanged);
     connect(m_hidden, &NetworkPlugin::uploadFinished, this, &NetworkPlugin::uploadFinished);
     connect(m_hidden, &NetworkPlugin::logMessage, this, &NetworkPlugin::logMessage);
+    connect(m_hidden, &NetworkPlugin::torrentFilesAnswer, this, &NetworkPlugin::torrentFilesAnswer);   // [parent-files]
     BitTorrentEvents *from = m_hidden->m_events, *to = m_events;
     connect(from, &TorrentEvents::torrentAdded, to, &TorrentEvents::torrentAdded);
     connect(from, &TorrentEvents::torrentMetadata, to, &TorrentEvents::torrentMetadata);

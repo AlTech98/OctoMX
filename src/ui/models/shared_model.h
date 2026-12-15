@@ -10,18 +10,28 @@
 //
 // The model is rebuilt from mx::LibraryService (folders() + files()) with setContent(); the page
 // keeps expansion and selection across rebuilds. SharedProxy sorts by ItemRole::SortRole.
+//
+// [pubview] the Published column: per network a mark whose form tells the state (ui/publish_texts.h), the words in
+// its tool tip. Asked lazily: a file row asks the library (LibraryService::publishInfo, a few calls per network)
+// when it is drawn or pointed at, and keeps the answer kPublishFreshMs; a folder row shows the totals of the
+// folder and its sub folders (folderPublishInfo: counted off the window's thread, in steps, publishTotalsReady
+// redraws the row). Nothing goes over all files at once: sorting by the column first fetches every file's
+// answer in steps of kPublishStep files per turn of the event loop (prepareSort), then sorts the cached values.
 #pragma once
 
 #include <QtCore/QAbstractItemModel>
+#include <QtCore/QElapsedTimer>
 #include <QtCore/QHash>
 #include <QtCore/QSortFilterProxyModel>
+#include <functional>
 
+#include "mx/publish_info.h"
 #include "mx/types.h"
 
 namespace mx::ui {
 
 namespace shared {
-enum Column { Path = 0, Size, Bitrate, Time, Freq, ColumnCount };
+enum Column { Path = 0, Size, Bitrate, Time, Freq, Published, ColumnCount };
 // "/home/x/MX Shared" style key for a directory (forward slashes, no trailing slash)
 QString dirKey(const QString &path);
 // native display form with trailing separator ("C:\MX Shared\")
@@ -59,12 +69,43 @@ public:
     QString rootOf(const QString &dirKey) const;
     QStringList filesInFolder(const QString &dirKey) const;   // paths
 
+    // [pubview] where the answers come from (the page: the core's library; tests: their own)
+    using FileSource = std::function<QList<mx::PublishInfo>(const QString &path)>;
+    using FolderSource = std::function<QList<mx::PublishTotals>(const QString &folder)>;
+    void setPublishSource(FileSource file, FolderSource folder);
+    static constexpr int kPublishFreshMs = 5000;
+    static constexpr int kPublishStep = 250;
+    QList<mx::PublishInfo> publishOf(const QString &path) const;      // cached, asked again when older
+    QList<mx::PublishTotals> publishOfFolder(const QString &dirKey) const;
+    void folderTotalsReady(const QString &folder);                     // redraws that folder's cell
+    // fetches every file's answer in steps, then calls done (sorting by the column); a second call replaces done
+    void prepareSort(std::function<void()> done);
+    bool sortPending() const { return m_sortNext >= 0; }
+    qint64 publishCalls() const { return m_pubCalls; }                 // tests: file answers asked
+    qint64 folderCalls() const { return m_folderCalls; }
+    int largestPublishStep() const { return m_largestStep; }
+
 private:
+    struct PubFile { QList<mx::PublishInfo> infos; qint64 at = 0; };
+    struct PubFolder { QList<mx::PublishTotals> totals; qint64 at = 0; };
+    QVariant publishData(const QString &key, bool folder, int role) const;
+    void sortStep();
+    FileSource m_pubFile;
+    FolderSource m_pubFolder;
+    mutable QHash<QString, PubFile> m_pubFiles;
+    mutable QHash<QString, PubFolder> m_pubFolders;
+    mutable qint64 m_pubCalls = 0, m_folderCalls = 0;
+    QElapsedTimer m_clock;
+    int m_sortNext = -1;                                    // the next file prepareSort() asks for; -1: none runs
+    int m_largestStep = 0;
+    std::function<void()> m_sortDone;
+
     struct Folder {
         QString key;          // dirKey()
         QString display;      // native, trailing separator
         QList<int> files;     // indexes into m_files
         bool root = false;
+        bool offline = false;  // [iss-47] B6 a shared folder that is not there now
         qint64 bytes = 0;
     };
     QList<mx::SharedFile> m_files;

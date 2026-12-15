@@ -134,6 +134,19 @@ instruções gerais para tradutores estão em [docs/TRANSLATING.md](../docs/TRAN
 | user hash | hash de usuário | |
 | ed3k | ed3k | "o ed3k", masculino como "o eD2k"; os links ed3k:node, ed3k:nodes, ed3k:file e .ed3knod ficam |
 | theme.ini, [theme], [fonts], name, variant, dark/light, bold/italic, tile/stretch/center | ficam como estão | são nomes de seções, chaves e valores escritos no arquivo do tema |
+| Published (coluna), Where Is This Shared? | Publicado, Onde está compartilhado? | "publicado" só para o que os nós da rede confirmaram |
+| Confirmed (estado de publicação) | Confirmado | o único estado que quer dizer "publicado"; "%n confirmado / %n confirmados", coluna "Confirmados" |
+| Sent (estado de publicação) | Enviado | dado a um servidor que não confirma nada; nunca "publicado"; "%n enviado / %n enviados" |
+| In your list (estado de publicação) | Na sua lista | na lista com que você responde a pesquisas; nunca "publicado"; "%n na sua lista" |
+| Waiting (estado de publicação) | Aguardando | "%n aguardando" |
+| Off (estado de publicação) | Desativado | a rede está desativada ou não conectada; "%n desativado / %n desativados" |
+| Not possible (estado de publicação) | Impossível | uma regra mantém o arquivo fora da rede; "%n impossível / %n impossíveis" |
+| Not known (estado de publicação) | Desconhecido | "%n desconhecido / %n desconhecidos" |
+| Sent or listed, Not there (colunas de contagem) | Enviados ou na lista, Ausentes | |
+| to store (Kad, ed3k), store | armazenar, armazenamento | "armazenado em %n nós", "fonte armazenada" |
+| not offered (numa rede) | não oferecido | fragmento depois de "Rede:", em minúscula e sem ponto final |
+| share list (Soulseek), search table (Gnutella QRP) | lista de compartilhamento, tabela de pesquisa | |
+| push proxy, announce (BitTorrent) | push proxy, anúncio | "anunciado a %1 de %2 rastreadores" |
 
 ## Gênero dos nomes
 

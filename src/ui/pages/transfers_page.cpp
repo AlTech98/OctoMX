@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ui/kit/core_text.h"
 #include "ui/pages/transfers_page.h"
+#include "ui/file_choice.h"
 #include "ui/dialogs/connection_test.h"
 
 #include <cmath>
@@ -22,6 +23,8 @@
 #include <QtGui/QPainter>
 #include <QtGui/QActionGroup>
 #include <QtWidgets/QApplication>
+#include <QtWidgets/QCheckBox>
+#include <QtWidgets/QTreeWidget>
 #include <QtWidgets/QFileDialog>
 #include <QtWidgets/QHeaderView>
 #include <QtWidgets/QLabel>
@@ -41,8 +44,10 @@
 #include "ui/dialogs/rename_dialog.h"   // [iss-12]
 #include "ui/dialogs/save_folder.h"
 #include "ui/dialogs/simple_dialogs.h"
+#include "ui/dialogs/torrent_files_window.h"   // [parent-files]
 #include "ui/dialogs/trackers_dialog.h"
 #include "ui/kit/fit_layout.h"
+#include "ui/kit/format.h"
 #include "ui/kit/tips.h"
 #include "ui/kit/text_filter.h"
 #include "ui/kit/selection_menu.h"
@@ -51,6 +56,7 @@
 #include "ui/kit/list_view.h"
 #include "ui/kit/widgets.h"
 #include "ui/kit/launcher.h"
+#include "ui/kit/plain_text.h"   // [parent-files]
 #include "ui/kit/links.h"
 #include "ui/kit/scale.h"
 #include "ui/main_window.h"
@@ -473,7 +479,10 @@ QWidget *TransfersPage::buildDownloadHalf()
     connect(m_down, &MxListView::rowActivated, this, [this](const QModelIndex &vi) {
         const QModelIndex i = m_down->mapToSource(vi);
         const TransferInfo t = m_downModel->transferFor(i);
-        if (transfers::isFinished(t) && t.state != TransferState::Cancelled) {
+        if (t.chooseFiles == 2 && !m_downModel->isSourceRow(i)) {   // [ask-files] it waits for the choice of its files
+            if (FileChoice *fc = FileChoice::of(mainWindow()))
+                fc->ask(t.id, {}, true);
+        } else if (transfers::isFinished(t) && t.state != TransferState::Cancelled) {
             // [ui-e] double-click opens a completed download (dangerous types warn first);
             // [ui-h] Settings > Launch Options "Double-click on a file": open / containing folder / nothing
             const QString action = core()->settings()->s(keys::launch::DoubleClickAction);
@@ -997,18 +1006,124 @@ void TransfersPage::searchAlternates(const TransferInfo &t)
     mainWindow()->startSearch(QFileInfo(t.name).completeBaseName(), hashLine);
 }
 
-void TransfersPage::selectBundleFiles(const TransferInfo &t)
+// [after-files] the files it wants ticked, the ones of them that are here and complete marked (not counted in what will be
+// downloaded); a finished row downloads what was added. Unticking a complete file keeps it on the disk unless the
+// tick box under the totals says otherwise (it shows only while a complete file is unticked)
+void TransfersPage::selectBundleFiles(const TransferInfo &t) { selectFilesOf(this, core(), t); }
+
+void TransfersPage::selectFilesOf(QWidget *parent, Core *core, const TransferInfo &t)
 {
-    BundleFilesDialog dlg(t.name, t.files, {}, this);
-    rename::addToFilesDialog(&dlg, core(), t.id);   // [iss-12] its files and folders can be renamed there
-    if (dlg.exec() == QDialog::Accepted)
-        core()->transfers()->setWantedFiles(t.id, dlg.selectedIndexes());
+    if (t.chooseFiles == 2)   // [ask-files] it waits for the choice: the same window as the one that opens by itself
+        if (FileChoice *fc = FileChoice::of(qobject_cast<MainWindow *>(parent->window()))) {
+            fc->ask(t.id, {}, true);
+            return;
+        }
+    QList<int> wanted, here;
+    QHash<int, qint64> complete;
+    bool all = true;
+    for (const BundleFile &f : t.files) {
+        if (f.wanted) wanted << f.index;
+        else all = false;
+        if (f.size > 0 && f.done >= f.size) {   // complete: marked when wanted (the window ticks what it marks, and the
+            if (f.wanted) here << f.index;        // choice is shown as it is), counted for the box while unticked
+            complete.insert(f.index, f.size);
+        }
+    }
+    // every file wanted: empty; none: {-1} (nothing ticked; an empty list would tick every file)
+    BundleFilesDialog dlg(t.name, t.files, all ? QList<int>() : (wanted.isEmpty() ? QList<int>{-1} : wanted), parent);
+    dlg.setFilesHere(here);
+    rename::addToFilesDialog(&dlg, core, t.id);   // [iss-12] its files and folders can be renamed there
+    // [after2] the files as the window shows them: a complete one goes only when it is still so
+    const QHash<int, QPair<qint64, qint64>> shown = core->transfers()->unwantedFileStamps(t.id);
+    auto *drop = new QCheckBox(&dlg);
+    drop->setObjectName(QStringLiteral("bundleDropComplete"));
+    //: Select Files, the tool tip of the tick box that deletes the complete files that are unticked
+    drop->setToolTip(tr("Ticked: the complete files you untick are deleted from the disk for good when you press OK. "
+                        "Not ticked: they stay on the disk and stay shared. What this download wrote of other files you unticked "
+                        "is deleted when the download is complete, where it is certain that it is its own; such files are never "
+                        "shared. Files that were on the disk before the download are never deleted."));
+    drop->hide();
+    dlg.addExtraLine(drop);
+    if (auto *tree = dlg.findChild<QTreeWidget *>()) {
+        auto update = [drop, tree, complete] {
+            int n = 0;
+            qint64 bytes = 0;
+            QList<QTreeWidgetItem *> stack;
+            for (int i = 0; i < tree->topLevelItemCount(); ++i) stack << tree->topLevelItem(i);
+            while (!stack.isEmpty()) {
+                QTreeWidgetItem *it = stack.takeLast();
+                for (int i = 0; i < it->childCount(); ++i) stack << it->child(i);
+                const int idx = it->data(0, Qt::UserRole).toInt();
+                if (it->childCount() == 0 && complete.contains(idx) && it->checkState(0) == Qt::Unchecked) {
+                    ++n;
+                    bytes += complete.value(idx);
+                }
+            }
+            //: Select Files of a torrent of several files, a tick box under the totals; it shows while files that are complete are
+            //: unticked. %1 is their size ("2.86 MB"). Not ticked: they stay on the disk
+            drop->setText(tr("%n unticked file(s) complete (%1): delete them from the disk", nullptr, n).arg(fmt::size(bytes)));
+            drop->setVisible(n > 0);
+        };
+        QObject::connect(tree, &QTreeWidget::itemChanged, drop, update);
+        update();
+    }
+    if (s_otherFilesHook ? !s_otherFilesHook(&dlg) : dlg.exec() != QDialog::Accepted)   // tests answer it through the hook
+        return;
+    core->transfers()->setWantedFiles(t.id, dlg.selectedIndexes());
+    if (!drop->isHidden() && drop->isChecked()) core->transfers()->dropCompleteUnwanted(t.id, shown);
 }
 
 std::function<bool(BundleFilesDialog *)> TransfersPage::s_otherFilesHook;
 
+void TransfersPage::addTorrentFilesEntry(QMenu *menu, const TransferInfo &t, int selected)
+{
+    if (t.isBundle || t.isUpload) return;   // a torrent's own row has Select Files...
+    if (t.torrentFiles.isEmpty() && t.hashes.btih.size() != 20) return;
+    QAction *other = menu->addAction(tr("Other Files Of This Torrent..."), this, [this, t] { selectOtherFiles(t); });
+    other->setObjectName(QStringLiteral("actOtherFiles"));
+    QList<BundleFile> files = t.torrentFiles;
+    if (files.isEmpty()) files = core()->search()->knownTorrentFiles(t.hashes.btih);
+    int real = 0;
+    for (const BundleFile &f : std::as_const(files))
+        if (!f.path.startsWith(QLatin1String(".pad/")) && !f.path.contains(QLatin1String("/.pad/"))) ++real;
+    if (!files.isEmpty() && real == 1) {
+        other->setEnabled(false);
+        other->setToolTip(tr("The torrent \"%1\" holds this one file only: it has no other files.")
+                              .arg(mx::ui::oneLine(t.torrentName.isEmpty() ? t.name : t.torrentName)));
+    }
+    selmenu::oneRow(other, selected);
+}
+
 void TransfersPage::selectOtherFiles(const TransferInfo &t)
 {
+    if (t.torrentFiles.isEmpty()) {
+        // [parent-files] the torrent's list is not here: the window opens at once and fetches it; OK asks for the ticked
+        // files of the torrent (the engine widens this download when it holds the torrent, [bundle-1])
+        TorrentFilesAsk ask;
+        ask.hashes.btih = t.hashes.btih;
+        ask.name = t.torrentName.isEmpty() ? t.name : t.torrentName;
+        ask.links << t.hashes.toMagnet(ask.name, -1);
+        TorrentPick pick;
+        pick.index = t.hashes.btFileIndex;
+        pick.name = t.name;
+        pick.size = t.size > 0 ? t.size : -1;
+        openTorrentFilesWindow(this, core()->search(), ask, {}, pick,
+                               [this, t, ask](const QString &name, const QList<BundleFile> &files, const QList<int> &ticked) {
+            DownloadRequest req;
+            req.name = name;
+            req.hashes.btih = ask.hashes.btih;
+            for (const BundleFile &f : files) req.size += f.size;
+            SearchSource s;
+            s.net = Net::BitTorrent;
+            s.uri = ask.links.value(0);
+            req.sources << s;
+            req.uri = s.uri;
+            req.wantedFiles = ticked;
+            if (core()->transfers()->download(req).isEmpty())
+                mainWindow()->reportDownloadProblem(name, tr("The download could not be started."));
+        }, s_otherFilesHook);
+        return;
+    }
     QList<int> wanted;
     for (const BundleFile &f : t.torrentFiles)
         if (f.wanted)
@@ -1404,6 +1519,36 @@ void TransfersPage::showDownloadMenu(const QModelIndex &viewIndex, const QPoint 
     });
     find->setEnabled(!unfinished.isEmpty());
     selmenu::targets(find, unfinished);
+    // [iss-51] Force Reannounce: the rows that are torrents (trackers and the DHT asked now, minimum intervals kept);
+    // only shown when the selection holds a torrent
+    {
+        QStringList torrents, canAnnounce;
+        QString whyNot;
+        for (const QString &id : ids) {
+            QString why;
+            if (core()->transfers()->canForceReannounce(id, &why))
+                canAnnounce << id;
+            else if (!why.isEmpty() && whyNot.isEmpty())
+                whyNot = why;
+            if (!canAnnounce.contains(id) && why.isEmpty())
+                continue;   // not a torrent
+            torrents << id;
+        }
+        if (!torrents.isEmpty()) {
+            //: [iss-51] Transfers, menu of a torrent download (as in other BitTorrent programs): ask its trackers and the DHT for peers now
+            QAction *ra = menu->addAction(tr("Force Reannounce"), this, [this, canAnnounce] {
+                for (const QString &id : canAnnounce)
+                    core()->transfers()->forceReannounce(id);
+            });
+            ra->setObjectName(QStringLiteral("actForceReannounce"));
+            ra->setEnabled(!canAnnounce.isEmpty());
+            selmenu::targets(ra, canAnnounce);
+            //: [iss-51] tool tip of Force Reannounce. "minimum interval": the shortest time a tracker wants between two requests
+            ra->setToolTip(canAnnounce.isEmpty() ? tr("Cannot ask for peers now: %1").arg(coreText(whyNot))
+                                                 : tr("Ask the trackers of the torrent and the DHT for peers now. A tracker is asked when "
+                                                      "its minimum interval since the last request is over; the status line says what was done"));
+        }
+    }
     // [diag-1] the Connection Test, scrolled to this download (UI_SPEC 8.11)
     QAction *slow = menu->addAction(tr("Why Is This Slow?..."), this, [this, id = t.id] { ConnectionTestDialog::open(core(), this, id); });
     slow->setEnabled(!finished);
@@ -1479,12 +1624,7 @@ void TransfersPage::showDownloadMenu(const QModelIndex &viewIndex, const QPoint 
         files->setEnabled(!t.files.isEmpty());
         selmenu::oneRow(files, n);
     }
-    if (!t.isBundle && !t.torrentFiles.isEmpty()) {
-        // [bundle-1] one file of a torrent of several files: the other files of that torrent
-        QAction *other = menu->addAction(tr("Other Files Of This Torrent..."), this, [this, t] { selectOtherFiles(t); });
-        other->setObjectName(QStringLiteral("actOtherFiles"));
-        selmenu::oneRow(other, n);
-    }
+    addTorrentFilesEntry(menu, t, n);   // [bundle-1] [parent-files]
     QAction *dest = menu->addAction(n > 1 ? tr("Change Destination of %1...").arg(unfinished.size()) : tr("Change Destination..."), this,
                                     [this, unfinished, byIds] { changeDestination(byIds(unfinished)); });
     dest->setEnabled(!unfinished.isEmpty());
@@ -1661,6 +1801,8 @@ void TransfersPage::showSourceMenu(QMenu *menu, const QModelIndex &viewIndex, bo
     });
     bp->setEnabled(!pairs.isEmpty());
     selmenu::targetsAll(bp, addressable);
+    if (s.net == Net::BitTorrent && downloadIds.size() == 1)   // [parent-files] a BitTorrent source of a file of a torrent
+        addTorrentFilesEntry(menu, t, 1);
     menu->addSeparator();
     const bool hasUser = u.isValid() && s.net != Net::BitTorrent && s.net != Net::Http;
     const int ua = hasUser ? core()->users()->userActions(u) : 0;   // [iss-15] what the user's network offers

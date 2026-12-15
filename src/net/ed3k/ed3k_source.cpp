@@ -287,6 +287,9 @@ Ed3kSource::Ed3kSource(Node *n, SourceHub *hub, RateLimiter *limiter, std::share
         if (m_noHashes && m_hashRetryAt && t >= m_hashRetryAt) {   // BUSY's retry_after is over (H1)
             m_noHashes = false;
             m_hashRetryAt = 0;
+            const QPointer<Ed3kSource> self(this);
+            emit availabilityChanged();                        // [ed3k2-604] offers again what it holds
+            if (!self) return;
             askValuesAgain(t);
             if (!m_x) return;
         }
@@ -319,6 +322,13 @@ Ed3kSource::Ed3kSource(Node *n, SourceHub *hub, RateLimiter *limiter, std::share
             // Ready again once the next one has its slot (SourceHub::slotChanged)
             giveBack(Connecting, MX_TT("Waiting: another download of this user has the turn"));
             return;
+        }
+        // [ed3k-avail] source exchange: asked again on the open stream once 10 min have passed (12.1)
+        if (m_x && m_known && t - m_sourcesAskedAt >= 600 * Node::second()) {
+            FileRequestMsg more;
+            more.wantSources = kWantSources;
+            m_x->send(Msg::FileRequest, more.encode());
+            m_sourcesAskedAt = t;
         }
         const QPointer<Ed3kSource> self(this);
         verifyHeld();                                        // values another source brought
@@ -465,6 +475,16 @@ void Ed3kSource::judgeOthers()
         if (o) o->verifyHeld();
 }
 
+// [ed3k2-604] values of the file came: every source of it that waits after a hash BUSY offers more now
+void Ed3kSource::valuesCame()
+{
+    QList<QPointer<Ed3kSource>> waiting;
+    for (Ed3kSource *o : std::as_const(m_f->sources))
+        if (o->m_hashRetryAt) waiting << o;
+    for (const QPointer<Ed3kSource> &o : std::as_const(waiting))
+        if (o) emit o->availabilityChanged();
+}
+
 void Ed3kSource::leaveFinal()
 {
     if (m_f->finalBy == this) m_f->finalBy = nullptr;
@@ -493,6 +513,10 @@ QList<QPair<qint64, qint64>> Ed3kSource::available() const
         for (qint64 x = a / kBlock; x * kBlock < b; ++x)
             if (m_f->cv.contains(x)) add(x * kBlock, qMin(b, (x + 1) * kBlock));
     }
+    // [ed3k2-604] known, and nothing that may be asked now (no piece held, or none with values while it waits after a
+    // hash BUSY): said as such. An empty list is "not known yet", which the engine reads as the whole file: it asked
+    // ranges that askMore() gave back at once, thousands of times a second
+    if (l.isEmpty()) return nothingAvailable(m_f->size);
     return l;
 }
 
@@ -589,6 +613,8 @@ void Ed3kSource::startStream(QuicConn *c, Exchange *offer)
     FileRequestMsg m;
     m.root = m_f->root;                              // no `have`: not told (third audit, L4: empty is "holds nothing")
     m.brief = m_named;                               // size and name are known from an earlier stream
+    m.wantSources = kWantSources;                    // [ed3k-avail] source exchange (12.1)
+    m_sourcesAskedAt = Node::now();
     const PeerAddr own = m_node->ownAddr();
     if (!own.relays.isEmpty()) m.relays4 = packContacts(own.relays, false);
     m_x->send(Msg::FileRequest, m.encode());           // on an offer answered before: a later one, root ignored
@@ -702,6 +728,8 @@ bool Ed3kSource::onFrame(int type, const QByteArray &body)
             for (int i = 0; i < count; ++i) m_f->cv.insert(first + i, a.cvs.mid(i * 32, 32));
             m_f->valuesFrom.insert(m_peer.id);
             const QPointer<Ed3kSource> self(this);
+            valuesCame();
+            if (!self) return false;
             verifyHeld();
             if (!self) return false;
             askMore();
@@ -715,6 +743,8 @@ bool Ed3kSource::onFrame(int type, const QByteArray &body)
         if (m_hashCount >= m_hashMax) m_hashMax = qMin<qint64>(32000, 2 * m_hashMax);   // M-1: back up after BUSY
         m_hashFirst = -1;
         const QPointer<Ed3kSource> self(this);
+        valuesCame();
+        if (!self) return false;
         verifyHeld();
         if (!self) return false;
         askMore();
@@ -737,11 +767,19 @@ bool Ed3kSource::onFrame(int type, const QByteArray &body)
                 m_noHashes = true;
                 m_noValuesSince = 0;
                 m_hashFirst = -1;
+                // [ed3k2-604] said in the log (the resident's log could not show it), once a BUSY
+                qInfo().noquote() << "ed3k: a source is busy sending hash values; asks again in" << wait
+                                  << "s, offers no block without values until then";
                 const QPointer<Ed3kSource> self(this);
+                emit availabilityChanged();          // [ed3k2-604] it offers less now
+                if (!self) return false;
                 askMore();                           // gives back the ranges lacking values: available() leaves them out
                 if (!self || !m_x) return false;
-                setState(m_reqs.isEmpty() ? Ready : m_state,
-                         MX_TT("This user is busy sending hash values, asks again in %1").arg(wait >= 120 ? MX_TT("%1 min").num((wait + 59) / 60) : MX_TT("%1 s").num(wait)));
+                // [ed3k-avail] the authors' finding 2 on 6.02: queued (the slot taken back while the request was under
+                // way) it stays Queued; Ready made the engine ask it, fail with "not ready" and drop it after three times
+                if (m_slot)
+                    setState(m_reqs.isEmpty() ? Ready : m_state,
+                             MX_TT("This user is busy sending hash values, asks again in %1").arg(wait >= 120 ? MX_TT("%1 min").num((wait + 59) / 60) : MX_TT("%1 s").num(wait)));
                 return true;
             } else {                                 // L1: not held there; other parts may be (a partial source)
                 m_partsRefused.insert(m_hashFirst / s_partBlocks * s_partBlocks);
@@ -750,9 +788,11 @@ bool Ed3kSource::onFrame(int type, const QByteArray &body)
             askMore();
             return bool(m_x);
         }
-        if (m_lateFirst >= 0 && m_slot && (e.code == Err::NotFound || e.code == Err::Busy)) {
-            m_lateFirst = -1;                        // third audit, L2: the late answer to a request given up after
-            return true;                             // 30 s; the stream and the slot stay
+        // third audit, L2: the late answer to a request given up after 30 s; the stream and the slot stay. [ed3k-avail]
+        // the authors' finding 3: also while queued (it was read as a full queue, or NOT_FOUND as the file gone)
+        if (m_lateFirst >= 0 && (e.code == Err::NotFound || e.code == Err::Busy)) {
+            m_lateFirst = -1;
+            return true;
         }
         if (e.code == Err::Busy && !m_slot) {
             // a full queue, or back too early (12.5): not sooner than it says, 60 s when it says nothing (5.6)
@@ -769,9 +809,30 @@ bool Ed3kSource::onFrame(int type, const QByteArray &body)
     }
 }
 
+// [ed3k-avail] 12.1: "downloader validates FileStatus.sources with 10.3's sources checks": a Peer with an endpoint
+// or relay that is not acceptable is dropped whole (PeerAddr::from), one with neither is no source; never ourselves
+// nor the uploader that names them
+void Ed3kSource::takeNamed(const QList<PeerRec> &l)
+{
+    if (!m_node) return;
+    QList<PeerAddr> out;
+    QSet<QByteArray> ids;
+    for (const PeerRec &r : l) {
+        const PeerAddr p = PeerAddr::from(r, m_node->named());
+        if (!p.usable() || p.id == m_node->id() || p.id == m_peer.id || ids.contains(p.id) || out.size() >= 50) continue;
+        ids.insert(p.id);
+        out << p;
+    }
+    if (!out.isEmpty()) emit sourcesNamed(out);
+}
+
 void Ed3kSource::onStatus(const FileStatusMsg &s)
 {
     const QPointer<Ed3kSource> self(this);
+    if (!s.sources.isEmpty()) {
+        takeNamed(s.sources);
+        if (!self || !m_x) return;
+    }
     if (!m_known) {
         // [ed3k-1] every answer is a vote on the size for the engine (Download::noteSize, 12.3): this size or another
         if (s.size > 0 && s.size <= quint64(std::numeric_limits<qint64>::max()))

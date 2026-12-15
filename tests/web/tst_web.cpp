@@ -3,6 +3,7 @@
 // real (trimmed) samples, record → hit mapping, de-duplication, filters, and the plugin end to end
 // against a local fake HTTP server (streaming, timeouts, size cap, cancel, enable/disable).
 #include <QtCore/QDir>
+#include <QtCore/QElapsedTimer>
 #include <QtCore/QFile>
 #include <QtCore/QJsonArray>
 #include <QtCore/QJsonDocument>
@@ -62,6 +63,7 @@ class FakeHttp : public QObject {
 public:
     struct Route { int status = 200; QByteArray type = "application/json"; QByteArray body; int delayMs = 0; };
     QHash<QString, Route> routes;   // path (without query) → response
+    QHash<QString, QByteArray> extraHeaders;   // [small-604] path → header lines, each ending in \r\n
     // [iss-2] answers that depend on the query (pages): true = handled, *r filled
     std::function<bool(const QString &target, Route *r)> handler;
     QStringList requests;           // "METHOD /path?query"
@@ -93,11 +95,12 @@ public:
                     if (handler) handler(target, &r);
                     buf->clear();
                     QPointer<QTcpSocket> ps(s);
-                    QTimer::singleShot(r.delayMs, s, [ps, r] {
+                    const QByteArray extra = extraHeaders.value(target.section(QLatin1Char('?'), 0, 0));
+                    QTimer::singleShot(r.delayMs, s, [ps, r, extra] {
                         if (!ps) return;
                         QByteArray resp = "HTTP/1.1 " + QByteArray::number(r.status) + " X\r\nContent-Type: " + r.type
                                           + "\r\nContent-Length: " + QByteArray::number(r.body.size())
-                                          + "\r\nConnection: close\r\n\r\n" + r.body;
+                                          + "\r\n" + extra + "Connection: close\r\n\r\n" + r.body;
                         ps->write(resp);
                         ps->disconnectFromHost();
                     });
@@ -984,6 +987,35 @@ private slots:
         QCOMPARE(run.cuts.first().total, qint64(-1));
     }
 
+    // [search-1] NetworkPlugin::searchFull: the search's list is full across all networks; the page on its way still
+    // arrives, no index asks for a further page and the search ends with "more exist" at our limit
+    void pagingStopsOnSearchFull()
+    {
+        FakeHttp http;
+        http.handler = [](const QString &t, FakeHttp::Route *r) {
+            const bool first = t.contains(QLatin1String("page=1&"));
+            *r = {200, "application/json", pagedPage(t, 300, true), first ? 0 : 800};
+            return true;
+        };
+        PagedRun run(defsOf({pagedDef(http.base(), QStringLiteral("paged"), 5, 20, true)}));
+        run.search(1);
+        QTRY_COMPARE_WITH_TIMEOUT(http.requests.size(), 2, 5000);   // page 2 is on its way
+        QCOMPARE(run.hits.size(), 20);
+        run.plugin.searchFull(1);
+        QTRY_COMPARE_WITH_TIMEOUT(run.done, 1, 5000);
+        QTest::qWait(1500);
+        QCOMPARE(pagesAsked(http.requests), QStringList({QStringLiteral("1"), QStringLiteral("2")}));   // nothing after it
+        QCOMPARE(run.hits.size(), 40);                                // page 2 counted
+        QCOMPARE(run.cuts.size(), 1);
+        QCOMPARE(int(run.cuts.first().reason), int(SearchCut::OurLimit));
+        // the same search without it: all 5 pages
+        http.requests.clear();
+        run.hits.clear();
+        run.search(2);
+        QTRY_COMPARE_WITH_TIMEOUT(run.done, 2, 10000);
+        QCOMPARE(http.requests.size(), 5);
+    }
+
     void quotaHoldsWithTheHigherLimit()
     {
         // one fast index with 900 rows in pages of 300, one slow one: the fast one does not fill the
@@ -1102,7 +1134,8 @@ private slots:
         QCOMPARE(plugin.backend(QStringLiteral("json"))->health().state, BackendState::Ok);
         QCOMPARE(plugin.backend(QStringLiteral("rss"))->health().state, BackendState::Ok);
         QCOMPARE(plugin.backend(QStringLiteral("slow"))->health().state, BackendState::BackingOff);
-        QCOMPARE(plugin.backend(QStringLiteral("slow"))->health().lastError, QStringLiteral("timed out"));
+        QCOMPARE(plugin.backend(QStringLiteral("slow"))->health().lastError, QStringLiteral("timed out, not reachable from this connection"));
+        QCOMPARE(plugin.backend(QStringLiteral("slow"))->health().lastKind, FailKind::Unreachable);   // [small-604]
         QVERIFY(plugin.backend(QStringLiteral("huge"))->health().lastError.contains(QLatin1String("larger")));
         NetworkStatus st = plugin.status();
         QCOMPARE(st.state, ConnState::Connected);
@@ -1173,6 +1206,205 @@ private slots:
         q.id = 47;
         plugin.search(q);
         QVERIFY(done.wait(1000));
+    }
+
+    // [small-604] #52 the words of a failure say what can be known: not reachable from this connection, refused by
+    // the site or its bot protection, or an error of the site; the back-off grows to 6 hours
+    void failureWords()
+    {
+        TypedText w;
+        QCOMPARE(HttpIndexProvider::classifyFailure(QNetworkReply::OperationCanceledError, 0, {}, {}, &w), FailKind::Unreachable);
+        QCOMPARE(w.english(), QStringLiteral("timed out, not reachable from this connection"));
+        QCOMPARE(HttpIndexProvider::classifyFailure(QNetworkReply::HostNotFoundError, 0, {}, {}, &w), FailKind::Unreachable);
+        QCOMPARE(w.english(), QStringLiteral("name not found, not reachable from this connection"));
+        QCOMPARE(HttpIndexProvider::classifyFailure(QNetworkReply::SslHandshakeFailedError, 0, {}, {}, &w), FailKind::Unreachable);
+        QCOMPARE(HttpIndexProvider::classifyFailure(QNetworkReply::ConnectionRefusedError, 0, {}, {}, &w), FailKind::Unreachable);
+        // Cloudflare marks its challenge; DDoS-Guard names itself
+        QCOMPARE(HttpIndexProvider::classifyFailure(QNetworkReply::ContentAccessDenied, 403, "challenge", "cloudflare", &w), FailKind::Protected);
+        QCOMPARE(w.english(), QStringLiteral("HTTP 403, refused by the site's bot protection"));
+        QCOMPARE(HttpIndexProvider::classifyFailure(QNetworkReply::ContentAccessDenied, 403, {}, "ddos-guard", &w), FailKind::Protected);
+        QCOMPARE(HttpIndexProvider::classifyFailure(QNetworkReply::ContentAccessDenied, 403, {}, "cloudflare", &w), FailKind::Refused);
+        QCOMPARE(w.english(), QStringLiteral("HTTP 403, refused by the site"));
+        QCOMPARE(HttpIndexProvider::classifyFailure(QNetworkReply::UnknownContentError, 451, {}, {}, &w), FailKind::Refused);
+        QCOMPARE(w.english(), QStringLiteral("HTTP 451, blocked for legal reasons"));
+        QCOMPARE(HttpIndexProvider::classifyFailure(QNetworkReply::ServiceUnavailableError, 503, {}, "cloudflare", &w), FailKind::Broken);
+        QCOMPARE(w.english(), QStringLiteral("HTTP 503, error of the site"));
+        QCOMPARE(HttpIndexProvider::classifyFailure(QNetworkReply::UnknownContentError, 429, {}, {}, &w), FailKind::SlowDown);
+        QCOMPARE(w.english(), QStringLiteral("HTTP 429"));
+        QCOMPARE(SearchBackend::backoffSecs(1), qint64(30));
+        QCOMPARE(SearchBackend::backoffSecs(2), qint64(60));
+        QCOMPARE(SearchBackend::backoffSecs(7), qint64(1920));
+        QCOMPARE(SearchBackend::backoffSecs(11), qint64(6 * 3600));
+        QCOMPARE(SearchBackend::backoffSecs(500), qint64(6 * 3600));
+    }
+
+    // [small-604] #52 an index that failed is left out of searches (no search waits for it, a blocked index is not
+    // asked at every search); a probe asks it again when its back-off ends, and an answer brings it back
+    void failingIndexOutOfSearches()
+    {
+        FakeHttp http;
+        http.routes.insert(QStringLiteral("/good"), {200, "application/json", kData8, 0});
+        http.routes.insert(QStringLiteral("/blocked"), {200, "application/json", "[]", 3000});
+        http.routes.insert(QStringLiteral("/cf"), {403, "text/html", "<html>Just a moment...</html>", 0});
+        http.extraHeaders.insert(QStringLiteral("/cf"), "cf-mitigated: challenge\r\nServer: cloudflare\r\n");
+        const QString b = http.base();
+        const QByteArray defs = QStringLiteral(R"({"providers":[
+          {"id":"good","request":{"url":"%1/good?q={query}","probeQuery":"probe"},"limits":{"minIntervalMs":0},
+           "response":{"format":"json","fields":{"name":"name","infoHash":"info_hash","seeders":"seeders","size":"size"}}},
+          {"id":"blocked","request":{"url":"%1/blocked?q={query}","probeQuery":"probe"},"limits":{"minIntervalMs":0,"timeoutMs":600},
+           "response":{"format":"json","fields":{"name":"name","infoHash":"info_hash"}}},
+          {"id":"cf","request":{"url":"%1/cf?q={query}","probeQuery":"probe"},"limits":{"minIntervalMs":0},
+           "response":{"format":"json","fields":{"name":"name","infoHash":"info_hash"}}}
+        ]})").arg(b).toUtf8();
+        QTemporaryDir dir;
+        SimpleSettings settings;
+        settings.setValue(wkeys::ProbeOnStart, false);
+        PluginContext ctx;
+        ctx.settings = &settings;
+        ctx.dataDir = dir.path();
+        WebSearchPlugin plugin;
+        plugin.setBuiltinProviders(defs);
+        plugin.init(ctx);
+        plugin.start();
+        QSignalSpy done(&plugin, &NetworkPlugin::searchDone);
+        SearchQuery q;
+        q.id = 1;
+        q.text = QStringLiteral("big buck bunny");
+        QElapsedTimer t;
+        t.start();
+        plugin.search(q);
+        QVERIFY(done.wait(8000));
+        const qint64 firstMs = t.elapsed();
+        QVERIFY2(firstMs >= 500, qPrintable(QString::number(firstMs)));   // the first search waited for the time-out
+        SearchBackend *blocked = plugin.backend(QStringLiteral("blocked"));
+        SearchBackend *cf = plugin.backend(QStringLiteral("cf"));
+        QCOMPARE(blocked->health().lastKind, FailKind::Unreachable);
+        QCOMPARE(cf->health().lastKind, FailKind::Protected);
+        QCOMPARE(cf->health().lastError, QStringLiteral("HTTP 403, refused by the site's bot protection"));
+        const QList<ServerEntry> rows = plugin.servers();
+        QVERIFY2(rows.at(1).description.endsWith(QLatin1String("(timed out, not reachable from this connection)")), qPrintable(rows.at(1).description));
+        const PluginDiagnostics d = plugin.diagnostics();
+        bool sawAdvice = false;
+        for (const DiagItem &i : d.items)
+            if (i.id == QLatin1String("web.index.blocked")) sawAdvice = i.explain.contains(QLatin1String("cannot be reached from your connection"));
+        QVERIFY(sawAdvice);
+
+        // the back-off ended, but the route still does not answer: a search does not ask the two, and is not slowed
+        http.routes[QStringLiteral("/blocked")].delayMs = 3000;
+        http.requests.clear();
+        done.clear();
+        blocked->endBackoffForTest();
+        cf->endBackoffForTest();
+        q.id = 2;
+        t.start();
+        plugin.search(q);
+        QVERIFY(done.wait(5000));
+        QVERIFY2(t.elapsed() < 450, qPrintable(QString::number(t.elapsed())));
+        QVERIFY2(!http.requests.contains(QStringLiteral("GET /blocked?q=big%20buck%20bunny")), qPrintable(http.requests.join(QLatin1Char(' '))));
+        QVERIFY(!http.requests.contains(QStringLiteral("GET /cf?q=big%20buck%20bunny")));
+        QVERIFY(http.requests.contains(QStringLiteral("GET /good?q=big%20buck%20bunny")));
+        // ... the probe at the end of the back-off asks them, once each
+        QTRY_VERIFY_WITH_TIMEOUT(http.requests.contains(QStringLiteral("GET /cf?q=probe")), 3000);
+        QTRY_VERIFY_WITH_TIMEOUT(http.requests.contains(QStringLiteral("GET /blocked?q=probe")), 3000);
+        QTRY_COMPARE_WITH_TIMEOUT(blocked->health().consecutiveFailures, 2, 3000);   // failed again: a longer back-off
+        QVERIFY(blocked->isBackingOff());
+        QVERIFY(blocked->health().backoffUntil > QDateTime::currentDateTimeUtc().addSecs(50));
+
+        // the index answers again: the probe brings it back into searches
+        http.routes[QStringLiteral("/blocked")].delayMs = 0;
+        blocked->endBackoffForTest();
+        QTRY_COMPARE_WITH_TIMEOUT(blocked->health().state, BackendState::Ok, 3000);
+        http.requests.clear();
+        done.clear();
+        q.id = 3;
+        plugin.search(q);
+        QVERIFY(done.wait(5000));
+        QVERIFY(http.requests.contains(QStringLiteral("GET /blocked?q=big%20buck%20bunny")));
+        plugin.stop();
+    }
+
+    // [small-604] review: a computer without a connection makes every index fail as not reachable: that is our
+    // connection, so no back-off grows past 2 minutes and a search asks them all; the first answer brings the
+    // others' probes forward. An index that still fails while the others answer keeps the long back-off; a start
+    // (also a restart for a new adapter) asks every failing index once.
+    void offlineIsOurConnection()
+    {
+        FakeHttp http;
+        const QStringList ids{QStringLiteral("a"), QStringLiteral("b"), QStringLiteral("c")};
+        for (const QString &id : ids) http.routes.insert(QLatin1Char('/') + id, {200, "application/json", kData8, 3000});
+        const QString base = http.base();
+        QString list;
+        for (const QString &id : ids)
+            list += QStringLiteral(R"(%1{"id":"%2","request":{"url":"%3/%2?q={query}","probeQuery":"probe"},"limits":{"minIntervalMs":0,"timeoutMs":400},
+               "response":{"format":"json","fields":{"name":"name","infoHash":"info_hash","seeders":"seeders","size":"size"}}})")
+                        .arg(list.isEmpty() ? QString() : QStringLiteral(","), id, base);
+        const QByteArray defs = (QStringLiteral(R"({"providers":[)") + list + QStringLiteral("]}")).toUtf8();
+        QTemporaryDir dir;
+        SimpleSettings settings;
+        settings.setValue(wkeys::ProbeOnStart, false);
+        PluginContext ctx;
+        ctx.settings = &settings;
+        ctx.dataDir = dir.path();
+        WebSearchPlugin plugin;
+        plugin.setBuiltinProviders(defs);
+        plugin.init(ctx);
+        plugin.start();
+        QSignalSpy done(&plugin, &NetworkPlugin::searchDone);
+        SearchQuery q;
+        q.text = QStringLiteral("big buck bunny");
+        q.id = 1;
+        plugin.search(q);
+        QVERIFY(done.wait(8000));
+        // 12 rounds of probes that all fail: the back-off stays at 2 minutes at most
+        for (int round = 2; round <= 12; ++round) {
+            for (const QString &id : ids) plugin.backend(id)->endBackoffForTest();
+            for (const QString &id : ids)
+                QTRY_COMPARE_WITH_TIMEOUT(plugin.backend(id)->health().consecutiveFailures, round, 5000);
+        }
+        const QDateTime limit = QDateTime::currentDateTimeUtc().addSecs(121);
+        for (const QString &id : ids) {
+            const BackendHealth &h = plugin.backend(id)->health();
+            QCOMPARE(h.lastKind, FailKind::Unreachable);
+            QVERIFY2(h.backoffUntil.isValid() && h.backoffUntil <= limit,
+                     qPrintable(id + QLatin1Char(' ') + h.backoffUntil.toString(Qt::ISODate)));
+        }
+        // a search in between asks them all the same
+        http.requests.clear();
+        done.clear();
+        q.id = 2;
+        plugin.search(q);
+        QVERIFY(done.wait(8000));
+        for (const QString &id : ids)
+            QVERIFY2(http.requests.contains(QStringLiteral("GET /%1?q=big%20buck%20bunny").arg(id)), qPrintable(http.requests.join(QLatin1Char(' '))));
+
+        // the connection is back, but "c" stays blocked: the first answer brings the others' probes forward, at once
+        http.routes[QStringLiteral("/a")].delayMs = 0;
+        http.routes[QStringLiteral("/b")].delayMs = 0;
+        SearchBackend *c = plugin.backend(QStringLiteral("c"));
+        const int cFailures = c->health().consecutiveFailures;
+        http.requests.clear();
+        plugin.backend(QStringLiteral("a"))->endBackoffForTest();   // the 2 minutes are over for "a"
+        QTRY_VERIFY_WITH_TIMEOUT(!plugin.backend(QStringLiteral("a"))->isFailing(), 3000);
+        QTRY_VERIFY_WITH_TIMEOUT(!plugin.backend(QStringLiteral("b"))->isFailing(), 3000);
+        QVERIFY(http.requests.contains(QStringLiteral("GET /b?q=probe")));
+        QVERIFY(http.requests.contains(QStringLiteral("GET /c?q=probe")));
+        QTRY_COMPARE_WITH_TIMEOUT(c->health().consecutiveFailures, cFailures + 1, 3000);   // failed while the others answer
+        QVERIFY2(c->health().backoffUntil > QDateTime::currentDateTimeUtc().addSecs(3600), qPrintable(c->health().backoffUntil.toString(Qt::ISODate)));
+        // ... and is left out of searches beside the working ones
+        http.requests.clear();
+        done.clear();
+        q.id = 3;
+        plugin.search(q);
+        QVERIFY(done.wait(5000));
+        QVERIFY(http.requests.contains(QStringLiteral("GET /a?q=big%20buck%20bunny")));
+        QVERIFY(!http.requests.contains(QStringLiteral("GET /c?q=big%20buck%20bunny")));
+        // a start (the core restarts the networks for a new adapter or connection setting) asks it once
+        plugin.stop();
+        http.requests.clear();
+        plugin.start();
+        QTRY_VERIFY_WITH_TIMEOUT(http.requests.contains(QStringLiteral("GET /c?q=probe")), 3000);
+        QCOMPARE(http.requests.count(QStringLiteral("GET /c?q=probe")), 1);
+        plugin.stop();
     }
 
     void addAndRemoveServer()

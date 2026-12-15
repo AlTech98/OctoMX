@@ -477,6 +477,9 @@ inline constexpr K SuppressDangerousWarning{"transfers/suppressDangerousWarning"
 // [dl-1] defaults of the two order flags for new downloads (TransferService::setSequentialDownload ...)
 inline constexpr K SequentialDefault{"transfers/sequentialDefault"};
 inline constexpr K FirstLastDefault{"transfers/firstLastDefault"};
+// [ask-files] a torrent of several files started from the window (Search, Add Link..., a link from the system or
+// pasted or dropped) waits for the choice of its files when its file list is there; off: every file at once
+inline constexpr K AskTorrentFiles{"transfers/askTorrentFiles"};
 }
 
 namespace queue {
@@ -739,7 +742,7 @@ inline constexpr K SuspectText{"colors/suspectText"};
 inline constexpr K ThemeApplied{"colors/themeApplied"};
 }
 
-// [post-1] Help ▸ Check for Updates... and the automatic check at start (at most once a day)
+// [post-1] Help ▸ Check for Updates... and the automatic check at start (at most once a day; [res-1] also while running)
 namespace updates {
 inline constexpr K CheckAtStart{"updates/checkAtStart"};
 inline constexpr K Url{"updates/url"};                     // hidden: the releases/latest endpoint (tests use a local server)

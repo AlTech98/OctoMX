@@ -235,6 +235,31 @@ OctoMX, WinMX, BitTorrent, eD2k, eMule, Kad, Gnutella, OpenNap, Soulseek, I2P, D
 TLS, SOCKS, Tor, Big Buck Bunny, Ubuntu, Debian, et les noms de programmes (VLC, Lecteur Windows Media,
 Finder).
 
+## Publication des fichiers partagés (colonne "Publié", fenêtre "Où est-ce partagé ?")
+
+Les sept états sont des mots fixes, toujours les mêmes (colonne État, infobulles, comptes d'un dossier "%n
+confirmés"...). Seul "Confirmé" veut dire publié ; "Envoyé" et "Dans votre liste" ne se traduisent jamais
+par "publié".
+
+| Anglais | Français | Sens |
+|---|---|---|
+| Confirmed | Confirmé | des nœuds du réseau ont accusé réception du fichier |
+| Sent | Envoyé | remis à un serveur qui ne confirme rien |
+| In your list | Dans votre liste | dans la liste d'où l'on répond aux recherches |
+| Waiting | En attente | sera fait (hachage, tour dans une file) |
+| Off | Désactivé | réseau désactivé ou non connecté |
+| Not possible | Impossible | une règle écarte le fichier de ce réseau |
+| Not known | Inconnu | le réseau ne peut pas le dire |
+| Published (colonne) | Publié | |
+| Where Is This Shared? | Où est-ce partagé ? | |
+| not offered / not published / not seeding | non proposé / non publié / pas en partage | début des détails, en minuscules après "Réseau : " |
+| store (Kad, ed3k) | enregistrer, enregistrement | "enregistré sur %n nœuds" |
+| share list (Soulseek) | liste de partage | |
+| push proxy | push proxy | inchangé, comme ultrapeer |
+
+Les détails sont des fragments en minuscules, sans point final, après le nom du réseau et " : ".
+Deux nombres "%1 of %2" deviennent une étiquette : "annoncé aux trackers : %1 sur %2".
+
 ## Pluriels
 
 Le français a deux formes : singulier (0 et 1) et pluriel (2, 3 ...). Les messages avec `%n` les écrivent

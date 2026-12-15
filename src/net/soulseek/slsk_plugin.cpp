@@ -203,9 +203,10 @@ void SoulseekPlugin::login()
 {
     if (!m_started) return;
     m_retry.stop();
-    logout(LoggedOut, mx::TypedText());
+    logout(LoggedOut, mx::TypedText(), true);
     const QString user = setting(keys::soulseek::UserName), pass = setting(keys::soulseek::Password);
     if (!accountConfirmed()) {   // whoever starts us: the user's Log In decides about the account
+        m_uploads->wentOffline();   // [share-gnut] no login follows by itself
         m_login = NeedsAccount;
         m_stateText.clear();
         emitStatus();
@@ -267,8 +268,9 @@ void SoulseekPlugin::login()
 }
 
 // Ends the server connection and everything that depends on it.
-void SoulseekPlugin::logout(LoginState next, const mx::TypedText &text)
+void SoulseekPlugin::logout(LoginState next, const mx::TypedText &text, bool reconnect)
 {
+    const LoginState was = m_login;
     m_loginTimer.stop();
     m_retry.stop();
     if (m_sock) {
@@ -292,7 +294,19 @@ void SoulseekPlugin::logout(LoginState next, const mx::TypedText &text)
     m_toldLevel = -1;
     m_toldRoot.clear();
     m_toldAt = -100000;
+    m_countsLogged[0] = m_countsLogged[1] = 0xffffffffu;   // [share-gnut] said again after the next login
     m_pierces.clear();
+    // [share-gnut] before the waits end: an upload being asked or dialled goes back to its place, not one try down.
+    // A lost server connection does not end the uploads: their file connections are the users' own, and the
+    // queue is the order in which they asked (before, every row ended with "Not logged in to Soulseek")
+    if (m_started && (reconnect || next == WaitingRetry)) {
+        const QPair<int, int> kept = m_uploads->serverLost();
+        if (kept.first + kept.second > 0 && was == LoggedIn)
+            log(QStringLiteral("server connection lost: %1 uploads go on, %2 queued keep their places")
+                    .arg(QString::number(kept.first), QString::number(kept.second)));
+    } else {
+        m_uploads->wentOffline();
+    }
     const auto waits = m_waits.values();
     for (Wait *w : waits)
         if (m_waits.key(w, 0) != 0) finishWait(w, nullptr, MX_TR("not logged in to Soulseek"));
@@ -303,7 +317,6 @@ void SoulseekPlugin::logout(LoginState next, const mx::TypedText &text)
     m_addr.clear();
     m_answering = 0;
     m_searches.clear();
-    m_uploads->wentOffline();
     const auto src = m_sources;
     for (SlskSource *s : src) s->wentOffline();
     const auto br = m_browses;
@@ -531,6 +544,7 @@ void SoulseekPlugin::sendPrivateMessage(const mx::UserRef &to, const QString &te
 void SoulseekPlugin::setSharedFiles(const QList<mx::SharedFile> &files)
 {
     m_shared = files;
+    m_sharedRoots = m_ctx.library ? m_ctx.library->sharedFolderPaths() : QStringList();   // [share-gnut]
     m_sharesDirty = true;
     if (m_login == LoggedIn || m_login == LoggingIn || m_login == Connecting) buildShares();   // else the next login does it
 }
@@ -543,7 +557,10 @@ bool SoulseekPlugin::setUploadPriority(const QString &id, int p) { return m_uplo
 void SoulseekPlugin::tick()
 {
     const qint64 now = m_clock.elapsed();
-    if (m_login != LoggedIn) return;
+    if (m_login != LoggedIn) {
+        if (m_started) m_uploads->tick();   // [share-gnut] uploads kept while the server is away go on and are watched
+        return;
+    }
     if (now - m_lastPing > 5 * 60 * 1000) {
         m_lastPing = now;
         sendServer(srv::ServerPing);
@@ -587,9 +604,10 @@ void SoulseekPlugin::tick()
         }
     const QStringList who = m_whois.keys();
     for (const QString &u : who) if (now - m_whois.value(u).at > 20000) finishWhois(u, m_whois.value(u).stats ? QString() : MX_TR("The user did not answer"));
-    if (m_seenSearches > 0) {
-        emit incomingSearches(m_seenSearches);
-        m_seenSearches = 0;
+    if (now - m_answerLoggedAt >= 60000) logAnswerSummary();   // [share-gnut]
+    if (m_answeredSearches > 0) {
+        emit incomingSearches(m_answeredSearches);
+        m_answeredSearches = 0;
     }
     m_uploads->tick();
     const auto src = m_sources;

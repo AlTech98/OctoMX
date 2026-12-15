@@ -22,6 +22,8 @@
 #include <functional>
 #include <QtWidgets/QTreeView>
 
+#include "ui/kit/text_filter.h"   // [search-1] TextFilter
+
 class QMenu;
 class QLineEdit;
 
@@ -201,11 +203,17 @@ private:
     QList<int> m_defaultHidden;
     bool m_layoutTouched = false;       // order / visibility changed by the user
     void applyFilter();
+    void filterTick();                                                          // [search-1]
+    void filterRows(const QModelIndex &parent, int first, int last);            // [search-1]
+    bool filterRow(const TextFilter &filter, const QModelIndex &idx, bool parentMatched);   // [search-1]
+    void finishFilter(int shown, int total);                                    // [search-1]
     void layoutFilterBar();
     void ensureFilterSetup();
     bool m_filterSetup = false;
     bool m_externalFilter = false;
     bool m_rowsFiltered = false;         // rows may be hidden by the filter
+    bool m_filterFull = false;           // [search-1] the next filterTick() looks at every row (text changed, reset)
+    TextFilter m_filterQuery;            // [search-1] m_filterText as applyFilter() last read it
     QList<int> m_filterColumns;
     int m_filterTotal = 0;
     std::function<void()> m_findHandler;

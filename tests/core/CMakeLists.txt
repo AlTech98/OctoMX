@@ -27,6 +27,8 @@ mx_core_test(tst_database)
 mx_core_test(tst_library)
 mx_core_test(tst_hashing)          # [hash-1] background hashing: pause, limit, giving way, never twice
 mx_core_test(tst_search)
+mx_core_test(tst_parent_files_core)   # [parent-files] the file list of any torrent
+mx_core_test(tst_search_scale)   # [search-1] the merger with many results: the same rows as before, a cost per hit
 mx_core_test(tst_network)
 mx_core_test(tst_ratelimiter)
 if(TEST core_ratelimiter)
@@ -37,6 +39,10 @@ mx_core_test(tst_realcore)
 mx_core_test(tst_memory_watch)  # [iss-11] the memory line, the state file, "Last stop" in the problem report
 mx_core_test(tst_legacy_names)   # [ren-1] legacy profiles, database, download folder, settings
 mx_core_test(tst_upload_rows)    # [up-1] how an upload row ends: Complete only for the whole file
+mx_core_test(tst_publish_view)   # [pubview] where each shared file is really published
+if(TARGET tst_publish_view)
+    set_tests_properties(core_publish_view PROPERTIES TIMEOUT 900)   # 34 s of processor time; over 120 s on a slow Intel Mac
+endif()
 mx_core_test(tst_set1_core)     # [set-1] the settings the core reads, each with its effect
 if(TARGET tst_set1_core)
     target_link_libraries(tst_set1_core PRIVATE Qt6::Network)

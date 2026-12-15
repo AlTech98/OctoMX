@@ -8,6 +8,8 @@
 #include <QtCore/QHash>
 #include <QtCore/QList>
 #include <QtCore/QMetaType>
+#include <QtCore/QPair>
+#include <QtCore/QSet>
 
 #include "mx/typed_text.h"
 #include <QtCore/QString>
@@ -47,6 +49,27 @@ struct DiagGroup {
     QList<DiagItem> items;
 };
 
+// [res-1] What names this network and this computer, as the core knows it when it builds the report: with
+// "Hide my IP addresses" (diag/hideAddresses) NetworkRedactor replaces these wherever they stand.
+struct DiagPrivateValues {
+    QStringList ownAddresses;      // this computer's addresses (every adapter, IPv6 and link-local too)
+    QStringList routerAddresses;   // the default gateway and every router that answered
+    QStringList routerNames;       // the routers' names, makers and models, as they tell them
+    QStringList routerUrls;        // UPnP description and control addresses
+    QStringList adapterNames;      // adapter names that are not plain system names (genericAdapterName())
+    QStringList hostNames;         // this computer's name
+};
+
+// [fw-ui] A connected network that others cannot reach from the internet although it shares files there, as the
+// Networks pages say it (DiagnosticsService::reachNotes; the words come from the Connection Test's rules,
+// src/core/diag/diag_rules.h, so the report and the pages say the same).
+struct ReachNote {
+    Net       net = Net::Unknown;
+    ShownText rowWords;    // added to the network's row ("firewalled"); empty where the row says it already (LowID)
+    ShownText tip;         // what it means for others getting your files, and what to do
+    ShownText clause;      // a few words for a list ("Kad not at all (no buddy yet)")
+};
+
 struct DiagReport {
     QDateTime generated;
     QString   version;     // MX_VERSION_STRING
@@ -61,6 +84,7 @@ struct DiagReport {
     int       testPercent = 0;
     QString   testStep;
     QDateTime lastTest;    // invalid = never run in this session
+    DiagPrivateValues privateValues;   // [res-1] for NetworkRedactor
 };
 
 // Masks public IP addresses in text consistently (the first public address becomes "ext-1", the
@@ -79,7 +103,31 @@ enum class AddressKind : int { Invalid = 0, Loopback, Private, LinkLocal, Carrie
 AddressKind classifyAddress(const QString &address);
 bool isPublicAddress(const QString &address);
 
-// The self-contained plain-text report (Copy Report / Save Report / mxcli diag).
+// [res-1] "Hide my IP addresses": the one rule for the Connection Test window, Copy Report and Save Report, applied
+// to the whole text (so a line added later cannot miss it). Replaced, the same value by the same placeholder:
+//   every IPv4 / IPv6 address but loopback, unspecified, multicast and broadcast ones: this computer's pc-1, pc-2 ...,
+//   a router's or the gateway's router-1 ..., any other public one ext-1 ..., any other one lan-1 ...;
+//   MAC addresses mac-1 ...; the known names (DiagPrivateValues; this computer's name and addresses are always
+//   known): router-name-1 ..., router-url-1 ..., adapter-1 ..., host-1 ...;
+//   a home folder in a path (/home/x, /Users/x, C:\Users\x and the own one wherever it is): ~
+class NetworkRedactor {
+public:
+    explicit NetworkRedactor(const DiagPrivateValues &known = {});
+    QString redact(const QString &text);
+
+private:
+    QString placeholder(const QString &kind, const QString &value);
+    QList<QPair<QString, QString>> m_known;   // value, kind; longest first
+    QSet<QString> m_own, m_routers;           // QHostAddress::toString() forms
+    QStringList m_homes;                      // the own home folder, both kinds of slash
+    QHash<QString, QString> m_given;          // kind + value -> placeholder
+    QHash<QString, int> m_counts;             // kind -> numbers given
+};
+// [res-1] a name the system gives an adapter by itself ("Ethernet 2", "Wi-Fi", "eth0", "wlp3s0", "en0", "wg0",
+// "vEthernet (WSL)"): kept by NetworkRedactor; any other (a name the user gave it) is replaced
+bool genericAdapterName(const QString &name);
+
+// The self-contained plain-text report (Copy Report / Save Report / mxcli diag); hideAddresses: NetworkRedactor.
 QString diagReportText(const DiagReport &r, bool hideAddresses);
 // The group / item a UI should select for a download ("Why Is This Slow?").
 QString diagGroupIdForDownload(const QString &transferId);

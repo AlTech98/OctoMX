@@ -324,7 +324,7 @@ QList<SettingDef> buildSchema()
     B.b(ed2k::Enabled, true, "Enable eD2k (eDonkey servers)");
     B.port(ed2k::TcpPort, 4662, "eD2k TCP port");
     B.port(ed2k::UdpPort, 4672, "eD2k UDP port");
-    B.s(ed2k::ServerListUrl, QStringLiteral("http://upd.emule-security.org/server.met"), "Server list URL");
+    B.s(ed2k::ServerListUrl, QStringLiteral("https://upd.emule-security.org/server.met"), "Server list URL");   // [small-604] #56 https
     B.b(ed2k::AutoUpdateServerList, true, "Update the server list at startup");
     B.b(ed2k::AutoConnect, true, "Connect to a server automatically");
     B.b(ed2k::Reconnect, true, "Reconnect when the connection is lost");
@@ -349,7 +349,7 @@ QList<SettingDef> buildSchema()
     // ---- Kad
     B.b(kad::Enabled, true, "Enable Kad (serverless eD2k)");
     B.port(kad::UdpPort, 4672, "Kad UDP port (may equal the eD2k UDP port)"); B.hide();   // [net-2] Kad uses the eD2k UDP socket: off the UI
-    B.s(kad::NodesDatUrl, QStringLiteral("http://upd.emule-security.org/nodes.dat"), "nodes.dat URL");
+    B.s(kad::NodesDatUrl, QStringLiteral("https://upd.emule-security.org/nodes.dat"), "nodes.dat URL");   // [small-604] #56 https
     B.sl(kad::BootstrapNodes, QStringList(), "Kad bootstrap nodes (host:port)");
     B.b(kad::AutoBootstrap, true, "Bootstrap automatically from nodes.dat");
     B.b(kad::StoreIndex, true, "Store what other Kad nodes publish to us");
@@ -570,6 +570,7 @@ QList<SettingDef> buildSchema()
     B.b(transfers::StartPaused, false, "Add new downloads paused");
     B.b(transfers::SequentialDefault, false, "Download new files in sequential order");   // [dl-1] qBittorrent: off
     B.b(transfers::FirstLastDefault, false, "Download first and last pieces of new files first");
+    B.b(transfers::AskTorrentFiles, true, "Ask which files to download of a torrent of several files");   // [ask-files]
     B.b(transfers::ConfirmCancel, true, "Confirm before cancelling a download"); B.hide();   // [ui-j] the Remove question took its place
     B.e(transfers::RemoveAction, QStringLiteral("ask"), L({"ask", "keep", "delete"}), "When a download is removed from the list",   // [ui-j]
         L({"Ask what to do with the file", "Keep the file", "Delete the file too"}));
@@ -874,7 +875,7 @@ QList<SettingDef> buildSchema()
     const QString updateModeDefault = QStringLiteral("auto");
 #endif
     B.e(updates::Mode, updateModeDefault, L({"auto", "ask", "notify", "off"}), "New versions",
-        L({"Install updates automatically", "Ask before downloading", "Only tell me", "Do not check at start"}));
+        L({"Install updates automatically", "Ask before downloading", "Only tell me", "Do not check automatically"}));   // [res-1]
     B.b(updates::ModeMigrated, false, "Update mode migrated from checkAtStart");
     B.hide();
     B.s(updates::LatestSeen, QString(), "Latest release seen by the update check");

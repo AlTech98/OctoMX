@@ -61,7 +61,36 @@ QJsonObject OverlayPlugin::fileToJson(const SharedFile &f, bool withPath) const
     o[QStringLiteral("m")] = static_cast<int>(f.type == MediaType::Any ? mediaTypeForFileName(f.name) : f.type);
     const QJsonObject h = hashesToJson(f.hashes);
     if (!h.isEmpty()) o[QStringLiteral("h")] = h;
+    // [iss-47] round 3: its torrent, while it is seeded as one (not in "h": a receiver before 6.02 would take it as the
+    // file's own identity and download the torrent instead of the file)
+    if (const QByteArray bt = seedBtih(f); bt.size() == 20) o[QStringLiteral("bt")] = QString::fromLatin1(bt.toHex());
     return o;
+}
+
+void OverlayPlugin::setLibrarySeeds(const QHash<QString, QByteArray> &seeds)
+{
+    m_seedBtih = seeds;
+    m_seedBtihs.clear();
+    for (const QByteArray &b : seeds) m_seedBtihs.insert(b);
+    for (HashLink &l : m_hashLinks) {   // links to them are ours from now on (kept: also after a restart while paused)
+        if (l.seed || l.h.btih.isEmpty() || !m_seedBtihs.contains(l.h.btih)) continue;
+        l.seed = true;
+        m_hashLinksDirty = true;
+    }
+}
+
+// [iss-47] round 3: an answer that names the torrent of the file ("bt"): one more source of the same download, a
+// BitTorrent one. A hint only, as a hash link is: the download checks the torrent's pieces against its data, or lets the
+// torrent judge while it holds nothing (Download::tryPromote)
+void OverlayPlugin::addTorrentHint(SearchSource *out, const QJsonObject &o, const QString &name, qint64 size) const
+{
+    const QByteArray bt = QByteArray::fromHex(jStr(o, "bt", 40).toLatin1());
+    if (bt.size() != 20) return;
+    FileHashes h;
+    h.btih = bt;
+    out->net = Net::BitTorrent;
+    out->uri = h.toMagnet(name, size);
+    out->extra.insert(QStringLiteral("hint"), true);
 }
 
 void OverlayPlugin::setSharedFiles(const QList<SharedFile> &files)
@@ -76,6 +105,9 @@ void OverlayPlugin::useShared(const QList<SharedFile> &files)
     m_shared = files.mid(0, kMaxShared);
     m_sharedLower.clear();
     m_sharedLower.reserve(m_shared.size());
+    m_sharedPaths.clear();
+    for (const SharedFile &f : std::as_const(m_shared))
+        m_sharedPaths.insert(f.path);
     for (const SharedFile &f : m_shared)
         m_sharedLower << (f.name.isEmpty() ? QFileInfo(f.path).fileName() : f.name).toLower();
     m_haveSharedList = true;
@@ -93,6 +125,20 @@ void OverlayPlugin::useShared(const QList<SharedFile> &files)
     for (UploadSession *s : std::as_const(gone))
         closeUpload(s, QStringLiteral("unshared"), true, TransferState::Error, MX_TT("Stopped: the file is no longer shared"));
     if (m_running && before != m_shared.size() && nowMs() - m_lastPresenceMs > 5000) announcePresence();
+}
+
+// [pubview] the OctoMX network has no index of its own: a file is in the list searches are answered from, or not
+// (the core says "only over I2P" itself). Nobody confirms anything, so InOurList is the strongest state.
+PublishInfo OverlayPlugin::publishInfo(const SharedFile &f) const
+{
+    if (m_sharedPaths.contains(f.path))
+        return PublishInfo::make(Net::Overlay, PublishState::InOurList);
+    if (m_haveSharedList && m_shared.size() >= kMaxShared) {
+        PublishInfo i = PublishInfo::make(Net::Overlay, PublishState::NotPossible, PublishReason::OverlayOverLimit);
+        i.args << kMaxShared;
+        return i;
+    }
+    return PublishInfo::make(Net::Overlay, PublishState::NotKnown);   // not in the last list the library gave yet
 }
 
 // ------------------------------------------------------------------------------------ search
@@ -169,7 +215,6 @@ void OverlayPlugin::onSearchEnvelope(const QString &uid, const QJsonObject &b)
     if (m_users[uid].addrs.isEmpty()) m_users[uid].addrs = addrs;
 
     if (t == QLatin1String("q")) {
-        Q_EMIT incomingSearches(1);   // [glue-2] SPM figure
         if (isIgnoredUser(uid)) return;   // [net-3] an ignored user finds nothing of ours
         const QStringList words = queryWords(jStr(b, "text", 256));
         if (words.isEmpty()) return;
@@ -197,6 +242,7 @@ void OverlayPlugin::onSearchEnvelope(const QString &uid, const QJsonObject &b)
         a[QStringLiteral("total")] = totalSlots();
         rememberAnswer(node, a);   // [bw-2] sent again if the link moves
         sendToNode(node, a, addrs);
+        Q_EMIT incomingSearches(1);   // [glue-2] SPM figure; [res-1] a search answered with our files, not one seen
         return;
     }
     if (t == QLatin1String("src_q") || t == QLatin1String("hl_q")) {
@@ -221,6 +267,7 @@ void OverlayPlugin::onSearchEnvelope(const QString &uid, const QJsonObject &b)
                 a[QStringLiteral("v")] = kWireVersion;
                 a[QStringLiteral("qid")] = qid;
                 a[QStringLiteral("h")] = hashesToJson(f.hashes);
+                if (const QByteArray bt = seedBtih(f); bt.size() == 20) a[QStringLiteral("bt")] = QString::fromLatin1(bt.toHex());   // [iss-47] round 3
                 a[QStringLiteral("size")] = static_cast<double>(f.size);
                 a[QStringLiteral("n")] = f.name;
                 a[QStringLiteral("name")] = m_displayName;
@@ -311,6 +358,9 @@ void OverlayPlugin::onHits(const QString &nodeId, const QJsonObject &o)
         src.totalSlots = static_cast<int>(qBound(qint64(-1), jInt(o, "total", -1), qint64(1000)));
         src.extra.insert(QStringLiteral("node"), nodeId);
         h.sources << src;
+        SearchSource bt;   // [iss-47] round 3
+        addTorrentHint(&bt, f, h.fileName, h.size);
+        if (bt.net == Net::BitTorrent) h.sources << bt;
         hits << h;
     }
     if (hits.isEmpty()) return;
@@ -387,7 +437,11 @@ void OverlayPlugin::onSources(const QString &nodeId, const QJsonObject &o)
         req->h.mergeFrom(all);
         Q_EMIT hashesLearned(downloadId, all);
     }
-    Q_EMIT sourcesFound(downloadId, {src});
+    QList<SearchSource> found{src};
+    SearchSource bt;   // [iss-47] round 3: the torrent this user seeds the file as
+    addTorrentHint(&bt, o, req->name, req->size > 0 ? req->size : size);
+    if (bt.net == Net::BitTorrent) found << bt;
+    Q_EMIT sourcesFound(downloadId, found);
 }
 
 // -------------------------------------------------------------------------------- hash links
@@ -396,6 +450,10 @@ bool OverlayPlugin::lookupLocal(const FileHashes &h, qint64 size, FileHashes *al
     for (const SharedFile &f : m_shared) {
         if (!f.hashes.matches(h) || (size > 0 && f.size != size)) continue;
         *all = f.hashes;
+        if (const QByteArray bt = seedBtih(f); bt.size() == 20 && (all->btih.isEmpty() || all->btih == bt)) {   // [iss-47] round 3
+            all->btih = bt;
+            all->btFileIndex = -1;   // a single-file torrent: torrent == file
+        }
         *outSize = f.size;
         *name = f.name;
         return true;
@@ -414,6 +472,13 @@ bool OverlayPlugin::lookupLocal(const FileHashes &h, qint64 size, FileHashes *al
         const HashLink &l = m_hashLinks[i];
         if (!l.h.matches(h) || (size > 0 && l.size > 0 && l.size != size)) continue;
         *all = l.h;
+        // [iss-47] round 3: a link to a torrent of our library names it only while we seed it (paused, library seeding
+        // off, the file not shared or its folder away: the other hashes only)
+        if (l.seed && !all->btih.isEmpty() && !m_seedBtihs.contains(all->btih)) {
+            all->btih.clear();
+            all->btFileIndex = -1;
+            if (hashKinds(*all) < 2) continue;
+        }
         *outSize = l.size;
         *name = l.name;
         return true;
@@ -483,12 +548,46 @@ void OverlayPlugin::publishHashLinks(const FileHashes &all, qint64 size, const Q
 {
     if (hashKinds(all) < 2 || hiddenMode()) return;
     cacheHashLink(all, size, name);
-    if (!m_running || !setting(QString(keys::overlay::ShareHashLinks), true).toBool()) return;
+    if (!setting(QString(keys::overlay::ShareHashLinks), true).toBool()) return;
+    // [iss-47] B11 nobody would hear it now: held until users are here (it was kept here, but never sent)
+    if (!m_running || m_hlUsersSinceMs == 0 || nowMs() - m_hlUsersSinceMs < 2000) {
+        const QByteArray key = all.btih + all.ed2k + all.sha1;
+        if (m_hlHeld.size() < kMaxHashLinks && !m_hlHeldKeys.contains(key)) {
+            m_hlHeldKeys.insert(key);
+            m_hlHeld << HashLink{all, size, name, nowMs()};
+        }
+        return;
+    }
+    sendHashLink(all, size, name);
+}
+
+void OverlayPlugin::sendHashLink(const FileHashes &all, qint64 size, const QString &name)
+{
     QJsonObject b = newBody("hl_pub");
     b[QStringLiteral("h")] = hashesToJson(all);
     b[QStringLiteral("size")] = static_cast<double>(size);
     b[QStringLiteral("n")] = cleanText(name, 256);
     publishSigned(QString::fromLatin1(kTopicHashLinks), b);
+}
+
+// [iss-47] B11 a few at a time (8 every 250 ms: 1,200 shared files seeded as torrents take 38 s)
+void OverlayPlugin::sendHeldHashLinks()
+{
+    if (hiddenMode() || !setting(QString(keys::overlay::ShareHashLinks), true).toBool()) {
+        m_hlHeld.clear();
+        m_hlHeldKeys.clear();
+        return;
+    }
+    for (int i = 0; i < 8 && !m_hlHeld.isEmpty(); ++i) {
+        const HashLink l = m_hlHeld.takeFirst();
+        m_hlHeldKeys.remove(l.h.btih + l.h.ed2k + l.h.sha1);
+        sendHashLink(l.h, l.size, l.name);
+        ++m_hlHeldSent;
+    }
+    if (m_hlHeld.isEmpty()) {
+        qCInfo(lcOverlay) << "hash links held until other users were here sent:" << m_hlHeldSent;
+        m_hlHeldSent = 0;
+    }
 }
 
 void OverlayPlugin::onHashLinkPublish(const QJsonObject &b)
@@ -516,6 +615,7 @@ void OverlayPlugin::loadHashLinks()
         l.size = jInt(o, "s", 0);
         l.name = jStr(o, "n", 256);
         l.lastMs = jInt(o, "t", 0);
+        l.seed = jBool(o, "o", false);   // [iss-47] round 3
         if (hashKinds(l.h) >= 2) m_hashLinks << l;
         if (m_hashLinks.size() >= kMaxHashLinks) break;
     }
@@ -531,6 +631,7 @@ void OverlayPlugin::saveHashLinks()
         o[QStringLiteral("s")] = static_cast<double>(l.size);
         if (!l.name.isEmpty()) o[QStringLiteral("n")] = l.name;
         o[QStringLiteral("t")] = static_cast<double>(l.lastMs);
+        if (l.seed) o[QStringLiteral("o")] = true;   // [iss-47] round 3
         arr << o;
     }
     QDir().mkpath(m_dataDir);

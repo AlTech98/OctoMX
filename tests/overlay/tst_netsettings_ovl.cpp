@@ -202,6 +202,7 @@ private slots:
     void overlayShareHashLinksAnswersAndGossip();
     void ratsListenPortAndBootstrapPeers();
     void ratsSafeSearchAndMaxResults();
+    void ratsSearchFullAsksNoLaterPeer();   // [search-1]
     void ratsMaxPeersCapsInboundLinks();
     void ratsDhtPortIsTheDhtSource();
     void ratsStuckSaysWhy();   // [iss-7]
@@ -480,6 +481,37 @@ void TstNetSettingsOvl::ratsSafeSearchAndMaxResults()
     run(4);
     QCOMPARE(hitNames(hits, 4).size(), 31);
     QVERIFY(cutFor(4).source.isEmpty());
+}
+
+// [search-1] NetworkPlugin::searchFull: the search's list is full; a rats-search peer met later is not asked (one met
+// while the search runs is asked otherwise: peers trickle in)
+void TstNetSettingsOvl::ratsSearchFullAsksNoLaterPeer()
+{
+    FakeRats first;
+    first.answers << torrent(1, QStringLiteral("Big Buck Bunny 720p"));
+    QVERIFY(first.start());
+    RatsClient c;
+    c.settings.setValue(QStringLiteral("rats/bootstrapPeers"), QStringList{first.addr()});
+    c.start();
+    QVERIFY(waitFor([&] { return c.peers() == 1; }, 10000));
+    QTest::qWait(500);   // the plugin has seen the link
+    const QString clientAddr = QStringLiteral("127.0.0.1:%1").arg(c.plugin->node()->listenPort());
+    auto laterAsked = [&](quint32 id, bool full) {
+        const int before = int(first.queries.size());
+        c.plugin->search(bunnyQuery(id));
+        if (!waitFor([&] { return int(first.queries.size()) > before; }, 5000)) return -1;
+        if (full) c.plugin->searchFull(id);
+        FakeRats later;
+        if (!later.start()) return -2;
+        later.node.connectTo(clientAddr);
+        if (!waitFor([&] { return !later.peers.isEmpty(); }, 10000)) return -3;
+        QTest::qWait(1500);   // the plugin has seen the link and sent what it sends
+        const int asked = int(later.queries.size());
+        c.plugin->cancelSearch(id);
+        return asked;
+    };
+    QCOMPARE(laterAsked(1, false), 1);
+    QCOMPARE(laterAsked(2, true), 0);
 }
 
 // rats/maxPeers: rats-search peers that dial us, at most that many; the default 30 takes all four

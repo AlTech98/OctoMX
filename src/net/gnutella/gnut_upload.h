@@ -43,6 +43,12 @@ public:
     virtual void reportUpload(const mx::TransferInfo &t) = 0;
     virtual void reportUploadFinished(const QString &id) = 0;
     virtual void noteIncomingHttp(const HostPort &peer, const QString &what) = 0;   // log / stats
+    // [share-gnut] per-file traces: a request for a shared file, bytes of it written to the downloader
+    virtual void noteFileRequest(const mx::SharedFile &f) { Q_UNUSED(f) }
+    virtual void noteFileBytes(const mx::SharedFile &f, qint64 bytes) { Q_UNUSED(f) Q_UNUSED(bytes) }
+    // [share-gnut] round 2: the downloader is ourselves (its X-Node is one of our endpoints, its
+    // X-FW-Node-Info names our GUID): not served
+    virtual bool isSelf(const HostPort &a, const QByteArray &guid) const { Q_UNUSED(a) Q_UNUSED(guid) return false; }
 };
 
 class UploadSession : public QObject {

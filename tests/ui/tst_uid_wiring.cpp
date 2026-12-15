@@ -259,6 +259,14 @@ private slots:
         QTRY_COMPARE(bar->fields().value(0), t->statusFields().value(0));
         QCOMPARE(bar->fieldTips().value(0), tip);
         QCOMPARE(bar->fieldTipAt(QPoint(S(8), bar->height() / 2)), tip);
+        // [search-1] the search's own list was full (search/maxResults): how many files the networks found in all
+        t = runSearch(QStringLiteral("ubuntu linux"));
+        QTRY_VERIFY(!t->isRunning());
+        t->flushPending();
+        const int k = t->model()->hitCount();
+        QVERIFY(k > 0);
+        QCOMPARE(t->statusFields().value(0), QStringLiteral("Showing the first %1 of 23412 results: add a word to see others").arg(k));
+        QTRY_COMPARE(bar->fields().value(0), t->statusFields().value(0));
     }
 
     void suspectHitsFlagged()

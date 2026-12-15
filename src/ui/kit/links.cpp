@@ -37,7 +37,8 @@ QString ed3kLinkOf(const SearchHit &h)
 QString magnetLinkOf(const SearchHit &h)
 {
     for (const SearchSource &s : h.sources)
-        if (s.uri.startsWith(QLatin1String("magnet:"), Qt::CaseInsensitive))
+        if (s.uri.startsWith(QLatin1String("magnet:"), Qt::CaseInsensitive)
+            && !s.extra.value(QStringLiteral("hint")).toBool())   // [iss-47] round 3: a torrent an OctoMX user named, not the hit's own
             return s.uri;
     return magnetLink(h.fileName, h.size, h.hashes);
 }

@@ -95,6 +95,7 @@ public:
     PluginContext ctx;
     QList<SearchQuery> searches;
     QList<quint32> cancelledSearches;
+    QList<quint32> fullSearches;     // [search-1] searchFull() calls
     QList<QList<SharedFile>> sharedLists;
     QStringList findSourcesCalls;    // download ids
     QStringList stoppedFindSources;
@@ -192,6 +193,7 @@ public:
         });
     }
     void cancelSearch(quint32 queryId) override { cancelledSearches << queryId; }
+    void searchFull(quint32 queryId) override { fullSearches << queryId; }   // [search-1]
     void findSources(const QString &downloadId, const FileHashes &, qint64, const QString &) override
     { findSourcesCalls << downloadId; }
     void stopFindSources(const QString &downloadId) override { stoppedFindSources << downloadId; }

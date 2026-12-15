@@ -9,6 +9,7 @@
 
 #include "core/network_manager.h"
 #include "core/search_manager.h"
+#include "core/engine/download.h"
 #include "engine_env.h"
 
 using namespace mx;
@@ -79,6 +80,7 @@ private slots:
     void folderTorrentTakesInnerFileCopies();
     void bundleFlagCorrectedByMetadata();
     void deadTorrentHandsOverToTheOtherCopy();
+    void metadataAfterTheFileIsDone();   // [iss-47] round 3
 };
 
 // Judge = BitTorrent piece hashes (metadata there, no BT peer): the eD2k copy matched by name and
@@ -406,6 +408,69 @@ void TstEngineMerge::deadTorrentHandsOverToTheOtherCopy()
     QVERIFY2(env.waitDone(id, 60000), qPrintable(dump(env.info(id))));
     QCOMPARE(readFile(env.info(id).savePath), data);
     QCOMPARE(env.info(id).hashes.ed2k, claim.ed2k);
+}
+
+// [iss-47] round 3 (found by the parent torrent tests, tst_engine_widen): the other networks finish the file before the
+// metadata of a torrent that may hold it comes. That torrent was checked against the part file, which had gone to its
+// place by then: nothing read, "does not match", and BitTorrent was dropped as "a different file". Now it is checked
+// against the finished file: the same file keeps the torrent as its own (info-hash and file index), another file is
+// rejected as before.
+void TstEngineMerge::metadataAfterTheFileIsDone()
+{
+    FakeTorrentBackend be;   // outlives the engine
+    be.metadataDelayMs = 3600 * 1000;   // the swarm sends its metadata only when the test says so
+    Env env(QStringLiteral("m-late"));
+    auto *ed = env.addPlugin(Net::ED2K, NetworkPlugin::CanFetchRanges);
+    const QByteArray data = randomBytes(3 * 1000 * 1000, 520);
+    const QByteArray other = randomBytes(3 * 1000 * 1000, 521);
+    const QString same = be.makeTorrent(QStringLiteral("late.mkv"), {{QStringLiteral("late.mkv"), data}}, 128 * 1024);
+    const QString wrong = be.makeTorrent(QStringLiteral("later.mkv"), {{QStringLiteral("later.mkv"), other}}, 128 * 1024);
+    env.engineUp(&be);
+    auto run = [&](const QString &tid, const QString &name, quint32 port, const QByteArray &data) {
+        SourceConfig c;
+        c.data = data;
+        const SearchSource s = ed->addSource(QStringLiteral("ed2k-peer://8.0.0.%1:4662").arg(port), c, QStringLiteral("edpeer%1").arg(port));
+        SearchSource bt;
+        bt.net = Net::BitTorrent;
+        bt.uri = magnetFor(tid, name);
+        FileHashes claim;
+        claim.btih = QByteArray::fromHex(tid.toLatin1());
+        DownloadRequest r;
+        r.name = name;
+        r.size = data.size();
+        r.hashes = hashesOf(data, 2);
+        r.sources = {s, candidate(bt, claim)};
+        return env.engine->download(r);
+    };
+    auto btNet = [&](const QString &id) {
+        return env.engine->debugInfo(id).value(QStringLiteral("candNets")).toMap().value(QStringLiteral("BitTorrent")).toMap();
+    };
+    auto btih = [&](const QString &id) { return QString::fromLatin1(env.engine->downloadObject(id)->hashes().btih.toHex()); };
+
+    // the same file
+    const QString id = run(same, QStringLiteral("late.mkv"), 1, data);
+    QTRY_VERIFY_WITH_TIMEOUT(be.active.contains(same), 10000);   // its metadata is asked for
+    QVERIFY2(env.waitDone(id, 60000), qPrintable(dump(env.info(id))));
+    QVERIFY(be.active.contains(same));
+    be.giveMetadata(same);
+    QTRY_VERIFY2_WITH_TIMEOUT(!be.active.contains(same), qPrintable(dump(env.info(id))), 10000);   // its metadata download ends
+    QVERIFY2(!btNet(id).value(QStringLiteral("dropped")).toBool(), qPrintable(dump(env.info(id))));
+    QVERIFY(btNet(id).value(QStringLiteral("confirmed")).toBool());
+    QCOMPARE(btih(id), same);
+    QCOMPARE(env.info(id).state, TransferState::Completed);
+    QCOMPARE(readFile(env.info(id).savePath), data);
+
+    // another file with that name and size: rejected, as while it downloads
+    const QByteArray mine = randomBytes(3 * 1000 * 1000, 522);   // a file of its own
+    const QString id2 = run(wrong, QStringLiteral("later.mkv"), 2, mine);
+    QTRY_VERIFY_WITH_TIMEOUT(be.active.contains(wrong), 10000);
+    QVERIFY2(env.waitDone(id2, 60000), qPrintable(dump(env.info(id2))));
+    be.giveMetadata(wrong);
+    QTRY_VERIFY_WITH_TIMEOUT(!be.active.contains(wrong), 10000);
+    QTRY_VERIFY_WITH_TIMEOUT(btNet(id2).value(QStringLiteral("dropped")).toBool(), 5000);
+    QVERIFY(btih(id2).isEmpty());
+    QCOMPARE(env.info(id2).state, TransferState::Completed);
+    QCOMPARE(readFile(env.info(id2).savePath), mine);
 }
 
 QTEST_GUILESS_MAIN(TstEngineMerge)

@@ -113,6 +113,30 @@ private slots:
         QVERIFY(fromCarol);
     }
 
+    // [res-1] the "spm" figure counts the searches a node answered with its files, not every one it saw
+    void answeredSearchesCount()
+    {
+        QSignalSpy done(A->plugin, &mx::NetworkPlugin::searchDone);
+        QSignalSpy inB(B->plugin, &mx::NetworkPlugin::incomingSearches), inC(C->plugin, &mx::NetworkPlugin::incomingSearches);
+        auto sum = [](const QSignalSpy &s) {
+            int n = 0;
+            for (const auto &a : s) n += a.at(0).toInt();
+            return n;
+        };
+        mx::SearchQuery q;
+        q.id = 31;
+        q.text = QStringLiteral("zebra quartz nothing");
+        A->plugin->search(q);
+        QVERIFY(waitFor([&] { return done.count() == 1; }, 15000));
+        QCOMPARE(sum(inB) + sum(inC), 0);
+        q.id = 32;
+        q.text = QStringLiteral("holiday video");
+        A->plugin->search(q);
+        QVERIFY(waitFor([&] { return done.count() == 2; }, 15000));
+        QCOMPARE(sum(inB), 1);   // Bob has it
+        QCOMPARE(sum(inC), 0);
+    }
+
     void filters()
     {
         QSignalSpy hits(A->plugin, &mx::NetworkPlugin::searchHits);
@@ -314,6 +338,48 @@ private slots:
         QFile f(C->profile + QStringLiteral("/overlay/hashlinks.json"));
         QVERIFY(f.open(QIODevice::ReadOnly));
         QVERIFY(f.readAll().contains(all.btih.toHex()));   // C got it from the gossip
+    }
+
+    // [iss-47] round 2, audit B11: the hash link of a shared file seeded as a torrent is published when the seed is
+    // linked, which at the start of the program is before the OctoMX network runs or has met anybody. It was kept
+    // (answered while this node is online) but never sent to the others, so nobody could answer for it once this node
+    // was offline. Now it is sent when other users are there.
+    void hashLinkOfASeedBeforeTheStart()
+    {
+        Instance P(QStringLiteral("Pat")), Q(QStringLiteral("Quinn")), R(QStringLiteral("Robin"));
+        for (Instance *i : {&P, &Q, &R})
+            i->plugin->setTestOptions(opts());
+        auto linkOf = [](char c) {
+            mx::FileHashes h;
+            h.btih = QByteArray(20, c);
+            h.btFileIndex = -1;
+            h.sha1 = QByteArray(20, char(c + 1));
+            h.ed2k = QByteArray(16, char(c + 2));
+            return h;
+        };
+        const mx::FileHashes before = linkOf('a'), alone = linkOf('k');
+        P.plugin->publishHashLinks(before, 700001, QStringLiteral("Sample Show 01.mkv"));   // not running yet
+        P.start();
+        Q.start();
+        R.start();
+        P.plugin->publishHashLinks(alone, 700002, QStringLiteral("Sample Show 02.mkv"));    // running, nobody met yet
+        QVERIFY(link(P, Q));
+        QVERIFY(link(Q, R));
+        auto asked = [](Instance &who, const mx::FileHashes &all, qint64 size) {
+            mx::FileHashes known;
+            known.btih = all.btih;
+            QSignalSpy hl(who.plugin, &mx::NetworkPlugin::hashLinksFound);
+            who.plugin->lookupHashLinks(known, size);
+            return waitFor([&] { return hl.count() >= 1; }, 5000) && hl.first().at(1).value<mx::FileHashes>().ed2k == all.ed2k;
+        };
+        QVERIFY(asked(P, before, 700001));   // kept by P (its own lookup asks nobody else's cache into being)
+        // P goes; Q and R still answer for its files
+        QTest::qWait(5000);
+        P.plugin->stop();
+        QVERIFY(waitFor([&] { return Q.plugin->connectedUsers() == 1; }, 5000));
+        QVERIFY2(asked(R, before, 700001), "the link published before the start never reached the others");
+        QVERIFY2(asked(R, alone, 700002), "the link published before anybody was met never reached the others");
+        QVERIFY(asked(Q, alone, 700002));
     }
 
     void conflictingAnswerDropped()

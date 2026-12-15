@@ -272,9 +272,155 @@ Verdict downloadVerdict(const DownloadFacts &f, const TorrentDiag &t, const Down
     return rangeVerdict(f, c);
 }
 
-Verdict reportSummary(const QList<DiagGroup> &groups)
+// ---------------------------------------------------------------- [fw-ui] a network closed to others
+namespace {
+Reach reachOfResult(const ShownText &r)
+{
+    return r == QLatin1String("Yes") ? Reach::Yes : r == QLatin1String("No") ? Reach::No : Reach::Unknown;
+}
+}
+
+ReachFacts reachFactsOf(const DiagGroup &g)
+{
+    ReachFacts f;
+    f.net = g.net;
+    for (const DiagItem &it : g.items) {
+        if (it.id.endsWith(QLatin1String(".reach.tcp"))) {
+            f.hasTcp = true;
+            f.tcp = reachOfResult(it.result);
+        } else if (it.id.endsWith(QLatin1String(".reach.udp"))) {
+            f.udp = reachOfResult(it.result);
+        } else if (it.id == QLatin1String("kad.buddy")) {
+            f.kadBuddy = it.result == QLatin1String("Yes");
+        }
+    }
+    return f;
+}
+
+bool closedToOthers(const ReachFacts &f)
+{
+    switch (f.net) {
+    case Net::ED2K: case Net::Kad: case Net::Gnutella: case Net::BitTorrent: case Net::Overlay: case Net::Soulseek: break;
+    default: return false;
+    }
+    return f.tcp == Reach::No || (!f.hasTcp && f.udp == Reach::No);
+}
+
+TypedText reachClause(const ReachFacts &f)
+{
+    // one item of the list "Others can hardly get your shared files: ...", the network's name first
+    switch (f.net) {
+    case Net::ED2K:
+        return /*: Connection Test summary and the Networks page, a list of what others can still get from a user whose port is closed (LowID): eD2k delivers only when the server asks us to connect out (a callback), and never to another LowID user */
+            MX_TT("eD2k only through the server, not to LowID users");
+    case Net::Kad:
+        return f.kadBuddy ? /*: the same list: Kad callbacks go through the buddy, another Kad user who can be reached */ MX_TT("Kad through your buddy")
+                          : /*: the same list: with the port closed and no buddy, Kad publishes nothing and nobody can call us back */ MX_TT("Kad not at all (no buddy yet)");
+    case Net::Gnutella:
+        return /*: the same list: a Gnutella downloader asks our push proxies to make us connect out to it */ MX_TT("Gnutella only through push proxies");
+    case Net::BitTorrent:
+        return f.udp == Reach::Yes ? /*: the same list: we connect out to peers; peers can still connect in over uTP (UDP), which comes in */ MX_TT("BitTorrent to peers you connect to, and over uTP")
+                                   : /*: the same list: only peers we connect out to get pieces from us */ MX_TT("BitTorrent only to peers you connect to");
+    case Net::Overlay:
+        return /*: the same list: another OctoMX user asks us to connect back, or a third user relays the bytes */ MX_TT("OctoMX through a connect-back or a relay (slower)");
+    case Net::Soulseek:
+        return /*: the same list: Soulseek asks us to connect out to the downloader, which fails when its port is closed too */ MX_TT("Soulseek only to users whose port is open");
+    default:
+        return TypedText();
+    }
+}
+
+TypedText reachRowWords(const ReachFacts &f)
+{
+    if (!closedToOthers(f) || f.net == Net::ED2K || f.net == Net::Kad) return TypedText();   // "(LowID)", "firewalled" already
+    return f.udp == Reach::Yes ? /*: Networks page, Other Protocol Networks: added to a network's row ("Connected to 3 ultrapeers, firewalled (UDP open)") when its TCP port cannot be reached from the internet but its UDP port can */
+                                 MX_TT("firewalled (UDP open)")
+                               : /*: Networks page, Other Protocol Networks: added to a network's row ("Connected to 3 ultrapeers, firewalled") when its port cannot be reached from the internet */
+                                 MX_TT("firewalled");
+}
+
+TypedText reachTip(const ReachFacts &f)
+{
+    if (!closedToOthers(f)) return TypedText();
+    TypedText what;
+    switch (f.net) {
+    case Net::ED2K:
+        what = /*: Networks page, Other Protocol Networks: the first sentence of the tool tip of a network whose port is closed (what it means for others getting your files) */ MX_TT("LowID: your eD2k port is closed. Others get your files only when the server asks you to connect to them, and LowID users not at all.");
+        break;
+    case Net::Kad:
+        what = f.kadBuddy ? /*: Networks page, Other Protocol Networks: the first sentence of the tool tip of a network whose port is closed (what it means for others getting your files) */ MX_TT("Your Kad port is closed: others reach you through your buddy.")
+                          : /*: Networks page, Other Protocol Networks: the first sentence of the tool tip of a network whose port is closed (what it means for others getting your files) */ MX_TT("Your Kad port is closed and no buddy was found yet: nobody gets your files through Kad.");
+        break;
+    case Net::Gnutella:
+        what = /*: Networks page, Other Protocol Networks: the first sentence of the tool tip of a network whose port is closed (what it means for others getting your files) */ MX_TT("Your Gnutella port is closed: others get your files only through push proxies, and firewalled users not at all.");
+        break;
+    case Net::BitTorrent:
+        what = f.udp == Reach::Yes ? /*: Networks page, Other Protocol Networks: the first sentence of the tool tip of a network whose port is closed (what it means for others getting your files) */ MX_TT("Your BitTorrent TCP port is closed: peers get your pieces when you connect to them, and over uTP, which still comes in.")
+                                   : /*: Networks page, Other Protocol Networks: the first sentence of the tool tip of a network whose port is closed (what it means for others getting your files) */ MX_TT("Your BitTorrent port is closed: peers get your pieces only when you connect to them.");
+        break;
+    case Net::Overlay:
+        what = /*: Networks page, Other Protocol Networks: the first sentence of the tool tip of a network whose port is closed (what it means for others getting your files) */ MX_TT("Your OctoMX port is closed: other users reach you through a connect-back or a relay, which is slower.");
+        break;
+    case Net::Soulseek:
+        what = /*: Networks page, Other Protocol Networks: the first sentence of the tool tip of a network whose port is closed (what it means for others getting your files) */ MX_TT("Your Soulseek port is closed: others get your files only when their own port is open.");
+        break;
+    default:
+        return TypedText();
+    }
+    /*: Networks page, the tool tip of a network whose port is closed. %1: what that means for others getting your files (one of the sentences "Your Gnutella port is closed: ...") */
+    return MX_TT("%1 Searching and downloading work. Forward the port in your router, or let OctoMX map it (Settings, Internet Connection, Incoming TCP Connections); the Connection Test names the ports.").arg(what);
+}
+
+namespace {
+TypedText reachClauses(const QList<ReachFacts> &nets)
+{
+    QList<TypedText> l;
+    for (const ReachFacts &f : nets)
+        if (closedToOthers(f)) l << reachClause(f);
+    return l.isEmpty() ? TypedText() : typedList(l);
+}
+}
+
+TypedText filesHardToGet(const QList<ReachFacts> &nets)
+{
+    const TypedText l = reachClauses(nets);
+    if (l.isNull()) return TypedText();
+    /*: Connection Test summary and the tool tip of the Networks page's status: %1 is a list of what others can still get on each network ("eD2k only through the server, not to LowID users, Kad not at all (no buddy yet)") */
+    return MX_TT("Others can hardly get your shared files: %1.").arg(l);
+}
+
+void markReachLimits(QList<DiagItem> &items, const ReachFacts &f, qint64 runningSec)
+{
+    if (!closedToOthers(f)) return;
+    bool lowId = false;
+    for (const DiagItem &it : items)
+        if (it.id == QLatin1String("ed2k.id") && it.result == QLatin1String("LowID")) lowId = true;
+    for (DiagItem &it : items) {
+        if (it.level != DiagLevel::Ok) continue;
+        if (it.id == QLatin1String("kad.buddy") && !f.kadBuddy) {
+            it.level = DiagLevel::Limited;
+            if (it.explain.isEmpty())
+                it.explain = /*: Connection Test, the explanation under a yellow row of Kad, Buddy: No */ MX_TT("Your Kad port is closed: without a buddy no Kad user can reach you, so nobody gets your files through Kad. OctoMX keeps looking for one; forwarding the ports makes it unnecessary.");
+        } else if (it.id == QLatin1String("kad.publish") && !f.kadBuddy && runningSec >= 600) {
+            it.level = DiagLevel::Limited;   // the network's own text says why (firewalled, no buddy: nothing published)
+            if (it.explain.isEmpty())
+                it.explain = /*: Connection Test, the explanation under a yellow row of Kad, Published */ MX_TT("Your Kad port is closed and there is no buddy: Kad publishes nothing of yours.");
+        } else if (it.id == QLatin1String("ed2k.offer") && lowId) {
+            it.level = DiagLevel::Limited;   // offered, but only callbacks reach a LowID user: its text says so
+            if (it.explain.isEmpty())
+                it.explain = /*: Connection Test, the explanation under a yellow row of eD2k, Shared files on the server */ MX_TT("With a LowID others reach you only when the server asks you to connect to them, and LowID users not at all.");
+        }
+    }
+}
+
+Verdict reportSummary(const QList<DiagGroup> &groups, int sharedFiles)
 {
     Verdict v;
+    QList<ReachFacts> reach;   // [fw-ui]
+    for (const DiagGroup &g : groups)
+        if (g.downloadId.isEmpty() && g.net != Net::Unknown && g.level != DiagLevel::Off) reach << reachFactsOf(g);
+    // [fw-ui] with files to share: what others can still get of them (a list), and what to do
+    const TypedText hard = sharedFiles != 0 ? reachClauses(reach) : TypedText();
     const DiagGroup *general = nullptr;
     QStringList broken, limitedReach, limitedOther;
     QStringList netsOk;
@@ -323,7 +469,9 @@ Verdict reportSummary(const QList<DiagGroup> &groups)
     }
     if (cgnat) {
         v.level = DiagLevel::Limited;
-        v.sentence = MX_TT("Works, but your provider uses carrier-grade NAT: you cannot be reached from the internet (slower, fewer sources), port forwarding cannot fix it.");
+        v.sentence = hard.isNull() ? MX_TT("Works, but your provider uses carrier-grade NAT: you cannot be reached from the internet (slower, fewer sources), port forwarding cannot fix it.")
+                                   : /*: Connection Test summary. %1: what others can still get on each network whose port is closed ("eD2k only through the server, not to LowID users, Kad not at all (no buddy yet)") */
+                                     MX_TT("Works, but your provider uses carrier-grade NAT: you cannot be reached from the internet (slower, fewer sources), port forwarding cannot fix it. Others can hardly get your shared files: %1.").arg(hard);   // [fw-ui]
         return v;
     }
     if (general && general->level == DiagLevel::Broken) {
@@ -350,7 +498,17 @@ Verdict reportSummary(const QList<DiagGroup> &groups)
         else if (blocked) why = MX_TT(": the router forwards the ports, but something before it blocks them, see the yellow rows");
         else if (mappingOff) why = MX_TT(": automatic port mapping is off");
         v.level = DiagLevel::Limited;
-        v.sentence = MX_TT("Works, but you cannot be reached from the internet on %1 (slower, fewer sources)%2.").arg(outsideList(limitedReach)).ours(why);
+        if (hard.isNull())
+            v.sentence = MX_TT("Works, but you cannot be reached from the internet on %1 (slower, fewer sources)%2.").arg(outsideList(limitedReach)).ours(why);
+        else if (mappingOff)   // [fw-ui] the uploads too, and where the ports to forward are
+            v.sentence = /*: Connection Test summary. %1: the networks ("BitTorrent, eD2k, Kad"); %2: why, with its colon (": automatic port mapping is off"); %3: what others can still get on each network whose port is closed ("eD2k only through the server, not to LowID users, Kad not at all (no buddy yet)"). The settings named as the Settings window names its pages */
+                MX_TT("Works, but you cannot be reached from the internet on %1 (slower, fewer sources)%2. Others can hardly get your shared files: %3. "
+                      "Forward the ports named under each network below, or switch on automatic port mapping (Settings, Internet Connection, Incoming TCP Connections).")
+                    .arg(outsideList(limitedReach)).ours(why).arg(hard);
+        else
+            v.sentence = /*: Connection Test summary. %1: the networks ("BitTorrent, eD2k, Kad"); %2: why, with its colon, or nothing; %3: what others can still get on each network whose port is closed ("eD2k only through the server, not to LowID users, Kad not at all (no buddy yet)") */
+                MX_TT("Works, but you cannot be reached from the internet on %1 (slower, fewer sources)%2. Others can hardly get your shared files: %3. Forward the ports named under each network below.")
+                    .arg(outsideList(limitedReach)).ours(why).arg(hard);
         return v;
     }
     if (!limitedOther.isEmpty() || (general && general->level == DiagLevel::Limited)) {

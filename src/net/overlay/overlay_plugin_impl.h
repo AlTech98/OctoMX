@@ -14,6 +14,7 @@
 #include "rats_node.h"
 
 #include "mx/i2p.h"
+#include "mx/library_seeds.h"
 #include "mx/upload_slots.h"
 
 #include <QtCore/QElapsedTimer>
@@ -73,11 +74,14 @@ struct OverlayTimings {
     int aloneAfterMs = 15000;      // "Connecting..." → "Connected (no other OctoMX users found yet)"
 };
 
-class OverlayPlugin : public OverlayApi {
+class OverlayPlugin : public OverlayApi, public LibrarySeedsSink {   // [iss-47] round 3
     Q_OBJECT
 public:
     explicit OverlayPlugin(QObject *parent = nullptr);
     ~OverlayPlugin() override;
+
+    // [iss-47] round 3: the shared files seeded as torrents now; answers about them name the torrent ("bt")
+    void setLibrarySeeds(const QHash<QString, QByteArray> &seeds) override;
 
     // ---- NetworkPlugin
     Net net() const override { return Net::Overlay; }
@@ -93,11 +97,14 @@ public:
     void disconnectServer(const QString &id) override;
     void search(const SearchQuery &q) override;
     void cancelSearch(quint32 queryId) override;
+    // [search-1] searchFull(): the no-op of NetworkPlugin. A keyword search is one message to the search topic, sent
+    // once; the answers simply arrive and nothing asks again
     void findSources(const QString &downloadId, const FileHashes &h, qint64 size, const QString &name) override;
     void stopFindSources(const QString &downloadId) override;
     RangeSource *openSource(const QString &downloadId, const FileHashes &h, qint64 size,
                             const SearchSource &src) override;
     void setSharedFiles(const QList<SharedFile> &files) override;
+    PublishInfo publishInfo(const SharedFile &f) const override;   // [pubview]
     void lookupHashLinks(const FileHashes &known, qint64 size) override;
     void publishHashLinks(const FileHashes &all, qint64 size, const QString &name) override;
     void browse(quint32 requestId, const UserRef &u) override;
@@ -386,6 +393,10 @@ private:
     void loadHashLinks();
     void saveHashLinks();
     void cacheHashLink(const FileHashes &h, qint64 size, const QString &name);
+    QByteArray seedBtih(const SharedFile &f) const { return m_seedBtih.value(f.path); }   // [iss-47] round 3
+    void addTorrentHint(SearchSource *out, const QJsonObject &o, const QString &name, qint64 size) const;
+    void sendHashLink(const FileHashes &all, qint64 size, const QString &name);   // [iss-47] B11
+    void sendHeldHashLinks();                                                      // [iss-47] B11
     bool lookupLocal(const FileHashes &h, qint64 size, FileHashes *all, qint64 *outSize, QString *name) const;
 
     // overlay_probe.cpp [diag-1] "probe my ports": connect back to the requester's own address
@@ -496,6 +507,7 @@ private:
     // search / sources / hash links
     QList<SharedFile> m_shared;
     QStringList m_sharedLower;                // lower-case names, same order as m_shared
+    QSet<QString> m_sharedPaths;              // [pubview] the paths of m_shared (publishInfo asks one file)
     bool m_haveSharedList = false;
     struct OvSearch { quint32 id = 0; SearchQuery q; QElapsedTimer started; qint64 lastHitMs = 0; int emitted = 0;
                       QSet<QString> seen; int cutReason = -1; };   // [iss-2] the SearchCut reason reported (-1 none)
@@ -505,9 +517,19 @@ private:
     QHash<QString, FindReq> m_find;           // download id → request
     struct HlReq { FileHashes known; qint64 size = 0; qint64 sentMs = 0; };
     QHash<QString, HlReq> m_hlReqs;           // qid → lookup
-    struct HashLink { FileHashes h; qint64 size = 0; QString name; qint64 lastMs = 0; };
+    // [iss-47] round 3 seed: the torrent named in it is one this node seeds of its library (seen in setLibrarySeeds); its
+    // btih is told only while that torrent runs
+    struct HashLink { FileHashes h; qint64 size = 0; QString name; qint64 lastMs = 0; bool seed = false; };
+    QHash<QString, QByteArray> m_seedBtih;    // [iss-47] round 3: path of a shared file -> its torrent, running now
+    QSet<QByteArray> m_seedBtihs;
     QList<HashLink> m_hashLinks;              // LRU, most recent last
     bool m_hashLinksDirty = false;
+    // [iss-47] B11 own links published while nobody could hear them (not running, or no user met yet: the start of
+    // the program, when the shared files seeded as torrents are linked); sent a few at a time when users are here
+    QList<HashLink> m_hlHeld;
+    QSet<QByteArray> m_hlHeldKeys;
+    qint64 m_hlUsersSinceMs = 0;              // since when a user's hello is here (0: none)
+    int m_hlHeldSent = 0;
 
     // transfers
     QHash<quint32, QPointer<OverlaySource>> m_sources;   // our downloads by session id

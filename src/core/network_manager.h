@@ -9,6 +9,7 @@
 #pragma once
 
 #include <deque>
+#include <map>
 #include <QtCore/QHash>
 #include <QtCore/QList>
 #include <QtCore/QTimer>
@@ -42,6 +43,7 @@ public:
     // Plugins that are enabled AND started, optionally filtered by capability.
     QList<NetworkPlugin *> activePlugins(int capability = 0) const;
     void setSharedFiles(const QList<SharedFile> &files);   // forwards to CanServe plugins
+    int sharedFileCount() const { return m_haveShared ? int(m_lastShared.size()) : -1; }   // [fw-ui] -1: not known yet
     void setSourceCounter(std::function<int()> fn) { m_sourceCounter = std::move(fn); }
     // [engine-4] "S=" / secondary connections: peers we exchange data or queue slots with
     void setSecondaryCounter(std::function<int()> fn) { m_secondaryCounter = std::move(fn); }
@@ -114,6 +116,7 @@ private:
     // [glue-2]
     QHash<int, QList<ServerMessage>> m_messages;   // per Net
     std::deque<qint64> m_incoming;                       // ms timestamps of incoming searches (≤ 60 s)
+    std::map<Net, std::deque<qint64>> m_incomingByNet;   // [res-1] the same per network
     std::deque<qint64> m_ownSearches;
     Pinger *m_pinger = nullptr;
     QTimer m_summaryTimer;

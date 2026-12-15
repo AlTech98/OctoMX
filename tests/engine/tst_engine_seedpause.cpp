@@ -228,6 +228,7 @@ private slots:
     void pauseFinishedTorrent();     // [iss-5] #31
     void verifyFinishedTorrents();   // [iss-5] #29
     void concurrentChecks();         // [iss-5] #29: checks at once never lose an intact piece
+    void seedLimitResumes();         // [iss-47] round 2, audit point 10: Resume and a changed limit let it seed again
 };
 
 void TstEngineSeedPause::pauseUnfinishedTorrent()
@@ -384,7 +385,7 @@ void TstEngineSeedPause::pauseFinishedTorrent()
     const int startedBefore = tracker.count(bPort, QStringLiteral("started"));
     env.engine->resume(id);
     QCOMPARE(env.info(id).sharing, 1);
-    QCOMPARE(env.info(id).statusText, QStringLiteral("Complete"));
+    QCOMPARE(env.info(id).statusText, QStringLiteral("Complete, seeding"));   // [iss-47] round 3
     QVERIFY(seedsAgain(*b, tid));   // [flaky-1]
     QVERIFY(freshLeecher());
     QVERIFY2(leech(30000), qPrintable(sides()));
@@ -432,9 +433,9 @@ void TstEngineSeedPause::pauseFinishedTorrent()
     b->settings.setValue(QString(keys::bt::SeedRatioLimit), 0.05);
     QVERIFY2(QTest::qWaitFor([&] { return env.info(id).statusText.contains(QStringLiteral("not seeding")); }, 20000), qPrintable(env.info(id).statusText));
     QVERIFY2(env.info(id).statusText.startsWith(QStringLiteral("Complete, not seeding: the seed limit was reached")), qPrintable(env.info(id).statusText));
-    QCOMPARE(env.info(id).sharing, -1);
+    QCOMPARE(env.info(id).sharing, 0);   // [iss-47] round 2: Resume is offered (it was -1: nothing could let it seed)
     env.engine->pause(id);   // nothing happens
-    QCOMPARE(env.info(id).sharing, -1);
+    QCOMPARE(env.info(id).sharing, 0);
     // a torrent the user paused stays paused when the limit goes: only the user resumes it
     env.engine->pause(ids.at(1));
     QCOMPARE(env.info(ids.at(1)).sharing, 0);
@@ -442,7 +443,118 @@ void TstEngineSeedPause::pauseFinishedTorrent()
     QTest::qWait(3000);
     QCOMPARE(env.info(ids.at(1)).sharing, 0);
     QVERIFY(b->be->snapshot(s.ids.at(1)).paused);
+    QCOMPARE(env.info(id).sharing, 1);   // [iss-47] round 2: the one the limit stopped seeds again without a limit
     env.engineDown(true);
+}
+
+// [iss-47] round 2, audit point 10: a finished torrent the seed limit stopped could never seed again (the record kept
+// "limit reached" for good, Resume was not offered, a changed limit was not looked at). Now:
+//  - Resume is offered on the row and lets it seed, the limit counted from that moment: it stops again once it sent
+//    the limit's share anew;
+//  - a higher limit in Settings, or none, lets the torrents the old limit stopped seed again; a lower one does not;
+//  - the row says in each state what is true.
+void TstEngineSeedPause::seedLimitResumes()
+{
+    Env env(QStringLiteral("seedpause-limit"));
+    BtNode a(env.root + QStringLiteral("/nodeA"));
+    QVERIFY(listening(a));
+    const qint64 size = 8 * 1024 * 1024;
+    const Swarm s = makeSwarm(env, a, 1, size, QString());
+    auto b = std::make_unique<BtNode>(env.root + QStringLiteral("/nodeB"));
+    QVERIFY(listening(*b));
+    env.engineUp(b->be, b->plugin.get());
+    struct Down { Env &e; ~Down() { e.engineDown(true); } } down{env};
+    const QString id = downloadAll(env, a, *b, s).first(), tid = s.ids.first();
+    QCOMPARE(env.info(id).state, TransferState::Completed);
+    a.be->removeTorrent(tid, false);   // the engine's torrent is the only seed
+    QVERIFY(QTest::qWaitFor([&] { return a.be->torrents().isEmpty(); }, 10000));
+
+    BtNode c(env.root + QStringLiteral("/nodeC"), /*limitLan*/ true);
+    QVERIFY(listening(c));
+    c.ctl->setRateLimits(200 * 1024, 0);
+    // a leecher from nothing that is told where the seed is (a peer that closed on it is tried again only after a minute)
+    auto freshLeecher = [&] {
+        if (!c.be->snapshot(tid).id.isEmpty()) {
+            c.be->removeTorrent(tid, true);
+            if (!QTest::qWaitFor([&] { return c.be->snapshot(tid).id.isEmpty(); }, 10000)) return false;
+            const auto filesLeft = [&] {   // libtorrent deletes them after the torrent left
+                QDirIterator it(env.root + QStringLiteral("/leech"), QDir::Files | QDir::Hidden, QDirIterator::Subdirectories);
+                return it.hasNext();
+            };
+            if (!QTest::qWaitFor([&] { return !filesLeft(); }, 60000)) return false;
+        }
+        QString e;
+        if (c.be->addTorrent(QString(), readFile(s.torrentFiles.first()), env.root + QStringLiteral("/leech"), false, {}, &e) != tid) return false;
+        return QTest::qWaitFor([&] { return !c.be->snapshot(tid).id.isEmpty(); }, 10000) && reported(c);
+    };
+    auto leech = [&](int ms) {
+        int tick = 0;
+        return QTest::qWaitFor([&] {
+            if (tick++ % 12 == 0) {
+                c.ctl->addPeer(tid, b->endpoint());
+                b->ctl->addPeer(tid, c.endpoint());
+            }
+            // the leecher is a new one: what it has came from this seed. On a slow machine the seed can send all that its
+            // limit allows between two looks, and then nothing grows any more
+            return grows(c, tid, 250) > 0 || c.be->snapshot(tid).totalDone > 0;
+        }, ms);
+    };
+    const auto sent = [&] { return b->be->snapshot(tid).uploadedBytes; };
+    auto sides = [&] {
+        const TorrentSnapshot sc = c.be->snapshot(tid), sb = b->be->snapshot(tid);
+        return QStringLiteral("leecher: %1 bytes, %2 peers %3 seeds, \"%4\", paused %5; seed: \"%6\", paused %7, %8 peers; row \"%9\"")
+            .arg(QString::number(sc.totalDone), QString::number(sc.peers), QString::number(sc.seeds), sc.statusText,
+                 QString::number(int(sc.paused)), sb.statusText, QString::number(int(sb.paused)), QString::number(sb.peers), env.info(id).statusText);
+    };
+    const auto stoppedByLimit = [&](int ms) {
+        return QTest::qWaitFor([&] { return env.info(id).statusText.startsWith(QStringLiteral("Complete, not seeding: the seed limit was reached")); }, ms);
+    };
+
+    // ---- the limit stops it (5 % of the file: 410 KiB sent)
+    b->settings.setValue(QString(keys::bt::SeedRatioLimit), 0.05);
+    QVERIFY(freshLeecher());
+    QVERIFY2(leech(30000), qPrintable(sides()));
+    QVERIFY2(stoppedByLimit(60000), qPrintable(env.info(id).statusText));
+    const qint64 atFirstStop = settled(*b, tid) >= 0 ? sent() : -1;
+    qInfo("stopped by the limit after %lld bytes sent: \"%s\", sharing %d", atFirstStop, qPrintable(env.info(id).statusText), env.info(id).sharing);
+    QVERIFY(atFirstStop >= size / 20);
+    QCOMPARE(env.info(id).sharing, 0);   // Resume is offered (before: -1, nothing to do)
+    env.engine->pause(id);   // Pause changes nothing: it does not seed
+    QCOMPARE(env.info(id).sharing, 0);
+    QVERIFY(env.info(id).statusText.startsWith(QStringLiteral("Complete, not seeding: the seed limit was reached")));
+
+    // ---- Resume: it seeds, and the limit counts from now: it stops again after 5 % more
+    env.engine->resume(id);
+    QCOMPARE(env.info(id).sharing, 1);
+    QCOMPARE(env.info(id).statusText, QStringLiteral("Complete, seeding"));   // [iss-47] round 3
+    QVERIFY(seedsAgain(*b, tid));
+    QVERIFY(freshLeecher());
+    QVERIFY2(leech(30000), qPrintable(sides()));
+    QVERIFY2(stoppedByLimit(60000), qPrintable(env.info(id).statusText));
+    const qint64 atSecondStop = settled(*b, tid) >= 0 ? sent() : -1;
+    qInfo("after Resume it sent %lld bytes more and stopped again", atSecondStop - atFirstStop);
+    QVERIFY(atSecondStop - atFirstStop >= size / 20);
+    QVERIFY(atSecondStop - atFirstStop < size / 2);   // counted from the Resume, not the end of the limit for good
+    QCOMPARE(env.info(id).sharing, 0);
+
+    // ---- a lower limit keeps it stopped; a higher one lets it seed again
+    b->settings.setValue(QString(keys::bt::SeedRatioLimit), 0.02);
+    QTest::qWait(3000);
+    QVERIFY(env.info(id).statusText.startsWith(QStringLiteral("Complete, not seeding: the seed limit was reached")));
+    b->settings.setValue(QString(keys::bt::SeedRatioLimit), 5.0);
+    QVERIFY2(QTest::qWaitFor([&] { return env.info(id).sharing == 1 && env.info(id).statusText == QStringLiteral("Complete, seeding"); }, 20000),
+             qPrintable(env.info(id).statusText));
+    QVERIFY(seedsAgain(*b, tid));
+    QVERIFY(freshLeecher());
+    QVERIFY2(leech(30000), qPrintable(sides()));
+
+    // ---- stopped again, then no limit at all: it seeds again
+    b->settings.setValue(QString(keys::bt::SeedRatioLimit), 0.01);
+    QVERIFY2(stoppedByLimit(60000), qPrintable(env.info(id).statusText));
+    b->settings.setValue(QString(keys::bt::SeedRatioLimit), 0.0);
+    QVERIFY2(QTest::qWaitFor([&] { return env.info(id).sharing == 1 && env.info(id).statusText == QStringLiteral("Complete, seeding"); }, 20000),
+             qPrintable(env.info(id).statusText));
+    QVERIFY(seedsAgain(*b, tid));
 }
 
 void TstEngineSeedPause::verifyFinishedTorrents()

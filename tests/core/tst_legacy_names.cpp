@@ -210,6 +210,31 @@ private slots:
         QCOMPARE(fresh.sl(keys::i2p::Trackers), now);
     }
 
+    // [small-604] issue 56: the server list and nodes.dat come over https from the same host; a profile that stored
+    // the http address of 6.02 and older follows; an address the user set stays; nothing stored: the default
+    void storedListAddressesFollow()
+    {
+        SimpleSettings fresh;
+        QCOMPARE(fresh.s(keys::ed2k::ServerListUrl), QStringLiteral("https://upd.emule-security.org/server.met"));
+        QCOMPARE(fresh.s(keys::kad::NodesDatUrl), QStringLiteral("https://upd.emule-security.org/nodes.dat"));
+        QVERIFY(legacy::migrateSettings(&fresh).isEmpty());
+        SimpleSettings s;
+        s.setValue(QString(keys::ed2k::ServerListUrl), QString::fromLatin1(legacy::kLegacyServerListUrl));
+        s.setValue(QString(keys::kad::NodesDatUrl), QString::fromLatin1(legacy::kLegacyNodesDatUrl));
+        const QStringList changed = legacy::migrateSettings(&s);
+        QVERIFY(changed.contains(QString(keys::ed2k::ServerListUrl)));
+        QVERIFY(changed.contains(QString(keys::kad::NodesDatUrl)));
+        QCOMPARE(s.s(keys::ed2k::ServerListUrl), QStringLiteral("https://upd.emule-security.org/server.met"));
+        QCOMPARE(s.s(keys::kad::NodesDatUrl), QStringLiteral("https://upd.emule-security.org/nodes.dat"));
+        QVERIFY(!s.storedValues().contains(QString(keys::ed2k::ServerListUrl)));   // follows later defaults too
+        SimpleSettings u;
+        u.setValue(QString(keys::ed2k::ServerListUrl), QStringLiteral("http://lists.example.org/server.met"));
+        u.setValue(QString(keys::kad::NodesDatUrl), QStringLiteral("http://upd.emule-security.org/nodes.dat?mine"));
+        QVERIFY(legacy::migrateSettings(&u).isEmpty());
+        QCOMPARE(u.s(keys::ed2k::ServerListUrl), QStringLiteral("http://lists.example.org/server.met"));
+        QCOMPARE(u.s(keys::kad::NodesDatUrl), QStringLiteral("http://upd.emule-security.org/nodes.dat?mine"));
+    }
+
     // [iss-2] the result limits of 5.12 (web 200, rats 500) stored unchanged follow the new defaults
     void storedLimitsFollow()
     {

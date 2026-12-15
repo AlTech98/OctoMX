@@ -12,6 +12,8 @@
 #include "core/dao.h"
 #include "core/download_request.h"
 #include "core/network_manager.h"
+#include "core/search_manager.h"   // [ed3k-avail]
+#include "core/search_merge.h"
 
 using namespace mx;
 using namespace mx::ed3k;
@@ -53,6 +55,40 @@ public:
 class TstEd3kCore : public QObject {
     Q_OBJECT
 private slots:
+    // [ed3k-avail] the plugin sends a row again when more publishers of the file come (tst_ed3k_avail
+    // laterPageRaisesTheRow): the same key and link with higher counts. The search merges it into its row: one
+    // row, one ed3k source, the new numbers in the row and in the Peers column
+    void raisedRowMergesIntoItsRow()
+    {
+        FileHashes h;
+        h.blake3 = randomBytes(32);
+        const auto hit = [&](int seeds, int peers) {
+            SearchHit x;
+            x.fileName = "raised row sample.dat";
+            x.size = 5000000;
+            x.hashes = h;
+            x.key = "blake3:" + QString::fromLatin1(h.blake3.toHex());
+            SearchSource s;
+            s.net = Net::Ed3k;
+            s.uri = hash::formatEd3kLink(x.fileName, x.size, h);
+            s.connection = "ed3k";
+            s.seeds = seeds;
+            s.peers = peers;
+            x.sources << s;
+            return x;
+        };
+        SearchMerger m;
+        QVERIFY(m.add(hit(1, 1)).added);
+        const SearchMerger::Result r = m.add(hit(3, 4));
+        QVERIFY(!r.added);
+        QCOMPARE(m.size(), 1);
+        SearchHit row = m.hits().at(0);
+        QCOMPARE(row.sources.size(), 1);
+        QCOMPARE(row.sources[0].seeds, 3);
+        SearchManager::fillHitNumbers(row);
+        QCOMPARE(row.totalPeers, 4);
+        QCOMPARE(row.seeds, 3);
+    }
     void everySettingHasItsEffect()
     {
         SimpleSettings settings;
@@ -244,7 +280,7 @@ private slots:
         QTest::addColumn<QString>("row");
         for (const char *r : {"E liars first", "E honest first", "E as fast", "E honest after the switch", "a confirmer gone",
                               "one source alone", "the link is wrong", "liars alone", "another network", "a proven size stays",
-                              "G a claim of proof"})
+                              "G a claim of proof", "queued past the trial"})
             QTest::newRow(r) << QString(r);
     }
     void linkWithAnotherSize()
@@ -254,7 +290,8 @@ private slots:
         auto index = indexNode(&c);
         const QByteArray data = mx::ed3k::randomBytes(2 * int(kBlock) + 4321);
         const QByteArray other = mx::ed3k::randomBytes(3 * int(kBlock) + 17);       // what the liars have
-        const bool wrongLink = row == "the link is wrong" || row == "one source alone" || row == "a proven size stays";
+        const bool wrongLink = row == "the link is wrong" || row == "one source alone" || row == "a proven size stays"
+                               || row == "queued past the trial";
         mx::ed3k::test::FakeUp h1(wrongLink ? data : other, kNet), h2(wrongLink ? data : other, kNet), u3(data, kNet), u4(data, kNet);
         if (row == "E liars first")   // their answers 1.5 s after the liars'
 
@@ -338,6 +375,25 @@ private slots:
             QVERIFY2(notices.first().at(1).toString().startsWith(forward), qPrintable(texts()));
             QCOMPARE(env.info(id).size, qint64(data.size()));
             QCOMPARE(readFile(env.info(id).savePath), data);
+        } else if (row == "queued past the trial") {
+            // [ed3k-avail] the ed3k authors' finding 1 on 6.02 (12.3): both sources keep us queued for longer than
+            // the trial; time only queued at them is no time in which their size could be proven, so the trial goes
+            // on and the download completes at their size once they give slots
+            for (auto *h : {&h1, &h2}) h->first = [h](Exchange *x, const FileRequestMsg &) { h->status(x, true, 2, 0); };
+            emit mine->sourcesFound(id, {named(h1), named(h2)});
+            QTRY_VERIFY_WITH_TIMEOUT(notices.size() == 1 && env.info(id).size == data.size(), 20000);
+            QVERIFY2(notices.first().at(1).toString().startsWith(forward), qPrintable(texts()));
+            QTest::qWait(9000);                          // past the 6 s trial, queued all the time
+            QVERIFY2(notices.size() == 1, qPrintable(texts()));
+            QCOMPARE(env.info(id).size, qint64(data.size()));
+            for (auto *h : {&h1, &h2}) {
+                h->first = nullptr;
+                QVERIFY(!h->streams.isEmpty() && h->streams.last());
+                h->status(h->streams.last(), false, 0, 0);   // the slot
+            }
+            QVERIFY2(env.waitDone(id, 30000), qPrintable(env.info(id).statusText + " | " + texts()));
+            QCOMPARE(readFile(env.info(id).savePath), data);
+            QCOMPARE(notices.size(), 1);
         } else if (row == "a proven size stays") {
             // review of 1107f1a: the plugin checked the final block under the root with the sources' size; a source
             // with the link's size afterwards, and the end of the trial, change nothing

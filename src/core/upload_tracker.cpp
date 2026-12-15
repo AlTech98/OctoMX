@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "core/upload_tracker.h"
+#include "core/dao.h"
 #include "core/library.h"
+#include "core/log.h"
 
 #include "mx/settings_keys.h"
 
@@ -31,6 +33,26 @@ UploadTracker::UploadTracker(Settings *settings, QObject *parent)
                 || key == keys::transfers::ClearIncompleteUploads || key == keys::transfers::ClearIncompleteUploadsSec)
                 scheduleClear();
         });
+}
+
+// [iss-47] audit point 4 -------------------------------------------------------------------- totals per network
+namespace {
+const Net kUploadNets[] = {Net::ED2K, Net::Kad, Net::Gnutella, Net::BitTorrent, Net::Overlay, Net::Soulseek, Net::Ed3k, Net::Http, Net::Web, Net::Rats};
+QString bytesKey(Net n) { return QStringLiteral("uploaded.") + netShortName(n); }
+QString sessionsKey(Net n) { return QStringLiteral("uploads.") + netShortName(n); }
+}
+
+void UploadTracker::setDatabase(Database *db)
+{
+    m_db = db;
+    if (!db) return;
+    StatsDao stats(db);
+    for (Net n : kUploadNets) {
+        NetUploads u = m_perNet.value(n);
+        u.bytes = stats.get(bytesKey(n)) + u.bytesThisRun;
+        u.sessions = stats.get(sessionsKey(n)) + u.sessionsThisRun;
+        if (u.bytes > 0 || u.sessions > 0) m_perNet.insert(n, u);
+    }
 }
 
 QString UploadTracker::makeId(NetworkPlugin *p, const QString &pluginId)
@@ -92,6 +114,7 @@ void UploadTracker::onFinished(NetworkPlugin *p, const QString &pluginId)
     m_counted.remove(id);
     auto it = m_items.find(id);
     if (it == m_items.end() || it->finished) return;
+    const TransferState endedAs = it->info.state;   // [iss-47] before it is made "Complete" / "Finished" below
     if (it->info.done == 0 && it->info.state != TransferState::Error) {
         // [glue-3] a client that only waited in our queue (left, purged, cancelled): no row
         // [core-5] the same for any upload that ended without sending a byte ("Complete 0 of ...")
@@ -120,8 +143,42 @@ void UploadTracker::onFinished(NetworkPlugin *p, const QString &pluginId)
     }
     info.completed = QDateTime::currentDateTime();
     if (m_library && info.done > 0) m_library->recordUpload(info.hashes, info.done);
+    if (info.done > 0) {   // [iss-47] audit point 4: one line (no name, no address, no hash), and the totals
+        const Net net = p->net();
+        const bool whole = info.size > 0 && info.done >= info.size;
+        const char *how = endedAs == TransferState::Cancelled ? "cancelled"
+                          : endedAs == TransferState::TimedOut ? "timed out"
+                          : endedAs == TransferState::Error    ? "error"
+                          : whole                              ? "whole file"
+                                                               : "finished";
+        const qint64 ms = info.added.isValid() ? qMax<qint64>(0, info.added.msecsTo(info.completed)) : 0;
+        qCInfo(lcCore).noquote() << "upload ended:" << netShortName(net) << info.done << "bytes in" << QString::number(double(ms) / 1000.0, 'f', 1)
+                                 << "s," << how;
+        NetUploads &u = m_perNet[net];
+        const bool counted = net != Net::BitTorrent;   // [iss-47] round 3: addTorrentBytes
+        if (counted) {
+            u.bytes += info.done;
+            u.bytesThisRun += info.done;
+        }
+        ++u.sessions;
+        ++u.sessionsThisRun;
+        if (m_db) {
+            StatsDao stats(m_db);
+            if (counted) stats.add(bytesKey(net), info.done);
+            stats.add(sessionsKey(net), 1);
+        }
+    }
     emit uploadChanged(info);
     scheduleClear();
+}
+
+void UploadTracker::addTorrentBytes(qint64 bytes)
+{
+    if (bytes <= 0) return;
+    NetUploads &u = m_perNet[Net::BitTorrent];
+    u.bytes += bytes;
+    u.bytesThisRun += bytes;
+    if (m_db) StatsDao(m_db).add(bytesKey(Net::BitTorrent), bytes);
 }
 
 qint64 UploadTracker::clearDueMs(const Item &item) const

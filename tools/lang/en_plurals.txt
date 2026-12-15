@@ -35,3 +35,11 @@ You changed %n colours or fonts of this theme.	You changed one colour or font of
 %n of %1 available	%n of %1 available	%n of %1 available
 %n removed	%n removed	%n removed
 %n address(s)	%n address	%n addresses
+# [pubview] a folder's counts per state in Shared Files (the state word does not change with the count)
+%n sent	%n sent	%n sent
+%n in your list	%n in your list	%n in your list
+%n off	%n off	%n off
+%n not possible	%n not possible	%n not possible
+%n not known	%n not known	%n not known
+# [after-files] Select Files, the tick box under the totals: "it" for one file
+%n unticked file(s) complete (%1): delete them from the disk	%n unticked file complete (%1): delete it from the disk	%n unticked files complete (%1): delete them from the disk

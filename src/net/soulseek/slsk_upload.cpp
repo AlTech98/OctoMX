@@ -49,7 +49,13 @@ int UploadQueue::queued() const
     return n;
 }
 
-int UploadQueue::running() const { return int(m_ups.size()) - queued(); }
+// [share-gnut] an upload whose last byte has gone out holds no slot while it waits for the downloader to close
+int UploadQueue::running() const
+{
+    int n = 0;
+    for (const UpPtr &u : m_ups) if (u->stage != Waiting && u->stage != Ending) ++n;
+    return n;
+}
 
 bool UploadQueue::slotFree() const
 {
@@ -180,7 +186,7 @@ void UploadQueue::promote()
         for (const UpPtr &u : std::as_const(m_ups)) {
             if (u->stage != Waiting || (u->notBefore > now && !u->forced)) continue;
             int run = 0;
-            for (const UpPtr &o : std::as_const(m_ups)) if (o->stage != Waiting && o->user == u->user) ++run;
+            for (const UpPtr &o : std::as_const(m_ups)) if (o->stage != Waiting && o->stage != Ending && o->user == u->user) ++run;
             if (u->forced) { best = u; bestRunning = -1; break; }
             if (run >= perUser) continue;
             ++waiting;
@@ -212,6 +218,7 @@ void UploadQueue::release(const UpPtr &u)
 void UploadQueue::begin(const UpPtr &u)
 {
     u->stage = Asking;
+    u->asked = false;
     u->since = m_clock.elapsed();
     do { u->token = QRandomGenerator::system()->generate(); } while (u->token == 0);
     u->info.queuePosition = 0;
@@ -220,6 +227,7 @@ void UploadQueue::begin(const UpPtr &u)
         if (u->stage != Asking) return;
         if (!l) return putBack(u, MX_TT("User unavailable: %1").ours(why));
         l->send(peer::TransferRequest, Writer().u32(1).u32(u->token).str(u->rawPath).u64(quint64(u->file.size)).d);
+        u->asked = true;
         u->since = m_clock.elapsed();
     });
 }
@@ -269,6 +277,7 @@ void UploadQueue::onData(const UpPtr &u)
     u->sending = true;
     u->pos = u->start = qint64(off);
     u->startedAt = u->rateAt = m_clock.elapsed();
+    m_p->noteUploadStarted(u->file, u->start);   // [share-gnut]
     report(u, mx::TransferState::Transferring, MX_TT("Uploading"));
     pump(u);
 }
@@ -293,6 +302,7 @@ void UploadQueue::pump(const UpPtr &u)
         else if (lim) lim->accountTraffic(mx::RateLimiter::Up, mx::Net::Soulseek, d.size(), d.size());
         u->pos += d.size();
         u->sent += d.size();
+        m_p->noteUploadBytes(u->file, d.size());   // [share-gnut]
         u->rateBytes += d.size();
         u->since = m_clock.elapsed();
         if (want < asked && u->pos < u->file.size) { u->wait.start(25); return; }
@@ -300,6 +310,9 @@ void UploadQueue::pump(const UpPtr &u)
     if (u->pos >= u->file.size && u->sock->bytesToWrite() == 0) {
         u->stage = Ending;   // the downloader closes the connection when it has everything
         u->since = m_clock.elapsed();
+        // [share-gnut] nothing is left to send: the slot is the next one's now, not after the close (up to 60 s)
+        release(u);
+        promoteSoon();
     }
 }
 
@@ -324,6 +337,16 @@ void UploadQueue::putBack(const UpPtr &u, const mx::TypedText &why)
 {
     release(u);
     if (++u->fails >= kMaxFails) return end(u, mx::TransferState::Error, why);
+    if (QTcpSocket *s = u->sock) {   // [share-gnut] a file connection on which the offset never came
+        u->sock = nullptr;
+        s->disconnect(this);
+        s->abort();
+        s->deleteLater();
+    }
+    u->wait.stop();
+    u->sending = false;
+    u->offsetBytes.clear();
+    u->asked = false;
     u->stage = Waiting;
     u->shownRank = -1;
     u->notBefore = m_clock.elapsed() + 60000;
@@ -344,6 +367,8 @@ void UploadQueue::end(const UpPtr &u, mx::TransferState st, const mx::TypedText 
     }
     u->info.completed = QDateTime::currentDateTime();
     u->rate = 0;
+    if (u->sending)   // [share-gnut] one line for every upload that sent bytes, no user and no name in it
+        m_p->noteUploadEnded(u->file, st == mx::TransferState::Completed, text.english(), u->sent, m_clock.elapsed() - u->startedAt);
     report(u, st, text);
     m_p->reportUploadFinished(u->id);
     promoteSoon();
@@ -397,6 +422,22 @@ void UploadQueue::dropRefused()
     }
 }
 
+QPair<int, int> UploadQueue::serverLost()
+{
+    int going = 0;
+    for (const UpPtr &u : std::as_const(m_ups)) {
+        if (u->stage == Sending || u->stage == Ending) { ++going; continue; }
+        if (u->stage == Waiting) continue;
+        release(u);          // asked or dialled over links that close now: asked again after the login
+        u->stage = Waiting;
+        u->asked = false;
+        u->shownRank = -1;
+        u->notBefore = 0;
+    }
+    if (m_p->ctx().uploadSlots) m_p->ctx().uploadSlots->setWaiting(mx::Net::Soulseek, 0, 1000);   // none is started while away
+    return {going, queued()};
+}
+
 void UploadQueue::wentOffline()
 {
     const auto ups = m_ups;
@@ -410,9 +451,15 @@ void UploadQueue::tick()
     const auto ups = m_ups;
     for (const UpPtr &u : ups) {
         if (!m_ups.contains(u)) continue;
-        if (u->stage == Asking && now - u->since > 60000) putBack(u, MX_TT("The user did not answer"));
+        // [share-gnut] a slot that moves nothing is given back: the answer to "may the file come?" and the
+        // downloader's first 8 bytes on the file connection come at once from a program that still wants the
+        // file (timing.slotAnswerMs), and a downloader that takes no byte for timing.slotStallMs (its own
+        // buffers and ours are full by then) is not reading. Connecting is bounded by timing.peerTimeoutMs.
+        const auto &t = m_p->timing;
+        if (u->stage == Asking && now - u->since > (u->asked ? t.slotAnswerMs : 60000)) putBack(u, MX_TT("The user did not answer"));
         else if (u->stage == Dialling && now - u->since > 60000) putBack(u, MX_TT("The user did not answer"));
-        else if (u->stage == Sending && now - u->since > 120000) end(u, mx::TransferState::TimedOut, MX_TT("Timed Out"));
+        else if (u->stage == Sending && !u->sending && now - u->since > t.slotAnswerMs) putBack(u, MX_TT("The user did not answer"));
+        else if (u->stage == Sending && now - u->since > t.slotStallMs) end(u, mx::TransferState::TimedOut, MX_TT("Timed Out"));
         else if (u->stage == Ending && now - u->since > 60000) end(u, mx::TransferState::Completed, MX_TT("Finished"));
         else if (u->stage == Sending && u->sending) {
             if (now > u->rateAt) u->rate = int(u->rateBytes * 1000 / (now - u->rateAt));

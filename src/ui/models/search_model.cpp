@@ -259,6 +259,7 @@ QString serverLabel(const SearchSource &s)
 SearchModel::SearchModel(QObject *parent) : QAbstractItemModel(parent)
 {
     connect(Colors::instance(), &Colors::changed, this, [this] {
+        sortKeysStale();   // [search-1]
         if (!m_hits.isEmpty())
             emit dataChanged(index(0, 0), index(int(m_hits.size()) - 1, ColumnCount - 1));
     });
@@ -335,46 +336,107 @@ QVariant SearchModel::headerData(int section, Qt::Orientation o, int role) const
     return {};
 }
 
+// [search-1] the roles that change when a hit gets more sources, without SortRole: rows that were placed by a layout
+// change already are not placed again one by one
+static const QList<int> &rolesButSort()
+{
+    static const QList<int> r = {Qt::DisplayRole, Qt::DecorationRole, Qt::ToolTipRole, Qt::FontRole, Qt::TextAlignmentRole,
+                                 Qt::BackgroundRole, Qt::ForegroundRole, SegmentsRole, ProgressRole, IdRole, PayloadRole, KindRole,
+                                 ClipRole, OverflowRole};
+    return r;
+}
+
 int SearchModel::applyHits(const QList<SearchHit> &hits)
 {
     QList<SearchHit> fresh;
-    for (const SearchHit &h : hits) {
+    QHash<QString, int> freshAt;   // [search-1] duplicates inside one batch by key (each was compared with every other)
+    // [search-1] the updates of this batch, one per row (the last one counts, as when they were applied in turn)
+    QList<int> rows;
+    QHash<int, int> lastOf;   // row -> index into `hits`
+    for (int i = 0; i < hits.size(); ++i) {
+        const SearchHit &h = hits.at(i);
         const QString key = h.key.isEmpty() ? h.fileName + QString::number(h.size) : h.key;
         const int row = m_rowOfKey.value(key, -1);
         if (row < 0) {
             // also merge duplicates inside one batch
-            bool merged = false;
-            for (SearchHit &f : fresh)
-                if ((f.key.isEmpty() ? f.fileName + QString::number(f.size) : f.key) == key) {
-                    f = h;
-                    merged = true;
-                    break;
-                }
-            if (!merged)
+            const auto it = freshAt.constFind(key);
+            if (it != freshAt.constEnd()) {
+                fresh[it.value()] = h;
+            } else {
+                freshAt.insert(key, int(fresh.size()));
                 fresh << h;
+            }
             continue;
         }
+        if (!lastOf.contains(row))
+            rows << row;
+        lastOf.insert(row, i);
+    }
+    auto keyOf = [](const SearchHit &h) { return h.key.isEmpty() ? h.fileName + QString::number(h.size) : h.key; };
+    // rows that lose source rows: one by one (rare: a candidate split off)
+    QList<int> grow;
+    for (int row : std::as_const(rows)) {
+        const SearchHit &h = hits.at(lastOf.value(row));
+        const int oldKids = childCount(m_hits.at(row));
+        const int newKids = childCount(h);
+        if (newKids >= oldKids) {
+            grow << row;
+            continue;
+        }
+        const QModelIndex pi = index(row, 0);
+        beginRemoveRows(pi, newKids, oldKids - 1);
+        m_hits[row] = h;
+        m_hits[row].key = keyOf(h);
+        staleSortKey(row);   // [search-1]
+        endRemoveRows();
+        emit dataChanged(index(row, 0), index(row, ColumnCount - 1));
+        if (newKids > 0)
+            emit dataChanged(index(0, 0, pi), index(newKids - 1, ColumnCount - 1, pi));
+    }
+    if (grow.size() + fresh.size() >= m_layoutMin) {   // [search-1] fewer: one by one (a layout change redoes the order)
+        // [search-1] a big batch: one layout change for all of it, so a sorting proxy places every row in one pass.
+        // One dataChanged per row made it place each row alone and one insert per place in the order, and each time
+        // it went through every persistent index (with a filter typed, every hidden row is one: 453 updated rows
+        // took 1.4 s at 2,000 rows). The new rows go at the end and the source rows a row gains at the end of its
+        // list, so every persistent index stays valid. A dataChanged per row afterwards, without SortRole, says what
+        // came or changed (a proxy's filter, the list's text filter, painting) and moves nothing again.
+        emit layoutAboutToBeChanged({}, QAbstractItemModel::NoLayoutChangeHint);
+        for (int row : std::as_const(grow)) {
+            m_hits[row] = hits.at(lastOf.value(row));
+            m_hits[row].key = keyOf(m_hits[row]);
+            staleSortKey(row);   // [search-1]
+        }
+        const int first = int(m_hits.size());
+        for (SearchHit &h : fresh) {
+            if (h.key.isEmpty())
+                h.key = h.fileName + QString::number(h.size);
+            m_rowOfKey.insert(h.key, int(m_hits.size()));
+            m_hits << h;
+        }
+        emit layoutChanged({}, QAbstractItemModel::NoLayoutChangeHint);
+        QList<int> touched = grow;
+        for (int r = first; r < m_hits.size(); ++r)
+            touched << r;
+        // the source rows under them: the layout change made the proxy and the list read them again, and a
+        // listener of the row looks at what is under it (the text filter, the groups opened by themselves)
+        for (int row : std::as_const(touched))
+            emit dataChanged(index(row, 0), index(row, ColumnCount - 1), rolesButSort());
+        return int(fresh.size());
+    }
+    for (int row : std::as_const(grow)) {
+        const SearchHit &h = hits.at(lastOf.value(row));
         const QModelIndex pi = index(row, 0);
         const int oldKids = childCount(m_hits.at(row));
         const int newKids = childCount(h);
         if (newKids > oldKids) {
-            if (oldKids == 0) {
-                beginInsertRows(pi, 0, newKids - 1);
-                m_hits[row] = h;
-                endInsertRows();
-            } else {
-                beginInsertRows(pi, oldKids, newKids - 1);
-                m_hits[row] = h;
-                endInsertRows();
-            }
-        } else if (newKids < oldKids) {
-            beginRemoveRows(pi, newKids, oldKids - 1);
+            beginInsertRows(pi, oldKids, newKids - 1);
             m_hits[row] = h;
-            endRemoveRows();
+            endInsertRows();
         } else {
             m_hits[row] = h;
         }
-        m_hits[row].key = key;
+        m_hits[row].key = keyOf(h);
+        staleSortKey(row);   // [search-1]
         emit dataChanged(index(row, 0), index(row, ColumnCount - 1));
         if (newKids > 0)
             emit dataChanged(index(0, 0, pi), index(newKids - 1, ColumnCount - 1, pi));
@@ -395,6 +457,7 @@ int SearchModel::applyHits(const QList<SearchHit> &hits)
 
 int SearchModel::removeHits(const QStringList &keys)
 {
+    sortKeysStale();   // [search-1]
     QList<int> rows;
     for (const QString &k : keys) {
         const int r = m_rowOfKey.value(k, -1);
@@ -417,6 +480,7 @@ int SearchModel::removeHits(const QStringList &keys)
 
 void SearchModel::clear()
 {
+    sortKeysStale();   // [search-1]
     beginResetModel();
     m_hits.clear();
     m_rowOfKey.clear();
@@ -428,6 +492,7 @@ void SearchModel::setShowFullPaths(bool on)
     if (m_fullPaths == on)
         return;
     m_fullPaths = on;
+    sortKeysStale();   // [search-1]
     if (!m_hits.isEmpty())
         emit dataChanged(index(0, File), index(int(m_hits.size()) - 1, File));
 }
@@ -476,6 +541,7 @@ void SearchModel::setFlagSuspects(bool on)
     if (m_flagSuspects == on)
         return;
     m_flagSuspects = on;
+    sortKeysStale();   // [search-1]
     if (!m_hits.isEmpty())
         emit dataChanged(index(0, 0), index(int(m_hits.size()) - 1, ColumnCount - 1));
 }
@@ -947,6 +1013,26 @@ void SearchProxy::setMinConnectionRank(int rank)
 #endif
 }
 
+const SearchModel::SortKey &SearchModel::sortKey(int row, int column) const
+{
+    if (m_sortKeysColumn != column) {
+        m_sortKeys = QList<SortKey>(m_hits.size());
+        m_sortKeysColumn = column;
+    } else if (m_sortKeys.size() != m_hits.size()) {
+        m_sortKeys.resize(m_hits.size());   // rows came at the end (rows that go make every key stale)
+    }
+    SortKey &k = m_sortKeys[row];
+    if (!k.valid) {
+        k.value = data(index(row, column), SortRole);
+        k.isString = k.value.typeId() == QMetaType::QString;
+        k.number = k.value.toLongLong();
+        k.available = std::any_of(m_hits.at(row).sources.cbegin(), m_hits.at(row).sources.cend(),
+                                  [](const SearchSource &s) { return search::isAvailable(s); });
+        k.valid = true;
+    }
+    return k;
+}
+
 static bool hitAvailable(const SearchModel *m, const QModelIndex &src)
 {
     const SearchHit h = m->hitFor(src);
@@ -958,11 +1044,26 @@ static bool hitAvailable(const SearchModel *m, const QModelIndex &src)
 
 bool SearchProxy::lessThan(const QModelIndex &a, const QModelIndex &b) const
 {
+    const auto *m = static_cast<const SearchModel *>(sourceModel());
+    // [search-1] the top rows by their kept keys: the same values as below, asked once per row
+    const bool top = !a.parent().isValid() && !b.parent().isValid() && a.column() == b.column() && a.row() < m->hitCount()
+        && b.row() < m->hitCount();
+    const SearchModel::SortKey *ka = top ? &m->sortKey(a.row(), a.column()) : nullptr;
+    const SearchModel::SortKey *kb = top ? &m->sortKey(b.row(), b.column()) : nullptr;
     if (m_availTop && !a.parent().isValid()) {
-        const auto *m = static_cast<const SearchModel *>(sourceModel());
-        const bool aa = hitAvailable(m, a), ba = hitAvailable(m, b);
+        const bool aa = top ? ka->available : hitAvailable(m, a), ba = top ? kb->available : hitAvailable(m, b);
         if (aa != ba)
             return sortOrder() == Qt::AscendingOrder ? aa : !aa;
+    }
+    if (top) {   // the rules below, on the values read once
+        if (ka->isString || kb->isString)
+            return QString::compare(ka->value.toString(), kb->value.toString(), Qt::CaseInsensitive) < 0;
+        if (a.column() == search::Peers || a.column() == search::Size) {
+            const bool ua = ka->number < 0, ub = kb->number < 0;
+            if (ua != ub)
+                return sortOrder() == Qt::AscendingOrder ? ub : ua;
+        }
+        return ka->number < kb->number;
     }
     const QVariant va = a.data(SortRole), vb = b.data(SortRole);
     if (va.typeId() == QMetaType::QString || vb.typeId() == QMetaType::QString)

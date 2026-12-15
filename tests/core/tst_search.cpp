@@ -704,7 +704,87 @@ private slots:
         QCOMPARE(int(lim.first().reason), int(SearchCut::OurLimit));
         QCOMPARE(lim.first().limit, 50);
         QCOMPARE(lim.first().net, Net::Unknown);
-        QCOMPARE(cutSpy.count(), 1);   // said once, not for every refused row
+        // [search-1] said once for each batch that brought refused rows (the web's, maybe eD2k's), not for every refused
+        // row; with how many files were refused: 60 of the web, 5 of eD2k
+        QVERIFY2(cutSpy.count() >= 1 && cutSpy.count() <= 2, qPrintable(QString::number(cutSpy.count())));
+        QCOMPARE(lim.first().delivered, 50);
+        QCOMPARE(lim.first().total, qint64(65));
+    }
+
+    // [search-1] search/maxResults: the files the full list refused are counted (each once, from any network) for
+    // "the first 50 of 63"; the networks still searching are told once that the list is full, the done one is not
+    void fullListCountsAndStopsRequests()
+    {
+        SimpleSettings settings;
+        settings.setValue(keys::search::MaxResults, 50);
+        auto *web = new FakePlugin(Net::Web, NetworkPlugin::CanSearch);
+        web->autoRespond = false;
+        auto *gn = new FakePlugin(Net::Gnutella, NetworkPlugin::CanSearch);
+        gn->autoRespond = false;
+        auto *ed = new FakePlugin(Net::ED2K, NetworkPlugin::CanSearch);
+        ed->autoRespond = false;
+        NetworkManager net(&settings, {web, gn, ed});
+        net.initPlugins(QString(), nullptr, nullptr);
+        net.connectAll();
+        SearchManager sm(&settings, &net, nullptr);
+        sm.setFlushInterval(10);
+        QSignalSpy doneSpy(&sm, &SearchService::searchFinished);
+        SearchQuery q;
+        q.text = QStringLiteral("sample show");
+        const quint32 id = sm.startSearch(q);
+        QTRY_VERIFY_WITH_TIMEOUT(web->searches.size() == 1 && gn->searches.size() == 1 && ed->searches.size() == 1, 1000);
+        auto hit = [](int i, Net n) {
+            return FakePlugin::makeHit(QStringLiteral("Sample Show S01E%1 720p.mkv").arg(i, 3, 10, QLatin1Char('0')), 300 * MB + i,
+                                       ed2k(char(i + 1)), n, QStringLiteral("u%1").arg(i));
+        };
+        ed->emitDone(id);   // eD2k has said all it has: not told
+        QList<SearchHit> first;
+        for (int i = 0; i < 40; ++i) first << hit(i, Net::Web);
+        web->emitHits(id, first);
+        QVERIFY(web->fullSearches.isEmpty());
+        QVERIFY(sm.searchCuts(id).isEmpty());
+        QList<SearchHit> second;
+        for (int i = 40; i < 60; ++i) second << hit(i, Net::Web);
+        web->emitHits(id, second);   // 10 taken, 10 refused
+        QCOMPARE(sm.hits(id).size(), 50);
+        QCOMPARE(web->fullSearches, QList<quint32>{id});
+        QCOMPARE(gn->fullSearches, QList<quint32>{id});
+        QVERIFY(ed->fullSearches.isEmpty());
+        QList<SearchCut> cuts = sm.searchCuts(id);
+        QCOMPARE(cuts.size(), 1);
+        QCOMPARE(int(cuts.first().reason), int(SearchCut::OurLimit));
+        QCOMPARE(cuts.first().net, Net::Unknown);
+        QCOMPARE(cuts.first().limit, 50);
+        QCOMPARE(cuts.first().delivered, 50);
+        QCOMPARE(cuts.first().total, qint64(60));
+        // the same refused files again from another network and three new ones; another source of a listed file
+        QList<SearchHit> third;
+        for (int i = 50; i < 63; ++i) third << hit(i, Net::Gnutella);
+        third << hit(3, Net::Gnutella);
+        gn->emitHits(id, third);
+        cuts = sm.searchCuts(id);
+        QCOMPARE(cuts.size(), 1);
+        QCOMPARE(cuts.first().total, qint64(63));
+        QCOMPARE(sm.hits(id).size(), 50);
+        QCOMPARE(web->fullSearches.size(), 1);   // told once
+        QCOMPARE(gn->fullSearches.size(), 1);
+        web->emitDone(id);
+        gn->emitDone(id);
+        QTRY_COMPARE_WITH_TIMEOUT(doneSpy.count(), 1, 3000);
+        QCOMPARE(sm.searchCuts(id).first().total, qint64(63));
+        // below the limit: nothing said, nobody told
+        settings.setValue(keys::search::MaxResults, 2000);
+        const quint32 id2 = sm.startSearch(q);
+        QTRY_COMPARE_WITH_TIMEOUT(web->searches.size(), 2, 1000);
+        web->emitHits(id2, first);
+        web->emitDone(id2);
+        gn->emitDone(id2);
+        ed->emitDone(id2);
+        QTRY_COMPARE_WITH_TIMEOUT(doneSpy.count(), 2, 3000);
+        QCOMPARE(sm.hits(id2).size(), 40);
+        QVERIFY(sm.searchCuts(id2).isEmpty());
+        QCOMPARE(web->fullSearches.size(), 1);
+        QCOMPARE(gn->fullSearches.size(), 1);
     }
 
     void timeoutAndLateHits()

@@ -53,6 +53,11 @@ public:
     void cancelAll() override;
     void stopPaging(quint32 searchId, int limit) override;   // [iss-2]
     void probe() override;
+    bool canProbe() const override { return !m_def.probeQuery.isEmpty(); }   // [small-604]
+
+    // [small-604] #52 what a failed reply was, in honest words: `error` is QNetworkReply::NetworkError, `status` the
+    // HTTP status (0: none), `mitigated` the "cf-mitigated" header, `server` the "Server" header (exposed for tests)
+    static FailKind classifyFailure(int error, int status, const QByteArray &mitigated, const QByteArray &server, TypedText *why);
 
     // Request building (exposed for tests).
     static QString encodeQuery(const QString &text, const QString &spaceAs);
@@ -84,6 +89,7 @@ private:
         bool nextWanted = false;    // a next page is queued / on its way
         int stoppedByLimit = -1;    // stopPaging(): the plugin's limit (else -1)
         bool cutSent = false;
+        bool behindProtection = false;   // [small-604] the last page came through a bot protection's server
     };
     // [iss-2] whether the index has rows beyond the pages taken, after page `res`
     static bool hasMoreRows(const Job *j, int rawItems, int hasNext);

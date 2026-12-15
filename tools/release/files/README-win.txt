@@ -48,6 +48,9 @@ on by default: its specification is a draft and can still change. Settings > ed3
 turns it off.
 Downloading works without open ports. To be reachable by others (High ID on eD2k, non-firewalled
 on Kad/Gnutella), forward these ports on your router or leave UPnP / NAT-PMP on.
+When a port is closed, the Networks page and the Connection Test say so and what others can
+still get from you; Shared Files shows in its Published column on which networks each file is
+published.
 
 Command line
 ------------

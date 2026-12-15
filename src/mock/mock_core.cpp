@@ -499,6 +499,16 @@ public:
             c.delivered = 1000;
             s.cuts << c;
         }
+        // [search-1] a common word filled the list (search/maxResults): the Search page says how many files there were
+        if ((q.text + QLatin1Char(' ') + q.text2).simplified().toLower() == QLatin1String("ubuntu linux")) {
+            SearchCut c;
+            c.source = QStringLiteral("All networks");
+            c.reason = SearchCut::OurLimit;
+            c.limit = int(filtered.size());
+            c.delivered = int(filtered.size());
+            c.total = 23412;
+            s.cuts << c;
+        }
         m_searches.insert(q.id, s);
         const QString text = q.text.simplified();
         if (!text.isEmpty()) {
@@ -588,6 +598,50 @@ public:
             return;
         }
     }
+    // [parent-files] the file list of any torrent: what a search here knows, else (the demo) an invented list after 1.5 s
+    // with the asked file in it; manual (tests): only the progress, the test answers with the signals
+    quint32 fetchTorrentFiles(const TorrentFilesAsk &ask) override
+    {
+        const quint32 t = ++m_fetchNext;
+        m_fetchAsks.insert(t, ask);
+        m_lastFetch = t;
+        const QStringList asked{MX_TR("Rats users who know this torrent"),
+                                MX_TR("The BitTorrent swarm: DHT, trackers and peers (this can take a minute or two)")};
+        QTimer::singleShot(0, this, [this, t, asked] {
+            if (m_fetchAsks.contains(t)) emit torrentFilesProgress(t, asked);
+        });
+        if (m_fetchManual) return t;
+        QList<BundleFile> files = knownTorrentFiles(ask.id());
+        if (files.isEmpty()) {
+            const QString base = ask.name.isEmpty() ? QStringLiteral("Torrent") : ask.name;
+            files << BundleFile{base + QStringLiteral("/") + base, qMax<qint64>(1, ask.size > 0 ? ask.size : 700000000), 0};
+            for (int k = 1; k < 4; ++k)
+                files << BundleFile{QStringLiteral("%1/Extras/extra%2.bin").arg(base, QString::number(k)), 1000000 * k, k};
+        }
+        QTimer::singleShot(m_frozen ? 0 : 1500, this, [this, t, files] {
+            if (!m_fetchAsks.contains(t)) return;
+            const QString name = m_fetchAsks.take(t).name;
+            emit torrentFilesReady(t, name, files);
+        });
+        return t;
+    }
+    void cancelTorrentFiles(quint32 ticket) override
+    {
+        if (m_fetchAsks.remove(ticket)) m_fetchCancelled << ticket;
+    }
+    QList<BundleFile> knownTorrentFiles(const QByteArray &id) const override
+    {
+        if (id.isEmpty()) return {};
+        for (const auto &s : m_searches)
+            for (const SearchHit &h : s.hits)
+                if (h.isBundle && h.hashes.btih == id && wholeFileList(h.files)) return h.files;
+        return m_knownFiles.value(id);
+    }
+    bool m_fetchManual = false;
+    quint32 m_fetchNext = 0, m_lastFetch = 0;
+    QHash<quint32, TorrentFilesAsk> m_fetchAsks;
+    QList<quint32> m_fetchCancelled;
+    QHash<QByteArray, QList<BundleFile>> m_knownFiles;
     // the core merged two rows: `gone` is absorbed into `survivor` (exercises hitsRemoved)
     void mergeRows(quint32 id, const QString &gone, const QString &survivorKey)
     {
@@ -854,6 +908,9 @@ public:
     }
     QString download(const DownloadRequest &req) override
     {
+        // [ask-files] a link of the window (Add Link..., pasted, dropped, from the system) comes as a request now
+        if (req.hashes.isEmpty() && req.sources.isEmpty() && req.name.isEmpty() && !req.uri.isEmpty())
+            return downloadUri(req.uri, req.saveDir);
         if (req.hashes.btih.size() == 20)   // [bundle-1] more of a torrent one file of which is here
             for (TransferInfo &t : m_downloads)
                 if (!t.isBundle && t.hashes.btih == req.hashes.btih && !t.torrentFiles.isEmpty()) {
@@ -885,8 +942,9 @@ public:
         t.sourcesTotal = t.sources.size();
         return addDownload(t);
     }
-    QString downloadHit(const SearchHit &hit, const QString &saveDir) override
+    QString downloadHit(const SearchHit &hit, const QString &saveDir, bool askFiles) override
     {
+        Q_UNUSED(askFiles)   // [ask-files] the demo has no torrents whose list it fetches
         DownloadRequest r;
         r.name = hit.fileName;
         r.size = hit.size;
@@ -1608,10 +1666,46 @@ public:
             emit transferChanged(*t);
         }
     }
+    // [after-files] tests: what was asked, and where files came from (mockAddTorrentOrigin)
+    void dropCompleteUnwanted(const QString &id, const QHash<int, QPair<qint64, qint64>> &shown) override
+    {
+        setProperty("mockDropAsked", id);
+        setProperty("mockDropShown", int(shown.size()));
+    }
+    QHash<int, QPair<qint64, qint64>> unwantedFileStamps(const QString &id) const override
+    {
+        Q_UNUSED(id)
+        return {{0, {1, 2}}};
+    }
+    TorrentOrigin torrentOfPath(const QString &path) const override
+    {
+        const QString p = QDir::cleanPath(path);
+        for (const TorrentOrigin &o : m_origins) {
+            const QDir dir(o.saveDir);
+            for (const BundleFile &b : o.files) {
+                const QString f = QDir::cleanPath(dir.filePath(b.path));
+                const QString top = QDir::cleanPath(dir.filePath(b.path.section(QLatin1Char('/'), 0, 0)));
+                if (f == p || p == top) {
+                    TorrentOrigin out = o;
+                    out.found = true;
+                    out.fileIndex = f == p ? b.index : -1;
+                    return out;
+                }
+            }
+        }
+        return {};
+    }
+    QList<TorrentOrigin> m_origins;
     void setWantedFiles(const QString &id, const QList<int> &indexes) override
     {
         if (TransferInfo *t = find(id)) {
+            if (t->chooseFiles) {   // [ask-files] the choice of a row that waited for it
+                if (indexes == QList<int>{-1}) return;
+                t->chooseFiles = 0;
+                t->statusText = MX_TT("Waiting for Network Reply...");
+            }
             if (widen(t, indexes)) return;   // [bundle-1]
+            for (BundleFile &f : t->files) f.wanted = indexes.isEmpty() || indexes.contains(f.index);   // [int-604] as the engine
             qint64 size = 0;
             for (const BundleFile &f : t->files)
                 if (indexes.isEmpty() || indexes.contains(f.index))
@@ -1904,6 +1998,97 @@ public:
                 l << x;
         return l;
     }
+    // [pubview] every state and the longest words of each network, by the file's place in the list (the window, the
+    // layout walk's long tool tip and the UI tests see each kind); totals counted at once
+    QList<PublishInfo> publishInfo(const QString &path) const override
+    {
+        const QList<SharedFile> l = shown();
+        int at = -1;
+        for (int i = 0; i < l.size() && at < 0; ++i)
+            if (l.at(i).path == path) at = i;
+        if (at < 0) return {};
+        const SharedFile &f = l.at(at);
+        const QDateTime now = QDateTime::currentDateTimeUtc();
+        const Net nets[] = {Net::ED2K, Net::Kad, Net::BitTorrent, Net::Gnutella, Net::Overlay, Net::Soulseek, Net::Ed3k};
+        QList<PublishInfo> out;
+        if (!f.hashed) {
+            for (Net n : nets) out << PublishInfo::make(n, PublishState::Waiting, PublishReason::NotHashed);
+            return out;
+        }
+        auto make = [](Net n, PublishState s, PublishReason r = PublishReason::None) { return PublishInfo::make(n, s, r); };
+        switch (at % 3) {
+        case 0: {
+            PublishInfo e = make(Net::ED2K, PublishState::Sent);
+            e.where = QStringLiteral("eDonkey Server No1 (198.51.100.20)");
+            e.since = now.addSecs(-1200);
+            e.evidence.requests = 7;
+            e.evidence.lastRequest = now.addSecs(-720);
+            out << e << make(Net::Kad, PublishState::NotPossible, PublishReason::KadFirewalledNoBuddy);
+            PublishInfo b = make(Net::BitTorrent, PublishState::Confirmed, PublishReason::BtLibrarySeed);
+            b.confirmedBy = 2;
+            b.outOf = 3;
+            b.args << 4;
+            b.evidence.uploadsStarted = 3;
+            b.evidence.bytesUploaded = 1288490188;
+            PublishInfo g = make(Net::Gnutella, PublishState::InOurList);
+            g.confirmedBy = 3;
+            g.outOf = 3;
+            PublishInfo s = make(Net::Soulseek, PublishState::InOurList);
+            s.where = QStringLiteral("Videos\\Big Buck Bunny\\") + f.name;
+            PublishInfo d = make(Net::Ed3k, PublishState::Waiting, PublishReason::Ed3kFirstStores);
+            d.due = now.addSecs(7200);
+            out << b << g << make(Net::Overlay, PublishState::InOurList) << s << d;
+            break;
+        }
+        case 1: {
+            PublishInfo e = make(Net::ED2K, PublishState::Waiting, PublishReason::Ed2kOfferQueue);
+            e.where = QStringLiteral("eDonkey Server No1 (198.51.100.20)");
+            PublishInfo k = make(Net::Kad, PublishState::Confirmed);
+            k.confirmedBy = 9;
+            k.since = now.addSecs(-3600);
+            k.expires = now.addSecs(4 * 3600);
+            PublishInfo d = make(Net::Ed3k, PublishState::Confirmed);
+            d.since = now.addSecs(-600);
+            d.expires = now.addSecs(5 * 3600 - 600);
+            out << e << k << make(Net::BitTorrent, PublishState::Off, PublishReason::BtLibrarySeedingOff)
+                << make(Net::Gnutella, PublishState::InOurList) << make(Net::Overlay, PublishState::InOurList)
+                << make(Net::Soulseek, PublishState::Off, PublishReason::SlskNotLoggedIn) << d;
+            break;
+        }
+        default: {
+            PublishInfo e = make(Net::ED2K, PublishState::NotPossible, PublishReason::Ed2kNoLargeFiles);
+            e.args << QStringLiteral("eDonkey Server No1 (198.51.100.20)");
+            PublishInfo k = make(Net::Kad, PublishState::Waiting, PublishReason::KadPublishQueue);
+            k.due = now.addSecs(900);
+            PublishInfo b = make(Net::BitTorrent, PublishState::NotPossible, PublishReason::BtNotSeeding);
+            b.args << MX_TR("the seed limit was reached (Settings, Torrent Seeding)");
+            PublishInfo s = make(Net::Soulseek, PublishState::NotPossible, PublishReason::SlskSameVirtualPath);
+            s.args << QStringLiteral("Videos\\") + f.name;
+            out << e << k << b << make(Net::Gnutella, PublishState::Off, PublishReason::GnutNoUltrapeer)
+                << make(Net::Overlay, PublishState::NotKnown) << s
+                << make(Net::Ed3k, PublishState::NotPossible, PublishReason::Ed3kNotReachable);
+        }
+        }
+        return out;
+    }
+    QList<PublishTotals> folderPublishInfo(const QString &folder) const override
+    {
+        QHash<int, PublishTotals> sums;
+        QList<Net> order;
+        for (const SharedFile &f : files(folder))
+            for (const PublishInfo &i : publishInfo(f.path)) {
+                if (!sums.contains(int(i.net))) order << i.net;
+                PublishTotals &t = sums[int(i.net)];
+                t.net = i.net;
+                ++t.files;
+                ++t.byState[int(i.state)];
+                if (i.state == PublishState::Waiting && i.reason == PublishReason::NotHashed) ++t.notHashed;   // [pubview]
+            }
+        QList<PublishTotals> out;
+        for (Net n : std::as_const(order)) out << sums.value(int(n));
+        return out;
+    }
+    QDateTime folderPublishCountedAt(const QString &) const override { return QDateTime::currentDateTimeUtc(); }
     int fileCount() const override { return int(shown().size()); }
     qint64 totalBytes() const override
     {
@@ -2640,6 +2825,21 @@ public:
             }
         });
     }
+    // [fw-ui] the demo's eD2k (LowID) and Kad (firewalled) on the Networks pages, in the core's words (diag_rules.cpp)
+    QList<ReachNote> reachNotes() const override
+    {
+        ReachNote e;
+        e.net = Net::ED2K;
+        e.tip = MX_TT("%1 Searching and downloading work. Forward the port in your router, or let OctoMX map it (Settings, Internet Connection, Incoming TCP Connections); the Connection Test names the ports.")
+                    .arg(MX_TT("LowID: your eD2k port is closed. Others get your files only when the server asks you to connect to them, and LowID users not at all."));
+        e.clause = MX_TT("eD2k only through the server, not to LowID users");
+        ReachNote k;
+        k.net = Net::Kad;
+        k.tip = MX_TT("%1 Searching and downloading work. Forward the port in your router, or let OctoMX map it (Settings, Internet Connection, Incoming TCP Connections); the Connection Test names the ports.")
+                    .arg(MX_TT("Your Kad port is closed and no buddy was found yet: nobody gets your files through Kad."));
+        k.clause = MX_TT("Kad not at all (no buddy yet)");
+        return {e, k};
+    }
     DiagReport report() const override
     {
         DiagReport r;
@@ -2796,7 +2996,10 @@ public:
             r.groups << d;
         }
         r.level = DiagLevel::Limited;
-        r.summary = MX_TT("Works, but you cannot be reached from the internet on %1 (slower, fewer sources)%2.").user(QStringLiteral("eD2k, Kad")).arg(TypedText());
+        // [fw-ui] the demo shares files and is closed on eD2k (LowID) and Kad: what others can still get, as the core says it
+        r.summary = MX_TT("Works, but you cannot be reached from the internet on %1 (slower, fewer sources)%2. Others can hardly get your shared files: %3. Forward the ports named under each network below.")
+                        .user(QStringLiteral("eD2k, Kad")).arg(TypedText())
+                        .arg(typedList({MX_TT("eD2k only through the server, not to LowID users"), MX_TT("Kad not at all (no buddy yet)")}));
         r.logLines << QStringLiteral("2026-11-20 18:00:03.512 W mx.diag: port mapping: UPnP TCP 4662 failed (eD2k): 500 Internal Server Error (UPnP error 718: ConflictInMappingEntry)")
                    << QStringLiteral("2026-11-20 18:00:07.120 W mx.ed2k: connected to eMule Security No1, LowID (ID 1234567)");
         if (!m_portCheck.isEmpty()) {
@@ -2807,6 +3010,10 @@ public:
                     x.items << it("ed2k.portcheck", "Port check (portcheck.transmissionbt.com)", DiagLevel::Limited, QStringLiteral("TCP 4662 closed"));
             }
         }
+        // [res-1] what names the demo's network (hidden with "Hide my IP addresses", as the real core's)
+        r.privateValues.ownAddresses << QStringLiteral("192.168.1.23") << QStringLiteral("10.8.0.2");
+        r.privateValues.routerAddresses << QStringLiteral("192.168.1.1");
+        r.privateValues.routerNames << QStringLiteral("Home Router") << QStringLiteral("Example") << QStringLiteral("HR-1000");
         return r;
     }
     void startTest() override
@@ -2923,10 +3130,30 @@ bool mockSetHotlistOnline(Core *core, const QString &name, bool online)
     return u && u->setOnline(name, online);
 }
 
+// [parent-files]
+MockTorrentFiles *mockTorrentFiles(Core *core)
+{
+    auto *x = core ? dynamic_cast<MockSearch *>(core->search()) : nullptr;
+    if (!x) return nullptr;
+    static MockTorrentFiles view;
+    view.manual = &x->m_fetchManual;
+    view.lastTicket = x->m_lastFetch;
+    view.asks = x->m_fetchAsks;
+    view.cancelled = x->m_fetchCancelled;
+    view.known = &x->m_knownFiles;
+    return &view;
+}
+
 void mockInsertDownload(Core *core, const TransferInfo &t)
 {
     if (auto *x = core ? dynamic_cast<MockTransfers *>(core->transfers()) : nullptr)
         x->insertDownload(t);
+}
+
+void mockAddTorrentOrigin(Core *core, const TorrentOrigin &o)
+{
+    if (auto *x = core ? dynamic_cast<MockTransfers *>(core->transfers()) : nullptr)
+        x->m_origins << o;
 }
 
 Core *createMockCore(const QString &profileDir, QObject *parent)

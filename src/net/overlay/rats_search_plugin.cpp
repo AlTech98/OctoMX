@@ -454,7 +454,7 @@ void RatsSearchPlugin::sendQueries(const QString &peerId)
     auto pit = m_peers.find(peerId);
     if (pit == m_peers.end() || !m_node) return;
     for (auto it = m_searches.cbegin(); it != m_searches.cend(); ++it) {
-        if (it->done || pit->queriesSent.contains(it.key())) continue;
+        if (it->done || it->full || pit->queriesSent.contains(it.key())) continue;   // [search-1] full
         pit->queriesSent.insert(it.key());
         sendQuery(peerId, it.value());
     }
@@ -500,6 +500,13 @@ void RatsSearchPlugin::search(const SearchQuery &q)
 void RatsSearchPlugin::cancelSearch(quint32 queryId)
 {
     m_searches.remove(queryId);
+}
+
+// [search-1] the search's list is full: the peers already asked still answer, a peer met later is not asked
+void RatsSearchPlugin::searchFull(quint32 queryId)
+{
+    auto it = m_searches.find(queryId);
+    if (it != m_searches.end()) it->full = true;
 }
 
 void RatsSearchPlugin::finish(quint32 qid)

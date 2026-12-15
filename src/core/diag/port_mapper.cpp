@@ -815,8 +815,12 @@ void PortMapper::chooseRouter()
             }
         }
         m_router.others.clear();
+        m_router.otherNames.clear();
+        m_router.otherAddresses.clear();
         for (int i = 1; i < m_candidates.size(); ++i) {
             const RouterInfo &c = m_candidates.at(i);
+            m_router.otherNames << c.friendlyName << c.manufacturer << c.model;   // [res-1]
+            m_router.otherAddresses << c.address;
             // [lang-1] review 2: the device's own name has a place of its own; our words are whole texts
             // [lang-1] review 3: the classic wording; "a router" and "unknown" texts of ours, the rest as it is
             m_router.others << MX_TT("%1 at %2, internet address %3")
@@ -1355,6 +1359,9 @@ void PortMapper::soapTo(const QString &controlUrl, const QString &serviceType, c
     req.setRawHeader("SOAPAction", QStringLiteral("\"%1#%2\"").arg(svc, action).toLatin1());
     req.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("OctoMX UPnP/1.1"));
     req.setAttribute(QNetworkRequest::Http2AllowedAttribute, false);
+    // [res-1] one connection per request: a request sent on a kept connection that the router closed after a pause
+    // fails with "Connection closed" (Qt sends a POST only once), the first request after every pause did so
+    req.setRawHeader("Connection", "close");
     QNetworkReply *r = m_nam->post(req, body.toUtf8());
     const qint64 epoch = m_epoch;
     connect(r, &QNetworkReply::finished, this, [this, r, done, epoch] {
@@ -1402,7 +1409,7 @@ void PortMapper::shutdown(int timeoutMs)
     guard.start(timeoutMs);
     int removed = 0, failed = 0;
     QStringList failures;
-    std::function<void(int)> next = [&](int i) {
+    std::function<void(int, bool)> next = [&](int i, bool again) {
         if (i >= mapped.size()) {
             loop.quit();
             return;
@@ -1416,25 +1423,29 @@ void PortMapper::shutdown(int timeoutMs)
             p[5] = char(e.m.internalPort & 0xFF);
             if (m_pmp) m_pmp->writeDatagram(p, QHostAddress(m_router.gateway), m_testPmpPort ? m_testPmpPort : kPmpPort);
             ++removed;
-            next(i + 1);
+            next(i + 1, false);
             return;
         }
         auto remove = [this](const Entry &x, std::function<void(bool, const QString &)> cb) {
             if (x.m.method == QLatin1String("UPnP (Windows)")) winRemove(x.m.proto, x.m.externalPort, cb);
             else deleteUpnp(x.m.proto, x.m.externalPort, cb);
         };
-        remove(e, [&, i](bool ok, const QString &err) {
+        remove(e, [&, i, again](bool ok, const QString &err) {
             const Entry &x = mapped.at(i);
             // 714 NoSuchEntryInArray: the router has no such mapping (any more), nothing left to remove
             if (ok || err.contains(QLatin1String("error 714"))) ++removed;
-            else {
+            else if (!again && !err.contains(QLatin1String("(UPnP error")) && t.elapsed() + 300 < timeoutMs) {
+                // [res-1] no answer of the router ("Connection closed", a timeout): once more, over a new connection
+                QTimer::singleShot(int(150 * qMax(0.05, m_retryScale)), &loop, [&, i] { next(i, true); });
+                return;
+            } else {
                 ++failed;
                 failures << QStringLiteral("%1 %2 (%3)").arg(x.m.proto).arg(x.m.externalPort).arg(err);
             }
-            next(i + 1);
+            next(i + 1, false);
         });
     };
-    next(0);
+    next(0, false);
     if (removed + failed < mapped.size()) loop.exec();
     guard.stop();
     ++m_epoch;   // late replies are ignored

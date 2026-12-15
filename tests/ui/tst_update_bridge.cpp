@@ -174,6 +174,13 @@ private slots:
         // the pattern of the 5.x fallback (v5.15.0 src/api/update_install.cpp:645-651) takes the 6.00 names
         QVERIFY(isPackageArchiveName(archiveName(QStringLiteral("6.0.0"), QStringLiteral("win64")), QStringLiteral("win64")));
         QVERIFY(isPackageArchiveName(archiveName(QStringLiteral("6.0.0"), QStringLiteral("linux-x86_64")), QStringLiteral("linux-x86_64")));
+        // [pkg-604] 6.10.0 after 6.2.0: the names a 6.02 (and a 5.x) updater looks for
+        QCOMPARE(archiveName(QStringLiteral("6.10.0"), QStringLiteral("win64")), QStringLiteral("OctoMX-6.10-win64.zip"));
+        QCOMPARE(archiveName(QStringLiteral("6.10.0"), QStringLiteral("linux-x86_64")), QStringLiteral("OctoMX-6.10-linux-x86_64.tar.xz"));
+        QCOMPARE(packageDirName(QStringLiteral("6.10.0"), QStringLiteral("win64")), QStringLiteral("OctoMX-6.10-win64"));
+        QCOMPARE(packageDirName(QStringLiteral("6.10.0"), QStringLiteral("linux-x86_64")), QStringLiteral("OctoMX-6.10-linux-x86_64"));
+        QVERIFY(isPackageArchiveName(QStringLiteral("OctoMX-6.10-win64.zip"), QStringLiteral("win64")));
+        QVERIFY(isPackageArchiveName(QStringLiteral("OctoMX-6.10-linux-x86_64.tar.xz"), QStringLiteral("linux-x86_64")));
         QCOMPARE(legacyStarterFiles(QStringLiteral("win64")), QStringList{QStringLiteral("winmx.exe")});
         QCOMPARE(legacyStarterFiles(QStringLiteral("linux-x86_64")), (QStringList{QStringLiteral("winmx"), QStringLiteral("bin/winmx")}));
         for (const QString &f : legacyStarterFiles(QStringLiteral("linux-x86_64")) + legacyStarterFiles(QStringLiteral("win64")))

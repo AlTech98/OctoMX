@@ -187,7 +187,10 @@ TypedText OverlaySource::stateTyped() const
 QList<QPair<qint64, qint64>> OverlaySource::available() const
 {
     // [up-1] a source still downloading the file offers what its slot / "have" said it holds
-    if (m_state == Ready || m_state == Busy) return m_partial ? m_have : QList<QPair<qint64, qint64>>{qMakePair(qint64(0), m_size)};
+    // [ed3k2-604] a partial source with nothing (yet, or a malformed "have"): said as such, not as the empty list the
+    // engine reads as the whole file (it asked, request() gave each range back at once, again and again)
+    if (m_state == Ready || m_state == Busy)
+        return !m_partial ? QList<QPair<qint64, qint64>>{qMakePair(qint64(0), m_size)} : m_have.isEmpty() ? nothingAvailable(m_size) : m_have;
     return {};
 }
 

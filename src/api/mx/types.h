@@ -18,10 +18,10 @@
 // [post-1] defined by the top-level CMakeLists.txt from project(OctoMX VERSION ...); these
 // fallbacks only serve a build without it
 #ifndef MX_VERSION_FULL
-#define MX_VERSION_FULL "6.2.0"
+#define MX_VERSION_FULL "6.10.0"
 #endif
 #ifndef MX_VERSION_STRING
-#define MX_VERSION_STRING "6.02"
+#define MX_VERSION_STRING "6.10"
 #endif
 
 namespace mx {
@@ -155,6 +155,16 @@ struct BundleFile {                // a file inside a torrent bundle
     bool    wanted = true;         // [added by engine] downloads: selected for download
 };
 
+// Whether a search result's list is the torrent's file list: every file with its number in the torrent. A web index
+// often names only some of the files, without numbers (index -1): those are shown under the result, but nothing can be
+// chosen from them, and they do not say how many files the torrent has
+inline bool wholeFileList(const QList<BundleFile> &files)
+{
+    for (const BundleFile &f : files)
+        if (f.index < 0) return false;
+    return !files.isEmpty();
+}
+
 // [iss-2] A search source that had more matches than it delivered: an index that tells its own total
 // or that it has a next page, a last page that was full, or a limit of ours that dropped matching
 // results. Plugins report it with NetworkPlugin::searchCut, SearchService::searchCuts() collects one
@@ -225,6 +235,23 @@ struct SearchHit {
         QList<SearchSource> sources;   // that row's own sources, marked candidate, extra["bundlePath"] = path
     };
     QList<InnerMatch> innerMatches;
+};
+
+// [parent-files] "Files Of This Torrent...": what is known of a torrent a Search or Transfers row comes from, to fetch
+// its file list (SearchService::fetchTorrentFiles, NetworkPlugin::requestTorrentFiles). The torrent is named by its v1
+// info hash (hashes.btih), else its v2 one (btmh), else only by a .torrent address (the address's torrent is taken).
+struct TorrentFilesAsk {
+    quint32     token = 0;         // set by the core: the answer of a plugin names it (torrentFilesAnswer)
+    FileHashes  hashes;            // btih: the v1 info hash (20 bytes) when known
+    QByteArray  btmh;              // the v2 info hash (SHA-256, 32 bytes) when known
+    QString     name;              // the torrent's name as the row knows it (shown while it is fetched)
+    qint64      size = -1;
+    QStringList links;             // magnet links of its sources (their trackers and peer hints are asked)
+    QStringList torrentUrls;       // http(s) addresses of its .torrent file (a web index's)
+    bool        swarm = false;     // the plugin may ask the swarm (BitTorrent: DHT, trackers, peers); dear, never automatic
+    // the identity that answers are matched by: the v1 info hash, else the first 20 bytes of the v2 one (libtorrent's id
+    // of a v2 only torrent); empty when only a .torrent address names it
+    QByteArray id() const { return hashes.btih.size() == 20 ? hashes.btih : btmh.left(20); }
 };
 
 // ---------------------------------------------------------------- transfers
@@ -322,6 +349,10 @@ struct TransferInfo {
     // [i2p-1] torrents: int(mx::I2pMode), 0 = normal; -1 = not a torrent (it cannot use I2P)
     int       i2pMode = -1;
     bool      i2pOnlyClosed = false;   // [i2p-1] it ran openly, or its files were on the disk before it: it cannot become "only"
+    // [ask-files] a torrent asked for with DownloadRequest::askFiles: 1 = its file list is being fetched (only the list,
+    // no file data), 2 = the list is there and it waits for the user's choice (TransferService::setWantedFiles); it
+    // downloads nothing, creates nothing on the disk and holds no place in the queue. 0 = none of this
+    int       chooseFiles = 0;
     // [iss-10] issue #41: the torrent is there over I2P now (also / only over I2P, and I2P is ready): the Network
     // column then names I2P beside, or instead of, the open BitTorrent network
     bool      i2pNow = false;
@@ -366,6 +397,18 @@ struct PreviewInfo {
     QList<PreviewFile> files;               // the media files (single file: one entry)
 };
 
+// [after-files] where a file on the disk came from: a file (or the folder) of a torrent of several files
+struct TorrentOrigin {
+    bool    found = false;
+    QString rowId;                 // its row in Transfers (empty: the row was cleared)
+    QByteArray btih;               // info hash v1, 20 bytes
+    int     fileIndex = -1;        // the file's index in the torrent (-1: a folder of it)
+    QString name;                  // the torrent's name
+    QString saveDir;               // the folder the torrent's paths start in
+    QString link;                  // a magnet link of it (with its trackers when the row had them)
+    QList<BundleFile> files;       // its files as known (empty: to be fetched)
+};
+
 struct DownloadRequest {           // "download this", from a search hit or a pasted link
     QString   name;
     qint64    size = 0;
@@ -376,6 +419,11 @@ struct DownloadRequest {           // "download this", from a search hit or a pa
     QList<int> wantedFiles;        // bundle: indexes to fetch (empty = all)
     bool      startPaused = false;
     int       i2pMode = -1;        // [i2p-1] a torrent: int(mx::I2pMode); -1 = i2p/torrentMode
+    // [ask-files] asked for in the window (Search, Add Link..., a link from the system, pasted or dropped): a torrent
+    // of several files whose files are not chosen yet (wantedFiles empty, not one file inside it) fetches only its
+    // file list, then waits for the user's choice (TransferService::filesToChoose) while transfers/askTorrentFiles
+    // is on. The local API leaves it false: such a torrent downloads every file at once, as before
+    bool      askFiles = false;
 };
 
 // ---------------------------------------------------------------- library (shared files)
@@ -384,6 +432,8 @@ struct SharedFolder {
     bool    recursive = true;
     int     fileCount = 0;
     qint64  totalBytes = 0;
+    bool    offline = false;       // [iss-47] B6 not there at the last look (a disk not connected): its files are
+                                   // not offered and are kept as they were until it is back
 };
 struct SharedFile {
     QString   path;                // absolute local path
@@ -416,6 +466,7 @@ struct NetworkStatus {
     QString   externalAddress;
     int       rateDownBps = 0;
     int       rateUpBps = 0;
+    int       searchesPerMinute = 0;   // [res-1] searches of other users this network answered with our files (last 60 s; the core fills it)
 };
 // A row for the "protocol networks" list (servers, bootstrap nodes, hubs...)
 struct ServerEntry {
@@ -450,7 +501,10 @@ struct NetworkSummary {
     // The sum of primaryByNet is always primary.
     int       primary = 0;
     int       sources = 0;             // "S=" until engine-4: known sources of unfinished downloads (= knownSources)
-    int       searchesPerMinute = 0;   // incoming search requests answered (last 60 s, all networks)
+    // [res-1] the "spm" figure: searches of other users answered with our shared files (last 60 s, all networks;
+    // per network NetworkStatus::searchesPerMinute). eD2k and Kad add nothing: a server or the Kad index nodes
+    // answer their searches, never the computer that shares the file.
+    int       searchesPerMinute = 0;
     int       ownSearchesPerMinute = 0; // searches we started (last 60 s)
     int       networksOnline = 0;      // networks in state Connected
     int       networksEnabled = 0;

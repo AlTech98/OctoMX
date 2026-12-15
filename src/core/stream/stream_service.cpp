@@ -2,6 +2,7 @@
 // [str-1] OctoMX core: the local streaming API (see stream_service.h and docs/API.md).
 #include "mx/value_formats.h"
 #include "core/stream/stream_service.h"
+#include "core/upload_tracker.h"   // [iss-47]
 
 #include "core/download_request.h"
 #include "core/engine/download.h"
@@ -883,10 +884,29 @@ void StreamService::apiCall(const HttpRequest &req, HttpResponse &resp)
         o.insert(QStringLiteral("version"), QStringLiteral(MX_VERSION_STRING));
         o.insert(QStringLiteral("api"), QStringLiteral("on"));
         QJsonArray nets;
+        const QMap<Net, UploadTracker::NetUploads> uploaded = m_uploads ? m_uploads->uploadTotals() : QMap<Net, UploadTracker::NetUploads>();
         for (const NetworkStatus &n : m_network->networks()) {
             static const char *states[] = {"disabled", "disconnected", "connecting", "connected", "error"};
-            nets << QJsonObject{{QStringLiteral("name"), netName(n.net)}, {QStringLiteral("state"), QLatin1String(states[qBound(0, int(n.state), 4)])},
-                                {QStringLiteral("peers"), n.peers}};
+            QJsonObject o{{QStringLiteral("name"), netName(n.net)}, {QStringLiteral("state"), QLatin1String(states[qBound(0, int(n.state), 4)])},
+                          {QStringLiteral("peers"), n.peers},
+                          {QStringLiteral("searchesPerMinute"), n.searchesPerMinute}};   // [res-1]
+            // [iss-47] audit point 4: the uploads that sent file data, over every run and in this one
+            const UploadTracker::NetUploads u = uploaded.value(n.net);
+            o.insert(QStringLiteral("uploadedBytes"), double(u.bytes));
+            o.insert(QStringLiteral("uploads"), double(u.sessions));
+            o.insert(QStringLiteral("uploadedBytesThisRun"), double(u.bytesThisRun));
+            o.insert(QStringLiteral("uploadsThisRun"), double(u.sessionsThisRun));
+            // [iss-47] round 3: the DHT beside its nodes ("peers"): messages in, the questions of others left without an
+            // answer, the send budget
+            if (m_dhtCounts && n.net == m_dhtNet) {
+                const DhtCounts c = m_dhtCounts->dhtCounts();
+                if (c.messagesIn >= 0) {
+                    o.insert(QStringLiteral("dhtMessagesIn"), double(c.messagesIn));
+                    o.insert(QStringLiteral("dhtQueriesDropped"), double(c.queriesDropped));
+                    o.insert(QStringLiteral("dhtSendBudget"), c.sendBudgetBps);
+                }
+            }
+            nets << o;
         }
         o.insert(QStringLiteral("networks"), nets);
         int live = 0;
@@ -1136,6 +1156,7 @@ void StreamService::apiCall(const HttpRequest &req, HttpResponse &resp)
         return;
     }
     if (what == "downloads") return downloadsCall(req, resp, seg, m, body);   // [api-2]
+    if (what == "shared") return sharedCall(req, resp, seg, m);   // [pubview]
     error(resp, 404, QStringLiteral("not_found"), QStringLiteral("Not found."));
 }
 

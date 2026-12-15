@@ -61,6 +61,7 @@ bool parseServerMet(const QByteArray &data, QList<ServerInfo> *out, QString *err
             } else if (t.is("users")) { s.users = quint32(t.num); }
             else if (t.is("files")) { s.files = quint32(t.num); }
             else if (t.is("mxstatic")) { s.isStatic = t.num != 0; }
+            else if (t.is("mxchosen")) { s.chosen = t.num != 0; }   // [share-ed2k] issue 55
         }
         if (s.port == 0 || (s.ip == 0 && s.dynHost.isEmpty())) continue;
         list.append(s);
@@ -97,6 +98,7 @@ QByteArray writeServerMet(const QList<ServerInfo> &servers)
         if (s.users) tags << Tag::makeInt(QByteArray("users"), s.users);
         if (s.files) tags << Tag::makeInt(QByteArray("files"), s.files);
         if (s.isStatic) tags << Tag::makeInt(QByteArray("mxstatic"), 1);
+        if (s.chosen) tags << Tag::makeInt(QByteArray("mxchosen"), 1);   // [share-ed2k] issue 55
         writeTagList(w, tags, false);
     }
     return w.take();

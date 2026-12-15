@@ -5,6 +5,7 @@
 #include "bt_plugin_impl.h"   // [iss-9] the plugin's counts
 
 #include "mx/durable_file.h"
+#include "mx/offline_files.h"
 #include "mx/hash_gate.h"
 
 #include <QtCore/QElapsedTimer>
@@ -79,9 +80,11 @@ private slots:
     void magnetLinkAsksTheDhtFirst();
     void addingALibraryDoesNotGoThroughItPerFile();
     void libraryComesAfterTheStart();
+    void restoredSeedsAreToldAndShown();   // [pubview] B2 and the Published column's BitTorrent entry
     void thirtySeedsAllRunWithTheDefaults();
     void librarySeedsRunOutsideTheQueue();
     void librarySeedsQuietOnTheLan();
+    void offlineLibrarySeedKept();   // [iss-47] round 2, audit B6
 };
 
 void TstBtLibrary::downloadsFindPeersWhileALibraryIsSeeded()
@@ -450,6 +453,74 @@ void TstBtLibrary::libraryComesAfterTheStart()
     QVERIFY(!QFile::exists(root + QStringLiteral("/a/bt/torrents/") + firstId + QStringLiteral(".json")));
 }
 
+// [pubview] after a restart every library seed of the earlier run is told to the engine (seedRestored: its set of
+// library seeds, so a finished download's BitTorrent mark survives the restart, B2), and Shared Files tells a
+// library seed from the user's own torrent: with the DHT off and no tracker neither is "confirmed" or "sent"; a
+// library seed is in the list only OctoMX users know of, the own torrent's state is not known; a file that is not
+// shared is not known either
+void TstBtLibrary::restoredSeedsAreToldAndShown()
+{
+    using mx::PublishReason;
+    using mx::PublishState;
+    const QString root = freshDir(QStringLiteral("restored"));
+    const QList<mx::SharedFile> lib = makeLibrary(root + QStringLiteral("/lib"), 3);
+    const QString mine = root + QStringLiteral("/dl/notes.bin");
+    makeFile(mine, 200000, 4);
+    const QByteArray torrent = makeTorrent(mine, 16384);
+    QString err, own;
+    QHash<QString, QString> seeded;
+    {
+        Node a(root + QStringLiteral("/a"));
+        a.settings.setValue(QString(mx::keys::bt::SeedLibrary), true);
+        a.create();
+        QVERIFY(a.start());
+        own = a.be->addTorrent(QString(), torrent, root + QStringLiteral("/dl"), false, {}, &err);
+        QVERIFY2(!own.isEmpty(), qPrintable(err));
+        a.plugin->setSharedFiles(lib);
+        QVERIFY(QTest::qWaitFor([&] { return a.seeded.size() >= 3; }, 60000));
+        QVERIFY(QTest::qWaitFor([&] { return a.snap(own).finished; }, 30000));
+        seeded = a.seeded;
+        a.plugin->stop();
+    }
+    Node b(root + QStringLiteral("/a"));
+    b.settings.setValue(QString(mx::keys::bt::SeedLibrary), true);
+    b.create();
+    static_cast<mx::bt::BtPlugin *>(b.plugin.get())->setOwnIndexAgeForTests(0);
+    QHash<QString, QString> restored;
+    QObject::connect(b.ev, &mx::BitTorrentEvents::seedRestored, b.ev,
+                     [&](const QString &path, const QString &id) { restored.insert(path, id); });
+    mx::SharedFile mineFile;
+    mineFile.path = mine;
+    mineFile.name = QFileInfo(mine).fileName();
+    mineFile.size = QFileInfo(mine).size();
+    QList<mx::SharedFile> shared = lib;
+    shared << mineFile;
+    b.plugin->setSharedFiles(shared);
+    QVERIFY(b.start());
+    QVERIFY(QTest::qWaitFor([&] { return restored.size() >= 3; }, 60000));
+    QTest::qWait(300);
+    QCOMPARE(restored.size(), 3);   // the library seeds, not the user's own torrent
+    for (auto it = seeded.cbegin(); it != seeded.cend(); ++it)
+        QCOMPARE(restored.value(it.key()), it.value());
+    for (const mx::SharedFile &f : lib) {
+        QTRY_COMPARE_WITH_TIMEOUT(b.plugin->publishInfo(f).state, PublishState::InOurList, 20000);
+        QCOMPARE(b.plugin->publishInfo(f).reason, PublishReason::BtLibrarySeed);
+    }
+    QTRY_COMPARE_WITH_TIMEOUT(b.plugin->publishInfo(mineFile).reason, PublishReason::BtOwnTorrent, 20000);
+    // [pubview] part 4: the user's own torrent seeds in the session without a tracker reply or DHT nodes: whoever
+    // has its hash connects, so it is in the list ("seeding, no announce answered yet"), as Transfers shows it
+    QTRY_COMPARE_WITH_TIMEOUT(b.plugin->publishInfo(mineFile).state, PublishState::InOurList, 20000);
+    mx::SharedFile other = mineFile;
+    other.path = root + QStringLiteral("/elsewhere.bin");
+    QCOMPARE(b.plugin->publishInfo(other).state, PublishState::NotKnown);
+    QCOMPARE(b.plugin->publishInfo(other).reason, PublishReason::None);
+    // paused by the user: not seeding, said so
+    b.be->pauseTorrent(own);
+    QTRY_COMPARE_WITH_TIMEOUT(b.plugin->publishInfo(mineFile).reason, PublishReason::BtTorrentPaused, 20000);
+    QCOMPARE(b.plugin->publishInfo(mineFile).state, PublishState::NotPossible);
+    b.plugin->stop();
+}
+
 // [bt-defaults] issue #46: people seed 30 to 50 of their own torrents at once. With the defaults
 // (bt/maxActiveSeeds 50, bt/maxUploads 40) 30 seeding torrents that each have a downloader all run, and every
 // downloader is unchoked at the same time. Up to 6.00 (10 and 16) only 10 ran: a queued torrent takes no
@@ -769,4 +840,73 @@ void TstBtLibrary::librarySeedsQuietOnTheLan()
 }
 
 QTEST_GUILESS_MAIN(TstBtLibrary)
+
+// [iss-47] round 2, audit B6: a shared file seeded as a torrent whose folder is offline (a disk that is not connected)
+// keeps its torrent: nothing of it is offered (paused) and it seeds again as soon as the folder is back, without
+// hashing the file again, also after a restart while the folder was missing. Unshared, it goes as before.
+void TstBtLibrary::offlineLibrarySeedKept()
+{
+    const QString root = freshDir(QStringLiteral("offline"));
+    const QString disk = root + QStringLiteral("/disk"), away = root + QStringLiteral("/disk-away");
+    const QList<mx::SharedFile> lib = makeLibrary(disk, 2, QByteArrayLiteral("offline"));
+    QCOMPARE(lib.size(), 2);
+    const QString path = lib.first().path;
+    const QString canon = QFileInfo(path).canonicalFilePath();
+    const QStringList both{lib.at(0).path, lib.at(1).path};
+    auto sinkOf = [](Node &n) { return dynamic_cast<mx::OfflineFilesSink *>(n.plugin.get()); };
+    QString id;
+    {
+        Node a(root + QStringLiteral("/a"));
+        a.settings.setValue(QString(mx::keys::bt::SeedLibrary), true);
+        a.create();
+        QVERIFY(a.start());
+        a.plugin->setSharedFiles(lib);
+        QVERIFY(QTest::qWaitFor([&] { return a.seeded.size() == 2; }, 30000));
+        id = a.seeded.value(canon);
+        QVERIFY(!id.isEmpty());
+        QVERIFY(QTest::qWaitFor([&] { return a.snap(id).finished && !a.snap(id).paused; }, 10000));
+        mx::OfflineFilesSink *sink = sinkOf(a);
+        QVERIFY2(sink, "the plugin does not hear of offline files");
+        QVERIFY(QDir().rename(disk, away));
+        sink->setOfflineFiles(both);
+        a.plugin->setSharedFiles({});
+        QVERIFY(QTest::qWaitFor([&] { return a.snap(id).paused; }, 10000));
+        QTest::qWait(1000);
+        QVERIFY(!a.removed.contains(id));
+        QVERIFY(a.be->torrents().contains(id));
+        a.plugin->stop();
+    }
+    Node a(root + QStringLiteral("/a"));   // started while the folder is missing
+    a.settings.setValue(QString(mx::keys::bt::SeedLibrary), true);
+    a.create();
+    mx::OfflineFilesSink *sink = sinkOf(a);
+    QVERIFY(sink);
+    sink->setOfflineFiles(both);
+    a.plugin->setSharedFiles({});   // the library's first list leaves them out
+    QVERIFY(a.start());
+    QVERIFY(QTest::qWaitFor([&] { return countsOf(a).libraryArrived == 2; }, 30000));
+    QTest::qWait(2000);
+    QVERIFY(a.be->torrents().contains(id));
+    QVERIFY(a.snap(id).paused);
+    qInfo("while missing after the start: \"%s\"", qPrintable(a.snap(id).statusText));
+    QVERIFY(!a.snap(id).statusText.startsWith(QStringLiteral("Checking")));   // nothing to check: its pieces are known
+
+    // the folder is back: it seeds again, nothing is hashed, a downloader gets the file
+    QVERIFY(QDir().rename(away, disk));
+    sink->setOfflineFiles({});
+    a.plugin->setSharedFiles(lib);
+    QVERIFY2(QTest::qWaitFor([&] { return !a.snap(id).paused && a.snap(id).finished; }, 30000), qPrintable(a.snap(id).statusText));
+    QCOMPARE(countsOf(a).seedHashes, 0);
+    QCOMPARE(a.snap(id).have.count(true), a.snap(id).have.size());
+    Node b(root + QStringLiteral("/b"));
+    b.create();
+    QVERIFY(b.start());
+    QVERIFY(metadataMs(b, a, id, root + QStringLiteral("/dl")) >= 0);
+    QVERIFY2(QTest::qWaitFor([&] { return b.snap(id).finished; }, 30000), qPrintable(a.snap(id).statusText + QStringLiteral(" / ") + b.snap(id).statusText));
+
+    // no longer shared (and not offline): it goes, as before
+    a.plugin->setSharedFiles(lib.mid(1));
+    QVERIFY(QTest::qWaitFor([&] { return a.removed.contains(id); }, 10000));
+}
+
 #include "tst_bt_library.moc"

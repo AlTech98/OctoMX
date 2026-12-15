@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // OctoMX: BitTorrent plugin: the multi-network hook (reservePieces / injectPiece).
+#include <QtCore/QElapsedTimer>
+
 #include "bt_test_util.h"
 
 using namespace bttest;
@@ -190,15 +192,20 @@ void TstBtInject::unreserveHandsBackToPicker()
     const int rest = fx.numPieces - firstHalf.size();
     QVERIFY2(QTest::qWaitFor([&] { return b.haveCount(fx.id) >= rest; }, 60000), qPrintable(dumpSnap(b.snap(fx.id))));
     QTest::qWait(2500);
-    // libtorrent now considers the torrent "finished" (only priority-0 pieces left) and drops the
-    // seed; the plugin must not report it finished
+    // libtorrent now considers the torrent "finished" (only priority-0 pieces left); the plugin must not
+    // report it finished, and [rare-604] the seed stays connected: a finished torrent never dials a seed, and
+    // after a close it may dial it again only after min_reconnect_time (60 s)
     QCOMPARE(b.haveCount(fx.id), rest);
     QVERIFY(!b.snap(fx.id).finished);
     QVERIFY(b.finished.isEmpty());
     qInfo("before unreserve: %s", qPrintable(dumpSnap(b.snap(fx.id))));
-    // give them back: the normal picker must fetch them from the peer (no explicit reconnect here)
+    QCOMPARE(b.snap(fx.id).seeds, 1);
+    // give them back: the normal picker must fetch them from the peer at once (no explicit reconnect here)
+    QElapsedTimer back;
+    back.start();
     b.be->reservePieces(fx.id, firstHalf, false);
-    QVERIFY2(QTest::qWaitFor([&] { return b.finished.contains(fx.id); }, 60000), qPrintable(dumpSnap(b.snap(fx.id))));
+    QVERIFY2(QTest::qWaitFor([&] { return b.finished.contains(fx.id); }, 15000), qPrintable(dumpSnap(b.snap(fx.id))));
+    qInfo("finished %lld ms after the reservations were given back", back.elapsed());
     QCOMPARE(sha1File(dl + QStringLiteral("/payload.bin")), sha1File(fx.src));
     QCOMPARE(b.snap(fx.id).totalDone, fx.size);
 }

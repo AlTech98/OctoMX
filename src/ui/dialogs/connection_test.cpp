@@ -132,9 +132,10 @@ ConnectionTestDialog::ConnectionTestDialog(mx::Core *core, QWidget *parent)
     m_hide = new QCheckBox(tr("Hide my IP addresses (window and report)"), this);
     m_hide->setObjectName(QStringLiteral("diagHideAddresses"));
     m_hide->setChecked(core->settings()->b(keys::diag::HideAddresses));
-    m_hide->setToolTip(tr("This window, Copy Report and Save Report show your public addresses as ext-1, ext-2, ..., "
-                          "so a screenshot or a report shows nobody your address; addresses inside your own network "
-                          "are kept. Default: on."));
+    // [res-1] every address and the names of the own network (mx::NetworkRedactor), not only the public addresses
+    m_hide->setToolTip(tr("This window, Copy Report and Save Report show every address as pc-1, router-1, lan-1, ext-1 ... "
+                          "and leave out the names of your router, adapters and computer, MAC addresses and your home "
+                          "folder, so a screenshot or a pasted report shows nothing of your network. Default: on."));
     connect(m_hide, &QCheckBox::toggled, this, [this](bool on) {
         m_core->settings()->setValue(QString(keys::diag::HideAddresses), on);
         refresh();
@@ -199,10 +200,10 @@ QList<QStandardItem *> ConnectionTestDialog::makeRow(const QString &id, const QS
     const QColor c = levelColor(level);
     QList<QStandardItem *> row;
     const bool hide = m_hide && m_hide->isChecked();
-    const QString ex = hide ? m_windowMask.mask(explain) : explain;
+    const QString ex = hide ? m_windowMask.redact(explain) : explain;
     for (QString t : {check, result, details}) {
         if (hide)
-            t = m_windowMask.mask(t);
+            t = m_windowMask.redact(t);
         auto *it = new QStandardItem(t);
         it->setEditable(false);
         it->setData(c, Qt::ForegroundRole);
@@ -211,7 +212,7 @@ QList<QStandardItem *> ConnectionTestDialog::makeRow(const QString &id, const QS
         it->setData(int(level), DiagLevelRole);
         QString tip = ex.isEmpty() ? (details.isEmpty() ? result : details) : ex;
         if (hide)
-            tip = m_windowMask.mask(tip);
+            tip = m_windowMask.redact(tip);
         it->setData(tip, Qt::ToolTipRole);
         if (group) it->setData(boldFont(), Qt::FontRole);
         row << it;
@@ -248,10 +249,15 @@ void ConnectionTestDialog::refresh()
         }
     }
     static_cast<Lamp *>(m_lamp)->setColor(levelColor(m_report.level));
-    m_windowMask = AddressMasker();
-    const QString summary = m_hide && m_hide->isChecked() ? m_windowMask.mask(m_report.summary) : QString(m_report.summary);
+    m_windowMask = NetworkRedactor(m_report.privateValues);   // [res-1]
+    const QString summary = m_hide && m_hide->isChecked() ? m_windowMask.redact(m_report.summary) : QString(m_report.summary);
+    const bool relayout = summary != m_summary->text();
     m_summary->setText(summary);
     m_summary->setToolTip(summary);
+    if (relayout && isVisible()) {   // [fw-ui] the summary takes as many lines as it needs (up to 4)
+        QResizeEvent re(size(), size());
+        resizeEvent(&re);
+    }
     if (!m_report.testRunning)
         m_progressText->setText(m_report.lastTest.isValid() ? tr("Last test: %1").arg(QLocale().toString(m_report.lastTest.time(), QLocale::ShortFormat))
                                                             : tr("Not tested yet: the list shows what the networks found by themselves. Press Test Now for the active checks."));
@@ -431,14 +437,23 @@ void ConnectionTestDialog::resizeEvent(QResizeEvent *e)
     const int w = width(), h = height();
     const int m = S(8);
     m_lamp->setGeometry(m, S(9), S(12), S(12));
-    m_summary->setGeometry(m + S(18), S(8), w - 2 * m - S(18), S(16));
-    m_progress->setGeometry(w - m - S(160), S(28), S(160), S(14));
-    m_progressText->setGeometry(m, S(28), w - 2 * m - (m_progress->isVisible() ? S(168) : 0), S(14));
+    // [fw-ui] the summary on one line, or wrapped on up to 4 lines when it says more (a closed port: what others can
+    // still get, and the advice); the lines below move down by what it takes
+    const int sw = w - 2 * m - S(18);
+    const QFontMetrics sfm(m_summary->font());
+    const int need = sfm.boundingRect(QRect(0, 0, qMax(1, sw), 100000), Qt::TextWordWrap, m_summary->text()).height();
+    const int lines = qBound(1, (need + sfm.lineSpacing() - 1) / qMax(1, sfm.lineSpacing()), 4);
+    const int sh = lines == 1 ? S(16) : lines * sfm.lineSpacing() + S(2);
+    const int down = sh - S(16);
+    m_summary->setWrapping(lines > 1);
+    m_summary->setGeometry(m + S(18), S(8), sw, sh);
+    m_progress->setGeometry(w - m - S(160), S(28) + down, S(160), S(14));
+    m_progressText->setGeometry(m, S(28) + down, w - 2 * m - (m_progress->isVisible() ? S(168) : 0), S(14));
     const int buttonsY = h - m - S(23);
     const int hideY = buttonsY - S(24);
     const int explainH = S(78);
     const int explainY = hideY - S(4) - explainH;
-    m_list->setGeometry(m, S(48), w - 2 * m, explainY - S(6) - S(48));
+    m_list->setGeometry(m, S(48) + down, w - 2 * m, explainY - S(6) - S(48) - down);
     if (!m_columnsSet && isVisible()) {   // first layout: Check 34 %, Result 30 %, Details the rest
         m_columnsSet = true;
         const int lw = m_list->viewport()->width();

@@ -475,6 +475,7 @@ bool Download::renameTorrentFiles(const QString &newName, const QString &innerIn
 
 void Download::onTorrentRenamed(bool ok, const QString &error)
 {
+    m_offerKey.clear();   // [iss-47] its files have other names now
     const bool mine = m_renaming;
     const bool keep = std::exchange(m_renameIsKeep, false);
     m_renaming = false;
@@ -613,7 +614,7 @@ bool Download::readTorrentNames(const TorrentSnapshot &sn)
     if (m_rec.isBundle) {
         for (BundleFile &b : m_rec.files)
             if (b.index >= 0 && b.index < sn.files.size()) {
-                const QString np = sn.files.at(b.index).path;
+                const QString np = slashes(sn.files.at(b.index).path);
                 if (b.path != np) {
                     b.path = np;
                     changed = true;

@@ -60,6 +60,8 @@ public:
     void attach(PeerConnection *pc);
     const PeerDescriptor &peer() const { return m_peer; }
     QByteArray fileHash() const { return m_hashes.ed2k; }
+    qint64 fileSize() const { return m_size; }   // [share-ed2k] 1b
+    bool statusKnown() const { return m_gotStatus || m_complete; }   // [share-ed2k] 1b its parts are known
     QString downloadId() const { return m_downloadId; }
     int queueRank() const { return m_rank; }
     bool transferring() const { return m_phase == PDownloading; }   // has the peer's upload slot

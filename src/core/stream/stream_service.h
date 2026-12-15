@@ -27,6 +27,7 @@
 #include <memory>
 
 #include "core/engine/range_set.h"
+#include "mx/dht_counts.h"
 #include "core/stream/http_server.h"
 #include "mx/plugin.h"
 #include "mx/services.h"
@@ -34,6 +35,8 @@
 namespace mx {
 
 class DownloadEngine;
+class UploadTracker;
+class Library;
 
 namespace stream {
 
@@ -71,6 +74,10 @@ public:
     void setTuning(const Tuning &t) { m_tune = t; }
     const Tuning &tuning() const { return m_tune; }
     HttpServer *server() { return &m_http; }
+    void setUploads(UploadTracker *uploads) { m_uploads = uploads; }   // [iss-47] the upload totals in the status
+    void setLibrary(Library *library);   // [pubview] /api/v1/shared/published (shared_api.cpp)
+    // [iss-47] round 3: the DHT's counts of a network in the status (BitTorrent's)
+    void setDhtCounts(Net net, const DhtCountsSource *src) { m_dhtNet = net; m_dhtCounts = src; }
 
     // ---- for the HTTP handler and tests
     void handle(const HttpRequest &req, HttpResponse &resp);
@@ -160,6 +167,10 @@ private:
     };
     void downloadsCall(const HttpRequest &req, HttpResponse &resp, const QList<QByteArray> &seg, const QByteArray &m,
                        const QJsonObject &body);
+    // [pubview] shared_api.cpp
+    void sharedCall(const HttpRequest &req, HttpResponse &resp, const QList<QByteArray> &seg, const QByteArray &m);
+    static QJsonObject publishJson(const PublishInfo &i);
+    static QJsonObject totalsJson(const PublishTotals &t);
     void startDownload(HttpResponse &resp, const QJsonObject &body);
     void removeDownloadCall(HttpResponse &resp, const QString &id, const QString &files);
     void changeDownload(HttpResponse &resp, const QString &id, const QJsonObject &body);
@@ -189,6 +200,10 @@ private:
     SearchService *m_search;
     DownloadEngine *m_engine;
     NetworkService *m_network;
+    UploadTracker *m_uploads = nullptr;   // [iss-47]
+    QPointer<Library> m_library;   // [pubview]
+    Net m_dhtNet = Net::Unknown;          // [iss-47] round 3
+    const DhtCountsSource *m_dhtCounts = nullptr;
     TorrentBackend *m_torrents;
     QSet<QString> m_cachesLeaving;   // [flaky-1] caches whose torrent is still leaving libtorrent's session (deleteCacheLater)
     QString m_profile;

@@ -78,7 +78,14 @@ public:
     void send(quint8 proto, quint8 opcode, const QByteArray &payload = QByteArray(), bool allowPacked = false);
     void queueData(const QByteArray &framed, qint64 payloadBytes) { if (m_conn) m_conn->queueData(framed, payloadBytes); }
     void close(const QString &reason);
-    void setIdleTimeoutMs(qint64 ms) { if (m_conn) m_conn->setIdleTimeoutMs(ms); }
+    // [share-ed2k] B7 a link kept open on purpose (the Kad buddy: 30 minutes, it pings every 10) keeps that timeout:
+    // a transfer on it sets its own (2 minutes, then 45 s when it ends), which never lower it below the long one
+    static constexpr qint64 kLongIdleMs = 10 * 60 * 1000;
+    void setIdleTimeoutMs(qint64 ms)
+    {
+        if (ms >= kLongIdleMs) m_idleFloorMs = ms;
+        if (m_conn) m_conn->setIdleTimeoutMs(ms > 0 ? qMax(ms, m_idleFloorMs) : ms);
+    }
 
     void setDownloadSink(DownloadSink *s, QObject *owner);
     DownloadSink *downloadSink() const { return m_sinkOwner ? m_sink : nullptr; }
@@ -102,6 +109,7 @@ private:
     Ed2kCore *m_core;
     Ed2kConnection *m_conn;
     bool m_outgoing;
+    qint64 m_idleFloorMs = 0;   // [share-ed2k] B7
     bool m_started = false;
     bool m_handshakeDone = false;
     bool m_helloSent = false;

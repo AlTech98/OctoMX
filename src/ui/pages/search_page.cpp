@@ -27,6 +27,9 @@
 #include "mx/settings_keys.h"
 #include "ui/dialogs/save_folder.h"
 #include "ui/dialogs/simple_dialogs.h"
+#include "ui/dialogs/torrent_files_window.h"
+#include "ui/kit/format.h"   // [parent-files]
+#include <QtCore/QUrlQuery>   // [parent-files]
 #include "ui/dialogs/file_download_dialog.h"
 #include "ui/kit/plain_text.h"
 #include "ui/kit/selection_menu.h"
@@ -151,7 +154,7 @@ SearchTab::SearchTab(mx::Core *core, MainWindow *mw, QWidget *parent) : QWidget(
     m_flush = new QTimer(this);
     m_flush->setSingleShot(true);
     m_flush->setInterval(250);
-    connect(m_flush, &QTimer::timeout, this, &SearchTab::flushPending);
+    connect(m_flush, &QTimer::timeout, this, &SearchTab::flushSome);   // [search-1]
 
     SearchService *s = core->search();
     connect(s, &SearchService::hitsChanged, this, &SearchTab::onHits);
@@ -171,12 +174,6 @@ SearchTab::SearchTab(mx::Core *core, MainWindow *mw, QWidget *parent) : QWidget(
     connect(s, &SearchService::bundleFilesUnavailable, this, [this](quint32 id, const QString &key, const QString &reason) {
         if (id == m_id && !m_bundleDialogKey.isEmpty() && key == m_bundleDialogKey)
             startWholeBundle(reason);
-        if (id == m_id && !m_otherFilesKey.isEmpty() && key == m_otherFilesKey) {   // [bundle-1]
-            const int row = m_model->rowOfKey(key);
-            m_otherFilesKey.clear();
-            m_main->showNotice(tr("The file list of \"%1\" could not be fetched: %2")
-                                   .arg(row >= 0 ? m_model->hitAt(row).fileName : QString(), coreText(reason)));
-        }
     });
     // [ui-h] Settings > Search "Groups of duplicate results expanded by default": a result that several
     // users have (two or more source rows) opens by itself; bundles (file lists) stay closed
@@ -200,8 +197,15 @@ SearchTab::SearchTab(mx::Core *core, MainWindow *mw, QWidget *parent) : QWidget(
             expandGroups(QModelIndex(), 0, m_proxy->rowCount() - 1);
     });
     connect(m_proxy, &QAbstractItemModel::layoutChanged, this, [this, expandGroups] {
+        if (m_applying)
+            return;   // [search-1] a batch of results: its rows follow one by one (dataChanged)
         if (m_proxy->rowCount() > 0)
             expandGroups(QModelIndex(), 0, m_proxy->rowCount() - 1);
+    });
+    // [search-1] a big batch adds its rows and source rows in one layout change and then names each row
+    connect(m_proxy, &QAbstractItemModel::dataChanged, this, [this, expandGroups](const QModelIndex &tl, const QModelIndex &br) {
+        if (m_applying && tl.isValid() && br.isValid())
+            expandGroups(tl.parent(), tl.row(), br.row());
     });
     // expanding a bundle row whose file list is unknown asks the core for it
     connect(m_list, &QTreeView::expanded, this, [this](const QModelIndex &vi) {
@@ -819,7 +823,21 @@ QStringList SearchTab::statusFields() const
         out.prepend(tr("%1 of %n result(s) shown (Filter results: %2)", nullptr, n).arg(shown).arg(m_list->filterText()));
     } else if (m_running && n == 0)
         out.prepend(tr("Waiting for results..."));
-    else if (moreExist() && n > 0) {
+    else if (const qint64 found = filesFound(); found > n && n > 0) {
+        // [search-1] the list is full (search/maxResults): how many files the networks found in all
+        const int all = int(qMin<qint64>(found, INT_MAX));
+        QString text;
+        if (!m_running && m_stopped) {
+            //: the status line when the search's list is full and the search was stopped. %1: the number of rows shown;
+            //: %n: the number of files the networks found in all (it carries the plural)
+            text = tr("Search stopped. Showing the first %1 of %n result(s): add a word to see others", nullptr, all);
+        } else {
+            //: the status line when the search's list is full. %1: the number of rows shown; %n: the number of files the
+            //: networks found in all (it carries the plural)
+            text = tr("Showing the first %1 of %n result(s): add a word to see others", nullptr, all);
+        }
+        out.prepend(text.arg(n));
+    } else if (moreExist() && n > 0) {
         // [iss-2] the list is not all there is: say it, and what helps
         const QString count = tr("%n result(s)", nullptr, n);
         out.prepend(!m_running && m_stopped ? tr("Search stopped - %1, more exist: add a word to see others").arg(count)
@@ -840,6 +858,16 @@ QStringList SearchTab::statusFields() const
         }
     }
     return out;
+}
+
+qint64 SearchTab::filesFound() const
+{
+    if (!m_id || m_isHashSearch)
+        return -1;
+    for (const SearchCut &c : m_core->search()->searchCuts(m_id))
+        if (c.net == Net::Unknown && c.reason == SearchCut::OurLimit)   // the search's own limit (SearchManager)
+            return c.total;
+    return -1;
 }
 
 bool SearchTab::moreExist() const
@@ -1031,19 +1059,9 @@ void SearchTab::onHits(quint32 id, const QList<SearchHit> &hits)
     m_pending << hits;
     if (!m_flush->isActive())
         m_flush->start();
-    if (!m_otherFilesKey.isEmpty()) {   // [bundle-1] the file list for Other Files Of This Torrent... arrived
-        for (const SearchHit &h : hits)
-            if (h.key == m_otherFilesKey && !h.files.isEmpty()) {
-                const QString key = m_otherFilesKey;
-                const int file = m_otherFilesFile;
-                m_otherFilesKey.clear();
-                QTimer::singleShot(0, this, [this, key, file] { flushPending(); openOtherFiles(key, file); });
-                break;
-            }
-    }
     if (!m_bundleDialogKey.isEmpty()) {
         for (const SearchHit &h : hits)
-            if (h.key == m_bundleDialogKey && !h.files.isEmpty()) {
+            if (h.key == m_bundleDialogKey && wholeFileList(h.files)) {
                 m_bundleDialogKey.clear();
                 m_bundleTimer->stop();
                 emit statusChanged();
@@ -1054,9 +1072,27 @@ void SearchTab::onHits(quint32 id, const QList<SearchHit> &hits)
     }
 }
 
+// [search-1] the timer gives the list at most kFlushChunk results at a time and the rest a moment later, so a flood of
+// results never holds the window longer than one part of it (a batch of 4,000 updated rows took 70 ms)
+static constexpr int kFlushChunk = 500;
+
+void SearchTab::flushSome()
+{
+    if (m_pending.size() <= kFlushChunk) {
+        flushPending();
+        return;
+    }
+    QList<SearchHit> rest = m_pending.mid(kFlushChunk);
+    m_pending.resize(kFlushChunk);
+    flushPending();
+    m_pending = rest + m_pending;   // what came meanwhile stays after it
+    m_flush->start(0);              // the rest after the events that wait (painting, input)
+}
+
 void SearchTab::flushPending()
 {
     m_flush->stop();
+    m_flush->setInterval(250);   // [search-1] flushSome() may have shortened it
     if (m_pending.isEmpty())
         return;
     // keep the first visible row in place while rows are inserted above it
@@ -1065,7 +1101,9 @@ void SearchTab::flushPending()
     const QPersistentModelIndex anchor = atTop ? QPersistentModelIndex() : QPersistentModelIndex(m_list->indexAt(QPoint(2, 2)));
     const QList<SearchHit> batch = m_pending;
     m_pending.clear();
+    m_applying = true;   // [search-1]
     m_model->applyHits(batch);
+    m_applying = false;
     if (anchor.isValid())
         m_list->scrollTo(anchor, QAbstractItemView::PositionAtTop);
     emit statusChanged();
@@ -1115,7 +1153,7 @@ void SearchTab::onFinished(quint32 id)
 {
     if (id != m_id)
         return;
-    flushPending();
+    flushSome();   // [search-1] a long queue goes on in parts (each part updates the status)
     m_running = false;
     emit statusChanged();
 }
@@ -1186,22 +1224,25 @@ void SearchTab::downloadIndex(const QModelIndex &viewIndex)
             setResumeFile(QString());
         return;
     }
-    if (h.isBundle && h.files.isEmpty()) {
-        // [ui-e] file list unknown (e.g. a torrent only a web index listed): the download starts at once,
+    if (h.isBundle && !wholeFileList(h.files)) {
+        // [ui-e] file list unknown (e.g. a torrent only a web index listed, or the index names some of its files): the download starts at once,
         // its Transfers row appears now and fetches the torrent; files can be picked there later
         // (Select Files...). Owner report: waiting for the list looked like "nothing happens".
-        if (m_core->transfers()->downloadHit(h, m_saveDir).isEmpty()) {
+        if (m_core->transfers()->downloadHit(h, m_saveDir, true).isEmpty()) {   // [ask-files]
             m_main->reportDownloadProblem(h.fileName, tr("The download could not be started."));
             return;
         }
-        m_main->showNotice(tr("Downloading %1: the file list comes with the torrent (right-click it in Transfers and pick Select Files... to choose files).")
-                               .arg(h.fileName));
+        if (m_core->settings()->b(keys::transfers::AskTorrentFiles))   // [ask-files]
+            m_main->showNotice(tr("%1: its file list is fetched first; then you choose the files to download.").arg(h.fileName));
+        else
+            m_main->showNotice(tr("Downloading %1: the file list comes with the torrent (right-click it in Transfers and pick Select Files... to choose files).")
+                                   .arg(h.fileName));
         markDownloading(src);
         return;
     }
     if (h.isBundle && h.files.size() > 1) {
         openBundleDialog(h);
-    } else if (m_core->transfers()->downloadHit(h, m_saveDir).isEmpty()) {
+    } else if (m_core->transfers()->downloadHit(h, m_saveDir, true).isEmpty()) {   // [ask-files]
         // the core says why through TransferService::downloadNotStarted (MainWindow shows it); this
         // covers a core that refuses silently
         m_main->reportDownloadProblem(h.fileName, tr("The download could not be started."));
@@ -1287,7 +1328,7 @@ void SearchTab::manuallyResumeSelected()
         const QPersistentModelIndex row(src);
         const QString folder = dlg.folderBox()->folder();
         savefolder::startChecked(this, m_core->settings(), folder, h.size, [=] {
-            withFolder(folder, [&] { m_core->transfers()->downloadHit(h, folder); });
+            withFolder(folder, [&] { m_core->transfers()->downloadHit(h, folder, true); });   // [ask-files]
             if (row.isValid())
                 markDownloading(row);
         });
@@ -1299,64 +1340,267 @@ void SearchTab::manuallyResumeSelected()
 std::function<bool(FileDownloadDialog *)> SearchTab::s_resumeDialogHook;
 std::function<bool(BundleFilesDialog *)> SearchTab::s_otherFilesHook;
 
-bool SearchTab::parentTorrentOf(const SearchModel *model, const SearchHit &h, const SearchSource &clicked, QString *bundleKey, int *file)
+// ---------------------------------------------------------------------------- [parent-files] the torrent of a result
+int SearchTab::ParentTorrent::realFiles() const
 {
-    if (!model || h.isBundle)
-        return false;
-    // a source "inside" a torrent: the clicked one, else the first of the result whose torrent row is here
-    QList<SearchSource> inside;
-    if (clicked.extra.contains(QStringLiteral("innerOf")))
-        inside << clicked;
-    else
-        inside = h.sources;
-    for (const SearchSource &x : std::as_const(inside)) {
-        const QString key = x.extra.value(QStringLiteral("innerOf")).toString();
-        const int idx = x.extra.value(QStringLiteral("btFileIndex"), -1).toInt();
-        if (key.isEmpty() || idx < 0 || model->rowOfKey(key) < 0 || !model->hitAt(model->rowOfKey(key)).isBundle)
-            continue;
-        *bundleKey = key;
-        *file = idx;
-        return true;
+    if (files.isEmpty()) return -1;
+    int n = 0;
+    for (const BundleFile &f : files)
+        if (!f.path.startsWith(QLatin1String(".pad/")) && !f.path.contains(QLatin1String("/.pad/"))) ++n;
+    return n;
+}
+
+namespace {
+QString torrentKeyOf(const SearchTab::ParentTorrent &p)
+{
+    const QByteArray id = p.ask.id();
+    return !id.isEmpty() ? QString::fromLatin1(id.toHex()) : p.ask.torrentUrls.value(0);
+}
+
+// what a torrent row of the search says of its torrent
+void takeFromRow(SearchTab::ParentTorrent &pt, const SearchHit &b)
+{
+    if (pt.ask.hashes.btih.isEmpty() && b.hashes.btih.size() == 20) pt.ask.hashes.btih = b.hashes.btih;
+    pt.ask.name = b.fileName;
+    pt.ask.size = b.size;
+    pt.rowKey = b.key;
+    if (wholeFileList(b.files)) {
+        pt.files = b.files;
+        pt.fileCount = int(b.files.size());
     }
-    // its own identity is a file of a torrent whose row is in this search
-    if (h.hashes.btih.size() == 20 && h.hashes.btFileIndex >= 0) {
-        for (int r = 0; r < model->rowCount(); ++r) {
-            const SearchHit &b = model->hitAt(r);
-            if (b.isBundle && b.hashes.btih == h.hashes.btih && b.key != h.key) {
-                *bundleKey = b.key;
-                *file = h.hashes.btFileIndex;
-                return true;
+    for (const SearchSource &s : b.sources) {
+        if (s.uri.startsWith(QLatin1String("magnet:"), Qt::CaseInsensitive) && !pt.ask.links.contains(s.uri)) {
+            QByteArray v1, v2;
+            if (torrentIdsOfLink(s.uri, &v1, &v2) && (v1.isEmpty() || pt.ask.hashes.btih.isEmpty() || v1 == pt.ask.hashes.btih)) {
+                pt.ask.links << s.uri;
+                if (pt.ask.btmh.isEmpty()) pt.ask.btmh = v2;
             }
         }
+        const QString tu = s.extra.value(QStringLiteral("torrentUrl")).toString();
+        if (tu.startsWith(QLatin1String("http"), Qt::CaseInsensitive) && !pt.ask.torrentUrls.contains(tu)) pt.ask.torrentUrls << tu;
     }
-    return false;
+}
+
+bool torrentOnlySource(const SearchSource &s)
+{
+    if (s.extra.contains(QStringLiteral("innerOf"))) return false;
+    if (s.net == Net::BitTorrent || s.net == Net::Web || s.net == Net::Rats) return true;
+    return s.uri.startsWith(QLatin1String("magnet:"), Qt::CaseInsensitive) && torrentIdsOfLink(s.uri, nullptr, nullptr);
+}
+} // namespace
+
+QList<SearchTab::ParentTorrent> SearchTab::parentTorrentsOf(const SearchModel *model, const SearchHit &row, const SearchSource &clicked,
+                                                            bool wholeRowIfNone)
+{
+    QList<ParentTorrent> out;
+    auto bundleRow = [model](const QByteArray &btih) -> int {
+        if (!model || btih.size() != 20) return -1;
+        for (int r = 0; r < model->rowCount(); ++r) {
+            const SearchHit &b = model->hitAt(r);
+            if (b.isBundle && b.hashes.btih == btih) return r;
+        }
+        return -1;
+    };
+    auto add = [&out](const ParentTorrent &pt) {
+        const QString key = torrentKeyOf(pt);
+        if (key.isEmpty()) return;
+        for (ParentTorrent &o : out) {
+            if (torrentKeyOf(o) != key) continue;
+            for (const QString &l : pt.ask.links)
+                if (!o.ask.links.contains(l)) o.ask.links << l;
+            for (const QString &u : pt.ask.torrentUrls)
+                if (!o.ask.torrentUrls.contains(u)) o.ask.torrentUrls << u;
+            if (o.ask.btmh.isEmpty()) o.ask.btmh = pt.ask.btmh;
+            if (o.files.isEmpty()) o.files = pt.files;
+            if (o.fileCount < 0) o.fileCount = pt.fileCount;
+            if (o.rowKey.isEmpty()) o.rowKey = pt.rowKey;
+            if (o.file < 0) o.file = pt.file;
+            return;
+        }
+        out << pt;
+    };
+    const bool collapsed = clicked.net == Net::Unknown && clicked.uri.isEmpty() && clicked.extra.isEmpty();
+    // a source row of a file that is in a torrent (its eD2k copy, say) has the torrents of the whole row
+    if (!collapsed && wholeRowIfNone) {
+        const QList<ParentTorrent> own = parentTorrentsOf(model, row, clicked, false);
+        return own.isEmpty() ? parentTorrentsOf(model, row, SearchSource(), false) : own;
+    }
+    const QList<SearchSource> sources = collapsed ? row.sources : QList<SearchSource>{clicked};
+    for (const SearchSource &s : sources) {
+        ParentTorrent pt;
+        pt.ask.name = row.fileName;
+        pt.ask.size = row.size;
+        if (s.extra.contains(QStringLiteral("innerOf"))) {   // a file "inside" a torrent of the search (SearchMerger::relinkAll)
+            const FileHashes inner = FileHashes::fromVariant(s.extra.value(QStringLiteral("hashes")).toMap());
+            pt.ask.hashes.btih = inner.btih;
+            pt.ask.name = s.extra.value(QStringLiteral("insideBundle")).toString();
+            pt.ask.size = s.extra.value(QStringLiteral("bundleSize"), -1).toLongLong();
+            pt.fileCount = s.extra.value(QStringLiteral("bundleFiles"), -1).toInt();
+            pt.file = s.extra.value(QStringLiteral("btFileIndex"), -1).toInt();
+            if (s.uri.startsWith(QLatin1String("magnet:"), Qt::CaseInsensitive)) pt.ask.links << s.uri;
+            const QString tu = s.extra.value(QStringLiteral("torrentUrl")).toString();
+            if (!tu.isEmpty()) pt.ask.torrentUrls << tu;
+            const int r = model ? model->rowOfKey(s.extra.value(QStringLiteral("innerOf")).toString()) : -1;
+            if (r >= 0 && model->hitAt(r).isBundle) takeFromRow(pt, model->hitAt(r));
+            add(pt);
+            continue;
+        }
+        QByteArray v1, v2;
+        torrentIdsOfLink(s.uri, &v1, &v2);
+        if (s.uri.startsWith(QLatin1String("magnet:"), Qt::CaseInsensitive) && (!v1.isEmpty() || !v2.isEmpty())) {
+            pt.ask.links << s.uri;
+            const QString dn = QUrlQuery(QUrl(s.uri).query()).queryItemValue(QStringLiteral("dn"), QUrl::FullyDecoded);
+            if (!dn.isEmpty()) pt.ask.name = QString(dn).replace(QLatin1Char('+'), QLatin1Char(' '));   // the torrent's own name
+        }
+        // a copy matched by name and size carries its own hashes: a file of a torrent has the torrent's
+        const FileHashes own = FileHashes::fromVariant(s.extra.value(QStringLiteral("hashes")).toMap());
+        if (v1.isEmpty() && own.btih.size() == 20) v1 = own.btih;
+        if (v1.isEmpty() && v2.isEmpty() && (s.net == Net::BitTorrent || s.net == Net::Web || s.net == Net::Rats) && row.hashes.btih.size() == 20)
+            v1 = row.hashes.btih;   // a torrent source without a link of its own: the result's own torrent
+        const QString tu = s.extra.value(QStringLiteral("torrentUrl")).toString();
+        if (tu.startsWith(QLatin1String("http"), Qt::CaseInsensitive)) pt.ask.torrentUrls << tu;
+        if (v1.isEmpty() && v2.isEmpty() && pt.ask.torrentUrls.isEmpty()) continue;
+        pt.ask.hashes.btih = v1;
+        pt.ask.btmh = v2;
+        if (!v1.isEmpty() && own.btih == v1 && own.btFileIndex >= 0) pt.file = own.btFileIndex;
+        else if (!v1.isEmpty() && row.hashes.btih == v1 && row.hashes.btFileIndex >= 0) pt.file = row.hashes.btFileIndex;
+        if (row.isBundle && (v1.isEmpty() || row.hashes.btih == v1)) takeFromRow(pt, row);
+        else if (const int r = bundleRow(v1); r >= 0) takeFromRow(pt, model->hitAt(r));
+        add(pt);
+    }
+    // its own identity names a torrent that no source names (a torrent row whose sources carry no link)
+    if (out.isEmpty() && row.hashes.btih.size() == 20) {
+        ParentTorrent pt;
+        pt.ask.hashes.btih = row.hashes.btih;
+        pt.ask.name = row.fileName;
+        pt.ask.size = row.size;
+        pt.file = row.hashes.btFileIndex;
+        if (row.isBundle) takeFromRow(pt, row);
+        else if (const int r = bundleRow(row.hashes.btih); r >= 0) takeFromRow(pt, model->hitAt(r));
+        if (pt.ask.links.isEmpty()) pt.ask.links << row.hashes.toMagnet(pt.ask.name, pt.ask.size);
+        add(pt);
+    }
+    // the torrent itself: a torrent row, or a result that only torrents offer, as a whole
+    bool onlyTorrents = !row.sources.isEmpty() && row.hashes.btFileIndex < 0;
+    for (const SearchSource &x : row.sources) onlyTorrents = onlyTorrents && torrentOnlySource(x);
+    for (ParentTorrent &pt : out) {
+        if (row.isBundle) pt.itself = pt.rowKey == row.key || (row.hashes.btih.size() == 20 && row.hashes.btih == pt.ask.hashes.btih);
+        else pt.itself = onlyTorrents && pt.file < 0 && out.size() == 1;
+        // a file of the torrent: its size is not the torrent's (known only from the torrent's row or its list)
+        if (!pt.itself && !row.isBundle && pt.rowKey.isEmpty() && pt.ask.size == row.size) pt.ask.size = -1;
+    }
+    return out;
+}
+
+void SearchTab::addTorrentFilesEntry(QMenu *menu, const SearchHit &row, const SearchSource &clicked, int selected)
+{
+    QList<ParentTorrent> parents = parentTorrentsOf(m_model, row, clicked);
+    if (parents.isEmpty()) return;
+    for (ParentTorrent &p : parents)
+        if (p.files.isEmpty() && !p.ask.id().isEmpty()) {
+            p.files = m_core->search()->knownTorrentFiles(p.ask.id());
+            if (!p.files.isEmpty()) p.fileCount = int(p.files.size());
+        }
+    if (parents.size() == 1) {
+        const ParentTorrent pt = parents.first();
+        QAction *a = menu->addAction(pt.itself ? tr("Files Of This Torrent...") : tr("Other Files Of This Torrent..."), this,
+                                     [this, pt, row] { openTorrentFiles(pt, row); });
+        a->setObjectName(QStringLiteral("actOtherFiles"));
+        if (!pt.itself && pt.realFiles() == 1) {   // certain: the torrent is this one file
+            a->setEnabled(false);
+            a->setToolTip(tr("The torrent \"%1\" holds this one file only: it has no other files.").arg(mx::ui::oneLine(pt.ask.name)));
+        }
+        selmenu::oneRow(a, selected);
+        return;
+    }
+    // several torrents: a sub menu that names each (its name, size and number of files where known)
+    QMenu *sub = menu->addMenu(tr("Other Files Of This Torrent"));
+    sub->setObjectName(QStringLiteral("menuOtherFiles"));
+    sub->menuAction()->setObjectName(QStringLiteral("actOtherFiles"));
+    for (const ParentTorrent &pt : std::as_const(parents)) {
+        QStringList facts;
+        if (pt.ask.size > 0) facts << fmt::size(pt.ask.size);
+        const int n = pt.realFiles() >= 0 ? pt.realFiles() : pt.fileCount;
+        if (n > 0) facts << tr("%n file(s)", nullptr, n);
+        const QString name = pt.ask.name.isEmpty() ? QString::fromLatin1(pt.ask.id().toHex()) : mx::ui::oneLine(pt.ask.name);
+        QAction *a = sub->addAction(literalMenuText(facts.isEmpty() ? name : tr("%1 (%2)").arg(name, facts.join(QStringLiteral(", ")))), this,
+                                    [this, pt, row] { openTorrentFiles(pt, row); });
+        a->setObjectName(QStringLiteral("actTorrentFilesOf"));
+        a->setToolTip(tr("See the files of this torrent and choose which to download"));
+    }
+    selmenu::oneRow(sub->menuAction(), selected);
+}
+
+void SearchTab::openTorrentFiles(const ParentTorrent &pt, const SearchHit &row)
+{
+    TorrentPick pick;
+    pick.all = pt.itself;
+    pick.index = pt.file;
+    pick.name = row.fileName;
+    pick.size = (row.isBundle || row.size <= 0) ? -1 : row.size;
+    QList<BundleFile> known = pt.files;
+    const int bundle = pt.rowKey.isEmpty() ? -1 : m_model->rowOfKey(pt.rowKey);
+    if (known.isEmpty() && bundle >= 0 && wholeFileList(m_model->hitAt(bundle).files)) known = m_model->hitAt(bundle).files;
+    openTorrentFilesWindow(this, m_core->search(), pt.ask, known, pick,
+                           [this, pt, row](const QString &name, const QList<BundleFile> &files, const QList<int> &ticked) {
+        DownloadRequest req;
+        const int b = pt.rowKey.isEmpty() ? -1 : m_model->rowOfKey(pt.rowKey);
+        if (b >= 0) {
+            const SearchHit bh = m_model->hitAt(b);
+            req = requestFor(bh);
+            for (const SearchHit::InnerMatch &m : bh.innerMatches)   // the other networks' copies of its files (as Download does)
+                req.sources << m.sources;
+        } else {
+            req.name = name;
+            req.hashes.btih = pt.ask.hashes.btih;
+            for (const BundleFile &f : files) req.size += f.size;
+            for (const QString &l : pt.ask.links) {
+                SearchSource s;
+                s.net = Net::BitTorrent;
+                s.uri = l;
+                if (!pt.ask.torrentUrls.isEmpty()) s.extra.insert(QStringLiteral("torrentUrl"), pt.ask.torrentUrls.first());
+                req.sources << s;
+                if (req.uri.isEmpty()) req.uri = l;
+            }
+            if (req.sources.isEmpty() && !pt.ask.torrentUrls.isEmpty()) req.uri = pt.ask.torrentUrls.first();
+        }
+        // the clicked file's copies on the other networks serve that file of the torrent (every block checked by its pieces)
+        int at = -1;
+        for (const BundleFile &f : files)
+            if (ticked.isEmpty() || ticked.contains(f.index))
+                if ((pt.file >= 0 && f.index == pt.file) || (pt.file < 0 && !row.isBundle && f.size == row.size
+                                                             && QFileInfo(f.path).fileName().compare(row.fileName, Qt::CaseInsensitive) == 0))
+                    at = f.index;
+        if (at >= 0 && !row.isBundle) {
+            QString path;
+            for (const BundleFile &f : files)
+                if (f.index == at) path = f.path;
+            for (SearchSource s : row.sources) {
+                if (torrentOnlySource(s) || s.extra.contains(QStringLiteral("innerOf")) || s.extra.contains(QStringLiteral("bundlePath"))) continue;
+                s.extra.insert(QStringLiteral("candidate"), true);
+                if (!s.extra.contains(QStringLiteral("hashes"))) s.extra.insert(QStringLiteral("hashes"), row.hashes.toVariant());
+                s.extra.insert(QStringLiteral("bundlePath"), path);
+                req.sources << s;
+            }
+        }
+        req.wantedFiles = ticked;
+        req.saveDir = m_saveDir;   // [ui-l]
+        if (m_core->transfers()->download(req).isEmpty())
+            m_main->reportDownloadProblem(name, tr("The download could not be started."));
+    }, s_otherFilesHook);
 }
 
 void SearchTab::openOtherFiles(const QString &bundleKey, int file)
 {
-    const int row = m_model->rowOfKey(bundleKey);
-    if (row < 0)
-        return;
-    const SearchHit bh = m_model->hitAt(row);
-    if (bh.files.isEmpty()) {
-        // the list comes from the torrent's metadata: asked for now, the window opens when it is here
-        m_otherFilesKey = bundleKey;
-        m_otherFilesFile = file;
-        if (m_id)
-            m_core->search()->requestBundleFiles(m_id, bundleKey);
-        m_main->showNotice(tr("Fetching the file list of \"%1\"...").arg(bh.fileName));
-        return;
-    }
-    BundleFilesDialog dlg(bh.fileName, bh.files, {file}, this);
-    if (s_otherFilesHook ? !s_otherFilesHook(&dlg) : dlg.exec() != QDialog::Accepted)
-        return;
-    DownloadRequest req = requestFor(bh);
-    for (const SearchHit::InnerMatch &m : bh.innerMatches)   // the other networks' copies of its files (as Download does)
-        req.sources << m.sources;
-    req.wantedFiles = dlg.selectedIndexes();
-    req.saveDir = m_saveDir;   // [ui-l]
-    if (m_core->transfers()->download(req).isEmpty())
-        m_main->reportDownloadProblem(bh.fileName, tr("The download could not be started."));
+    const int r = m_model->rowOfKey(bundleKey);
+    if (r < 0) return;
+    const SearchHit bh = m_model->hitAt(r);
+    ParentTorrent pt;
+    pt.ask.hashes.btih = bh.hashes.btih;
+    takeFromRow(pt, bh);
+    pt.file = file;
+    SearchHit row;   // a file of it
+    openTorrentFiles(pt, row);
 }
 
 // [ui-l] what is started in `start` goes to `folder`; the core says when it was here already and stays
@@ -1461,14 +1705,8 @@ void SearchTab::showContextMenu(const QModelIndex &viewIndex, const QPoint &glob
     selmenu::targetsAll(to, keys);
     // one result: the window that picks the partial file to resume from is about one file
     selmenu::oneRow(menu->addAction(tr("Manually Download"), this, &SearchTab::manuallyResumeSelected), n);
-    // [bundle-1] a file of a torrent of several files: the other files of that torrent
-    QString parentKey;
-    int parentFile = -1;
-    if (parentTorrentOf(m_model, src.parent().isValid() ? m_model->hitFor(src.parent()) : h, s, &parentKey, &parentFile)) {
-        QAction *other = menu->addAction(tr("Other Files Of This Torrent..."), this, [this, parentKey, parentFile] { openOtherFiles(parentKey, parentFile); });
-        other->setObjectName(QStringLiteral("actOtherFiles"));
-        selmenu::oneRow(other, n);
-    }
+    // [parent-files] a result that is, or comes from, a torrent: its files ([bundle-1] the other files of that torrent)
+    addTorrentFilesEntry(menu, src.parent().isValid() ? m_model->hitFor(src.parent()) : h, src.parent().isValid() ? s : SearchSource(), n);
     menu->addSeparator();
     const bool hasUser = u.isValid();
     QStringList userKeys, userRows;   // the results whose user is added

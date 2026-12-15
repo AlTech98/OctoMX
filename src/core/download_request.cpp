@@ -158,7 +158,8 @@ DownloadRequest requestFromHit(const SearchHit &hit, const QString &saveDir)
         for (const SearchHit::InnerMatch &m : hit.innerMatches) r.sources << m.sources;
     r.saveDir = saveDir;
     for (const SearchSource &s : hit.sources) {
-        if (!s.uri.isEmpty() && !s.extra.value(QStringLiteral("candidate")).toBool()) {
+        // [iss-47] round 3: nor a torrent an OctoMX user named as a hint ("hint"): the download is the file
+        if (!s.uri.isEmpty() && !s.extra.value(QStringLiteral("candidate")).toBool() && !s.extra.value(QStringLiteral("hint")).toBool()) {
             r.uri = s.uri;
             break;
         }

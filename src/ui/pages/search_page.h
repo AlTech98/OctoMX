@@ -12,6 +12,7 @@
 #pragma once
 
 class QAction;
+class QMenu;
 
 #include <QtCore/QPointer>
 #include <QtCore/QSet>
@@ -58,6 +59,8 @@ public:
     QStringList statusFieldTips() const;          // [iss-2] the first field: which sources had more
     // [iss-2] the search had more matches than the list holds (SearchService::searchCuts)
     bool moreExist() const;
+    // [search-1] the files the networks found in all when the list is full (search/maxResults), else -1
+    qint64 filesFound() const;
     static QString cutsToolTip(const QList<mx::SearchCut> &cuts);
     MxListView *list() const { return m_list; }
     SearchModel *model() const { return m_model; }
@@ -74,6 +77,7 @@ public:
     void downloadSelectedTo(const QString &folder);   // [ui-l] "Download To": a folder for these downloads only
     void showContextMenu(const QModelIndex &viewIndex, const QPoint &globalPos);
     void flushPending();                         // apply queued hits now (tests)
+    void flushSome();                            // [search-1] the timer: a part of the queued hits
     void manuallyResumeSelected();               // "Manually Resume..." (File Download dialog, UI_SPEC §5.7)
     void ping(bool allResults);                  // Ping On-Screen / All Results -> SearchService::pingHits
     // "Load Incomplete": the next double-clicked hit resumes from this local file (empty = off)
@@ -90,14 +94,29 @@ public:
     // tests: answer the Yes/No warnings (dangerous / suspected fake) and the File Download dialog
     static std::function<int(const QString &title, const QString &text)> s_askHook;
     static std::function<bool(FileDownloadDialog *)> s_resumeDialogHook;
-    // [bundle-1] "Other Files Of This Torrent...": a result that is a file of a torrent of several files (a source
-    // "inside" it, SearchMerger::relinkAll, or its own identity names a file of a torrent whose row is in this search).
-    // *bundleKey = the torrent's row, *file = the file's index in it; false: none.
-    static bool parentTorrentOf(const SearchModel *model, const mx::SearchHit &h, const mx::SearchSource &clicked, QString *bundleKey,
-                                int *file);
-    // the window Select Files for that torrent with the file ticked; OK downloads the ticked files (a download of the torrent
-    // that is in Transfers already wants them too). A file list the search does not know yet is asked for first (the
-    // status bar says so) and the window opens when it arrives
+    // [parent-files] the torrents a result comes from ("Files Of This Torrent..." / "Other Files Of This Torrent..."): one per
+    // torrent that the clicked source row, or (a collapsed row) any source of the result, names: a source "inside" a
+    // torrent (SearchMerger::relinkAll), any source with a magnet link of a v1 or v2 info hash or a .torrent address
+    // (BitTorrent, a web index, Rats, OctoMX, any network), the result's own info hash. Its file list when it is known.
+    struct ParentTorrent {
+        mx::TorrentFilesAsk ask;          // what names it (fetchTorrentFiles)
+        QList<mx::BundleFile> files;      // known now (empty: fetched when asked for)
+        int fileCount = -1;               // the number of its files, where an index or the list says it (-1: unknown)
+        QString rowKey;                   // its own row in this search, if there is one
+        int file = -1;                    // the clicked file's index in it (-1: found by size and name)
+        bool itself = false;              // the row is the torrent itself ("Files Of This Torrent...")
+        int realFiles() const;            // files without pad files (-1: list unknown)
+    };
+    // row: the result (a source row's result); clicked: the source row clicked (net Unknown: the collapsed row)
+    // wholeRowIfNone: a source row that names no torrent has the torrents of its whole row
+    static QList<ParentTorrent> parentTorrentsOf(const SearchModel *model, const mx::SearchHit &row, const mx::SearchSource &clicked,
+                                                 bool wholeRowIfNone = true);
+    // the window "Select Files To Download" for that torrent, opened at once (fetching the list when it is not known);
+    // OK downloads the ticked files with the other networks' sources of the file (a download of the torrent that is in
+    // Transfers already widens, [bundle-1])
+    void openTorrentFiles(const ParentTorrent &pt, const mx::SearchHit &row);
+    void addTorrentFilesEntry(QMenu *menu, const mx::SearchHit &row, const mx::SearchSource &clicked, int selected);
+    // [bundle-1] the torrent's row of this search with the file `file` ticked (tests, the pictures)
     void openOtherFiles(const QString &bundleKey, int file);
     static std::function<bool(BundleFilesDialog *)> s_otherFilesHook;   // tests: answer the window (false = Cancel)
     // [ui-f] the file-type filter: a code of mx::FileTypeFilter ("any", "audio:min:192", "custom:mkv,srt")
@@ -187,11 +206,10 @@ private:
     bool m_everSearched = false;
     bool m_stopped = false;
     QString m_t1, m_t2;                          // texts of the running/last search
+    bool m_applying = false;   // [search-1] flushPending() is giving the model a batch
     QList<mx::SearchHit> m_pending;
     QTimer *m_flush;
     QString m_bundleDialogKey;                   // waiting for requestBundleFiles() results
-    QString m_otherFilesKey;                     // [bundle-1] Other Files Of This Torrent...: waiting for this file list
-    int m_otherFilesFile = -1;
     void withFolder(const QString &folder, const std::function<void()> &start);   // [ui-l]
     QList<QPersistentModelIndex> selectedResults() const;
     void downloadRows(const QList<QPersistentModelIndex> &rows);

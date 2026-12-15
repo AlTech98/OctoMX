@@ -12,6 +12,7 @@
 #include "gnut_hostcache.h"
 #include "gnut_qrp.h"
 #include "gnut_source.h"
+#include "gnut_trace.h"
 #include "gnut_upload.h"
 #include "gnutella_plugin.h"
 
@@ -36,6 +37,8 @@ namespace mx::gnut {
 QStringList defaultGwcs();
 QStringList defaultUhcs();
 
+class PushDial;   // [share-gnut] gnut_serve.cpp: one PUSH connect-back in flight
+
 class GnutellaPlugin : public mx::NetworkPlugin, public ServeHost, public SourceHost {
     Q_OBJECT
 public:
@@ -56,11 +59,13 @@ public:
     void disconnectServer(const QString &id) override;
     void search(const mx::SearchQuery &q) override;
     void cancelSearch(quint32 queryId) override;
+    void searchFull(quint32 queryId) override;   // [search-1]
     void findSources(const QString &downloadId, const mx::FileHashes &h, qint64 size, const QString &name) override;
     void stopFindSources(const QString &downloadId) override;
     mx::RangeSource *openSource(const QString &downloadId, const mx::FileHashes &h, qint64 size,
                                 const mx::SearchSource &src) override;
     void setSharedFiles(const QList<mx::SharedFile> &files) override;
+    mx::PublishInfo publishInfo(const mx::SharedFile &f) const override;   // [share-gnut] from the traces
     void browse(quint32 requestId, const mx::UserRef &u) override;
     void cancelUpload(const QString &uploadId) override;
     bool startUploadNow(const QString &uploadId) override;              // [glue-3]
@@ -74,11 +79,34 @@ public:
     // ---- introspection for tests / probe
     QVariantMap debugStats() const;
     QByteArray serventGuid() const { return m_guid; }
+    // [share-gnut] round 2: is this servent ourselves? Our GUID, or one of our addresses (an address of this
+    // computer, loopback, the external address the network told us) with our port or a port the router maps to it.
+    // Such a servent is never a source, and its requests are not served.
+    bool isSelf(const HostPort &a, const QByteArray &guid = QByteArray()) const override;
+    void portMappingChanged(const mx::PortMapping &m) override;
     quint16 listenPort() const { return m_port; }
     QStringList connectionLines() const;
     int connectedCount() const;
     // [iss-6] the queries answered since the last summary line go to the log as one line a minute
     void logAnsweredSummary();
+    // [share-gnut] tests: how long a PUSH connect-back may take (20 s in the program), and how many are in flight
+    void setPushTimeoutMs(int ms) { m_pushTimeoutMs = ms; }
+    int pushesInFlight() const { return int(m_pushDials.size()); }
+    // [share-gnut] what happened to a shared file (by its SHA-1) in this session, and whether the search
+    // table our ultrapeers hold has it (gnut_trace.h)
+    FileTrace fileTrace(const QByteArray &sha1) const { return m_traces.value(sha1); }
+    QrpReach qrpReach(const QByteArray &sha1) const;
+    QList<QrpLink> qrpLinks() const;
+    // [share-gnut] tests: shorter waits. Reachability ("not firewalled") holds while an incoming connection
+    // proved it in the last reachableEvidenceMs; older evidence is checked again with connect-back requests,
+    // and without one within connectBackWaitMs we are firewalled again. While firewalled the same check runs
+    // every reachableEvidenceMs. An ultrapeer that did not acknowledge our push-proxy request is asked again
+    // after proxyRetryMs.
+    struct Timing {
+        int reachableEvidenceMs = 30 * 60000;
+        int connectBackWaitMs = 90000;
+        int proxyRetryMs = 5 * 60000;
+    } timing;
 
     // ---- ServeHost
     mx::LibraryAccess *library() override { return m_ctx.library; }
@@ -99,9 +127,12 @@ public:
     void reportUpload(const mx::TransferInfo &t) override;
     void reportUploadFinished(const QString &id) override;
     void noteIncomingHttp(const HostPort &peer, const QString &what) override;
+    void noteFileRequest(const mx::SharedFile &f) override;          // [share-gnut]
+    void noteFileBytes(const mx::SharedFile &f, qint64 bytes) override;
 
     // ---- SourceHost
     HostPort selfAddress() const override;
+    QByteArray ownGuid() const override { return m_guid; }
     bool firewalled() const override;
     int connectTimeoutMs() const override;
     bool requestPush(GnutSource *s, const SourceDesc &d) override;
@@ -170,10 +201,17 @@ private:
     void answerIncomingHandshake(QTcpSocket *s, const HeaderBlock &h);
     void onQuery(UltrapeerConnection *c, const Message &m);
     void onPush(UltrapeerConnection *c, const Message &m);
+    // [share-gnut] the two ends of a PUSH connect-back; each runs once per dial, whatever calls it
+    void pushConnected(PushDial *d);
+    void pushGivenUp(PushDial *d, bool timedOut, const QString &why);
+    void dropPushDials();                                   // stop()
+    void noteFileEvent(const QByteArray &sha1, FileEvent e);
     void rebuildShareIndex();
     void scheduleQrpUpdate();
     void sendPushProxyRequest(const HostPort &proxy, const QByteArray &guid, quint32 index);
     void noteReachable(quint32 peerIp, const QString &how);
+    void noteFirewalledAgain(const QString &why);   // [share-gnut]
+    int pushProxyCount() const;                     // [share-gnut] connected ultrapeers that are our push proxies
     void beginSniff(QTcpSocket *s);                         // [enc-1] watch the first bytes of a connection
     void onTlsIncoming(QTcpSocket *s, const QByteArray &first);
     bool ensureTls();
@@ -184,6 +222,9 @@ private:
     bool m_inited = false, m_started = false;
     QString m_userAgent;
     QByteArray m_guid;
+    QSet<quint16> m_mappedPorts;                    // [share-gnut] external TCP ports the router maps to our port
+    mutable QSet<quint32> m_localIps;               // [share-gnut] this computer's IPv4 addresses (cached)
+    mutable QElapsedTimer m_localIpsAge;
     quint16 m_port = 0;
     QTcpServer *m_server = nullptr;
     QUdpSocket *m_udp = nullptr;
@@ -202,6 +243,12 @@ private:
     QString m_reachableHow;
     QElapsedTimer m_cbAskedAt;             // [diag-1] first connect-back request of this round
     void askConnectBack(UltrapeerConnection *c);
+    // [share-gnut] reachability that can go away; push proxies asked for when needed
+    QElapsedTimer m_evidence;              // the last incoming connection (not valid: none yet)
+    QElapsedTimer m_reachCheck;            // a running check: connect-backs asked for, waiting
+    QElapsedTimer m_lastReachCheck;        // when the last check started
+    void checkReachability();              // from maintain()
+    void askPushProxies(bool setChanged);
     mx::NetworkStatus m_lastStatus;
     std::shared_ptr<TlsEngine> m_tls;        // [enc-1] created on first use (certificate in dataDir)
     QString m_tlsError;
@@ -214,6 +261,7 @@ private:
         QElapsedTimer started, lastHit;
         int hits = 0;            // results kept
         bool done = false;
+        bool full = false;       // [search-1] the search's list is full: the dynamic query stops (searchFull)
         QSet<QString> seen;
         QList<mx::SearchHit> pending;
         QSet<quint64> sentTo;    // connection addresses
@@ -251,6 +299,8 @@ private:
     QHash<QByteArray, int> m_bySha1, m_byTth;
     QrpTable m_qrp{65536};
     QByteArray m_qrpDigest;
+    quint32 m_qrpGeneration = 0;                // [share-gnut] grows when the table's content changes
+    QHash<QByteArray, FileTrace> m_traces;      // [share-gnut] by SHA-1, the files shared now
     QList<QByteArray> m_browseCache;
     struct ThexEntry { QByteArray dime; QByteArray root; bool computing = false; qint64 lastUse = 0; };
     QHash<QByteArray, ThexEntry> m_thex;       // by sha1
@@ -274,7 +324,11 @@ private:
     // incoming sniffing
     QHash<QTcpSocket *, QByteArray> m_sniff;
     QHash<QString, qint64> m_recentPushes;     // "ip:port/index" → when
-    int m_pushConnecting = 0;
+    // [share-gnut] PUSH connect-backs in flight. Each dial owns its socket and its timer until the socket is
+    // connected (an upload session takes it) or the dial is given up (error, close, abort, timeout, the
+    // socket destroyed, stop); the number in flight is the size of this set, so no path can leak a count
+    QSet<PushDial *> m_pushDials;
+    int m_pushTimeoutMs = 20000;
     // routing / dedupe of incoming queries
     QSet<QByteArray> m_seenQueries;
     QList<QByteArray> m_seenOrder;
@@ -285,9 +339,18 @@ private:
             hitsSent = 0, hitsReceived = 0, incomingHandshakes = 0, incomingHttp = 0, browsesServed = 0,
             pushesReceived = 0, givsReceived = 0, givsSent = 0, connectBacks = 0, gwcOk = 0, gwcFail = 0,
             uhcReplies = 0, pushProxyAcks = 0, tcpConnectBacksRequested = 0, droppedMessages = 0;
+        // [share-gnut] what cannot work, by reason: PUSH messages not for us, with an address we cannot or may
+        // not dial, repeated within 30 s, over the limit of 8 connect-backs, for an index we do not know
+        // (dialled anyway); connect-backs that failed or timed out; queries both sides are firewalled for (and
+        // of those, the ones we had a file for); hits dropped on a congested link
+        int pushesNotOurs = 0, pushesBadAddress = 0, pushesRepeated = 0, pushesOverLimit = 0, pushesUnknownIndex = 0,
+            pushConnectFailed = 0, pushTimedOut = 0, queriesBothFirewalled = 0, queriesBothFirewalledMatched = 0,
+            hitsDropped = 0, pushProxyRequests = 0, reachableLost = 0;
+        int selfDropped = 0;   // [share-gnut] round 2: hits, sources, PUSH and requests of ourselves dropped
         QStringList incomingAgents;
     } m_stats;
     int m_answeredSinceLog = 0, m_hitsSinceLog = 0;   // [iss-6] for the summary line
+    Stats m_statsLogged;                              // [share-gnut] the counters at the last summary line
     qint64 m_answeredLogSecs = 0;
 };
 

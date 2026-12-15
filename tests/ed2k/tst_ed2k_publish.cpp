@@ -73,7 +73,12 @@ public:
     int callbackAfterMs = 4000;
     QString welcome;         // [iss-11] L4 a server message sent with the accepted login, before the ID
     quint32 tcpFlags = 0;
+    bool rejectAfterLogin = false;   // [share-ed2k] OP_REJECT right after the ID
     int logins = 0;
+    // [share-ed2k] round 2 a client logged in here asks OP_GETSOURCES: every client that offered the file, by the ID
+    // and port of its login (a LowID as such); OP_CALLBACKREQUEST for that ID: OP_CALLBACKREQUESTED to it
+    bool relaySources = false;
+    int callbacksRelayed = 0;
     QList<QList<Offer>> offers;
     QList<QTcpSocket *> sockets;
 
@@ -120,12 +125,24 @@ public:
         for (const auto &o : offers) n += int(o.size());
         return n;
     }
+    // [share-ed2k] every offer of one file, in the order they came
+    QList<Offer> offersOf(const QByteArray &hash) const
+    {
+        QList<Offer> out;
+        for (const auto &l : offers) for (const Offer &o : l) if (o.hash == hash) out << o;
+        return out;
+    }
 
 private:
     void onPacket(QTcpSocket *s, quint8 op, const QByteArray &p)
     {
         if (op == OP_LOGINREQUEST) {
             ++logins;
+            if (relaySources) {   // hash, ID, port
+                Reader lr(p);
+                lr.skip(16 + 4);
+                m_loginPort[s] = lr.u16();
+            }
             QPointer<QTcpSocket> ps(s);
             if (!refuse.isEmpty()) {
                 Writer m;
@@ -145,6 +162,7 @@ private:
                 Writer w;
                 w.u32(clientId).u32(tcpFlags);
                 ps->write(packet(OP_IDCHANGE, w.data()));
+                if (rejectAfterLogin) ps->write(packet(OP_REJECT, QByteArray()));
                 if (callbackTo) {
                     Writer cb;
                     cb.u32(ipFromString(QStringLiteral("127.0.0.1"))).u16(callbackTo);
@@ -152,6 +170,31 @@ private:
                 }
                 if (dropAfterMs >= 0) QTimer::singleShot(dropAfterMs, this, [ps] { if (ps) ps->disconnectFromHost(); });
             });
+            return;
+        }
+        if (relaySources && op == OP_GETSOURCES) {
+            const QByteArray hash = p.left(16);
+            Writer w;
+            w.hash16(hash);
+            QList<QPointer<QTcpSocket>> who;
+            for (auto it = m_offeredBy.cbegin(); it != m_offeredBy.cend(); ++it)
+                if (it.key().first == hash && it.value() && it.value() != s) who << it.value();
+            w.u8(quint8(who.size()));
+            for (const QPointer<QTcpSocket> &o : std::as_const(who)) w.u32(clientId).u16(m_loginPort.value(o.data()));
+            s->write(packet(OP_FOUNDSOURCES, w.data()));
+            return;
+        }
+        if (relaySources && op == OP_CALLBACKREQUEST) {
+            const quint32 id = Reader(p).u32();
+            if (id != clientId) return;
+            for (auto it = m_offeredBy.cbegin(); it != m_offeredBy.cend(); ++it) {
+                if (!it.value() || it.value() == s) continue;
+                Writer cb;
+                cb.u32(ipFromString(QStringLiteral("127.0.0.1"))).u16(m_loginPort.value(s));
+                it.value()->write(packet(OP_CALLBACKREQUESTED, cb.data()));
+                ++callbacksRelayed;
+                return;
+            }
             return;
         }
         if (op != OP_OFFERFILES) return;
@@ -171,10 +214,13 @@ private:
                 else if (t.id == FT_FILESIZE_HI) o.size |= t.num << 32;
             }
             list << o;
+            m_offeredBy.insert({o.hash, quintptr(s)}, QPointer<QTcpSocket>(s));
         }
         offers << list;
     }
     QTcpServer m_tcp;
+    QHash<QPair<QByteArray, quintptr>, QPointer<QTcpSocket>> m_offeredBy;   // [share-ed2k] round 2 (file, client)
+    QHash<QTcpSocket *, quint16> m_loginPort;
 };
 
 ServerInfo serverAt(quint16 port, const QString &name, quint32 users)
@@ -259,6 +305,7 @@ private slots:
     void highIdOffersItsAddress();
     void offeredAgainAfterReconnect();
     void fileOfferedPerServer();           // [iss-15] #41 the Network column's eD2k fact
+    void publishInfoSaysWhatTheServerGot();   // [pubview] the Published column's eD2k entry
     void biggerServerReplacesFasterOne();
     void chosenServerWinsOrSaysWhy();      // [iss-11] #42
     void hostileRefusalStaysPlain();       // [iss-13]
@@ -273,10 +320,19 @@ private slots:
     void callbackFlood();
     void callbackRoomPerKind_data();       // [iss-11] N1-a
     void callbackRoomPerKind();
+    void partFilesOffered();               // [share-ed2k] 1a
+    void serverFileLimits();               // [share-ed2k] B5
+    void connectionTestKeepsTheServer();   // [share-ed2k] point 6
+    void serverStepsTraced();              // [share-ed2k] 4: callback request, connect result, OP_REJECT
+    void publishInfoStates();              // [share-ed2k] round 2 item 1 (pubview)
+    void pausedPartialOffered();           // [share-ed2k] round 2 item 2
+    void selfNeverASource();               // [share-ed2k] round 2 item 3
+    void partFileThroughCallback();        // [share-ed2k] round 2: the LowID path of a part file
+    void chosenServerSurvivesACrash();     // [share-ed2k] issue 55
 };
 
-// [iss-11] L2 as eMule: one packet of at most 200 files a minute (ED2KREPUBLISHTIME), fewer files per packet
-// when the server's soft limit is lower; no cap on the total
+// [iss-11] L2 as eMule: one packet of at most 200 files a minute (ED2KREPUBLISHTIME); [share-ed2k] the soft limit
+// of the server caps the total (serverFileLimits)
 void TstEd2kPublish::offersAMinuteApart()
 {
     ServerManager::s_offerEveryMs = 60000;
@@ -289,18 +345,7 @@ void TstEd2kPublish::offersAMinuteApart()
     QTest::qWait(10000);
     QCOMPARE(a.offers.size(), 1);
     QCOMPARE(a.offeredFiles(), 200);
-    // a server with a soft limit of 50: packets of 50, and on past its soft limit (it decides what it keeps)
-    FakeServer b;
-    QVERIFY(b.listen());
-    ServerManager::s_offerEveryMs = 1000;
-    ServerInfo small = serverAt(b.port(), QStringLiteral("small"), 1000);
-    small.softFiles = 50;
-    Instance y;
-    y.start({small});
-    y.plugin->setSharedFiles(makeFiles(120));
-    QVERIFY2(waitFor([&] { return b.offeredFiles() >= 120; }, 30000), qPrintable(QString::number(b.offeredFiles())));
-    for (const auto &p : std::as_const(b.offers)) QVERIFY(p.size() <= 50);
-    QCOMPARE(b.offers.size(), 3);
+    // [share-ed2k] B5 a server with a soft limit: serverFileLimits
 }
 
 void TstEd2kPublish::lowIdOffersEveryFile()
@@ -415,6 +460,49 @@ void TstEd2kPublish::fileOfferedPerServer()
     // off line: offered nowhere
     x.plugin->stop();
     QVERIFY(!x.plugin->fileOffered(files[0]));
+}
+
+// [pubview] what Shared Files says for eD2k: off line "not connected"; logged in, before the offer "waiting" for the
+// server's turn; once offered "sent" with the server's name (a server confirms nothing); a file above 4 GB to a
+// server without large files "not possible" naming it; over eMule's limit "not possible" with the limit
+void TstEd2kPublish::publishInfoSaysWhatTheServerGot()
+{
+    using mx::PublishReason;
+    using mx::PublishState;
+    FakeServer first, spare;
+    QVERIFY(first.listen() && spare.listen());
+    spare.delayMs = 60000;
+    Instance x;
+    x.start({serverAt(first.port(), QStringLiteral("eDonkey Server No1"), 1000), serverAt(spare.port(), QStringLiteral("spare"), 10)});
+    QList<mx::SharedFile> files = makeFiles(2);
+    mx::SharedFile big = files[1];
+    big.size = 5LL * 1024 * 1024 * 1024;
+    mx::SharedFile huge = files[1];
+    huge.size = MAX_FILE_SIZE + 1;
+    QCOMPARE(x.plugin->publishInfo(files[0]).reason, PublishReason::NotConnected);
+    QCOMPARE(x.plugin->publishInfo(files[0]).state, PublishState::Off);
+    x.plugin->setSharedFiles({files[0], big, huge});
+    QVERIFY(waitFor([&] { return x.plugin->status().statusText.startsWith(QStringLiteral("Connected to eDonkey Server No1")); }, 20000));
+    mx::PublishInfo w = x.plugin->publishInfo(files[0]);
+    QCOMPARE(w.state, PublishState::Waiting);
+    QCOMPARE(w.reason, PublishReason::Ed2kOfferQueue);
+    QCOMPARE(w.where, QStringLiteral("eDonkey Server No1"));
+    QVERIFY(waitFor([&] { return first.offeredFiles() >= 1; }, 20000));
+    QTRY_COMPARE(x.plugin->publishInfo(files[0]).state, PublishState::Sent);
+    const mx::PublishInfo s = x.plugin->publishInfo(files[0]);
+    QCOMPARE(s.where, QStringLiteral("eDonkey Server No1"));
+    QCOMPARE(s.confirmedBy, -1);   // nobody confirmed anything
+    QVERIFY(s.since.isValid() && qAbs(s.since.secsTo(QDateTime::currentDateTime())) < 60);   // when the offer went out
+    const mx::PublishInfo b = x.plugin->publishInfo(big);
+    QCOMPARE(b.state, PublishState::NotPossible);   // the fake server has no large-file flag
+    QCOMPARE(b.reason, PublishReason::Ed2kNoLargeFiles);
+    QCOMPARE(b.args.value(0).toString(), QStringLiteral("eDonkey Server No1"));
+    QCOMPARE(first.offeredFiles(), 1);   // and it was not offered
+    const mx::PublishInfo h = x.plugin->publishInfo(huge);
+    QCOMPARE(h.reason, PublishReason::Ed2kTooLarge);
+    QCOMPARE(h.args.value(0).toLongLong(), MAX_FILE_SIZE);
+    x.plugin->stop();
+    QCOMPARE(x.plugin->publishInfo(files[0]).reason, PublishReason::NotConnected);
 }
 
 void TstEd2kPublish::biggerServerReplacesFasterOne()
@@ -1031,6 +1119,522 @@ void TstEd2kPublish::callbackRoomPerKind()
     QTest::qWait(300);
     QCOMPARE(x.core->callbackConnectsStarted(other), 1);   // the other kind still has its room
     qDeleteAll(held);
+}
+
+namespace {
+QString bigFile(const QString &path, qint64 size, char fill)
+{
+    QFile f(path);
+    if (!f.open(QIODevice::WriteOnly)) return QString();
+    QByteArray b(1 << 20, fill);
+    for (qint64 i = 0; i < size; i += b.size()) {
+        b[0] = char(i >> 20);
+        f.write(b.constData(), qMin<qint64>(b.size(), size - i));
+    }
+    return path;
+}
+QString serverIdOf(Instance &x, const QString &name)
+{
+    for (const mx::ServerEntry &e : x.plugin->servers())
+        if (e.name == name) return e.id;
+    return QString();
+}
+} // namespace
+
+// [share-ed2k] 1a as eMule (SharedFileList.cpp CreateOfferedFilePacket, PartFile.cpp): a file still downloading is
+// offered once a part of it is verified and its hashset is known, marked "incomplete" (0xFCFCFCFC / 0xFCFC) on a
+// server with the compression flag; paced with the others. When it completes it is offered again as complete
+// (RepublishFile) without a reconnect; when it is cancelled it leaves our list (the protocol cannot take it back from
+// the server: it is not offered again, also not after a reconnect, and nothing else is offered again because of it).
+void TstEd2kPublish::partFilesOffered()
+{
+    FakeServer a, spare1, spare2;
+    QVERIFY(a.listen() && spare1.listen() && spare2.listen());
+    a.tcpFlags = SRV_TCPFLG_COMPRESSION | SRV_TCPFLG_NEWTAGS | SRV_TCPFLG_LARGEFILES;
+    spare1.delayMs = spare2.delayMs = 60000;
+    Instance x;
+    const qint64 P = 9728000;
+    const QString dPath = bigFile(QDir(x.dir.path()).filePath(QStringLiteral("dl d.bin")), 3 * P + 100, 'd');
+    const QString ePath = bigFile(QDir(x.dir.path()).filePath(QStringLiteral("dl e.bin")), 3 * P + 100, 'e');
+    const QString fPath = bigFile(QDir(x.dir.path()).filePath(QStringLiteral("dl f.bin")), 3 * P + 100, 'f');
+    const QString gPath = bigFile(QDir(x.dir.path()).filePath(QStringLiteral("dl g.bin")), 2 * P + 100, 'g');
+    const mx::SharedFile d = x.lib.addPartial(dPath, {{0, P}});            // part 0 verified, hashset known
+    const mx::SharedFile e = x.lib.addPartial(ePath, {{0, P / 2}});        // no whole part yet
+    const mx::SharedFile f = x.lib.addPartial(fPath, {{0, P}}, false);     // part 0, but no trusted hashset
+    const mx::SharedFile g = x.lib.addPartial(gPath, {{P, 2 * P}});
+    x.start({serverAt(a.port(), QStringLiteral("only"), 1000), serverAt(spare1.port(), QStringLiteral("spare 1"), 10),
+             serverAt(spare2.port(), QStringLiteral("spare 2"), 10)});
+    for (const mx::SharedFile &p : {d, e, f, g}) x.plugin->findSources(p.name, p.hashes, p.size, p.name);
+    const QList<mx::SharedFile> complete = makeFiles(3);
+    x.plugin->setSharedFiles(complete);
+    QVERIFY2(waitFor([&] { return !a.offersOf(d.hashes.ed2k).isEmpty() && !a.offersOf(g.hashes.ed2k).isEmpty() && a.offeredFiles() >= 5; }, 30000),
+             qPrintable(QStringLiteral("%1 offered\n%2").arg(a.offeredFiles()).arg(x.log.join(QLatin1Char('\n')))));
+    QCOMPARE(a.offersOf(d.hashes.ed2k).first().id, quint32(FILE_INCOMPLETE_ID));
+    QCOMPARE(a.offersOf(d.hashes.ed2k).first().port, quint16(FILE_INCOMPLETE_PORT));
+    QCOMPARE(a.offersOf(d.hashes.ed2k).first().name, d.name);
+    QCOMPARE(a.offersOf(d.hashes.ed2k).first().size, quint64(d.size));
+    for (const mx::SharedFile &c : complete) QCOMPARE(a.offersOf(c.hashes.ed2k).value(0).id, quint32(FILE_COMPLETE_ID));
+    QVERIFY(x.plugin->fileOffered(d));
+    QTest::qWait(3000);
+    QVERIFY(a.offersOf(e.hashes.ed2k).isEmpty());   // nothing verified of a whole part
+    QVERIFY(a.offersOf(f.hashes.ed2k).isEmpty());   // could not answer a hashset request
+    for (const auto &pk : std::as_const(a.offers)) QVERIFY(pk.size() <= 200);
+    // E gets its first part: offered now
+    x.lib.setVerified(e.hashes.ed2k, {{0, P}});
+    QVERIFY(waitFor([&] { return !a.offersOf(e.hashes.ed2k).isEmpty(); }, 30000));
+    // D completes: offered again as complete, on the same login
+    x.lib.completePartial(d.hashes.ed2k);
+    x.plugin->setSharedFiles(complete + QList<mx::SharedFile>{d});
+    QVERIFY2(waitFor([&] { return a.offersOf(d.hashes.ed2k).size() >= 2; }, 30000), qPrintable(x.log.join(QLatin1Char('\n'))));
+    QCOMPARE(a.offersOf(d.hashes.ed2k).last().id, quint32(FILE_COMPLETE_ID));
+    QCOMPARE(a.logins, 1);
+    // G is cancelled: out of our list, nothing offered again because of it
+    const int before = a.offeredFiles();
+    x.lib.removePartial(g.hashes.ed2k);
+    QVERIFY(waitFor([&] { return !x.plugin->fileOffered(g); }, 30000));
+    QTest::qWait(4000);
+    QCOMPARE(a.offeredFiles(), before);
+    // a new login: everything offered again, G not
+    const QString id = serverIdOf(x, QStringLiteral("only"));
+    x.plugin->disconnectServer(id);
+    x.plugin->connectServer(id);
+    QVERIFY(waitFor([&] { return a.logins >= 2; }, 20000));
+    QVERIFY2(waitFor([&] { return a.offersOf(e.hashes.ed2k).size() >= 2 && a.offersOf(d.hashes.ed2k).size() >= 3; }, 30000),
+             qPrintable(x.log.join(QLatin1Char('\n'))));
+    QCOMPARE(a.offersOf(g.hashes.ed2k).size(), 1);
+    QCOMPARE(a.offersOf(d.hashes.ed2k).last().id, quint32(FILE_COMPLETE_ID));
+    QCOMPARE(a.offersOf(e.hashes.ed2k).last().id, quint32(FILE_INCOMPLETE_ID));
+}
+
+// [share-ed2k] B5 a server indexes at most its soft limit of files of one user (and drops a user above its hard limit):
+// only that many are offered, the files still downloading first, then the most asked for (then the newest, then by
+// hash: the same every time); the Connection Test says that not all fit. A file over 4 GB on a server without large
+// file support is not counted as one to offer.
+void TstEd2kPublish::serverFileLimits()
+{
+    FakeServer b;
+    QVERIFY(b.listen());
+    ServerManager::s_offerEveryMs = 1000;
+    ServerInfo small = serverAt(b.port(), QStringLiteral("small"), 1000);
+    small.softFiles = 50;
+    small.hardFiles = 60;
+    Instance y;
+    y.start({small});
+    QList<mx::SharedFile> files = makeFiles(120);
+    for (int i = 0; i < files.size(); ++i) files[i].requests = (i * 37) % 120;   // a mix: 50 have 70 or more
+    y.plugin->setSharedFiles(files);
+    QVERIFY2(waitFor([&] { return b.offeredFiles() >= 50; }, 30000), qPrintable(QString::number(b.offeredFiles())));
+    QTest::qWait(3500);   // three more offer times
+    QCOMPARE(b.offeredFiles(), 50);
+    for (const mx::SharedFile &f : std::as_const(files))
+        QCOMPARE(b.offersOf(f.hashes.ed2k).size(), f.requests >= 70 ? 1 : 0);
+    const mx::PluginDiagnostics dg = y.plugin->diagnostics();
+    mx::DiagItem offer;
+    for (const mx::DiagItem &it : dg.items) if (it.id == QLatin1String("ed2k.offer")) offer = it;
+    QVERIFY2(offer.result.contains(QStringLiteral("50 of 120")), qPrintable(offer.result));
+    QCOMPARE(offer.level, mx::DiagLevel::Limited);
+    QVERIFY2(offer.details.contains(QStringLiteral("50")) || offer.explain.contains(QStringLiteral("50")), qPrintable(offer.details + offer.explain));
+    // over 4 GB without the server's large file flag: not one to offer
+    FakeServer c;
+    QVERIFY(c.listen());
+    Instance z;
+    z.start({serverAt(c.port(), QStringLiteral("old"), 1000)});
+    QList<mx::SharedFile> three = makeFiles(3);
+    three[2].size = 5LL * 1024 * 1024 * 1024;
+    z.plugin->setSharedFiles(three);
+    QVERIFY(waitFor([&] { return c.offeredFiles() >= 2; }, 30000));
+    QTest::qWait(2500);
+    QCOMPARE(c.offeredFiles(), 2);
+    mx::DiagItem o2;
+    for (const mx::DiagItem &it : z.plugin->diagnostics().items) if (it.id == QLatin1String("ed2k.offer")) o2 = it;
+    QVERIFY2(o2.result.contains(QStringLiteral("2 of 2")), qPrintable(o2.result));
+    QCOMPARE(o2.level, mx::DiagLevel::Ok);
+}
+
+// [share-ed2k] point 6: the Connection Test ("Test Now") with a LowID. It logged in to the server again every time:
+// the offered list was cleared and sent again (1,150 files: 6 minutes) and a new LowID came, which those who had the
+// old one could not call back. Now the test looks and asks: the connection stays unless something changed that the
+// server would see at a new login (Kad found our TCP port open, the TCP port or listening changed since the login).
+void TstEd2kPublish::connectionTestKeepsTheServer()
+{
+    FakeServer a, spare1, spare2;
+    QVERIFY(a.listen() && spare1.listen() && spare2.listen());
+    spare1.delayMs = spare2.delayMs = 60000;
+    Instance x;
+    x.start({serverAt(a.port(), QStringLiteral("only"), 1000), serverAt(spare1.port(), QStringLiteral("spare 1"), 10),
+             serverAt(spare2.port(), QStringLiteral("spare 2"), 10)});
+    x.plugin->setSharedFiles(makeFiles(10));
+    QVERIFY(waitFor([&] { return a.offeredFiles() >= 10; }, 20000));
+    x.plugin->recheckConnectivity();
+    QTest::qWait(3000);
+    QCOMPARE(a.logins, 1);
+    QCOMPARE(a.offeredFiles(), 10);
+    // Kad's TCP check found the port open meanwhile: a new login can bring a HighID, so it is made
+    x.core->kadState().running = true;
+    x.core->kadState().connected = true;
+    x.core->kadState().tcpFirewalled = false;
+    x.plugin->recheckConnectivity();
+    QVERIFY2(waitFor([&] { return a.logins >= 2; }, 20000), qPrintable(x.log.join(QLatin1Char('\n'))));
+}
+
+// [share-ed2k] 4: a callback request of the server, the connection made for it and its end, and OP_REJECT each leave a
+// line without the requester's address
+void TstEd2kPublish::serverStepsTraced()
+{
+    QTcpServer silent;   // accepts and never says a word: the hello times out
+    QVERIFY(silent.listen(QHostAddress::LocalHost));
+    FakeServer srv;
+    QVERIFY(srv.listen());
+    srv.callbackTo = silent.serverPort();
+    srv.callbackAfterMs = 3000;
+    srv.rejectAfterLogin = true;
+    Instance x;
+    x.start({serverAt(srv.port(), QStringLiteral("only"), 1000)});
+    x.plugin->setSharedFiles(makeFiles(2));
+    auto has = [&](const QString &what) {
+        for (const QString &l : std::as_const(x.log)) if (l.contains(what)) return l;
+        return QString();
+    };
+    QVERIFY2(waitFor([&] { return !has(QStringLiteral("callback request received")).isEmpty(); }, 20000), qPrintable(x.log.join(QLatin1Char('\n'))));
+    QVERIFY(!has(QStringLiteral("server rejected")).isEmpty());
+    QVERIFY(!has(QStringLiteral("callback request received")).contains(QStringLiteral("127.0.0.1")));
+    const QString failed = QStringLiteral("server callback request: connection failed before the hello");
+    QVERIFY2(waitFor([&] { return !has(failed).isEmpty(); }, 70000), qPrintable(x.log.join(QLatin1Char('\n'))));
+    QVERIFY(!has(failed).contains(QStringLiteral("127.0.0.1")));
+    QCOMPARE(x.core->trace().callbackRequests, quint64(1));
+    QCOMPARE(x.core->trace().callbackFailed, quint64(1));
+    QCOMPARE(x.core->trace().serverRejects, quint64(1));
+}
+
+// [share-ed2k] round 2 item 1: what the published view is told for each file, from memory. Off (not connected) before
+// the login; Sent to the server by name since the time it went out (never Confirmed: a server confirms nothing); the
+// files beyond the first packet Waiting for their turn with the time it is due; beyond the server's file limit, over
+// the eD2k limit, over 4 GB on a server without large files: NotPossible with the reason and its value. The evidence
+// is this run's upload trace of the file.
+void TstEd2kPublish::publishInfoStates()
+{
+    using mx::PublishReason;
+    using mx::PublishState;
+    ServerManager::s_offerEveryMs = 60000;
+    FakeServer a;
+    QVERIFY(a.listen());
+    a.delayMs = 1500;
+    ServerInfo only = serverAt(a.port(), QStringLiteral("only"), 1000);
+    only.softFiles = 203;
+    Instance x;
+    QList<mx::SharedFile> files = makeFiles(207);
+    files[205].size = MAX_FILE_SIZE + 1;          // over the eD2k limit
+    files[206].size = 5LL * 1024 * 1024 * 1024;   // over 4 GB, the server has no large-file flag
+    x.start({only});
+    x.plugin->setSharedFiles(files);
+    QCOMPARE(x.plugin->publishInfo(files[0]).state, PublishState::Off);
+    QCOMPARE(x.plugin->publishInfo(files[0]).reason, PublishReason::NotConnected);
+    const QDateTime before = QDateTime::currentDateTime();
+    QVERIFY(waitFor([&] { return a.offeredFiles() >= 200; }, 20000));
+    const QDateTime after = QDateTime::currentDateTime();
+    QTest::qWait(2500);   // a tick: the plan of the rest
+    QHash<int, int> count;   // state*1000 + reason -> files
+    for (int i = 0; i < 205; ++i) {
+        const mx::PublishInfo p = x.plugin->publishInfo(files[i]);
+        QCOMPARE(p.net, mx::Net::ED2K);
+        ++count[int(p.state) * 1000 + int(p.reason)];
+        if (p.state == PublishState::Sent) {
+            QCOMPARE(p.where, QStringLiteral("only"));
+            QVERIFY2(p.since >= before.addSecs(-1) && p.since <= after.addSecs(1), qPrintable(p.since.toString(Qt::ISODateWithMs)));
+            QVERIFY(!a.offersOf(files[i].hashes.ed2k).isEmpty());
+        } else if (p.state == PublishState::Waiting) {
+            QCOMPARE(p.reason, PublishReason::Ed2kOfferQueue);
+            QVERIFY(a.offersOf(files[i].hashes.ed2k).isEmpty());
+            // the next packet: a minute after the first one
+            QVERIFY2(p.due >= before.addSecs(55) && p.due <= after.addSecs(65), qPrintable(p.due.toString(Qt::ISODateWithMs)));
+        } else if (p.state == PublishState::NotPossible) {
+            QCOMPARE(p.reason, PublishReason::Ed2kOverServerLimit);
+            QCOMPARE(p.args, QVariantList{203});
+            QVERIFY(a.offersOf(files[i].hashes.ed2k).isEmpty());
+        }
+    }
+    QCOMPARE(count.value(int(PublishState::Sent) * 1000), 200);
+    QCOMPARE(count.value(int(PublishState::Waiting) * 1000 + int(PublishReason::Ed2kOfferQueue)), 3);
+    QCOMPARE(count.value(int(PublishState::NotPossible) * 1000 + int(PublishReason::Ed2kOverServerLimit)), 2);
+    QCOMPARE(count.value(int(PublishState::Confirmed) * 1000), 0);
+    const mx::PublishInfo big = x.plugin->publishInfo(files[205]);
+    QCOMPARE(big.state, PublishState::NotPossible);
+    QCOMPARE(big.reason, PublishReason::Ed2kTooLarge);
+    QCOMPARE(big.args, QVariantList{qint64(MAX_FILE_SIZE)});
+    const mx::PublishInfo old = x.plugin->publishInfo(files[206]);
+    QCOMPARE(old.state, PublishState::NotPossible);
+    QCOMPARE(old.reason, PublishReason::Ed2kNoLargeFiles);
+    QCOMPARE(old.args, QVariantList{QStringLiteral("only")});
+    // evidence: the upload trace of the file (counted for every file, so none is 0, not "not counted")
+    UploadCounts &u = x.core->trace().perFile[files[1].hashes.ed2k];
+    u.requests = 7;
+    u.sessions = 2;
+    u.bytes = 123456;
+    u.lastRequestMs = before.toMSecsSinceEpoch() - 5000;
+    u.lastSessionMs = before.toMSecsSinceEpoch() - 4000;
+    u.lastBytesMs = before.toMSecsSinceEpoch() - 3000;
+    const mx::PublishEvidence e = x.plugin->publishInfo(files[1]).evidence;
+    QCOMPARE(e.requests, qint64(7));
+    QCOMPARE(e.uploadsStarted, qint64(2));
+    QCOMPARE(e.bytesUploaded, qint64(123456));
+    QCOMPARE(e.lastRequest.toMSecsSinceEpoch(), before.toMSecsSinceEpoch() - 5000);
+    QCOMPARE(e.lastUpload.toMSecsSinceEpoch(), before.toMSecsSinceEpoch() - 3000);
+    const mx::PublishEvidence none = x.plugin->publishInfo(files[2]).evidence;
+    QCOMPARE(none.requests, qint64(0));
+    QCOMPARE(none.bytesUploaded, qint64(0));
+    QVERIFY(!none.lastUpload.isValid());
+    // off line again: Off
+    x.plugin->stop();
+    QCOMPARE(x.plugin->publishInfo(files[0]).state, PublishState::Off);
+}
+
+// [share-ed2k] round 2 item 2: a download eD2k has no context for (restored paused after a restart: the engine lists it
+// with its verified ranges, it was never started this run) is offered as a part file once a whole part is verified and
+// its hashset is known, like one that runs (eMule offers its paused part files too)
+void TstEd2kPublish::pausedPartialOffered()
+{
+    FakeServer a;
+    QVERIFY(a.listen());
+    a.tcpFlags = SRV_TCPFLG_COMPRESSION | SRV_TCPFLG_NEWTAGS | SRV_TCPFLG_LARGEFILES;
+    Instance x;
+    const qint64 P = 9728000;
+    const QString pPath = bigFile(QDir(x.dir.path()).filePath(QStringLiteral("paused p.bin")), 2 * P + 100, 'p');
+    const QString qPath = bigFile(QDir(x.dir.path()).filePath(QStringLiteral("paused q.bin")), 2 * P + 100, 'q');
+    const mx::SharedFile p = x.lib.addPartial(pPath, {{P, 2 * P}});      // part 1 verified
+    const mx::SharedFile q = x.lib.addPartial(qPath, {{0, P / 2}});      // no whole part
+    x.start({serverAt(a.port(), QStringLiteral("only"), 1000)});
+    x.plugin->setSharedFiles(makeFiles(2));
+    QVERIFY2(waitFor([&] { return !a.offersOf(p.hashes.ed2k).isEmpty(); }, 30000),
+             qPrintable(QStringLiteral("%1 offered\n%2").arg(a.offeredFiles()).arg(x.log.join(QLatin1Char('\n')))));
+    QCOMPARE(a.offersOf(p.hashes.ed2k).first().id, quint32(FILE_INCOMPLETE_ID));
+    QCOMPARE(a.offersOf(p.hashes.ed2k).first().size, quint64(p.size));
+    QVERIFY(x.plugin->fileOffered(p));
+    QTest::qWait(3000);
+    QVERIFY(a.offersOf(q.hashes.ed2k).isEmpty());
+}
+
+// [share-ed2k] round 2 item 3: a source that is this program is never handed to the engine, whatever named it (a
+// server's list, a source exchange answer, Kad, a search hit or a link): our user hash at any address, our TCP port at
+// the address the server or Kad saw or at an address of this computer, our LowID on our server.
+void TstEd2kPublish::selfNeverASource()
+{
+    FakeServer a;
+    QVERIFY(a.listen());
+    Instance x;
+    x.start({serverAt(a.port(), QStringLiteral("only"), 1000)});
+    QVERIFY(waitFor([&] { return x.plugin->status().statusText.startsWith(QStringLiteral("Connected to only")); }, 20000));
+    mx::FileHashes h;
+    h.ed2k = QByteArray(16, '\x3c');
+    x.core->ensureDownload(QStringLiteral("dl"), h, 5000000, QStringLiteral("debian-sample.iso"));
+    QList<mx::SearchSource> found;
+    QObject::connect(x.core.get(), &Ed2kCore::sourcesFound, x.plugin,
+                     [&](const QString &, const QList<mx::SearchSource> &l) { found << l; });
+    const quint16 ours = x.core->tcpPort();
+    x.core->kadState().ip = ipFromString(QStringLiteral("198.51.100.30"));
+    auto peer = [](const char *ip, quint16 port, const QByteArray &uh = QByteArray()) {
+        PeerDescriptor d;
+        d.ip = ipFromString(QString::fromLatin1(ip));
+        d.port = port;
+        d.userHash = uh;
+        return d;
+    };
+    const QByteArray other(16, '\x51');
+    QList<PeerDescriptor> list;
+    list << peer("198.51.100.20", 4662, x.core->userHash())   // our user hash, somewhere else
+         << peer("127.0.0.1", ours)                            // an address of this computer, our port
+         << peer("198.51.100.30", ours)                        // the address Kad saw, our port
+         << peer("198.51.100.21", 4662, other)                 // somebody else
+         << peer("127.0.0.1", quint16(ours + 1));              // this computer, another port: another program
+    x.core->addSources(h.ed2k, list, QStringLiteral("source exchange"), mx::Net::ED2K);
+    QVERIFY(waitFor([&] { return found.size() >= 2; }, 2000));
+    QTest::qWait(300);
+    QCOMPARE(found.size(), 2);
+    for (const mx::SearchSource &s : std::as_const(found))
+        QVERIFY2(s.user.address == QStringLiteral("198.51.100.21:4662") || s.user.address == QStringLiteral("127.0.0.1:%1").arg(ours + 1),
+                 qPrintable(s.user.address));
+    QVERIFY2(x.log.join(QLatin1Char('\n')).contains(QStringLiteral("3 source(s) via source exchange skipped: this program itself")),
+             qPrintable(x.log.join(QLatin1Char('\n'))));
+    // our LowID on the server we are logged in to (the fake server gives ID 5)
+    PeerDescriptor low;
+    low.lowId = a.clientId;
+    low.port = 4662;
+    low.serverIp = ipFromString(QStringLiteral("127.0.0.1"));
+    low.serverPort = a.port();
+    QVERIFY(x.core->isSelfPeer(low));
+    low.lowId = a.clientId + 1;
+    QVERIFY(!x.core->isSelfPeer(low));
+    // a search hit or a link source: not opened
+    mx::SearchSource hit;
+    hit.net = mx::Net::ED2K;
+    hit.user.address = QStringLiteral("127.0.0.1:%1").arg(ours);
+    QVERIFY(!openEd2kSource(x.core.get(), QStringLiteral("dl"), h, 5000000, hit));
+    hit.user.address = QStringLiteral("198.51.100.22:4662");
+    hit.user.id = QString::fromLatin1(x.core->userHash().toHex());
+    QVERIFY(!openEd2kSource(x.core.get(), QStringLiteral("dl"), h, 5000000, hit));
+    hit.user.id = QString::fromLatin1(other.toHex());
+    std::unique_ptr<mx::RangeSource> ok(openEd2kSource(x.core.get(), QStringLiteral("dl"), h, 5000000, hit));
+    QVERIFY(ok);
+}
+
+// [share-ed2k] round 2: the path that 6.01 lacked for a LowID user's part file (the public instance reached aMule only
+// when it connected to aMule as a downloader). We are LowID and hold part 1 of a file still downloading; the server
+// lists us for it; a HighID client logged in to the same server asks it for sources, gets our LowID, asks for a
+// callback; we connect to the client, it asks for the file: the status names part 1 only, a block of part 1 is sent,
+// one of part 0 is not.
+void TstEd2kPublish::partFileThroughCallback()
+{
+    FakeServer srv;
+    QVERIFY(srv.listen());
+    srv.relaySources = true;
+    srv.tcpFlags = SRV_TCPFLG_COMPRESSION | SRV_TCPFLG_NEWTAGS | SRV_TCPFLG_LARGEFILES;
+    Instance x;
+    const qint64 P = 9728000;
+    const QString path = bigFile(QDir(x.dir.path()).filePath(QStringLiteral("debian-part.iso")), 2 * P + 100, 'd');
+    const mx::SharedFile f = x.lib.addPartial(path, {{P, 2 * P}});   // part 1 verified
+    x.start({serverAt(srv.port(), QStringLiteral("only"), 1000)});
+    QVERIFY2(waitFor([&] { return !srv.offersOf(f.hashes.ed2k).isEmpty(); }, 30000), qPrintable(x.log.join(QLatin1Char('\n'))));
+    QCOMPARE(srv.offersOf(f.hashes.ed2k).first().id, quint32(FILE_INCOMPLETE_ID));
+
+    // the HighID client: listens, logs in to the server, asks it for sources
+    QTcpServer listen;
+    QVERIFY(listen.listen(QHostAddress::LocalHost));
+    QTcpSocket toServer;
+    toServer.connectToHost(QHostAddress::LocalHost, srv.port());
+    QVERIFY(toServer.waitForConnected(5000));
+    QByteArray fromServer;
+    QObject::connect(&toServer, &QTcpSocket::readyRead, &toServer, [&] { fromServer += toServer.readAll(); });
+    auto sendTo = [](QTcpSocket *sock, quint8 proto, quint8 op, const QByteArray &payload) {
+        QByteArray d;
+        d.append(char(proto));
+        const quint32 len = quint32(payload.size() + 1);
+        for (int i = 0; i < 4; ++i) d.append(char((len >> (8 * i)) & 0xff));
+        d.append(char(op));
+        d.append(payload);
+        sock->write(d);
+        sock->flush();
+    };
+    // the first packet `op` in `buf` (taken out of it), or empty
+    auto takePacket = [](QByteArray &buf, quint8 op, QByteArray *payload) {
+        qsizetype at = 0;
+        while (buf.size() - at >= 6) {
+            quint32 len = 0;
+            for (int i = 0; i < 4; ++i) len |= quint32(quint8(buf[at + 1 + i])) << (8 * i);
+            if (buf.size() - at < 5 + qsizetype(len)) return false;
+            if (quint8(buf[at + 5]) == op) {
+                *payload = buf.mid(at + 6, qsizetype(len) - 1);
+                buf.remove(at, 5 + qsizetype(len));
+                return true;
+            }
+            at += 5 + qsizetype(len);
+        }
+        return false;
+    };
+    const QByteArray clientHash = QByteArray::fromHex("c1c1c1c1c1c10ec1c1c1c1c1c1c16fc1");
+    {
+        Writer w;
+        w.hash16(clientHash).u32(0).u16(listen.serverPort());
+        writeTagList(w, TagList{}, false);
+        sendTo(&toServer, PROT_EDONKEY, OP_LOGINREQUEST, w.data());
+    }
+    QByteArray pl;
+    QVERIFY(waitFor([&] { return takePacket(fromServer, OP_IDCHANGE, &pl); }, 5000));
+    {
+        Writer w;
+        w.hash16(f.hashes.ed2k).u32(quint32(f.size));
+        sendTo(&toServer, PROT_EDONKEY, OP_GETSOURCES, w.data());
+    }
+    QVERIFY(waitFor([&] { return takePacket(fromServer, OP_FOUNDSOURCES, &pl); }, 5000));
+    Reader fs(pl);
+    QCOMPARE(fs.hash16(), f.hashes.ed2k);
+    QCOMPARE(int(fs.u8()), 1);
+    const quint32 lowId = fs.u32();
+    QVERIFY(isLowId(lowId));
+    // asks for the callback: we connect to the client
+    {
+        Writer w;
+        w.u32(lowId);
+        sendTo(&toServer, PROT_EDONKEY, OP_CALLBACKREQUEST, w.data());
+    }
+    QVERIFY2(waitFor([&] { return listen.hasPendingConnections(); }, 10000), qPrintable(x.log.join(QLatin1Char('\n'))));
+    QCOMPARE(srv.callbacksRelayed, 1);
+    std::unique_ptr<QTcpSocket> in(listen.nextPendingConnection());
+    QByteArray fromUs;
+    QObject::connect(in.get(), &QTcpSocket::readyRead, in.get(), [&] { fromUs += in->readAll(); });
+    fromUs += in->readAll();
+    QVERIFY(waitFor([&] { return takePacket(fromUs, OP_HELLO, &pl); }, 5000));
+    {
+        Writer w;   // OP_HELLOANSWER: hash, ID, port, tags, server
+        w.hash16(clientHash).u32(ipFromString(QStringLiteral("127.0.0.1"))).u16(listen.serverPort());
+        TagList tags;
+        tags << Tag::makeStr(CT_NAME, QStringLiteral("highid client")) << Tag::makeInt(CT_VERSION, 0x3c)
+             << Tag::makeInt(CT_EMULE_MISCOPTIONS1, (4u << 24) | (2u << 8) | 2u)
+             << Tag::makeInt(CT_EMULE_VERSION, 50u << 10);
+        writeTagList(w, tags, false);
+        w.u32(0).u16(0);
+        sendTo(in.get(), PROT_EDONKEY, OP_HELLOANSWER, w.data());
+    }
+    Writer q;
+    q.hash16(f.hashes.ed2k);
+    sendTo(in.get(), PROT_EDONKEY, OP_SETREQFILEID, q.data());
+    QVERIFY2(waitFor([&] { return takePacket(fromUs, OP_FILESTATUS, &pl); }, 5000), qPrintable(x.log.join(QLatin1Char('\n'))));
+    {
+        Reader st(pl);
+        QCOMPARE(st.hash16(), f.hashes.ed2k);
+        QCOMPARE(int(st.u16()), 3);
+        QCOMPARE(int(st.u8()), 0x02);   // part 1 only
+    }
+    sendTo(in.get(), PROT_EDONKEY, OP_STARTUPLOADREQ, q.data());
+    QVERIFY2(waitFor([&] { return takePacket(fromUs, OP_ACCEPTUPLOADREQ, &pl); }, 5000), qPrintable(x.log.join(QLatin1Char('\n'))));
+    {
+        Writer w;   // a block of part 0 (not ours) and one of part 1
+        w.hash16(f.hashes.ed2k).u32(0).u32(quint32(P)).u32(0).u32(10240).u32(quint32(P + 10240)).u32(0);
+        sendTo(in.get(), PROT_EDONKEY, OP_REQUESTPARTS, w.data());
+    }
+    QVERIFY2(waitFor([&] { return takePacket(fromUs, OP_SENDINGPART, &pl); }, 5000), qPrintable(x.log.join(QLatin1Char('\n'))));
+    Reader sp(pl);
+    QCOMPARE(sp.hash16(), f.hashes.ed2k);
+    QCOMPARE(qint64(sp.u32()), P);
+    QCOMPARE(qint64(sp.u32()), P + 10240);
+    QTest::qWait(500);
+    QVERIFY(!takePacket(fromUs, OP_SENDINGPART, &pl));   // nothing of part 0
+}
+
+// [share-ed2k] issue 55: a server chosen by hand stays the server after a restart, also when the program did not close
+// cleanly (6.02 on Linux crashed at close, issue 54). The choice is in server.met at once; a new start with that file
+// connects to it, though another server of the list answers first and has more users.
+void TstEd2kPublish::chosenServerSurvivesACrash()
+{
+    FakeServer big, mine;
+    QVERIFY(big.listen());
+    QVERIFY(mine.listen());
+    mine.delayMs = 1500;   // the chosen one answers later than the big one
+    const QList<ServerInfo> list = {serverAt(big.port(), QStringLiteral("big"), 50000), serverAt(mine.port(), QStringLiteral("mine"), 1000)};
+    const QString mineId = list[1].id();
+    QByteArray onDisk;
+    {
+        Instance x;
+        x.start(list);
+        QVERIFY(waitFor([&] { return x.plugin->status().statusText.startsWith(QStringLiteral("Connected to big")); }, 20000));
+        x.plugin->connectServer(mineId);   // the user's choice
+        QFile f(QDir(x.dir.path()).filePath(QStringLiteral("ed2k/server.met")));
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        onDisk = f.readAll();   // what a crash right now leaves
+        QVERIFY(waitFor([&] { return x.plugin->status().statusText.startsWith(QStringLiteral("Connected to mine")); }, 20000));
+    }
+    QList<ServerInfo> kept;
+    QVERIFY(parseServerMet(onDisk, &kept));
+    QCOMPARE(kept.size(), 2);
+    for (const ServerInfo &s : std::as_const(kept)) QCOMPARE(s.chosen, s.id() == mineId);
+    Instance y;   // the next start, with the file as the crash left it
+    y.start(kept);
+    QVERIFY2(waitFor([&] { return y.plugin->status().statusText.startsWith(QStringLiteral("Connected to mine")); }, 20000),
+             qPrintable(y.plugin->status().statusText + QLatin1Char('\n') + y.log.join(QLatin1Char('\n'))));
+    QTest::qWait(2000);
+    QVERIFY(y.plugin->status().statusText.startsWith(QStringLiteral("Connected to mine")));
+    QCOMPARE(y.core->servers()->chosenServer(), mineId);
+    // removed from the list: no longer chosen, the automatic order again
+    y.plugin->removeServer(mineId);
+    QVERIFY(y.core->servers()->chosenServer().isEmpty());
 }
 
 QTEST_MAIN(TstEd2kPublish)

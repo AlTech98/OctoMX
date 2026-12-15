@@ -38,6 +38,7 @@
 #include <QtCore/QHash>
 #include <QtCore/QList>
 #include <QtCore/QMultiHash>
+#include <QtCore/QMultiMap>
 #include <QtCore/QSet>
 
 #include "mx/types.h"
@@ -105,8 +106,18 @@ private:
     void rebuildIndexes();
     QStringList rebuildRowsWith(const QByteArray &btih, QStringList *changed);
     void relinkAll(QStringList *changed);
+    bool relinkNeeded(const Result &res) const;   // [search-1]
+    void indexForFileLists(int idx);                                       // [search-1]
     QStringList hashKeys(const FileHashes &h) const;
     QString uniqueKey(const QString &base) const;
+public:
+    // [search-1] tests: the path before search-1 (relinkAll() after every hit, bundlesWorthFileList() over every row),
+    // to compare with; and the rows looked at by both, in all mergers since the start (per hit: a few, not the list)
+    void setRelinkAlways(bool on) { m_relinkAlways = on; }
+    static qint64 workDone() { return s_work; }
+private:
+    bool m_relinkAlways = false;
+    static qint64 s_work;
 
     qint64 m_minCandidate;
     bool m_across = true;
@@ -122,6 +133,9 @@ private:
     QHash<QString, int> m_keys;             // used keys
     QHash<QByteArray, QList<BundleFile>> m_btFiles;   // [merge-1] known file lists per torrent
     QHash<QByteArray, int> m_btCount;                 // known file counts (Rats "files", index lists)
+    QMultiMap<qint64, int> m_unknownBundlesBySize;   // [search-1] torrents without a file list, by size
+    QMultiMap<qint64, int> m_plainBySize;            // [search-1] plain files (>= the candidate size), by size
+    QSet<qint64> m_innerSizes;   // [search-1] sizes of the inner files relinkAll() looked at (its last run)
 };
 
 } // namespace mx

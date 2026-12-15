@@ -251,6 +251,9 @@ void GnutSource::sendRequest()
     h.add(QStringLiteral("X-Features"), QStringLiteral("browse/1.0, queue/0.1"));
     const HostPort self = m_host->selfAddress();
     if (!m_host->firewalled() && self.isValid()) h.add(QStringLiteral("X-Node"), self.toString());
+    // [share-gnut] round 2: firewalled, our servent GUID (the first field of X-FW-Node-Info, as gtk-gnutella and
+    // LimeWire send it): an uploader that is ourselves knows it
+    else if (m_host->ownGuid().size() == 16) h.add(QStringLiteral("X-FW-Node-Info"), guidHex(m_host->ownGuid()));
     meterWrite(h.serialize());
     m_phase = PHeaders;
     m_hdr.reset();

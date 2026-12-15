@@ -775,6 +775,7 @@ void buildTransferPages(SettingsDialog *d)
         QCheckBox *fl = f.check(transfers::FirstLastDefault, QObject::tr("Download first and last pieces of new files first"));
         fl->setToolTip(QObject::tr("New downloads fetch the beginning and the end of the file first, so audio and video can "
                                    "be previewed early. Each download can be switched in its menu on the Transfers page."));
+        f.check(transfers::AskTorrentFiles, QObject::tr("Ask which files of a torrent of several files to download"));   // [ask-files]
     }
     // ---- NG: upload queue
     {
@@ -1155,20 +1156,21 @@ void buildMiscPages(SettingsDialog *d)
         f.check(misc::TrayBalloons);
         f.check(misc::ConfirmExit, QObject::tr("Confirm exit while transfers are running"));
         f.endGroup();
-        // [post-1] Check for Updates: one request to GitHub at start, at most once a day
+        // [post-1] Check for Updates: one request to GitHub at start, at most once a day ([res-1] and while running)
         // [upd-1] what a new version does (updates/mode; was the check box updates/checkAtStart)
         f.group(QObject::tr("Updates"));
         {
             const struct { const char *v; QString text, tip; } modes[] = {
                 {"auto", QObject::tr("Install new versions automatically (recommended)"),
-                 QObject::tr("At start (at most once a day) OctoMX asks GitHub for the latest release, downloads a newer one in the "
-                             "background, checks its signature and asks you to restart. Nothing is installed without that check.")},
+                 QObject::tr("Once a day (at start, or later while OctoMX runs) OctoMX asks GitHub for the latest release, downloads a "
+                             "newer one in the background, checks its signature and asks you to restart. Nothing is installed "
+                             "without that check.")},   // [res-1]
                 {"ask", QObject::tr("Ask before downloading a new version"),
                  QObject::tr("OctoMX tells you about a newer release; Update Now downloads, checks and installs it.")},
                 {"notify", QObject::tr("Only tell me, I install it myself"),
                  QObject::tr("OctoMX tells you about a newer release and opens its download page. Nothing is downloaded by itself.")},
-                {"off", QObject::tr("Do not check at start"),
-                 QObject::tr("No request at start. Help > Check for Updates... still checks when you ask.")},
+                {"off", QObject::tr("Do not check automatically"),   // [res-1] neither at start nor while running
+                 QObject::tr("No request by itself, at start or later. Help > Check for Updates... still checks when you ask.")},
             };
             // [pkg-1] installed by a system package (the .deb): the package manager installs new versions.
             // The two choices of the self-update are shown disabled with the reason, "Only tell me" is

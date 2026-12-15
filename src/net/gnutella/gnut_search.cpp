@@ -88,6 +88,14 @@ void GnutellaPlugin::cancelSearch(quint32 queryId)
     if (!it->done) { it->done = true; emit searchDone(queryId); }
 }
 
+// [search-1] the search's list is full: the ultrapeers that guide the query hear "enough" (0xFFFF, as for a search
+// that is done) and a new ultrapeer is not sent it; the hits on their way still arrive until the search ends
+void GnutellaPlugin::searchFull(quint32 queryId)
+{
+    auto it = m_searches.find(queryId);
+    if (it != m_searches.end()) it->full = true;
+}
+
 bool GnutellaPlugin::hitPassesFilter(const SearchState &s, const HitResult &r) const
 {
     // all keywords must appear in the name (drops spam / unrelated "catch-all" results)
@@ -146,6 +154,11 @@ void GnutellaPlugin::onQueryHit(UltrapeerConnection *c, const Message &m)
         qCDebug(lcGnut).noquote() << "bad query hit from" << userText(c->id()) << err;
         return;
     }
+    if (isSelf(HostPort{qh.ip, qh.port}, qh.serventGuid)) {   // [share-gnut] round 2: our own hit: never a source
+        ++m_stats.selfDropped;
+        qCDebug(lcGnut).noquote() << "a query hit of ourselves dropped";
+        return;
+    }
     SourceDesc base;
     base.addr = HostPort{qh.ip, qh.port};
     if (!isRoutableIp(base.addr.ip) && isRoutableIp(c->address().ip)) base.addr = HostPort();   // private address: push only
@@ -200,7 +213,7 @@ void GnutellaPlugin::onQueryHit(UltrapeerConnection *c, const Message &m)
                     ad.sha1 = r.hashes.sha1;
                     ad.name = r.name;
                     const QString ak = ad.userId() + QLatin1Char('|') + a.toString();
-                    if (f.known.contains(ak) || !isRoutableIp(a.ip)) continue;
+                    if (f.known.contains(ak) || !isRoutableIp(a.ip) || isSelf(a)) continue;   // [share-gnut] not ourselves
                     f.known.insert(ak);
                     alts << makeSource(ad, 0, QueryHit());
                 }
@@ -260,7 +273,8 @@ void GnutellaPlugin::answerQueryStatus(UltrapeerConnection *c, const QByteArray 
     const quint32 id = m_queryGuids.value(guid, 0);
     if (id) {
         auto it = m_searches.constFind(id);
-        if (it != m_searches.constEnd() && !it->done && it->hits < it->q.maxResults) count = quint16(qMin(it->hits, 0xFFFE));
+        if (it != m_searches.constEnd() && !it->done && !it->full && it->hits < it->q.maxResults)   // [search-1] full
+            count = quint16(qMin(it->hits, 0xFFFE));
     } else {
         const QString fid = m_finderGuids.value(guid);
         auto it = m_finders.constFind(fid);
@@ -362,6 +376,10 @@ mx::RangeSource *GnutellaPlugin::openSource(const QString &downloadId, const mx:
     }
     if (!h.sha1.isEmpty() && !d.sha1.isEmpty() && h.sha1 != d.sha1) return nullptr;
     if (h.sha1.isEmpty() && (d.index == 0 || d.name.isEmpty()) && d.sha1.isEmpty()) return nullptr;
+    if (isSelf(d.addr, d.guid)) {   // [share-gnut] round 2: a source that is ourselves (a link, the list of an older run)
+        qCDebug(lcGnut).noquote() << "a source that is ourselves refused";
+        return nullptr;
+    }
     if (d.guid.size() == 16) {
         // newer push proxies learned since the hit
         auto it = m_servents.constFind(guidHex(d.guid));
@@ -456,6 +474,7 @@ void GnutellaPlugin::altLocsFound(const QString &downloadId, const QByteArray &s
     QSet<QString> &known = f ? f->known : s_known[downloadId];
     for (const HostPort &h : direct) {
         if (!isRoutableIp(h.ip) && isRoutableIp(m_externalIp)) continue;
+        if (isSelf(h)) { ++m_stats.selfDropped; continue; }   // [share-gnut] round 2: the mesh names us too
         SourceDesc d;
         d.addr = h;
         d.tls = directTls.contains(h);   // [enc-1] X-Alt "tls="
@@ -467,6 +486,7 @@ void GnutellaPlugin::altLocsFound(const QString &downloadId, const QByteArray &s
         out << makeSource(d, 0, QueryHit());
     }
     for (const PushLoc &p : pushed) {
+        if (isSelf(HostPort(), p.guid)) { ++m_stats.selfDropped; continue; }   // [share-gnut] round 2
         SourceDesc d;
         d.guid = p.guid;
         d.firewalled = true;

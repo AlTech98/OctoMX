@@ -490,11 +490,19 @@ private slots:
         srv.relaySearches = false;
         Hits h(a, QStringLiteral("ubuntu iso"));
         QTRY_COMPARE(srv.searches.size(), 1);
+        // [res-1] the "spm" figure: the searches bob answered with his files, not the ones the parent passed on
+        int answered = 0;
+        connect(&b.plugin, &mx::NetworkPlugin::incomingSearches, this, [&answered](int n) { answered += n; });
         s->write(frame8(dist::BranchLevel, Writer().u32(0).d));
+        for (quint32 i = 0; i < 30; ++i)
+            s->write(frame8(dist::Search, Writer().u32(49).str(QStringLiteral("dave")).u32(1000 + i)
+                                              .str(QStringLiteral("nothing like this %1").arg(i)).d));
         s->write(frame8(dist::Search, Writer().u32(49).str(QStringLiteral("alice")).u32(srv.lastToken).str(QStringLiteral("ubuntu iso")).d));
         QVERIFY(QTest::qWaitFor([&] { return !h.hits.isEmpty(); }, 5000));
         QVERIFY(!h.hits.isEmpty());
         QCOMPARE(h.hits.first().fileName, QStringLiteral("ubuntu desktop.iso"));
+        QTest::qWait(1200);   // the plugin reports its count once a second
+        QCOMPARE(answered, 1);
         QCOMPARE(srv.users[QStringLiteral("bob")].noParent, 0);
         s->disconnectFromHost();
         QTRY_COMPARE(srv.users[QStringLiteral("bob")].noParent, 1);   // looks for another one

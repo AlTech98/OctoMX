@@ -9,10 +9,12 @@
 #include "net_test_servers.h"
 
 #include "ed2k_core.h"
+#include "ed2k_io.h"
 #include "ed2k_opcodes.h"
 #include "ed2k_plugin_impl.h"
 #include "ed2k_server.h"
 #include "ed2k_servermet.h"
+#include "ed2k_tags.h"
 #include "ed2k_upload.h"
 #include "ed2k_util.h"
 #include "kad/kad_index.h"
@@ -30,11 +32,13 @@
 #include "core/rate_limiter.h"
 #include "mxhash/encoding.h"
 
+#include <QtCore/QCryptographicHash>
 #include <QtCore/QDir>
 #include <QtCore/QElapsedTimer>
 #include <QtCore/QJsonArray>
 #include <QtCore/QJsonDocument>
 #include <QtCore/QJsonObject>
+#include <QtCore/QPointer>
 #include <QtCore/QRandomGenerator>
 #include <QtCore/QTemporaryDir>
 #include <QtNetwork/QTcpServer>
@@ -93,7 +97,24 @@ struct FakeServer {
     QTcpServer tcp;
     int sources = 0;
     int getSources = 0;
+    // [search-1] searches: the first answer waits for answerSearch(); every answer says "more results exist"
+    int searchRequests = 0, queryMore = 0, answers = 0;
+    QPointer<QTcpSocket> searcher;
     QHash<QTcpSocket *, QByteArray> buf;
+    QByteArray results()
+    {
+        Writer w;
+        w.u32(1);
+        QByteArray hash = QCryptographicHash::hash(QByteArray::number(++answers), QCryptographicHash::Md5);
+        w.hash16(hash).u32(0xFBFBFBFB).u16(0xFBFB);
+        TagList t;
+        t << Tag::makeStr(FT_FILENAME, QStringLiteral("Sample Show S01E%1 720p.mkv").arg(answers, 2, 10, QLatin1Char('0')))
+          << Tag::makeInt(FT_FILESIZE, quint32(350000000 + answers)) << Tag::makeInt(FT_SOURCES, 3);
+        writeTagList(w, t, true);
+        w.u8(1);   // more results exist
+        return ed2kPacket(OP_SEARCHRESULT, w.data());
+    }
+    void answerSearch() { if (searcher) searcher->write(results()); }
     bool listen()
     {
         if (!tcp.listen(QHostAddress::LocalHost, 0)) return false;
@@ -129,6 +150,12 @@ struct FakeServer {
                     a.append(le16(quint16(30001 + i)));
                 }
                 s->write(ed2kPacket(OP_FOUNDSOURCES, a));
+            } else if (op == OP_SEARCHREQUEST) {
+                ++searchRequests;
+                searcher = s;
+            } else if (op == OP_QUERY_MORE_RESULT) {
+                ++queryMore;
+                s->write(results());
             }
         }
     }
@@ -424,6 +451,7 @@ private slots:
     void initTestCase() { mx::registerMetaTypes(); }
     void ed2kSourcesPerDownload();
     void ed2kServerUdpSwitches();
+    void ed2kSearchFullAsksNoMore();   // [search-1]
     void ed2kOwnUploadSlots();
     void kadNodesDatFromTheUrl();
     void kadPacketRate();
@@ -534,6 +562,63 @@ void TstNetSettingsP2p::ed2kServerUdpSwitches()
 
 // ed2k/uploadSlots (above 0: eD2k's own count): three clients ask for a file; that many get a slot,
 // the others wait in the queue
+// [search-1] NetworkPlugin::searchFull: the search's list is full (search/maxResults); the server's "more results
+// exist" brings no OP_QUERY_MORE_RESULT and no further server of the list is asked over UDP. Two servers answer UDP,
+// asked one a second: the list fills after the first was asked
+void TstNetSettingsP2p::ed2kSearchFullAsksNoMore()
+{
+    struct Got { int more = -1, udp = -1, tcp = -1; };
+    auto run = [](bool full) {
+        Got g;
+        FakeServer s1;
+        FakeServerUdp s2, s3;
+        if (!s1.listen() || !s2.listen() || !s3.listen()) return g;
+        QTemporaryDir dir;
+        writeServerList(dir.path(), {{QStringLiteral("127.0.0.1:%1").arg(s1.port()), 0}, {s2.serverAddress(), 30}, {s3.serverAddress(), 30}});
+        mxtest::MemSettings s;
+        ed2kBase(s);
+        s.setValue(QStringLiteral("ed2k/autoConnect"), true);
+        s.setValue(QStringLiteral("ed2k/parallelServerConnects"), 1);
+        s.setValue(QStringLiteral("ed2k/udpPing"), false);
+        s.setValue(QStringLiteral("ed2k/udpSearch"), true);
+        s.setValue(QStringLiteral("ed2k/udpSources"), false);
+        mxtest::FileLibrary lib;
+        mxtest::NullLimiter lim;
+        Ed2kPlugin p;
+        int hits = 0;
+        QObject::connect(&p, &mx::NetworkPlugin::searchHits, &p, [&hits](quint32, const QList<mx::SearchHit> &h) { hits += int(h.size()); });
+        p.init(mxtest::makeContext(&s, &lib, &lim, dir.path()));
+        p.start();
+        if (!waitUntil([&] { return p.core()->servers()->current() != nullptr; }, 20000)) { p.stop(); return g; }
+        mx::SearchQuery q;
+        q.id = 78;
+        q.text = QStringLiteral("sample show");
+        p.search(q);
+        auto udp = [&] { return s2.count({OP_GLOBSEARCHREQ, OP_GLOBSEARCHREQ2, OP_GLOBSEARCHREQ3})
+                                + s3.count({OP_GLOBSEARCHREQ, OP_GLOBSEARCHREQ2, OP_GLOBSEARCHREQ3}); };
+        if (!waitUntil([&] { return s1.searchRequests > 0 && udp() > 0; }, 10000)) { p.stop(); return g; }
+        if (full) p.searchFull(q.id);
+        s1.answerSearch();
+        waitUntil([&] { return hits > 0; }, 5000);
+        QTest::qWait(3000);   // a further server would be asked 1 s after the first, more results at once
+        g.more = s1.queryMore;
+        g.udp = udp();
+        g.tcp = s1.searchRequests;
+        qInfo("searchFull %d: %d results, %d searches over TCP, %d \"more results\" requests, %d UDP searches", full, hits, g.tcp,
+              g.more, g.udp);
+        p.stop();
+        return g;
+    };
+    Got g = run(false);
+    QCOMPARE(g.tcp, 1);
+    QVERIFY(g.more >= 1);
+    QCOMPARE(g.udp, 2);
+    g = run(true);
+    QCOMPARE(g.tcp, 1);
+    QCOMPARE(g.more, 0);
+    QCOMPARE(g.udp, 1);
+}
+
 void TstNetSettingsP2p::ed2kOwnUploadSlots()
 {
     for (const int nSlots : {1, 2}) {

@@ -7,6 +7,7 @@
 
 #include "mx/typed_text.h"
 #include "ed2k_util.h"
+#include "ed2k_trace.h"
 #include "kad/kad_wire.h"
 
 #include "mx/plugin.h"
@@ -119,6 +120,11 @@ public:
     // ---- server state (convenience)
     ServerManager *servers() const { return m_servers; }
     UploadManager *uploads() const { return m_uploads; }
+    // [share-ed2k] 4 the counted steps of uploads (Ed2kPlugin::uploadTrace hands them out)
+    UploadTrace &trace() { return m_trace; }
+    const UploadTrace &trace() const { return m_trace; }
+    // [share-ed2k] 1b the sources of our running downloads (source exchange answers)
+    const QList<QPointer<Ed2kRangeSource>> &rangeSources() const { return m_sources; }
     quint32 clientId() const;                   // 0 if not connected
     bool lowId() const;
     quint32 serverIp() const;                   // current server or 0
@@ -169,6 +175,7 @@ public:
     static constexpr int kPriorityOverCap = 40, kPriorityHalfOpen = 20;
     static constexpr qint64 kMinAttemptMs = 3000;   // [iss-14] the least time a connection leaving the line gets
     PeerConnection *connectPeerNow(const PeerDescriptor &d, Asker who, const char *what, QString *why = nullptr);
+    static bool forUpload(const PeerConnection *pc);   // [share-ed2k] 4 made for a callback or an upload slot
     int callbackConnectsStarted(Asker who) const { return m_askerStarted.value(int(who)); }   // tests
     int callbackConnectsHalfOpen(Asker who) const;                                              // tests
     // tests: a client UDP packet (plain) as if it came from ip:port (UDP senders are not checked: spoofed ones too)
@@ -186,6 +193,9 @@ public:
     void registerSource(Ed2kRangeSource *s);
     void unregisterSource(Ed2kRangeSource *s);
     bool isOwnAddress(quint32 ip, quint16 port) const;
+    // [share-ed2k] round 2 a source that is this program: our user hash, our LowID on the server we are logged in to,
+    // our TCP port at our public address (the server's word or Kad's) or at an address of this computer
+    bool isSelfPeer(const PeerDescriptor &p) const;
     bool acceptableSourceIp(quint32 ip) const;
 
     // Re-ask registry (per peer + file). Keeps us below eMule's ban thresholds across
@@ -198,7 +208,8 @@ public:
     // counts (sooner than MIN_REQUESTTIME_MS) per source and file; kept in state.json.
     void noteUserStop(const QString &peerKey, const QByteArray &fileHash);
     bool takeEarlyAsk(const QString &peerKey, const QByteArray &fileHash);
-    bool sourceExchangeAllowed(const QString &peerKey, const QByteArray &fileHash) const;
+    // [share-ed2k] round 2 per client as eMule (see the .cpp); peerComplete: the client has the whole file
+    bool sourceExchangeAllowed(const QString &peerKey, const QByteArray &fileHash, bool peerComplete);
     void noteSourceExchange(const QString &peerKey, const QByteArray &fileHash);
 
     // ---- downloads
@@ -220,8 +231,11 @@ public:
     // Partially downloaded files (the library exposes their verified parts through read()):
     bool isPartialFile(const QByteArray &ed2k) const;
     QList<bool> availableParts(const QByteArray &ed2k, qint64 size);   // cached ~30 s
-    // <count 2><bitmap> of our verified parts (eMule part status), or <0 2> if we have nothing
-    QByteArray partStatus(const QByteArray &ed2k, qint64 size);
+    // <count 2><bitmap> of our verified parts (eMule part status), or <0 2> if we have nothing; [share-ed2k] 1d
+    // zeroWhenNone false (OP_FILESTATUS, OP_REASKACK: there <0> means "complete"): the count and no bit
+    QByteArray partStatus(const QByteArray &ed2k, qint64 size, bool zeroWhenNone = true);
+    static QList<bool> partsFromRanges(QList<QPair<qint64, qint64>> ranges, qint64 size);   // [share-ed2k]
+    QList<mx::SharedFile> servedPartials() const;   // [share-ed2k] 1a running downloads a server may list
     QList<QByteArray> downloadPartHashes(const QByteArray &ed2k) const;
 
     void log(const QString &text);
@@ -296,11 +310,16 @@ private:
     QHash<QString, qint64> m_askLog;        // "<peer>|<filehex>" -> epoch ms
     struct EarlyAsk { bool stopped = false; int used = 0; qint64 lastMs = 0; };
     QHash<QString, EarlyAsk> m_early;       // same key: transfers the user stopped, early asks spent
-    QHash<QString, qint64> m_sxLog;
+    QHash<QString, qint64> m_sxLog;          // [share-ed2k] round 2 client -> when it was last asked for sources
+    QHash<QByteArray, qint64> m_sxFileLog;   // [share-ed2k] round 2 file -> when a client was last asked for its sources
     QHash<QString, DownloadCtx> m_downloads;
     QHash<QByteArray, mx::SharedFile> m_shared;
+    QList<QByteArray> m_servedPartialKeys;   // [share-ed2k] 1a what the server manager was given last
+    UploadTrace m_trace;                     // [share-ed2k] 4
     struct PartCache { qint64 atMs = -1; QList<bool> parts; };
     QHash<QByteArray, PartCache> m_partCache;
+    mutable QSet<quint32> m_localIps;          // [share-ed2k] round 2 this computer's IPv4 addresses (eD2k order) ...
+    mutable qint64 m_localIpsAtMs = -1;        // ... looked up at most once a minute
     QTimer m_tick;
     // [iss-11] N1 the budgets of connectPeerNow: the start times of the last 5 s per asker, counts, dropped lines
     QHash<int, QList<qint64>> m_askerStarts;

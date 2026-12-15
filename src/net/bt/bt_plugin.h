@@ -159,6 +159,9 @@ signals:
     void urlTorrentFailed(const QString &url, const QString &error);
     void seedProgress(const QString &path, qint64 bytesHashed, qint64 totalBytes);  // ≤ 4/s
     void seedReady(const QString &path, const QString &id);
+    // [pubview] B2: a library seed of an earlier run taken back at the start (no hashing, no link published again):
+    // the engine notes which torrent seeds that file, as seedReady does
+    void seedRestored(const QString &path, const QString &id);
     void seedFailed(const QString &path, const QString &error);
 };
 

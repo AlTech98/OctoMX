@@ -4,8 +4,10 @@
 // download, a Gnutella / eD2k request), the plugin's own last word when it gave one ("Stopped by
 // the other side: ...", "Cancelled by remote (...)", "Connection closed"), no rate after the end.
 #include <QtTest/QSignalSpy>
+#include <QtCore/QTemporaryDir>
 #include <QtTest/QTest>
 
+#include "core/database.h"
 #include "core/upload_tracker.h"
 #include "fake_plugin.h"
 #include "mx/settings_keys.h"
@@ -41,6 +43,60 @@ private slots:
     {
         registerMetaTypes();
         settings.setValue(keys::transfers::AutoClearUploads, false);
+    }
+
+    // [iss-47] round 2, audit point 4: an upload that ends is one line in the log (network, bytes, time, how it ended:
+    // no name, no address); per network the bytes and the uploads are counted, kept with the other totals
+    void perNetworkTotals()
+    {
+        QTemporaryDir dir;
+        Database db;
+        QVERIFY(db.open(dir.filePath(QStringLiteral("octomx.db"))));
+        static QStringList lines;
+        lines.clear();
+        const QtMessageHandler prev = qInstallMessageHandler([](QtMsgType, const QMessageLogContext &, const QString &m) { lines << m; });
+        {
+            UploadTracker tr(&settings);
+            tr.setDatabase(&db);
+            FakePlugin ed(Net::ED2K, NetworkPlugin::CanServe), gn(Net::Gnutella, NetworkPlugin::CanServe);
+            tr.attach(&ed);
+            tr.attach(&gn);
+            TransferInfo a = row(QStringLiteral("a"), 5000, 1000);
+            a.peer.name = QStringLiteral("sample-peer");
+            a.peer.address = QStringLiteral("192.0.2.7:4662");
+            ed.emitUpload(a);
+            ed.emitUploadFinished(QStringLiteral("a"));
+            TransferInfo b = row(QStringLiteral("b"), 300, 300);
+            gn.emitUpload(b);
+            gn.emitUploadFinished(QStringLiteral("b"));
+            ed.emitUpload(row(QStringLiteral("c"), 5000, 0));   // waited in the queue only: no upload
+            ed.emitUploadFinished(QStringLiteral("c"));
+            TransferInfo d = row(QStringLiteral("d"), 5000, 200);
+            ed.emitUpload(d);
+            d.state = TransferState::Cancelled;
+            ed.emitUpload(d);
+            ed.emitUploadFinished(QStringLiteral("d"));
+            const auto t = tr.uploadTotals();
+            QCOMPARE(t.value(Net::ED2K).bytes, qint64(1200));
+            QCOMPARE(t.value(Net::ED2K).sessions, qint64(2));
+            QCOMPARE(t.value(Net::ED2K).bytesThisRun, qint64(1200));
+            QCOMPARE(t.value(Net::Gnutella).bytes, qint64(300));
+            QCOMPARE(t.value(Net::Gnutella).sessionsThisRun, qint64(1));
+            QCOMPARE(t.value(Net::BitTorrent).sessions, qint64(0));
+        }
+        qInstallMessageHandler(prev);
+        const QString all = lines.join(QLatin1Char('\n'));
+        QVERIFY2(all.contains(QStringLiteral("upload ended: ed2k 1000 bytes in")), qPrintable(all));
+        QVERIFY2(all.contains(QStringLiteral("upload ended: Gnut 300 bytes in")) && all.contains(QStringLiteral("whole file")), qPrintable(all));
+        QVERIFY2(all.contains(QStringLiteral("upload ended: ed2k 200 bytes in")) && all.contains(QStringLiteral("cancelled")), qPrintable(all));
+        QVERIFY(!all.contains(QStringLiteral("generated-test-file")) && !all.contains(QStringLiteral("192.0.2.7")) && !all.contains(QStringLiteral("sample-peer")));
+        db.flush();
+        UploadTracker again(&settings);   // the next run: saved
+        again.setDatabase(&db);
+        QCOMPARE(again.uploadTotals().value(Net::ED2K).bytes, qint64(1200));
+        QCOMPARE(again.uploadTotals().value(Net::ED2K).sessions, qint64(2));
+        QCOMPARE(again.uploadTotals().value(Net::ED2K).bytesThisRun, qint64(0));
+        QCOMPARE(again.uploadTotals().value(Net::Gnutella).sessions, qint64(1));
     }
 
     void wholeFileIsComplete()

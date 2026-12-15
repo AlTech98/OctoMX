@@ -34,6 +34,7 @@ if(TARGET mxnet_http)
     target_include_directories(tst_api_downloads PRIVATE ${CMAKE_SOURCE_DIR}/tests/http)
 endif()
 mx_stream_test(tst_api_compat)
+mx_stream_test(tst_api_published)   # [pubview] where the shared files are published: totals, a folder, one file
 if(TARGET mxnet_bt)
     mx_stream_test(tst_api_downloads_bt ${CMAKE_SOURCE_DIR}/tests/engine/bt_node.h)   # a local libtorrent swarm: bundles, magnet links
     target_link_libraries(tst_api_downloads_bt PRIVATE mxnet_bt LibtorrentRasterbar::torrent-rasterbar)

@@ -18,6 +18,7 @@
 #include <QtNetwork/QHostAddress>
 #include <QtNetwork/QNetworkAccessManager>
 #include <QtNetwork/QNetworkDatagram>
+#include <QtNetwork/QNetworkInterface>
 #include <QtNetwork/QNetworkReply>
 #include <QtNetwork/QNetworkRequest>
 #include <QtNetwork/QTcpServer>
@@ -31,7 +32,12 @@
 
 namespace mx::ed2k {
 
-static constexpr qint64 kSxReaskMs = SOURCEEXCHANGE_REASK_MS;
+static constexpr qint64 kSxReaskMs = SOURCEEXCHANGE_REASK_MS;   // eMule SOURCECLIENTREASKS: a client, a rare file
+// [share-ed2k] round 2 eMule's other source exchange times (opcodes.h, DownloadClient.cpp IsSourceRequestAllowed)
+static constexpr qint64 kSxCommonMs = 4 * kSxReaskMs;              // * MINCOMMONPENALTY: a client, a common file
+static constexpr qint64 kSxFileMs = 5LL * 60 * 1000;               // SOURCECLIENTREASKF: a file, from anyone
+static constexpr qint64 kSxLatencyMs = 22050;                      // CONNECTION_LATENCY
+static constexpr int kSxRareFile = 50;                             // RARE_FILE (sources)
 static constexpr qint64 kEarlyKeepMs = 6LL * 3600 * 1000;   // how long an early ask stays counted without a regular ask
 
 Ed2kCore::Ed2kCore(QObject *parent) : QObject(parent)
@@ -443,6 +449,27 @@ bool Ed2kCore::isOwnAddress(quint32 ip, quint16 port) const
     return isLoopbackIp(ip) && !m_allowLan;
 }
 
+bool Ed2kCore::isSelfPeer(const PeerDescriptor &p) const
+{
+    if (p.userHash.size() == 16 && p.userHash == m_userHash) return true;
+    if (p.needsKadCallback()) return false;   // a firewalled Kad source: known only by its user hash
+    if (p.isLowId()) {
+        const ServerConnection *c = m_servers ? m_servers->current() : nullptr;
+        return c && isLowId(c->clientId()) && p.lowId == c->clientId() && p.serverIp == c->info().ip;
+    }
+    if (!p.ip || p.port != m_tcpPort) return false;
+    if (p.ip == publicIp() || p.ip == m_kad.ip) return true;
+    if (ipToString(p.ip).startsWith(QLatin1String("127."))) return true;   // loopback: always this computer (wine lists no loopback interface)
+    const qint64 now = nowMs();
+    if (m_localIpsAtMs < 0 || now - m_localIpsAtMs > 60000) {
+        m_localIpsAtMs = now;
+        m_localIps.clear();
+        for (const QHostAddress &a : QNetworkInterface::allAddresses())
+            if (a.protocol() == QAbstractSocket::IPv4Protocol) m_localIps.insert(ipFromString(a.toString()));
+    }
+    return m_localIps.contains(p.ip);
+}
+
 bool Ed2kCore::acceptableSourceIp(quint32 ip) const
 {
     if (!ip) return false;
@@ -646,12 +673,26 @@ void Ed2kCore::startPendingConnects()
     }
 }
 
+// [share-ed2k] 4 a connection we make so that someone can download from us: a callback (server, direct, Kad buddy), or
+// the slot of a queued client we connect back to
+bool Ed2kCore::forUpload(const PeerConnection *pc)
+{
+    if (!pc->property("mxPriority").toBool()) return false;
+    return Asker(pc->property("mxAsker").toInt()) != Asker::Own || pc->property("mxWhat").toString() == QLatin1String("upload slot");
+}
+
 void Ed2kCore::adoptPeer(PeerConnection *pc)
 {
     m_peers.append(pc);
     connect(pc, &PeerConnection::handshakeComplete, this, &Ed2kCore::onPeerHandshake);
-    connect(pc, &PeerConnection::closed, this, [this](PeerConnection *p, const QString &) {
+    connect(pc, &PeerConnection::closed, this, [this](PeerConnection *p, const QString &reason) {
         if (p->conn()) { m_closedIn += p->conn()->bytesIn(); m_closedOut += p->conn()->bytesOut(); }
+        // [share-ed2k] 4 a connection made for someone's callback (or to a queued client whose slot came) that ended
+        // before the hello: what became of it
+        if (forUpload(p) && !p->handshakeDone()) {
+            ++m_trace.callbackFailed;
+            log(QStringLiteral("%1: connection failed before the hello: %2").arg(p->property("mxWhat").toString(), reason));
+        }
         m_peers.removeAll(p);
         m_pendingConnects.removeAll(p);
         m_uploads->peerClosed(p);
@@ -687,6 +728,16 @@ void Ed2kCore::onPeerHandshake(PeerConnection *pc)
                 break;
             }
         }
+    }
+    // [share-ed2k] 4 the hello with a client that may download from us: one that connected to us, or one we called
+    // back for a callback request
+    if (forUpload(pc)) {
+        ++m_trace.callbackConnected;
+        ++m_trace.handshakes;
+        log(QStringLiteral("%1: connection made, hello exchanged").arg(pc->property("mxWhat").toString()));
+    } else if (!pc->outgoing()) {
+        ++m_trace.handshakes;
+        log(QStringLiteral("incoming client connection: hello exchanged (%1 this session)").arg(QString::number(m_trace.handshakes)));
     }
     m_uploads->peerConnected(pc);
     emit peerHandshake(pc);
@@ -753,14 +804,32 @@ bool Ed2kCore::takeEarlyAsk(const QString &peerKey, const QByteArray &fileHash)
     e->lastMs = now;
     return true;
 }
-bool Ed2kCore::sourceExchangeAllowed(const QString &peerKey, const QByteArray &fileHash) const
+// [share-ed2k] round 2 a client is asked for sources the way eMule and aMule ask (IsSourceRequestAllowed): the times
+// count per client, whatever the file, since the client answers once per its own times and ignores what comes
+// earlier (OP_REQUESTSOURCES: SetLastSrcReqTime per client; 40 minutes for a rare part file, 160 otherwise). Asked
+// per client and file, a client we download three files from was asked three times and answered once.
+// A rare file (at most 10 sources) may ask a client again after 40 minutes; one with at most 50 sources too, when no
+// client was asked for it in the last 5 minutes; any file after 160 minutes and 20 minutes. A complete source is asked
+// only by the last rule.
+bool Ed2kCore::sourceExchangeAllowed(const QString &peerKey, const QByteArray &fileHash, bool peerComplete)
 {
-    auto it = m_sxLog.constFind(askKey(peerKey, fileHash));
-    return it == m_sxLog.cend() || QDateTime::currentMSecsSinceEpoch() - it.value() > kSxReaskMs;
+    const qint64 now = QDateTime::currentMSecsSinceEpoch() + kSxLatencyMs;
+    const qint64 lastClient = m_sxLog.value(peerKey, 0);
+    const bool never = lastClient == 0;
+    const qint64 passedClient = now - lastClient;
+    const qint64 passedFile = now - m_sxFileLog.value(fileHash, 0);
+    int sources = 0;
+    for (const DownloadCtx *d : downloadsByHash(fileHash)) sources = qMax(sources, int(d->knownSources.size()));
+    const bool clientRare = !peerComplete && (never || passedClient > kSxReaskMs);
+    if (clientRare && sources <= kSxRareFile / 5) return true;
+    if (clientRare && sources <= kSxRareFile && passedFile > kSxFileMs) return true;
+    return (never || passedClient > kSxCommonMs) && passedFile > 4 * kSxFileMs;
 }
 void Ed2kCore::noteSourceExchange(const QString &peerKey, const QByteArray &fileHash)
 {
-    m_sxLog.insert(askKey(peerKey, fileHash), QDateTime::currentMSecsSinceEpoch());
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    m_sxLog.insert(peerKey, now);
+    m_sxFileLog.insert(fileHash, now);
 }
 
 void Ed2kCore::loadState()
@@ -786,7 +855,9 @@ void Ed2kCore::loadState()
     const QJsonObject sx = o.value(QStringLiteral("sx")).toObject();
     for (auto it = sx.begin(); it != sx.end(); ++it) {
         const qint64 t = qint64(it.value().toDouble());
-        if (now - t < kSxReaskMs) m_sxLog.insert(it.key(), t);
+        // [share-ed2k] round 2 by client; a state of before was by client and file ("peer|hash"): the latest per client
+        const QString peer = it.key().section(QLatin1Char('|'), 0, 0);
+        if (now - t < kSxCommonMs && t > m_sxLog.value(peer, 0)) m_sxLog.insert(peer, t);
     }
 }
 
@@ -794,7 +865,7 @@ QList<mx::MemoryUse> Ed2kCore::memoryUse() const
 {
     qint64 known = 0;
     for (const DownloadCtx &d : m_downloads) known += d.knownSources.size();
-    const qint64 asks = m_askLog.size() + m_sxLog.size() + m_early.size();
+    const qint64 asks = m_askLog.size() + m_sxLog.size() + m_sxFileLog.size() + m_early.size();
     // estimates: a connection with its buffers ~48 KB, a source ~2 KB, a remembered ask ~200 bytes
     return {{QStringLiteral("eD2k connections"), qint64(m_peers.size()), qint64(m_peers.size()) * 48 * 1024},
             {QStringLiteral("eD2k sources"), qint64(m_sources.size()), qint64(m_sources.size()) * 2048},
@@ -815,10 +886,12 @@ void Ed2kCore::saveState()
         ++it;
     }
     for (auto it = m_sxLog.begin(); it != m_sxLog.end();) {
-        if (now - it.value() >= kSxReaskMs) { it = m_sxLog.erase(it); continue; }
+        if (now - it.value() >= kSxCommonMs) { it = m_sxLog.erase(it); continue; }
         sx.insert(it.key(), double(it.value()));
         ++it;
     }
+    for (auto it = m_sxFileLog.begin(); it != m_sxFileLog.end();)   // not kept over a restart
+        it = now - it.value() >= 4 * kSxFileMs ? m_sxFileLog.erase(it) : std::next(it);
     QJsonObject early;
     for (auto it = m_early.begin(); it != m_early.end();) {
         if (now - it->lastMs >= kEarlyKeepMs || (!it->stopped && it->used <= 0)) { it = m_early.erase(it); continue; }
@@ -935,10 +1008,12 @@ void Ed2kCore::addSources(const QByteArray &fileHash, const QList<PeerDescriptor
     const QList<DownloadCtx *> dls = downloadsByHash(fileHash);
     if (dls.isEmpty()) return;
     const bool weLow = lowId();
+    int self = 0;
     for (DownloadCtx *d : dls) {
         QList<mx::SearchSource> out;
         for (PeerDescriptor p : list) {
             if (!p.isValid()) continue;
+            if (isSelfPeer(p)) { ++self; continue; }   // [share-ed2k] round 2 never a source that is ourselves
             if (p.needsKadCallback()) {
                 if (!canAcceptIncoming() || p.userHash.size() != 16) continue;   // they must connect to us
             } else if (p.isLowId()) {
@@ -968,6 +1043,7 @@ void Ed2kCore::addSources(const QByteArray &fileHash, const QList<PeerDescriptor
             emit sourcesFound(d->id, out);
         }
     }
+    if (self) log(QStringLiteral("%1 source(s) via %2 skipped: this program itself").arg(QString::number(self), origin));
 }
 
 // ---------------------------------------------------------------- shared files
@@ -1010,10 +1086,13 @@ QList<bool> Ed2kCore::availableParts(const QByteArray &ed2k, qint64 size)
 {
     const int n = dataPartCount(size);
     if (!isPartialFile(ed2k) || !m_ctx.library || n <= 0 || n > 30000) return {};
-    PartCache &c = m_partCache[ed2k];
-    if (c.atMs >= 0 && nowMs() - c.atMs < 30000 && c.parts.size() == n) return c.parts;
     mx::FileHashes h;
     h.ed2k = ed2k;
+    // [share-ed2k] the engine says which byte ranges are verified: exact and at once (no 30 s cache)
+    QList<QPair<qint64, qint64>> have;
+    if (m_ctx.library->partialRanges(h, &have)) return partsFromRanges(have, size);
+    PartCache &c = m_partCache[ed2k];
+    if (c.atMs >= 0 && nowMs() - c.atMs < 30000 && c.parts.size() == n) return c.parts;
     c.parts.clear();
     for (int i = 0; i < n; ++i) {
         // the library only returns verified data; parts are verified as a whole
@@ -1025,17 +1104,80 @@ QList<bool> Ed2kCore::availableParts(const QByteArray &ed2k, qint64 size)
     return c.parts;
 }
 
-QByteArray Ed2kCore::partStatus(const QByteArray &ed2k, qint64 size)
+// [share-ed2k] the eD2k parts that lie wholly inside the verified ranges [first, second)
+QList<bool> Ed2kCore::partsFromRanges(QList<QPair<qint64, qint64>> ranges, qint64 size)
+{
+    const int n = dataPartCount(size);
+    if (n <= 0 || n > 30000) return {};
+    std::sort(ranges.begin(), ranges.end());
+    QList<QPair<qint64, qint64>> merged;
+    for (const auto &r : std::as_const(ranges)) {
+        if (r.second <= r.first) continue;
+        if (!merged.isEmpty() && r.first <= merged.last().second) merged.last().second = qMax(merged.last().second, r.second);
+        else merged.append(r);
+    }
+    QList<bool> parts(n, false);
+    qsizetype k = 0;
+    for (int i = 0; i < n; ++i) {
+        const qint64 a = qint64(i) * PARTSIZE, b = qMin(size, a + PARTSIZE);
+        while (k < merged.size() && merged[k].second <= a) ++k;
+        parts[i] = k < merged.size() && merged[k].first <= a && merged[k].second >= b;
+    }
+    return parts;
+}
+
+QByteArray Ed2kCore::partStatus(const QByteArray &ed2k, qint64 size, bool zeroWhenNone)
 {
     const QList<bool> parts = availableParts(ed2k, size);
     Writer w;
-    if (!parts.contains(true)) { w.u16(0); return w.take(); }
+    // [share-ed2k] 1d <0> says "nothing" in a request's extended info, but "a complete file" in OP_FILESTATUS and
+    // OP_REASKACK (eMule ProcessFileStatus: a part count of 0 sets every part): there a file still downloading
+    // without a verified part is the full count and no bit
+    if (zeroWhenNone && !parts.contains(true)) { w.u16(0); return w.take(); }
     const int count = ed2kPartCount(size);
     w.u16(quint16(count));
     QByteArray bits((count + 7) / 8, '\0');
     for (int i = 0; i < parts.size() && i < count; ++i) if (parts[i]) bits[i / 8] = char(quint8(bits[i / 8]) | (1u << (i % 8)));
     w.bytes(bits);
     return w.take();
+}
+
+// [share-ed2k] 1a the running downloads a server may list as ours: served by the library (verified data, sharing of
+// incomplete files on), one whole eD2k part verified, and a hashset request for it can be answered (eMule adds a part
+// file to its shared list when the first part completes and the hashset is known: SafeAddKFile)
+QList<mx::SharedFile> Ed2kCore::servedPartials() const
+{
+    QList<mx::SharedFile> out;
+    if (!m_ctx.library) return out;
+    QSet<QByteArray> seen;
+    for (const DownloadCtx &d : m_downloads) {
+        const QByteArray &e = d.hashes.ed2k;
+        if (e.size() != 16 || seen.contains(e) || m_shared.contains(e)) continue;
+        seen.insert(e);
+        mx::FileHashes h;
+        h.ed2k = e;
+        QList<QPair<qint64, qint64>> have;
+        mx::SharedFile f;
+        if (!m_ctx.library->partialRanges(h, &have) || !m_ctx.library->findByHash(h, &f) || f.hashes.ed2k != e) continue;
+        if (f.size <= 0) f.size = d.size;
+        if (f.size <= 0 || !partsFromRanges(have, f.size).contains(true)) continue;
+        if (f.size >= PARTSIZE && m_ctx.library->ed2kPartHashes(h).isEmpty() && d.partHashes.isEmpty()) continue;
+        if (f.name.isEmpty()) f.name = d.name;
+        if (f.name.isEmpty()) continue;   // a server needs a name
+        out.append(f);
+    }
+    // [share-ed2k] round 2 and the downloads we have no context for: restored paused or queued (the engine opened
+    // their part files), never started on eD2k this run. Only a trusted hashset makes them offerable here.
+    for (const mx::SharedFile &p : m_ctx.library->partialShares()) {
+        const QByteArray &e = p.hashes.ed2k;
+        if (e.size() != 16 || seen.contains(e) || m_shared.contains(e) || p.size <= 0 || p.name.isEmpty()) continue;
+        seen.insert(e);
+        QList<QPair<qint64, qint64>> have;
+        if (!m_ctx.library->partialRanges(p.hashes, &have) || !partsFromRanges(have, p.size).contains(true)) continue;
+        if (p.size >= PARTSIZE && m_ctx.library->ed2kPartHashes(p.hashes).isEmpty()) continue;
+        out.append(p);
+    }
+    return out;
 }
 
 QList<QByteArray> Ed2kCore::downloadPartHashes(const QByteArray &ed2k) const
@@ -1066,6 +1208,15 @@ void Ed2kCore::tick()
     m_prevOut = out;
     ++m_tickCount;
     if (m_tickCount % 5 == 0) emit statusChanged();
+    if (m_tickCount % 5 == 0 && m_servers) {   // [share-ed2k] 1a the running downloads a server may list
+        const QList<mx::SharedFile> partials = servedPartials();
+        QList<QByteArray> keys;
+        for (const mx::SharedFile &f : partials) keys.append(f.hashes.ed2k);
+        if (keys != m_servedPartialKeys) {
+            m_servedPartialKeys = keys;
+            m_servers->setPartialFiles(partials);
+        }
+    }
     if (m_tickCount % 300 == 0) saveState();
 }
 

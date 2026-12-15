@@ -99,7 +99,8 @@ private slots:
         QVERIFY(rowById(m, QStringLiteral("general.firewall")).data(Qt::ToolTipRole).toString().contains(QLatin1String("Allow an app")));
         // the box explains the selected row and says what to do
         QVERIFY(d->selectRow(QStringLiteral("ed2k.reach.tcp")));
-        QVERIFY(d->explanation().contains(QLatin1String("In your router, forward TCP port 4662 and UDP port 4672 to 192.168.1.23.")));
+        // ([res-1] "Hide my IP addresses" is on by default: the own address is pc-1 in the window too)
+        QVERIFY(d->explanation().contains(QLatin1String("In your router, forward TCP port 4662 and UDP port 4672 to pc-1.")));
         QVERIFY(d->selectRow(QStringLiteral("general.firewall")));
         QVERIFY(d->explanation().contains(QLatin1String("Windows Firewall has no rule for OctoMX")));
         // wording: commas, ASCII dots, no em dash
@@ -125,10 +126,16 @@ private slots:
         QVERIFY(text.contains(QLatin1String("Recent warnings and errors")));
         QVERIFY(!text.contains(QLatin1String("203.0.113.45")));
         QVERIFY(text.contains(QLatin1String("ext-1")));
-        QVERIFY(text.contains(QLatin1String("192.168.1.23")));   // private addresses stay
+        // [res-1] the addresses and names of the own network too, the advice still says where to forward
+        for (const char *v : {"192.168.1.23", "192.168.1.1", "10.8.0.2", "Home Router", "HR-1000"})
+            QVERIFY2(!text.contains(QLatin1String(v)), v);
+        QVERIFY(text.contains(QLatin1String("forward TCP port 4662 and UDP port 4672 to pc-1.")));
+        QVERIFY(text.contains(QLatin1String("Router (UPnP): router-name-1 (router-name-2 router-name-3)")));
         hide->setChecked(false);
         QVERIFY(!m_app.core->settings()->b(keys::diag::HideAddresses));
         QVERIFY(d->reportText().contains(QLatin1String("203.0.113.45")));
+        QVERIFY(d->reportText().contains(QLatin1String("192.168.1.23")));
+        QVERIFY(d->reportText().contains(QLatin1String("Home Router")));
         hide->setChecked(true);
         const QString path = m_dir.filePath(QStringLiteral("report.txt"));
         ConnectionTestDialog::s_saveHook = [path](QWidget *, const QString &suggested) {

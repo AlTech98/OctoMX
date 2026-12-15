@@ -170,6 +170,26 @@ private slots:
         src->close();
     }
 
+    // [ed3k2-604] a partial file of which the uploader holds nothing (yet): available() says "nothing now" (one empty
+    // range), not the empty list the engine reads as the whole file; a range asked anyway is refused at once
+    void partialWithNothingSaysSo()
+    {
+        B->library.setPartial(part.hashes.sha1, {});
+        mx::FileHashes h;
+        h.sha1 = part.hashes.sha1;
+        std::unique_ptr<mx::RangeSource> src(A->plugin->openSource(QStringLiteral("dl-n"), h, part.size, sourceFor(*B)));
+        QVERIFY(src);
+        src->open();
+        QVERIFY(waitFor([&] { return src->state() == mx::RangeSource::Ready || src->state() == mx::RangeSource::Failed; }));
+        QCOMPARE(src->state(), mx::RangeSource::Ready);
+        QCOMPARE(src->available(), mx::RangeSource::nothingAvailable(part.size));
+        const Got g = fetch(src.get(), 0, MiB);
+        QVERIFY(!g.ok);
+        QCOMPARE(g.err, mx::RangeSource::rangeNotAvailableError());
+        src->close();
+        B->library.setPartial(part.hashes.sha1, {{0, 4 * MiB}, {8 * MiB, 10 * MiB}});
+    }
+
     // the map grows ("have" within ~5 s), the file completes ("full"); a stale map is answered
     // "not available" by the server and the client forgets that range
     void haveGrowsThenFullAndStaleMap()

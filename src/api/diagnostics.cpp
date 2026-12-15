@@ -3,10 +3,15 @@
 #include "mx/diagnostics.h"
 #include "mx/log_text.h"
 
+#include <QtCore/QDir>
 #include <QtCore/QMutex>
 #include <QtCore/QRegularExpression>
 #include <QtCore/QSet>
+#include <QtCore/QSysInfo>
 #include <QtNetwork/QHostAddress>
+#include <QtNetwork/QNetworkInterface>
+
+#include <algorithm>
 
 namespace mx {
 
@@ -108,6 +113,163 @@ QString AddressMasker::mask(const QString &text)
     return out;
 }
 
+// ------------------------------------------------------------------------------------ [res-1] hide the network
+bool genericAdapterName(const QString &name)
+{
+    // the names systems give by themselves: Windows ("Ethernet 2", "Wi-Fi", "Local Area Connection* 10", "vEthernet
+    // (WSL)"), Linux and macOS interface names ("eth0", "enp3s0", "wlp2s0", "wg0", "tun0", "en0", "utun3", "bridge100")
+    static const QRegularExpression windows(QStringLiteral(
+        "^(?:Ethernet|Wi-?Fi|WLAN|Local Area Connection\\*?|Wireless Network Connection|Bluetooth Network Connection|"
+        "Mobile Broadband Connection|Cellular|Loopback Pseudo-Interface|WireGuard Tunnel|OpenVPN TAP-Windows6|OpenVPN Wintun|"
+        "Tailscale|ZeroTier One|NordLynx|ProtonVPN|Mullvad)(?: \\d{1,3})?$|^vEthernet \\((?:Default Switch|WSL[^)]{0,20}|nat)\\)$"),
+        QRegularExpression::CaseInsensitiveOption);
+    static const QRegularExpression system(QStringLiteral(
+        "^(?:lo|nordlynx"
+        "|(?:eth|wlan|wwan|tun|tap|wg|ppp|br|br-|bridge|docker|veth|virbr|vmnet|vboxnet|bond|team|vlan|dummy|usb|rmnet|ipsec|"
+        "utun|en|awdl|llw|ap|anpi|gif|stf|zt|tailscale|proton|lxcbr|lxdbr|incusbr|podman|cni|cali)[0-9a-f]*\\d[0-9a-f]*(?:-nic)?"
+        "|(?:en|wl|ww)[bopsxv][0-9a-z]*\\d[0-9a-z]*|mullvad-[a-z]{2}\\d{1,3})$"));
+    const QString n = name.trimmed();
+    return !n.isEmpty() && (windows.match(n).hasMatch() || system.match(n).hasMatch());
+}
+
+namespace {
+QString addressKey(const QString &address)
+{
+    QHostAddress a;
+    if (!a.setAddress(address.trimmed().section(QLatin1Char('%'), 0, 0))) return QString();
+    bool v4 = false;
+    const quint32 mapped = a.toIPv4Address(&v4);
+    if (v4 && a.protocol() == QAbstractSocket::IPv6Protocol) a = QHostAddress(mapped);
+    return a.toString();
+}
+} // namespace
+
+NetworkRedactor::NetworkRedactor(const DiagPrivateValues &known)
+{
+    // this computer is always known: its name and its addresses, whatever the report was told
+    for (const QHostAddress &a : QNetworkInterface::allAddresses()) m_own.insert(addressKey(a.toString()));
+    for (const QString &a : known.ownAddresses) m_own.insert(addressKey(a));
+    for (const QString &a : known.routerAddresses) {
+        const QString k = addressKey(a);
+        if (!m_own.contains(k)) m_routers.insert(k);
+    }
+    m_own.remove(QString());
+    m_routers.remove(QString());
+    auto add = [this](const QStringList &values, const char *kind) {
+        for (const QString &v : values)
+            if (v.trimmed().size() >= 3 && classifyAddress(v) == AddressKind::Invalid) m_known << qMakePair(v.trimmed(), QString::fromLatin1(kind));
+    };
+    add(known.routerUrls, "router-url");
+    add(known.routerNames, "router-name");
+    add(known.adapterNames, "adapter");
+    add(known.hostNames + QStringList{QSysInfo::machineHostName()}, "host");
+    std::stable_sort(m_known.begin(), m_known.end(), [](const auto &a, const auto &b) { return a.first.size() > b.first.size(); });
+    const QString home = QDir::homePath();
+    if (home.size() > 1) m_homes << home << QDir::toNativeSeparators(home) << QDir::fromNativeSeparators(home);
+    m_homes.removeDuplicates();
+}
+
+QString NetworkRedactor::placeholder(const QString &kind, const QString &value)
+{
+    QString &p = m_given[kind + QLatin1Char(' ') + value];
+    if (p.isEmpty()) p = QStringLiteral("%1-%2").arg(kind, QString::number(++m_counts[kind]));
+    return p;
+}
+
+QString NetworkRedactor::redact(const QString &input)
+{
+    // the pieces already replaced stand as \uE000<n>\uE001 until the end: no later rule reads into them
+    QStringList done;
+    auto hold = [&done](const QString &replacement) {
+        done << replacement;
+        return QChar(0xE000) + QString::number(done.size() - 1) + QChar(0xE001);
+    };
+    QString t = input;
+    // 1. a home folder in a path: the own one wherever it is, anyone's under /home, /Users, C:\Users
+    for (const QString &h : std::as_const(m_homes)) {
+        for (qsizetype i = 0; (i = t.indexOf(h, i, Qt::CaseInsensitive)) >= 0;) {
+            const qsizetype e = i + h.size();
+            if (e < t.size() && (t.at(e).isLetterOrNumber() || t.at(e) == QLatin1Char('_') || t.at(e) == QLatin1Char('.'))) { i = e; continue; }
+            const QString r = hold(QStringLiteral("~"));
+            t.replace(i, h.size(), r);
+            i += r.size();
+        }
+    }
+    static const QRegularExpression homes(QStringLiteral("(?<![\\w.])(?:[A-Za-z]:[\\\\/]Users|/home|/Users)[\\\\/][^\\\\/\\s\"'<>|*?:;,()]+"));
+    t.replace(homes, QString(QChar(0xE002)));   // the same "~" for every other home
+    t.replace(QChar(0xE002), hold(QStringLiteral("~")));
+    // 2. the known names, as whole words, in the order they stand (the longest at a place first)
+    {
+        QString out;
+        out.reserve(t.size());
+        for (qsizetype i = 0; i < t.size();) {
+            const bool startOk = i == 0 || !t.at(i - 1).isLetterOrNumber();
+            bool hit = false;
+            if (startOk) {
+                for (const auto &k : std::as_const(m_known)) {
+                    const qsizetype e = i + k.first.size();
+                    if (e > t.size() || (e < t.size() && t.at(e).isLetterOrNumber()) || QStringView(t).mid(i, k.first.size()) != k.first) continue;
+                    out += hold(placeholder(k.second, k.first));
+                    i = e;
+                    hit = true;
+                    break;
+                }
+            }
+            if (!hit) out += t.at(i++);
+        }
+        t = out;
+    }
+    // 3. MAC addresses
+    static const QRegularExpression mac(QStringLiteral("(?<![\\w:-])[0-9A-Fa-f]{2}([:-])[0-9A-Fa-f]{2}(?:\\1[0-9A-Fa-f]{2}){4}(?![\\w:-])"));
+    {
+        QString out;
+        qsizetype last = 0;
+        for (auto it = mac.globalMatch(t); it.hasNext();) {
+            const QRegularExpressionMatch m = it.next();
+            out += t.mid(last, m.capturedStart() - last);
+            out += hold(placeholder(QStringLiteral("mac"), m.captured().toLower().replace(QLatin1Char('-'), QLatin1Char(':'))));
+            last = m.capturedEnd();
+        }
+        t = out + t.mid(last);
+    }
+    // 4. every address but the ones that name no one (loopback, unspecified, multicast, broadcast)
+    // (an address at the end of a sentence too: "... to 192.168.1.70.")
+    static const QRegularExpression re(QStringLiteral(
+        "(?<![\\w.:-])(\\d{1,3}(?:\\.\\d{1,3}){3})(?![\\w-]|\\.\\w)"
+        "|(?<![\\w:])((?:[0-9A-Fa-f]{0,4}:){2,7}[0-9A-Fa-f]{0,4})(?![\\w:])"));
+    {
+        QString out;
+        qsizetype last = 0;
+        for (auto it = re.globalMatch(t); it.hasNext();) {
+            const QRegularExpressionMatch m = it.next();
+            const int g = m.capturedStart(1) >= 0 ? 1 : 2;
+            const QString addr = m.captured(g);
+            if (g == 2 && addr.count(QLatin1Char(':')) < 2) continue;
+            const AddressKind kind = classifyAddress(addr);
+            if (kind == AddressKind::Invalid || kind == AddressKind::Loopback) continue;
+            const QHostAddress a(addressKey(addr));
+            if (a == QHostAddress(QHostAddress::AnyIPv4) || a == QHostAddress(QHostAddress::AnyIPv6) || a.isMulticast() || a.isBroadcast()) continue;
+            const QString key = a.toString();
+            const QString what = m_own.contains(key) ? QStringLiteral("pc") : m_routers.contains(key) ? QStringLiteral("router")
+                                 : kind == AddressKind::Public ? QStringLiteral("ext") : QStringLiteral("lan");
+            out += t.mid(last, m.capturedStart(g) - last);
+            out += hold(placeholder(what, key));
+            last = m.capturedEnd(g);
+        }
+        t = out + t.mid(last);
+    }
+    // the pieces back
+    static const QRegularExpression held(QStringLiteral("\\x{E000}(\\d+)\\x{E001}"));
+    QString out;
+    qsizetype last = 0;
+    for (auto it = held.globalMatch(t); it.hasNext();) {
+        const QRegularExpressionMatch m = it.next();
+        out += t.mid(last, m.capturedStart() - last) + done.value(m.captured(1).toInt());
+        last = m.capturedEnd();
+    }
+    return out + t.mid(last);
+}
+
 QString diagGroupIdForDownload(const QString &transferId) { return QStringLiteral("dl.") + transferId; }
 
 // ------------------------------------------------------------------------------------ probe datagrams
@@ -142,8 +304,6 @@ bool probeDatagramSeen(const QString &nonce, quint16 port)
 // ------------------------------------------------------------------------------------ text report
 QString diagReportText(const DiagReport &r, bool hideAddresses)
 {
-    AddressMasker masker;
-    auto m = [&](const QString &s) { return hideAddresses ? masker.mask(s) : s; };
     QStringList lines;
     lines << QStringLiteral("OctoMX connection report");
     lines << QStringLiteral("Version:   OctoMX %1").arg(r.version);
@@ -151,10 +311,13 @@ QString diagReportText(const DiagReport &r, bool hideAddresses)
     lines << QStringLiteral("Generated: %1").arg(r.generated.toString(Qt::ISODate));
     lines << QStringLiteral("Last test: %1").arg(r.lastTest.isValid() ? r.lastTest.toString(Qt::ISODate)
                                                                       : QStringLiteral("not run in this session"));
-    lines << QStringLiteral("Public addresses hidden: %1").arg(hideAddresses ? QStringLiteral("yes (ext-1, ext-2, ...)")
-                                                                             : QStringLiteral("no"));
+    lines << QStringLiteral("Network details hidden: %1")
+                 .arg(hideAddresses ? QStringLiteral("yes (addresses: this computer pc-1, ..., routers router-1, ..., other local "
+                                                     "ones lan-1, ..., public ones ext-1, ...; names of the routers, adapters and "
+                                                     "this computer, MAC addresses and home folders replaced)")
+                                    : QStringLiteral("no"));
     lines << QString();
-    lines << QStringLiteral("Summary: [%1] %2").arg(diagLevelName(r.level), m(r.summary));
+    lines << QStringLiteral("Summary: [%1] %2").arg(diagLevelName(r.level), r.summary);
     bool downloadsHeader = false;
     for (const DiagGroup &g : r.groups) {
         if (!g.downloadId.isEmpty() && !downloadsHeader) {
@@ -162,22 +325,24 @@ QString diagReportText(const DiagReport &r, bool hideAddresses)
             lines << QString() << QStringLiteral("==== Downloads ====");
         }
         lines << QString();
-        lines << QStringLiteral("== %1: [%2] %3").arg(m(g.title), diagLevelName(g.level), m(g.result));
-        if (!g.explain.isEmpty()) lines << QStringLiteral("   %1").arg(m(g.explain));
+        lines << QStringLiteral("== %1: [%2] %3").arg(g.title, diagLevelName(g.level), g.result);
+        if (!g.explain.isEmpty()) lines << QStringLiteral("   %1").arg(g.explain);
         for (const DiagItem &it : g.items) {
-            QString line = QStringLiteral("  [%1] %2: %3").arg(diagLevelName(it.level), -7).arg(m(it.check), m(it.result));
-            if (!it.details.isEmpty()) line += QStringLiteral(" (%1)").arg(m(QString(it.details).replace(QLatin1Char('\n'), QStringLiteral(", "))));   // [lang-1] a list, one per line
+            QString line = QStringLiteral("  [%1] %2: %3").arg(diagLevelName(it.level), -7).arg(it.check, it.result);
+            if (!it.details.isEmpty()) line += QStringLiteral(" (%1)").arg(QString(it.details).replace(QLatin1Char('\n'), QStringLiteral(", ")));   // [lang-1] a list, one per line
             lines << line;
             if (!it.explain.isEmpty() && it.level != DiagLevel::Ok && it.level != DiagLevel::Off)
-                lines << QStringLiteral("            %1").arg(m(it.explain));
+                lines << QStringLiteral("            %1").arg(it.explain);
         }
     }
     lines << QString();
     lines << QStringLiteral("== Recent warnings and errors (%1 lines, from %2)")
                  .arg(r.logLines.size()).arg(r.logFile.isEmpty() ? QStringLiteral("the log") : QStringLiteral("octomx.log"));
-    for (const QString &l : r.logLines) lines << m(l);
+    for (const QString &l : r.logLines) lines << l;
     lines << QString();
-    const QString text = lines.join(QLatin1Char('\n'));
+    QString text = lines.join(QLatin1Char('\n'));
+    // [res-1] built whole and hidden whole (NetworkRedactor): a line added later cannot miss it
+    if (hideAddresses) text = NetworkRedactor(r.privateValues).redact(text);
     shownText(text, "connection test report");   // [iss-10] the window, Copy Report, Save Report, mxcli diag
     return text;
 }

@@ -7,10 +7,13 @@
 #include "ed2k_io.h"
 #include "ed2k_opcodes.h"
 #include "ed2k_peer.h"
+#include "ed2k_source.h"
 #include "mx/log_text.h"
 #include "mx/ui_text.h"
 
+#include <QtCore/QCryptographicHash>
 #include <QtCore/QFileInfo>
+#include <QtCore/QtEndian>
 
 #include <algorithm>
 #include <QtCore/QRunnable>
@@ -23,6 +26,22 @@ static constexpr qint64 kPurgeQueueMs = 60LL * 60 * 1000;
 static constexpr int kMaxQueue = 1000;
 static constexpr qint64 kChunk = 10240;
 static constexpr int kMovedCheckMs = 4000;   // a session without a sent byte this long after its client asked on a second connection
+// [share-ed2k] r2 a slot that got everything it asked for and asks for nothing more this long is given back: the
+// client is told (OP_OUTOFPARTREQS, as eMule does when it ends a slot) and queued again, the connection closed
+static qint64 s_noRequestMs = 45000;
+// ... and it is not offered a slot again before this. Seen with aMule 2.3.3: it may stop reading its socket in the
+// middle of a transfer (the bytes stay unread in its receive queue, even after our close) and only gives up the
+// blocks it waits for after 100 s without one (DOWNLOADTIMEOUT); a slot offered before that is ignored, one after
+// it on a new connection is taken. 45 s + 90 s is past those 100 s.
+static qint64 s_noRequestHoldMs = 90000;
+static constexpr qint64 kReadErrorHoldMs = 30000;   // [share-ed2k] r2 a part file's read failed: no new slot before
+static constexpr int kAskedRangesKept = 6;
+
+void UploadManager::setNoRequestTimesForTests(qint64 idleMs, qint64 holdMs)
+{
+    s_noRequestMs = idleMs;
+    s_noRequestHoldMs = holdMs;
+}
 
 UploadManager::UploadManager(Ed2kCore *core) : QObject(core), m_core(core)
 {
@@ -106,20 +125,61 @@ void UploadManager::sendNoFile(PeerConnection *pc, const QByteArray &hash)
 {
     Writer w; w.hash16(hash);
     pc->send(PROT_EDONKEY, OP_FILEREQANSNOFIL, w.data());
+    // [share-ed2k] 4 one line for a run of answers about the same file on one connection
+    ++m_core->trace().fileNotFound;
+    if (pc->property("mxNoFile").toByteArray() == hash) return;
+    pc->setProperty("mxNoFile", hash);
+    m_core->log(QStringLiteral("file %1: asked for, not shared: answered \"no such file\"").arg(shortHash(hash)));
 }
 
-static void skipExtInfo(Reader &r, const PeerInfo &info)
+void UploadManager::noteFileRequest(PeerConnection *pc, const QByteArray &hash)
 {
+    m_core->trace().request(hash);
+    if (pc->property("mxAskedFile").toByteArray() == hash) return;   // one line per connection and file
+    pc->setProperty("mxAskedFile", hash);
+    m_core->log(QStringLiteral("file %1: file request (%2 this session)").arg(shortHash(hash), QString::number(m_core->trace().fileRequests)));
+}
+
+void UploadManager::rememberParts(PeerConnection *pc, const QByteArray &hash, const QList<bool> &parts)
+{
+    QByteArray bits;
+    for (bool b : parts) bits.append(b ? '1' : '0');
+    pc->setProperty("mxUpPartsFile", hash);
+    pc->setProperty("mxUpParts", bits);
+}
+
+QList<bool> UploadManager::partsOf(const PeerConnection *pc, const QByteArray &hash)
+{
+    QList<bool> out;
+    if (!pc || pc->property("mxUpPartsFile").toByteArray() != hash) return out;
+    for (char c : pc->property("mxUpParts").toByteArray()) out.append(c == '1');
+    return out;
+}
+
+// [share-ed2k] 1b the extended info of a file request (eMule ProcessExtendedInfo): the requester's part status, kept
+// for source exchange; a count of 0 is "nothing yet", a count that does not fit the file is not used
+static QList<bool> readExtInfo(Reader &r, const PeerInfo &info, qint64 size, bool *known)
+{
+    QList<bool> parts;
+    *known = false;
     if (info.extendedRequestsVersion > 0 && r.remaining() >= 2) {
         const quint16 n = r.u16();
-        if (n) r.skip((n + 7) / 8);
+        const QByteArray bits = r.bytes((n + 7) / 8);
+        if (r.ok() && (n == 0 || n == ed2kPartCount(size))) {
+            *known = true;
+            for (int i = 0; i < dataPartCount(size); ++i) parts.append(n && (quint8(bits[i / 8]) >> (i % 8)) & 1);
+        }
     }
     if (info.extendedRequestsVersion > 1 && r.remaining() >= 2) r.u16();
+    return parts;
 }
 
 void UploadManager::answerFileName(PeerConnection *pc, const QByteArray &hash, Reader &ext, const mx::SharedFile &f)
 {
-    skipExtInfo(ext, pc->info());
+    bool known = false;
+    const QList<bool> theirs = readExtInfo(ext, pc->info(), f.size, &known);
+    if (known) rememberParts(pc, hash, theirs);
+    noteFileRequest(pc, hash);
     Writer w;
     w.hash16(hash).str16(f.name);
     pc->send(PROT_EDONKEY, OP_REQFILENAMEANSWER, w.data());
@@ -129,7 +189,7 @@ void UploadManager::answerFileStatus(PeerConnection *pc, const mx::SharedFile &f
 {
     Writer w;
     w.hash16(f.hashes.ed2k);
-    if (m_core->isPartialFile(f.hashes.ed2k)) w.bytes(m_core->partStatus(f.hashes.ed2k, f.size));   // verified parts
+    if (m_core->isPartialFile(f.hashes.ed2k)) w.bytes(m_core->partStatus(f.hashes.ed2k, f.size, false));   // verified parts [share-ed2k] 1d
     else w.u16(0);   // complete file
     pc->send(PROT_EDONKEY, OP_FILESTATUS, w.data());
 }
@@ -139,6 +199,7 @@ QList<QByteArray> UploadManager::partHashes(const mx::SharedFile &f) const
     if (!m_core->ctx().library) return {};
     QList<QByteArray> list = m_core->ctx().library->ed2kPartHashes(f.hashes);
     if (list.isEmpty()) list = m_core->downloadPartHashes(f.hashes.ed2k);   // partial file: the hashset we verified
+    if (list.isEmpty()) list = m_computedParts.value(f.hashes.ed2k);       // [share-ed2k] B4
     const int expected = ed2kHashsetCount(f.size);
     if (expected == 0) return {};
     if (list.size() == expected - 1 && f.size % PARTSIZE == 0) list.append(md4(QByteArray()));
@@ -149,13 +210,79 @@ QList<QByteArray> UploadManager::partHashes(const mx::SharedFile &f) const
 void UploadManager::answerHashset(PeerConnection *pc, const QByteArray &hash)
 {
     mx::SharedFile f;
-    if (!lookupFile(hash, &f)) { sendNoFile(pc, hash); return; }
+    if (!lookupFile(hash, &f)) { ++m_core->trace().hashsetsRefused; sendNoFile(pc, hash); return; }
     const QList<QByteArray> parts = partHashes(f);
-    if (parts.isEmpty() && f.size >= PARTSIZE) return;   // cannot answer (hasher not done?)
+    if (parts.isEmpty() && f.size >= PARTSIZE) {
+        // [share-ed2k] B4 it was not answered at all, and an eMule asks for the hashset before it asks for a slot: it
+        // waited for nothing. A complete file: its part hashes are computed now and sent (and kept). A file still
+        // downloading without a trusted hashset, or one that cannot be read: "no such file", as for a file we do
+        // not have (eMule throws and closes the connection for a hashset it cannot give)
+        const qint64 now = m_clock.elapsed();
+        const auto failed = m_hashsetFailedMs.constFind(hash);
+        if (m_core->isPartialFile(hash) || (failed != m_hashsetFailedMs.cend() && now - *failed < 10 * 60 * 1000)) {
+            ++m_core->trace().hashsetsRefused;
+            m_core->log(QStringLiteral("file %1: hashset refused: its part hashes are not known").arg(shortHash(hash)));
+            sendNoFile(pc, hash);
+            return;
+        }
+        QList<QPointer<PeerConnection>> &waiting = m_hashsetWaiting[hash];
+        waiting.append(pc);
+        if (waiting.size() == 1) computeHashset(f);
+        return;
+    }
     Writer w;
     w.hash16(hash).u16(quint16(parts.size()));
     for (const QByteArray &h : parts) w.hash16(h);
     pc->send(PROT_EDONKEY, OP_HASHSETANSWER, w.data(), true);
+    ++m_core->trace().hashsetsAnswered;
+    m_core->log(QStringLiteral("file %1: hashset sent (%2 part hashes)").arg(shortHash(hash), QString::number(parts.size())));
+}
+
+void UploadManager::computeHashset(const mx::SharedFile &f)
+{
+    mx::LibraryAccess *lib = m_core->ctx().library;
+    const mx::FileHashes hashes = f.hashes;
+    const qint64 size = f.size;
+    QPointer<UploadManager> self(this);
+    m_core->log(QStringLiteral("file %1: hashset asked for, computing its part hashes").arg(shortHash(f.hashes.ed2k)));
+    m_pool.start(QRunnable::create([self, this, lib, hashes, size] {
+        // worker thread: the file read through the library (thread-safe), MD4 of each part
+        QList<QByteArray> parts;
+        bool ok = lib != nullptr;
+        for (qint64 at = 0; ok && at < size; at += PARTSIZE) {
+            QCryptographicHash md(QCryptographicHash::Md4);
+            const qint64 end = qMin(size, at + PARTSIZE);
+            for (qint64 p = at; ok && p < end;) {
+                const qint64 n = qMin<qint64>(end - p, 1 << 20);
+                const QByteArray d = lib->read(hashes, p, n);
+                ok = d.size() == n;
+                md.addData(d);
+                p += n;
+            }
+            parts.append(md.result());
+        }
+        if (ok && size % PARTSIZE == 0) parts.append(md4(QByteArray()));   // as eMule: an empty last part
+        if (!ok || !verifyHashset(hashes.ed2k, size, parts)) parts.clear();
+        // the manager waits for its pool in its destructor, so `this` is alive here
+        QMetaObject::invokeMethod(this, [self, hashes, parts] {
+            if (self) self->onHashsetComputed(hashes.ed2k, parts);
+        }, Qt::QueuedConnection);
+    }));
+}
+
+void UploadManager::onHashsetComputed(const QByteArray &hash, const QList<QByteArray> &parts)
+{
+    const QList<QPointer<PeerConnection>> waiting = m_hashsetWaiting.take(hash);
+    if (parts.isEmpty()) {
+        m_hashsetFailedMs.insert(hash, m_clock.elapsed());
+        m_core->log(QStringLiteral("file %1: its part hashes could not be computed (not readable, or not the file of that hash)").arg(shortHash(hash)));
+    } else {
+        if (m_computedParts.size() >= 256) m_computedParts.clear();
+        m_computedParts.insert(hash, parts);
+        m_hashsetFailedMs.remove(hash);
+    }
+    for (const QPointer<PeerConnection> &pc : waiting)
+        if (pc && pc->isOpen()) answerHashset(pc, hash);
 }
 
 void UploadManager::answerMultiPacket(PeerConnection *pc, const Packet &p)
@@ -169,22 +296,30 @@ void UploadManager::answerMultiPacket(PeerConnection *pc, const Packet &p)
     if (!lookupFile(hash, &f) || (size && size != f.size)) { sendNoFile(pc, hash); return; }
     Writer out;
     out.hash16(hash);
+    int sources = -1;   // [share-ed2k] 1b asked for sources: 0 = OP_REQUESTSOURCES, else the SX2 version
+    noteFileRequest(pc, hash);
     while (r.remaining() > 0) {
         const quint8 sub = r.u8();
         bool stop = false;
         switch (sub) {
-        case OP_REQUESTFILENAME:
-            skipExtInfo(r, pc->info());
+        case OP_REQUESTFILENAME: {
+            bool known = false;
+            const QList<bool> theirs = readExtInfo(r, pc->info(), f.size, &known);
+            if (known) rememberParts(pc, hash, theirs);
             out.u8(OP_REQFILENAMEANSWER).str16(f.name);
             break;
+        }
         case OP_SETREQFILEID:
             out.u8(OP_FILESTATUS);
-            if (m_core->isPartialFile(hash)) out.bytes(m_core->partStatus(hash, f.size)); else out.u16(0);
+            if (m_core->isPartialFile(hash)) out.bytes(m_core->partStatus(hash, f.size, false)); else out.u16(0);   // [share-ed2k] 1d
             break;
-        case OP_REQUESTSOURCES2:
-            r.skip(3);
+        case OP_REQUESTSOURCES2: {
+            sources = qMax<int>(1, r.u8());   // version, then options (nothing in them for us)
+            r.u16();
             break;
+        }
         case OP_REQUESTSOURCES:
+            sources = 0;
             break;
         case OP_AICHFILEHASHREQ:
             if (f.hashes.aich.size() == 20 && pc->info().aichVersion > 0) out.u8(OP_AICHFILEHASHANS).bytes(f.hashes.aich);
@@ -197,6 +332,92 @@ void UploadManager::answerMultiPacket(PeerConnection *pc, const Packet &p)
     }
     if (out.size() > 16) pc->send(PROT_EMULE, OP_MULTIPACKETANSWER, out.data());
     if (Client *c = clientFor(pc, false)) c->lastAskMs = m_clock.elapsed();
+    if (sources >= 0) answerSources(pc, hash, quint8(sources));   // as eMule: its own packet, after the answer
+}
+
+// [share-ed2k] 1b as eMule (ListenSocket.cpp OP_REQUESTSOURCES / OP_REQUESTSOURCES2, PartFile.cpp and KnownFile.cpp
+// CreateSrcInfoPacket): the HighID sources we know of the file that have a part the asker does not, at most 501, not
+// the asker itself. A file we download: the peers we download it from whose parts we know; a complete file: the clients
+// in our upload queue or slots for it. A client gets an answer once in 40 minutes when the file is still downloading
+// and has at most 50 sources, else once in 160; only a client that can read it (SX2, or SX1 version 2 or more).
+void UploadManager::answerSources(PeerConnection *pc, const QByteArray &hash, quint8 sx2Version)
+{
+    mx::SharedFile f;
+    if (!lookupFile(hash, &f)) return;   // eMule: no answer for a file it does not have
+    const PeerInfo &info = pc->info();
+    if (sx2Version == 0 && info.sourceExchange1Version <= 1) return;
+    constexpr qint64 kReask = 40LL * 60 * 1000, kLatency = 22050, kRareFile = 50, kPenalty = 4;
+    const bool partial = m_core->isPartialFile(hash);
+    // the candidates: descriptor, part status (empty: unknown), crypt options
+    struct Cand { quint32 ip; quint16 port; quint32 serverIp; quint16 serverPort; QByteArray userHash; quint8 crypt; QList<bool> parts; };
+    QList<Cand> cands;
+    if (partial) {
+        for (const QPointer<Ed2kRangeSource> &s : m_core->rangeSources()) {
+            if (!s || s->fileHash() != hash || !s->statusKnown()) continue;
+            const PeerDescriptor &d = s->peer();
+            if (d.isLowId() || !d.ip || !d.port) continue;
+            cands.append(Cand{d.ip, d.port, d.serverIp, d.serverPort, d.userHash, d.cryptOptions,
+                              Ed2kCore::partsFromRanges(s->available(), f.size)});
+        }
+    }
+    if (cands.isEmpty()) {   // eMule: a part file without sources answers as a complete file
+        for (const Client &c : std::as_const(m_clients)) {
+            if (c.fileHash != hash || c.lowId || !c.ip || !c.port || !c.pc) continue;
+            if (!c.uploading && !m_waiting.contains(c.key)) continue;
+            cands.append(Cand{c.ip, c.port, 0, 0, c.userHash, c.cryptOptions, partsOf(c.pc, hash)});
+        }
+    }
+    const QString key = info.userHash.size() == 16 ? toHex(info.userHash) : pc->peerKey();
+    const qint64 now = m_clock.elapsed();
+    const auto last = m_sxAskedMs.constFind(key);
+    if (last != m_sxAskedMs.cend()) {
+        const qint64 passed = now - *last + kLatency;
+        const bool rare = partial && cands.size() <= kRareFile;
+        if (!((passed > kReask && rare) || passed > kReask * kPenalty)) return;
+    }
+    m_sxAskedMs.insert(key, now);
+    if (m_sxAskedMs.size() > 4096) {   // forget who asked longer ago than any limit
+        for (auto it = m_sxAskedMs.begin(); it != m_sxAskedMs.end();) {
+            if (now - *it > kReask * kPenalty) it = m_sxAskedMs.erase(it); else ++it;
+        }
+    }
+    const QList<bool> theirs = partsOf(pc, hash);
+    const quint8 version = sx2Version ? quint8(qMin(int(sx2Version), SOURCEEXCHANGE2_VERSION)) : quint8(qMin(int(info.sourceExchange1Version), SOURCEEXCHANGE2_VERSION));
+    Writer w;
+    if (sx2Version) w.u8(version);
+    w.hash16(hash);
+    const qsizetype countAt = w.size();
+    w.u16(0);
+    int n = 0;
+    for (const Cand &c : std::as_const(cands)) {
+        if (c.ip == pc->ip() && (c.port == pc->listenPort() || (info.userHash.size() == 16 && c.userHash == info.userHash))) continue;
+        if (info.userHash.size() == 16 && c.userHash == info.userHash) continue;
+        // [share-ed2k] round 2 never ourselves (a source of our download that is this program)
+        PeerDescriptor self;
+        self.ip = c.ip;
+        self.port = c.port;
+        self.userHash = c.userHash;
+        if (m_core->isSelfPeer(self)) continue;
+        bool needed = true;   // unknown parts on either side: sent
+        if (!c.parts.isEmpty()) {
+            needed = false;
+            for (qsizetype i = 0; i < c.parts.size() && !needed; ++i)
+                needed = c.parts[i] && (theirs.isEmpty() || i >= theirs.size() || !theirs[i]);
+        }
+        if (!needed) continue;
+        w.u32(version >= 3 ? qbswap(c.ip) : c.ip).u16(c.port).u32(c.serverIp).u16(c.serverPort);
+        if (version >= 2) w.hash16(c.userHash.size() == 16 ? c.userHash : QByteArray(16, '\0'));
+        if (version >= 4) w.u8(c.crypt & 0x07);
+        if (++n > 500) break;
+    }
+    if (n == 0) return;   // eMule sends nothing then
+    QByteArray payload = w.take();
+    payload[countAt] = char(n & 0xff);
+    payload[countAt + 1] = char((n >> 8) & 0xff);
+    pc->send(PROT_EMULE, sx2Version ? OP_ANSWERSOURCES2 : OP_ANSWERSOURCES, payload, payload.size() > 354);
+    ++m_core->trace().sourceAnswers;
+    m_core->log(QStringLiteral("file %1: %2 source(s) sent by source exchange (version %3)")
+                    .arg(shortHash(hash), QString::number(n), QString::number(version)));
 }
 
 void UploadManager::handlePacket(PeerConnection *pc, const Packet &p)
@@ -217,6 +438,7 @@ void UploadManager::handlePacket(PeerConnection *pc, const Packet &p)
             if (!r.ok()) return;
             mx::SharedFile f;
             if (!lookupFile(h, &f)) { sendNoFile(pc, h); return; }
+            noteFileRequest(pc, h);   // [share-ed2k] 4
             answerFileStatus(pc, f);
             return;
         }
@@ -235,7 +457,7 @@ void UploadManager::handlePacket(PeerConnection *pc, const Packet &p)
         case OP_END_OF_DOWNLOAD: {
             Client *c = clientFor(pc, false);
             if (!c) return;
-            if (c->uploading) endSession(*c, QStringLiteral("cancelled by peer"), false);
+            if (c->uploading) endSession(*c, QStringLiteral("cancelled by the client"), false);
             else dropClient(c->key);
             return;
         }
@@ -257,8 +479,20 @@ void UploadManager::handlePacket(PeerConnection *pc, const Packet &p)
     case OP_MULTIPACKET_EXT:
         answerMultiPacket(pc, p);
         return;
+    case OP_REQUESTSOURCES2: {   // [share-ed2k] 1b version, options, hash
+        const quint8 version = r.u8();
+        r.u16();
+        const QByteArray h = r.hash16();
+        if (r.ok()) answerSources(pc, h, qMax<quint8>(1, version));
+        return;
+    }
+    case OP_REQUESTSOURCES: {
+        const QByteArray h = r.hash16();
+        if (r.ok()) answerSources(pc, h, 0);
+        return;
+    }
     default:
-        return;   // source requests for complete files, AICH recovery data, ext2: not offered
+        return;   // AICH recovery data, ext2: not offered
     }
 }
 
@@ -285,7 +519,7 @@ void UploadManager::handleUdpReask(quint32 ip, quint16 port, const QByteArray &p
     c->lastAskMs = m_clock.elapsed();
     Writer w(8);
     if (c->udpVersion > 3) {
-        if (m_core->isPartialFile(hash)) w.bytes(m_core->partStatus(hash, f.size)); else w.u16(0);   // complete file
+        if (m_core->isPartialFile(hash)) w.bytes(m_core->partStatus(hash, f.size, false)); else w.u16(0);   // complete file; [share-ed2k] 1d
     }
     w.u16(quint16(qMin<qsizetype>(m_waiting.indexOf(c->key) + 1, 0xFFFF)));
     m_core->sendClientUdp(ip, port, OP_REASKACK, w.data(), uh);
@@ -299,6 +533,7 @@ void UploadManager::onStartUpload(PeerConnection *pc, const QByteArray &hash)
     Client *c = clientFor(pc, true);
     const qint64 now = m_clock.elapsed();
     c->lastAskMs = now;
+    c->holdUntilMs = 0;   // [share-ed2k] r2 it asks itself (so it reads what we send): no reason to wait
     if (c->uploading && c->pc != pc) {
         // [up-1] the session runs on another connection of this client: move it here when that one
         // is gone (a reconnect), else this connection waits its turn like a queued request (one
@@ -368,6 +603,8 @@ void UploadManager::onStartUpload(PeerConnection *pc, const QByteArray &hash)
                 Writer w; w.u32(quint32(rank));
                 pc->send(PROT_EDONKEY, OP_QUEUERANK, w.data());
             }
+            ++m_core->trace().queueRanks;   // [share-ed2k] 4
+            m_core->log(QStringLiteral("file %1: client queued, queue rank %2 of %3").arg(shortHash(hash), QString::number(rank), QString::number(m_waiting.size())));
         }
     }
 }
@@ -434,6 +671,7 @@ void UploadManager::process()
         if (it == m_clients.end()) { m_waiting.removeAt(idx); continue; }
         Client &c = *it;
         if (!c.forced && !slotFree()) { ++idx; continue; }   // [glue-3] forced: "Start Transfer"
+        if (!c.forced && c.holdUntilMs > m_clock.elapsed()) { ++idx; continue; }   // [share-ed2k] r2
         if (c.pc && c.pc->isOpen() && c.pc->handshakeDone()) {
             startSession(c);        // removes from m_waiting
             continue;
@@ -464,7 +702,7 @@ void UploadManager::peerConnected(PeerConnection *pc)
     if (it->connectingBack || it->addNextConnect) {
         it->connectingBack = false;
         m_core->log(QStringLiteral("queued client %1 is back").arg(userText(pc->describe())));
-        if (it->forced || slotFree()) startSession(*it);
+        if (it->forced || (slotFree() && it->holdUntilMs <= m_clock.elapsed())) startSession(*it);
     }
 }
 
@@ -512,6 +750,8 @@ void UploadManager::startSession(Client &c)
     c.connectingBack = false;
     c.blocks.clear();
     c.sentBlocks.clear();
+    c.askedRanges.clear();
+    c.holdUntilMs = 0;
     c.sessionOver = false;
     c.readPending = false;        // a late result of an earlier session is dropped (counter mismatch)
     c.queuedBytes = 0;
@@ -531,7 +771,9 @@ void UploadManager::startSession(Client &c)
     c.pc->setIdleTimeoutMs(120000);
     countSentOn(c);
     c.pc->send(PROT_EDONKEY, OP_ACCEPTUPLOADREQ);
-    m_core->log(QStringLiteral("upload slot to %1 for \"%2\"").arg(userText(c.pc->describe()), userText(c.file.name)));
+    // [share-ed2k] 4 the file by the start of its hash, the client by nothing (it used to be address and file name)
+    m_core->trace().session(c.fileHash);
+    m_core->log(QStringLiteral("file %1: upload started (%2 running)").arg(shortHash(c.fileHash), QString::number(activeUploads())));
     report(c);
 }
 
@@ -547,6 +789,7 @@ void UploadManager::countSentOn(Client &c)
         it->sessionBytes += n;   // what was written to the socket for this session
         it->rateWindowBytes += n;
         m_totalUploaded += n;
+        m_core->trace().sent(it->fileHash, n);   // [share-ed2k] 4
         if (it->pc == pc) pumpClient(*it);
     });
 }
@@ -575,7 +818,8 @@ void UploadManager::endSession(Client &c, const QString &why, bool requeue)
             // the 2 minutes of an upload kept an ended slot's connection in the table that long
             if (!c.pc->downloadSink()) c.pc->setIdleTimeoutMs(45000);
         }
-        m_core->log(QStringLiteral("upload to %1 ended (%2, %3 sent)").arg(c.pc ? userText(c.pc->describe()) : userText(c.key), why, formatBytes(c.sessionBytes)));
+        ++m_core->trace().uploadsEnded;   // [share-ed2k] 4
+        m_core->log(QStringLiteral("file %1: upload ended, %2 bytes sent (%3)").arg(shortHash(c.fileHash), QString::number(c.sessionBytes), why));
         report(c, true);
         c.uploadId.clear();   // [glue-3] a re-queued client gets a new (Queued) row
         c.sessionBytes = 0;
@@ -602,6 +846,8 @@ void UploadManager::onRequestParts(PeerConnection *pc, const Packet &p, bool i64
     const QList<bool> parts = c->partial ? m_core->availableParts(hash, c->file.size) : QList<bool>();
     for (int i = 0; i < 3; ++i) {
         if (en[i] <= st[i]) continue;
+        c->askedRanges.append({st[i], en[i]});   // [share-ed2k] r2 as asked, also a range not taken below
+        if (c->askedRanges.size() > kAskedRangesKept) c->askedRanges.removeFirst();
         if (st[i] < 0 || en[i] > c->file.size || en[i] - st[i] > 3 * EMBLOCKSIZE) continue;
         if (c->partial) {
             // partial file: only blocks inside verified parts
@@ -682,11 +928,12 @@ void UploadManager::startRead(Client &c, const Block &b)
                 for (qint64 off = 0; off < data.size(); off += kChunk) {
                     const qint64 n = qMin<qint64>(kChunk, data.size() - off);
                     const qint64 s = b.start + off, e = s + n;
+                    const bool wide = e > 0xFFFFFFFFLL;   // [share-ed2k] r2 per packet, as eMule (UploadDiskIOThread.cpp)
                     Writer w(n + 40);
                     w.hash16(fileHash);
-                    if (large) w.u64(quint64(s)).u64(quint64(e)); else w.u32(quint32(s)).u32(quint32(e));
+                    if (wide) w.u64(quint64(s)).u64(quint64(e)); else w.u32(quint32(s)).u32(quint32(e));
                     w.bytes(data.constData() + off, n);
-                    packets.append({large ? encodePacket(PROT_EMULE, OP_SENDINGPART_I64, w.data()) : encodePacket(PROT_EDONKEY, OP_SENDINGPART, w.data()), n});
+                    packets.append({wide ? encodePacket(PROT_EMULE, OP_SENDINGPART_I64, w.data()) : encodePacket(PROT_EDONKEY, OP_SENDINGPART, w.data()), n});
                 }
             }
         }
@@ -704,7 +951,21 @@ void UploadManager::onReadDone(const ReadJob &job, const QList<QPair<QByteArray,
     Client &c = *it;
     c.readPending = false;
     if (!c.uploading || !c.pc || !c.pc->isOpen()) return;
-    if (!ok) { endSession(c, QStringLiteral("read error at %1").arg(job.block.start), false); return; }
+    if (!ok) {
+        // [share-ed2k] r2 a file still downloading: its parts were checked when the block was asked for, the read
+        // checks again (the engine's verified set may have shrunk meanwhile: a part found damaged, the part file
+        // closed or moved). The client is told the eMule way (OP_OUTOFPARTREQS) and stays queued, so it asks again
+        // with the part status of then instead of waiting for the block; not offered a slot again for a while.
+        // A complete file that cannot be read: dropped, as before.
+        const QString why = QStringLiteral("read error at %1-%2").arg(QString::number(job.block.start), QString::number(job.block.end));
+        if (c.partial) {
+            c.holdUntilMs = m_clock.elapsed() + kReadErrorHoldMs;
+            endSession(c, why, true);
+        } else {
+            endSession(c, why, false);
+        }
+        return;
+    }
     if (packed) ++m_packedBlocks; else ++m_plainBlocks;
     for (const auto &pk : packets) c.pc->queueData(pk.first, pk.second);
     pumpClient(c);
@@ -769,8 +1030,23 @@ void UploadManager::tick()
             c.rateBps = int(c.rateWindowBytes);   // bytes during the last second
             c.rateWindowBytes = 0;
             if (!c.pc || !c.pc->isOpen()) { endSession(c, QStringLiteral("connection lost"), false); continue; }
-            if (c.blocks.isEmpty() && c.pc->conn()->queuedDataBytes() == 0 && now - c.lastRequestMs > 45000) {
-                endSession(c, QStringLiteral("no requests"), false);
+            // [share-ed2k] r2 nothing asked, nothing to send, nothing being read (a read in progress is a request
+            // not yet answered): the slot is given back the eMule way, the client queued again
+            if (c.blocks.isEmpty() && !c.readPending && c.pc->conn()->queuedDataBytes() == 0 &&
+                now - c.lastRequestMs > s_noRequestMs) {
+                auto ranges = [](const QList<Block> &l) {
+                    QStringList out;
+                    for (const Block &b : l) out << QStringLiteral("%1-%2").arg(QString::number(b.start), QString::number(b.end));
+                    return out.isEmpty() ? QStringLiteral("none") : out.join(QLatin1Char(' '));
+                };
+                m_core->log(QStringLiteral("file %1: no requests for %2 s; last asked %3; last sent %4")
+                                .arg(shortHash(c.fileHash), QString::number((now - c.lastRequestMs) / 1000),
+                                     ranges(c.askedRanges), ranges(c.sentBlocks.mid(qMax<qsizetype>(0, c.sentBlocks.size() - kAskedRangesKept)))));
+                const QPointer<PeerConnection> pc = c.pc;
+                c.holdUntilMs = now + s_noRequestHoldMs;
+                endSession(c, QStringLiteral("no requests"), true);   // OP_OUTOFPARTREQS, back in the queue
+                // a new connection, later: the client may no longer read this one
+                if (pc) pc->close(MX_TR("idle timeout"));
                 continue;
             }
             pumpClient(c);

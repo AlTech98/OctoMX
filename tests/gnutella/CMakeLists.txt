@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Gnutella module tests (Qt Test) and the live-network probe. Owner: gnutella task.
-add_library(gnutella_test_support STATIC test_support.h test_support.cpp)
+add_library(gnutella_test_support STATIC test_support.h test_support.cpp up_stub.h)
 target_include_directories(gnutella_test_support PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(gnutella_test_support PUBLIC mxapi mxhash Qt6::Core)
 
@@ -14,6 +14,15 @@ if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/tst_gnutella_loopback.cpp)
     target_link_libraries(tst_gnutella_loopback PRIVATE mxnet_gnutella gnutella_test_support Qt6::Test Qt6::Network)
     add_test(NAME gnutella_loopback COMMAND tst_gnutella_loopback)
     set_tests_properties(gnutella_loopback PROPERTIES TIMEOUT 600)
+endif()
+
+# [share-gnut] a firewalled leaf: PUSH connect-backs that never connect, counters of what cannot work,
+# reachability that goes away, push proxies, per-file traces
+if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/tst_gnutella_share.cpp)
+    add_executable(tst_gnutella_share tst_gnutella_share.cpp)
+    target_link_libraries(tst_gnutella_share PRIVATE mxnet_gnutella gnutella_test_support Qt6::Test Qt6::Network)
+    add_test(NAME gnutella_share COMMAND tst_gnutella_share)
+    set_tests_properties(gnutella_share PROPERTIES TIMEOUT 300)
 endif()
 
 # [glue-3] upload queue control + bandwidth accounting over loopback HTTP (uses the core RateLimiter)

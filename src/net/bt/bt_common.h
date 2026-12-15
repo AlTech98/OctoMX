@@ -17,6 +17,7 @@
 #include <libtorrent/sha1_hash.hpp>
 
 #include "mx/i2p.h"   // [iss-10] I2pTunnels
+#include "mx/torrent_trace.h"   // [iss-47]
 #include "mx/trackers.h"
 #include "mx/types.h"
 
@@ -91,11 +92,16 @@ struct Record {
     int priority = 0;       // -1 / 0 / 1
     QString seededPath;     // seedLocalFile(): the local file this torrent shares
     bool seedLimitReached = false;
+    // [iss-47] the user let a torrent the seeding limit had stopped seed again: the limit counts from then (what it had
+    // sent in all, and its seeding time, at that moment)
+    qint64 seedBaseUpload = 0;
+    qint64 seedBaseSecs = 0;
     // [net-3] a downloaded torrent's files as the Library shared them: a file seen in the shared list
     // and then taken out of it (unshared folder, rule, type, removed from Shared Files) stops the
     // seeding (notShared) until every such file is shared again
     QStringList sharedFiles;
     bool notShared = false;
+    TorrentTrace trace;     // [iss-47] audit point 4: what proves it is announced and reached (saved with the record)
     // [iss-5] the user paused the seeding of this finished torrent: it stays paused (also over a restart, also without
     // resume data) until the user resumes it; neither the shared-files rule nor the seeding limits resume it
     bool seedPaused = false;

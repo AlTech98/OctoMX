@@ -2,6 +2,7 @@
 // OctoMX engine: TorrentStore tests with an in-memory TorrentBackend (real SHA-1 piece hashes).
 #include <QtTest/QTest>
 
+#include "core/library.h"
 #include "engine_env.h"
 #include "mxhash/encoding.h"
 
@@ -42,6 +43,7 @@ private slots:
     void metadataAndMirroring();
     void foreignInjectionWithoutPeers();
     void mixedNetworksRespectShare();
+    void receivingWithoutCountedPeersRespectsShare();   // [rare-604]
     void preverifyCatchesBadSource();
     void reservationTimesOut();
     void boundaryPiecePolicy();
@@ -52,6 +54,7 @@ private slots:
     void indexTorrentSaysFetching();
     void metadataTimeoutUnknownSize();   // [engine-3]
     void webSourceDoesNotWaitTheMetadataTimeout();   // [iss-7]
+    void hashAskedAgainAfterStop();   // [iss-47]
 };
 
 void TstEngineTorrent::metadataAndMirroring()
@@ -127,6 +130,32 @@ void TstEngineTorrent::mixedNetworksRespectShare()
     QVERIFY(be.injectedOk.size() > 0);
     QVERIFY(be.injectedOk.size() < pieces);
     QVERIFY2(be.maxReservedShareSeen <= 0.36, "reserved more than the libtorrent share allows");
+}
+
+// [rare-604] a torrent that receives from peers its snapshot does not count (a peer that came and went between two
+// snapshots, or the counts of a torrent added a moment ago) is not planned as one without peers: when every piece it
+// misses is reserved for other networks, libtorrent takes it for finished
+void TstEngineTorrent::receivingWithoutCountedPeersRespectsShare()
+{
+    Env env(QStringLiteral("t-uncounted"));
+    FakeTorrentBackend be;
+    auto *http = env.addPlugin(Net::Http, NetworkPlugin::CanFetchRanges);
+    const QByteArray data = randomBytes(8 * 1024 * 1024, 34);
+    const QString tid = be.makeTorrent(QStringLiteral("uncounted.bin"), {{QStringLiteral("uncounted.bin"), data}}, 64 * 1024);
+    be.known[tid].peerPiecesPerTick = 2;
+    be.known[tid].peers = 0;
+    SourceConfig c;
+    c.data = data;
+    c.bytesPerSec = 1 << 20;
+    const SearchSource s = http->addSource(QStringLiteral("https://mirror/uncounted.bin"), c);
+    env.engineUp(&be);
+    const QString id = env.engine->download(torrentReq(tid, QStringLiteral("uncounted.bin"), data.size(), {s}));
+    QVERIFY2(env.waitDone(id, 60000), qPrintable(env.info(id).statusText));
+    QCOMPARE(readFile(env.info(id).savePath), data);
+    qInfo("injected %lld of 128 pieces; max reserved share while receiving %.2f", qint64(be.injectedOk.size()),
+          be.maxReservedShareReceiving);
+    QVERIFY(be.maxReservedShareReceiving > 0);
+    QVERIFY2(be.maxReservedShareReceiving <= 0.36, "planned as a torrent without peers while it received");
 }
 
 void TstEngineTorrent::preverifyCatchesBadSource()
@@ -383,6 +412,62 @@ void TstEngineTorrent::metadataTimeoutSaysStillLooking()
     QTRY_VERIFY_WITH_TIMEOUT(env.info(id).statusText.startsWith(QStringLiteral("No sources found yet, still looking")), 5000);
     QCOMPARE(env.info(id).state, TransferState::FindingSources);
     QCOMPARE(env.engine->debugInfo(id).value(QStringLiteral("store")).toString(), QStringLiteral("torrent"));
+}
+
+// [iss-47] The program stops after a torrent of several files finished and before the hash of its files ended: the
+// hash is asked for at completion, with priority, and its end publishes the links of each file (its hashes with the
+// torrent's info-hash and its index). After the start the hash is asked for again. The library's own hashing is
+// paused here (Shared Files, Pause), as a long queue of other files would hold it: only an ask with priority hashes
+// them, and the links of both files are published.
+void TstEngineTorrent::hashAskedAgainAfterStop()
+{
+    Env env(QStringLiteral("t-rehash"), true);
+    env.settings.setValue(QString(keys::transfers::ShareCompleted), true);
+    env.settings.setValue(QString(keys::library::HashPaused), true);
+    auto *ov = env.addPlugin(Net::Overlay, NetworkPlugin::CanHashLinks);
+    FakeTorrentBackend be;
+    const QByteArray one = randomBytes(12 * 1000 * 1000 + 11, 4701), two = randomBytes(8 * 1000 * 1000 + 5, 4702);
+    const QString tid = be.makeTorrent(QStringLiteral("Sample Show"), {{QStringLiteral("Sample Show 01.mkv"), one},
+                                                                       {QStringLiteral("Sample Show 02.mkv"), two}}, 256 * 1024);
+    be.known[tid].peerPiecesPerTick = 8;
+    be.known[tid].peers = 1;
+    env.engineUp(&be);
+    // the library stops before the download can be hashed: [rare-604] certain, not a race with the hash. It stopped as the
+    // download completed, and on a loaded machine the hash of 12 + 8 MB had ended before (the completion writes its record
+    // first): 1 of 8 side by side proved nothing. Now the peers hold the last pieces back, the library stops, then they
+    // come: the completed files' hashes are asked of a stopped library, as of one that a stop cut
+    const QString id = env.engine->downloadUri(magnetFor(tid, QStringLiteral("Sample+Show")));
+    QVERIFY(!id.isEmpty());
+    QVERIFY(QTest::qWaitFor([&] { return env.info(id).done > 0; }, 30000));
+    be.active[tid].peerPiecesPerTick = 0;
+    QVERIFY(env.info(id).state != TransferState::Completed);
+    env.library->stop(2000);
+    be.active[tid].peerPiecesPerTick = 8;
+    QVERIFY2(env.waitDone(id, 60000), qPrintable(env.info(id).statusText));
+    QVERIFY(env.info(id).isBundle);
+    QVERIFY2(ov->publishedLinks.isEmpty(), "the hash ended before the stop: this run proves nothing");
+    env.engineDown(false);
+    env.library.reset();
+    env.library = std::make_unique<Library>(&env.settings, env.db.get());
+    env.libraryStarted = false;
+
+    env.engineUp(&be);
+    const QByteArray btih = QByteArray::fromHex(tid.toLatin1());
+    const auto linked = [&](const QByteArray &data, int index) {
+        const QByteArray sha1 = QCryptographicHash::hash(data, QCryptographicHash::Sha1);
+        for (const FileHashes &h : std::as_const(ov->publishedLinks))
+            if (h.btih == btih && h.btFileIndex == index && h.sha1 == sha1 && h.ed2k.size() == 16) return true;
+        return false;
+    };
+    const bool both = QTest::qWaitFor([&] { return linked(one, 0) && linked(two, 1); }, 30000);
+    qInfo("after the start: %d links published, first file %s, second file %s", int(ov->publishedLinks.size()),
+          linked(one, 0) ? "linked" : "not linked", linked(two, 1) ? "linked" : "not linked");
+    QVERIFY2(both, "after the start the links of the finished files were not published (their hash not asked for again, or not mapped to the torrent)");
+    const QString dir = QDir(env.root + QStringLiteral("/incoming")).filePath(QStringLiteral("Sample Show"));
+    SharedFile f;
+    QVERIFY(env.library->sharedFileAt(QDir(dir).filePath(QStringLiteral("Sample Show 01.mkv")), &f) && f.hashed);
+    QCOMPARE(env.info(id).hashes.btih, btih);   // the record of the whole torrent did not take a file's hashes
+    QVERIFY(env.info(id).hashes.sha1.isEmpty());
 }
 
 QTEST_GUILESS_MAIN(TstEngineTorrent)

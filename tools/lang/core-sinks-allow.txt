@@ -1,6 +1,6 @@
 # tools/lang/check_core_sinks.py: uses of a lower-layer text field in the interface that are not a sink of an
 # untranslated text. "<file>:<the line, trimmed>" TAB why. A line that no longer matches fails the check (unused).
-src/ui/dialogs/connection_test.cpp:const QString summary = m_hide && m_hide->isChecked() ? m_windowMask.mask(m_report.summary) : QString(m_report.summary);	m_report is translated right after it is read (refresh(): coreText / coreTextLines on every field)
+src/ui/dialogs/connection_test.cpp:const QString summary = m_hide && m_hide->isChecked() ? m_windowMask.redact(m_report.summary) : QString(m_report.summary);	m_report is translated right after it is read (refresh(): coreText / coreTextLines on every field)
 src/ui/dialogs/connection_test.cpp:QList<QStandardItem *> grow = makeRow(g.id, title, g.result, QString(), g.level,	m_report is translated right after it is read
 src/ui/dialogs/connection_test.cpp:g.explain.isEmpty() ? QString(g.result) : g.result + QStringLiteral("\n\n") + g.explain, true);	m_report is translated right after it is read
 src/ui/dialogs/connection_test.cpp:QString ex = QStringLiteral("%1: %2").arg(i.check, i.result);	m_report is translated right after it is read

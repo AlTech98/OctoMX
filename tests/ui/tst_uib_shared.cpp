@@ -59,7 +59,7 @@ private slots:
         QVERIFY(p);
         QCOMPARE(p->model()->fileCount(), m_app.core->library()->fileCount());
         QVERIFY(p->model()->folderCount() >= 8);
-        QCOMPARE(p->list()->model()->columnCount(), 5);
+        QCOMPARE(p->list()->model()->columnCount(), 6);   // [pubview] Published after the 3.53 columns
         QCOMPARE(p->list()->model()->headerData(0, Qt::Horizontal).toString(), QStringLiteral("File Path"));
         QCOMPARE(p->list()->model()->headerData(4, Qt::Horizontal).toString(), QStringLiteral("Freq"));
         // folder rows: native path with trailing separator, folder icon
@@ -199,7 +199,9 @@ private slots:
         for (QAction *a : m->actions())
             texts << (a->isSeparator() ? QStringLiteral("-") : a->text());
         // the 3.53 entries, then [ui-j] Delete Folder... (UI_SPEC 8.11)
-        QCOMPARE(texts, (QStringList{QStringLiteral("Expand"), QStringLiteral("-"), QStringLiteral("Open Folder"), QStringLiteral("-"),
+        // [pubview] Where Is This Shared? after Open Folder
+        QCOMPARE(texts, (QStringList{QStringLiteral("Expand"), QStringLiteral("-"), QStringLiteral("Open Folder"),
+                                     QStringLiteral("Where Is This Shared?"), QStringLiteral("-"),
                                      QStringLiteral("Un-share Folder"), QStringLiteral("Delete Folder...")}));
         QCOMPARE(m->defaultAction()->text(), QStringLiteral("Expand"));
         uib::menuAction(m, QStringLiteral("Expand"))->trigger();
@@ -286,6 +288,36 @@ private slots:
         QCOMPARE(m.fileCount(), 20000);
         QCOMPARE(m.folderCount(), 401);
         QVERIFY(ms < 1500);
+    }
+
+    // [iss-47] round 2, audit B6: a shared folder that is not there says so on its row
+    void offlineFolderSaysSo()
+    {
+        SharedFolder on, off;
+        on.path = QStringLiteral("/home/sample/Videos");
+        off.path = QStringLiteral("/media/sample/Disk");
+        off.offline = true;
+        SharedFile f;
+        f.name = QStringLiteral("Big Buck Bunny.mkv");
+        f.path = on.path + QStringLiteral("/") + f.name;
+        f.size = 1000;
+        f.hashed = true;
+        SharedFilesModel m;
+        m.setContent({on, off}, {f});
+        QCOMPARE(m.folderCount(), 2);
+        int seen = 0;
+        for (int row = 0; row < m.rowCount(); ++row) {
+            const QModelIndex i = m.index(row, 0);
+            const QString text = i.data(Qt::DisplayRole).toString(), tip = i.data(Qt::ToolTipRole).toString();
+            if (i.data(IdRole).toString().contains(QStringLiteral("Disk"))) {
+                QVERIFY2(text.endsWith(QStringLiteral(" (not available)")), qPrintable(text));
+                QVERIFY2(tip.startsWith(QStringLiteral("Not available now")), qPrintable(tip));
+            } else {
+                QVERIFY2(!text.contains(QStringLiteral("not available")), qPrintable(text));
+            }
+            ++seen;
+        }
+        QCOMPARE(seen, 2);
     }
 };
 

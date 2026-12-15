@@ -47,7 +47,8 @@ public:
 
     void start();
     // Queue a message. lowPriority messages are dropped while the socket is congested.
-    void send(const Message &m, bool lowPriority = false);
+    bool send(const Message &m, bool lowPriority = false);   // [share-gnut] false: not queued (closed, or congested)
+    static void setCongestedBytes(qint64 bytes);              // [share-gnut] tests: low priority output dropped above this (256 KB)
     void close(const QString &reason, quint16 byeCode = 0);
 
     State state() const { return m_state; }
@@ -81,6 +82,9 @@ public:
     void setHopsFlow(int v) { m_hopsFlow = v; }
     // QRP state, managed by the plugin
     QByteArray qrpSentDigest;
+    qint64 qrpSentAt = 0;           // [share-gnut] when our table was last sent (s since the epoch), and its generation
+    quint32 qrpSentGeneration = 0;
+    qint64 pushProxyAskedAt = 0;    // [share-gnut] when we last asked it to be our push proxy (s since the epoch)
     bool qrpAcked = false;
     // misc per-connection flags managed by the plugin
     bool connectBackSent = false;

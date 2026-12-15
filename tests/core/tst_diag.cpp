@@ -3,7 +3,11 @@
 // NAT / summary verdicts, the plain-text report, the shared PortMapper against a fake UPnP router
 // (conflict re-claim, foreign conflict, permanent-only leases, clean removal) and a fake NAT-PMP
 // gateway, and the DiagnosticsManager report of a real core with a fake plugin.
+#include <QtCore/QDir>
+#include <QtCore/QElapsedTimer>
+#include <QtCore/QSysInfo>
 #include <QtCore/QTemporaryDir>
+#include <QtNetwork/QNetworkInterface>
 #include <QtNetwork/QTcpServer>
 #include <QtNetwork/QTcpSocket>
 #include <QtNetwork/QUdpSocket>
@@ -32,6 +36,11 @@ public:
     QStringList calls;                    // "AddPortMapping TCP 6881", ...
     bool permanentOnly = false;
     QString wan = QStringLiteral("203.0.113.9");
+    // [res-1] these requests ("DeletePortMapping UDP 4672") are not answered the first time: the router closes the
+    // connection ("Connection closed"), as routers did with the first request after a pause
+    QSet<QString> closeOnce;
+    QStringList closed;
+    QList<QByteArray> heads;   // every request head
 
     FakeIgd()
     {
@@ -100,6 +109,12 @@ private:
         const QString proto = arg(body, "NewProtocol");
         const QString ext = arg(body, "NewExternalPort");
         const QString key = proto + QLatin1Char('/') + ext;
+        heads << head;
+        if (closeOnce.remove(QStringLiteral("%1 %2 %3").arg(action, proto, ext).trimmed())) {
+            closed << QStringLiteral("%1 %2 %3").arg(action, proto, ext).trimmed();
+            s->disconnectFromHost();
+            return;
+        }
         calls << QStringLiteral("%1 %2 %3").arg(action, proto, ext).trimmed();
         if (action == QLatin1String("GetExternalIPAddress")) return ok(s, action, QStringLiteral("<NewExternalIPAddress>%1</NewExternalIPAddress>").arg(wan));
         if (action == QLatin1String("AddPortMapping")) {
@@ -172,6 +187,8 @@ private slots:
     void addressClassification();
     void masking();
     void reportText();
+    void hiddenReportNamesNothing();   // [res-1]
+    void privateValuesOfTheState();    // [res-1]
     void torrentSentences_data();
     void torrentSentences();
     void rangeSentences();
@@ -183,6 +200,7 @@ private slots:
     void mapperForeignConflictPicksOtherPort();
     void mapperPermanentLeaseAndRemoval();
     void mapperNatPmp();
+    void shutdownAsksAgainAfterAClosedConnection();   // [res-1]
     void mapperOff();
     void managerReport();
     // [diag-1 follow-up] discovery
@@ -196,6 +214,7 @@ private slots:
     void cacheShortcut();
     void nothingAnsweredText();
     void summaryReasons();
+    void closedToOthersRules();   // [fw-ui]
     void shutdownDuringSearchRemovesMappings();
 };
 
@@ -271,13 +290,196 @@ void TstDiag::reportText()
     QVERIFY(hidden.contains(QLatin1String("Summary: [LIMITED] Works, but you cannot be reached")));
     QVERIFY(hidden.contains(QLatin1String("== eD2k: [LIMITED] Works, not reachable from the internet")));
     QVERIFY(hidden.contains(QLatin1String("[LIMITED] Reachable from the internet (TCP): No (server assigned a LowID, seen as ext-1)")));
-    QVERIFY(hidden.contains(QLatin1String("forward TCP port 4662 to 192.168.1.70")));
+    QVERIFY(hidden.contains(QLatin1String("forward TCP port 4662 to lan-1.")));   // [res-1] private addresses are hidden too
     QVERIFY(hidden.contains(QLatin1String("==== Downloads ====")));
     QVERIFY(hidden.contains(QLatin1String("== ubuntu.iso: [BROKEN] No peer answered")));
     QVERIFY(hidden.contains(QLatin1String("port mapping failed for ext-1")));
     QVERIFY(!hidden.contains(QLatin1String("203.0.113.77")));
     QVERIFY(!hidden.contains(QChar(0x2014)));   // no em dash anywhere
     QVERIFY(diagReportText(r, false).contains(QLatin1String("203.0.113.77")));
+}
+
+// [res-1] "Hide my IP addresses": the copied / saved report names nothing of the network or the computer. A report
+// with every kind of private value where the real rows put them (adapters, route, router, other routers, the search,
+// the advice of eD2k, Soulseek and BitTorrent, log lines); none of them may appear, the advice keeps its meaning.
+void TstDiag::hiddenReportNamesNothing()
+{
+    DiagReport r;
+    r.version = QStringLiteral("6.02");
+    r.os = QStringLiteral("Test OS");
+    r.generated = QDateTime(QDate(2026, 12, 14), QTime(7, 0));
+    r.level = DiagLevel::Limited;
+    r.summary = mx::ShownText::untyped(QStringLiteral("Works, but you cannot be reached from the internet on eD2k."));
+    auto item = [](const char *id, const QString &check, const QString &result, const QString &details = QString(),
+                   const QString &explain = QString()) {
+        DiagItem i;
+        i.id = QLatin1String(id);
+        i.check = mx::ShownText::untyped(check);
+        i.level = DiagLevel::Limited;   // the explanation is written for every level but OK and Off
+        i.result = mx::ShownText::untyped(result);
+        i.details = mx::ShownText::untyped(details);
+        i.explain = mx::ShownText::untyped(explain);
+        return i;
+    };
+    const QString home = QDir::homePath();
+    const QString host = QSysInfo::machineHostName();
+    QStringList ownReal;   // this machine's addresses, not given to the report: known all the same
+    for (const QHostAddress &a : QNetworkInterface::allAddresses())
+        if (!a.isLoopback() && !a.isNull()) ownReal << QHostAddress(a.toString().section(QLatin1Char('%'), 0, 0)).toString();
+    DiagGroup g;
+    g.id = QStringLiteral("general");
+    g.title = QStringLiteral("General");
+    g.level = DiagLevel::Limited;
+    g.result = mx::ShownText::untyped(QStringLiteral("Router found"));
+    g.items << item("general.adapter.a", QStringLiteral("Adapter Marco's Wi-Fi"), QStringLiteral("192.168.1.70, fd12:3456:789a::70, 2001:db8:5::70"),
+                    QStringLiteral("default route, MAC a4:b1:c2:d3:e4:f5"))
+            << item("general.adapter.b", QStringLiteral("Adapter Ethernet 2"), QStringLiteral("10.0.0.5, fe80::a4b1:c2ff:fed3:e4f5%wlp3s0"))
+            << item("general.adapter.c", QStringLiteral("Adapter wlp3s0"), ownReal.join(QStringLiteral(", ")))
+            << item("general.route", QStringLiteral("Internet route"), QStringLiteral("Through Marco's Wi-Fi (192.168.1.70)"),
+                    QStringLiteral("gateway 192.168.1.1"))
+            << item("general.router", QStringLiteral("Router (UPnP)"), QStringLiteral("Rossi Family Box (AVM Berlin FRITZ!Box 7590)"),
+                    QStringLiteral("at 192.168.1.1, the default gateway"),
+                    QStringLiteral("The UPnP router that answered (192.168.1.1) is not your default gateway (192.168.1.2)."))
+            << item("general.router.other0", QStringLiteral("Other UPnP router"), QStringLiteral("Not used"),
+                    QStringLiteral("Kitchen Repeater at 192.168.1.2, internet address unknown"))
+            << item("general.wan", QStringLiteral("Router internet address"), QStringLiteral("100.64.0.9"), QStringLiteral("UPnP"))
+            << item("general.search", QStringLiteral("Router search"), QStringLiteral("Nothing answered"),
+                    QStringLiteral("searched for a UPnP router on 2 adapters (Marco's Wi-Fi 192.168.1.70, wlp3s0), asked the gateway "
+                                   "192.168.1.1 directly, 239.255.255.250:1900, 127.0.0.1"))
+            << item("general.host", QStringLiteral("This computer"), QStringLiteral("MARCO-LAPTOP"), host)
+            << item("general.lan", QStringLiteral("LAN peer"), QStringLiteral("10.20.30.40:4662"), QStringLiteral("MAC A4-B1-C2-D3-E4-F6"))
+            << item("general.firewall", QStringLiteral("Firewall"), QStringLiteral("rule OctoMX (C:\\Users\\Marco\\OctoMX\\octomx.exe)"),
+                    home + QStringLiteral("/OctoMX/octomx"));
+    r.groups << g;
+    DiagGroup e;
+    e.id = QStringLiteral("net.eD2k");
+    e.title = QStringLiteral("eD2k");
+    e.net = Net::ED2K;
+    e.level = DiagLevel::Limited;
+    e.result = mx::ShownText::untyped(QStringLiteral("Works, not reachable from the internet"));
+    e.items << item("ed2k.reach.tcp", QStringLiteral("Reachable from the internet (TCP)"), QStringLiteral("No"),
+                    QStringLiteral("server assigned a LowID, seen as 203.0.113.77"),
+                    QStringLiteral("In your router, forward TCP port 4662 to 192.168.1.70."))
+            << item("ed2k.map.tcp.4662", QStringLiteral("Port mapping TCP 4662"), QStringLiteral("Mapped by UPnP on 192.168.1.2"),
+                    QString(), QStringLiteral("The port is mapped on 192.168.1.2, which is not the router connected to the internet (see General). "
+                                              "In your router, forward TCP port 4662 to 192.168.1.70."));
+    r.groups << e;
+    DiagGroup s;
+    s.id = QStringLiteral("net.Soulseek");
+    s.title = QStringLiteral("Soulseek");
+    s.net = Net::Soulseek;
+    s.level = DiagLevel::Limited;
+    s.result = mx::ShownText::untyped(QStringLiteral("Works, not reachable"));
+    s.items << item("slsk.reach.tcp", QStringLiteral("Reachable from the internet (TCP)"), QStringLiteral("No"), QString(),
+                    QStringLiteral("In your internet router (192.168.1.1), forward TCP port 2234 to 192.168.1.70."));
+    r.groups << s;
+    DiagGroup b;
+    b.id = QStringLiteral("net.BitTorrent");
+    b.title = QStringLiteral("BitTorrent");
+    b.net = Net::BitTorrent;
+    b.level = DiagLevel::Limited;
+    b.result = mx::ShownText::untyped(QStringLiteral("Works, not reachable"));
+    b.items << item("bt.reach.tcp", QStringLiteral("Reachable from the internet (TCP)"), QStringLiteral("No"), QString(),
+                    QStringLiteral("In your router, forward TCP port 6881 and UDP port 6881 to 192.168.1.70 (UPnP device "
+                                   "http://192.168.1.1:49000/igddesc.xml)."));
+    r.groups << b;
+    r.logLines << QStringLiteral("2026-12-14 07:00:00.000 W mx.diag: UPnP router: Rossi Family Box (AVM Berlin FRITZ!Box 7590) at 192.168.1.1 "
+                                 "(default gateway), this computer 192.168.1.70, control http://192.168.1.1:49000/igdupnp/control/WANIPConn1")
+               << QStringLiteral("2026-12-14 07:00:01.000 W mx.core: could not write C:\\Users\\Marco\\Downloads\\a.part or /home/marco/b.part "
+                                 "or /Users/rossi/c.part on MARCO-LAPTOP");
+    r.privateValues.ownAddresses << QStringLiteral("192.168.1.70") << QStringLiteral("fd12:3456:789a::70") << QStringLiteral("2001:db8:5::70")
+                                 << QStringLiteral("10.0.0.5") << QStringLiteral("fe80::a4b1:c2ff:fed3:e4f5");
+    r.privateValues.routerAddresses << QStringLiteral("192.168.1.1") << QStringLiteral("192.168.1.2");
+    r.privateValues.routerNames << QStringLiteral("Rossi Family Box") << QStringLiteral("AVM Berlin") << QStringLiteral("FRITZ!Box 7590")
+                                << QStringLiteral("Kitchen Repeater");
+    r.privateValues.routerUrls << QStringLiteral("http://192.168.1.1:49000/igddesc.xml")
+                               << QStringLiteral("http://192.168.1.1:49000/igdupnp/control/WANIPConn1");
+    r.privateValues.adapterNames << QStringLiteral("Marco's Wi-Fi");
+    r.privateValues.hostNames << QStringLiteral("MARCO-LAPTOP");
+
+    const QString open = diagReportText(r, false);
+    const QString hidden = diagReportText(r, true);
+    QStringList secret = {QStringLiteral("192.168.1.70"), QStringLiteral("fd12:3456:789a::70"), QStringLiteral("2001:db8:5::70"),
+                          QStringLiteral("10.0.0.5"), QStringLiteral("fe80::a4b1"), QStringLiteral("192.168.1.1"), QStringLiteral("192.168.1.2"),
+                          QStringLiteral("10.20.30.40"), QStringLiteral("100.64.0.9"), QStringLiteral("203.0.113.77"),
+                          QStringLiteral("a4:b1:c2:d3:e4:f5"), QStringLiteral("A4-B1-C2-D3-E4-F6"), QStringLiteral("Marco"),
+                          QStringLiteral("marco"), QStringLiteral("rossi"), QStringLiteral("Rossi"), QStringLiteral("AVM"),
+                          QStringLiteral("FRITZ"), QStringLiteral("Kitchen"), QStringLiteral("MARCO-LAPTOP"), QStringLiteral("igddesc"),
+                          QStringLiteral("WANIPConn1"), QStringLiteral("49000"), home};
+    if (host.size() >= 3) secret << host;
+    secret << ownReal;
+    for (const QString &v : std::as_const(secret)) {
+        QVERIFY2(open.contains(v, Qt::CaseInsensitive), qPrintable(QStringLiteral("the test report has no %1").arg(v)));
+        QVERIFY2(!hidden.contains(v, Qt::CaseInsensitive), qPrintable(QStringLiteral("%1 in the hidden report:\n%2").arg(v, hidden)));
+    }
+    // the advice keeps its meaning: the same place for the same address, said what it is
+    QVERIFY2(hidden.contains(QLatin1String("forward TCP port 4662 to pc-1.")), qPrintable(hidden));
+    QVERIFY(hidden.contains(QLatin1String("In your internet router (router-1), forward TCP port 2234 to pc-1.")));
+    QVERIFY(hidden.contains(QLatin1String("forward TCP port 6881 and UDP port 6881 to pc-1 (UPnP device router-url-1)")));
+    QVERIFY(hidden.contains(QLatin1String("Mapped by UPnP on router-2")));
+    QVERIFY(hidden.contains(QLatin1String("Adapter adapter-1: pc-1, pc-2, pc-3")));
+    QVERIFY(hidden.contains(QLatin1String("Through adapter-1 (pc-1) (gateway router-1)")));
+    QVERIFY(hidden.contains(QLatin1String("Adapter Ethernet 2: pc-4, pc-5%wlp3s0")));   // the system's own adapter names stay
+    QVERIFY(hidden.contains(QLatin1String("router-name-1 (router-name-2 router-name-3)")));
+    QVERIFY(hidden.contains(QLatin1String("seen as ext-1")));
+    QVERIFY(hidden.contains(QLatin1String("Router internet address: lan-1")));
+    QVERIFY(hidden.contains(QLatin1String("(default route, MAC mac-1)")));
+    QVERIFY(hidden.contains(QLatin1String("LAN peer: lan-2:4662 (MAC mac-2)")));
+    QVERIFY(hidden.contains(QLatin1String("239.255.255.250:1900, 127.0.0.1")));   // they name no one
+    QVERIFY(hidden.contains(QLatin1String("could not write ~\\Downloads\\a.part or ~/b.part or ~/c.part on host-1")));
+    QVERIFY(hidden.contains(QLatin1String("Network details hidden: yes")));
+    QVERIFY(!hidden.contains(QChar(0xE000)) && !hidden.contains(QChar(0xE001)));
+    QVERIFY(open.contains(QLatin1String("Network details hidden: no")));
+    // the same rule in pieces (the window): the same value keeps its place
+    NetworkRedactor red(r.privateValues);
+    QCOMPARE(red.redact(QStringLiteral("forward to 192.168.1.70")), QStringLiteral("forward to pc-1"));
+    QCOMPARE(red.redact(QStringLiteral("at 192.168.1.1 then 192.168.1.70")), QStringLiteral("at router-1 then pc-1"));
+    QVERIFY(genericAdapterName(QStringLiteral("Ethernet 2")) && genericAdapterName(QStringLiteral("Wi-Fi"))
+            && genericAdapterName(QStringLiteral("eth0")) && genericAdapterName(QStringLiteral("wlp3s0"))
+            && genericAdapterName(QStringLiteral("vEthernet (WSL)")) && genericAdapterName(QStringLiteral("en0")));
+    QVERIFY(!genericAdapterName(QStringLiteral("Marco's Wi-Fi")) && !genericAdapterName(QStringLiteral("Casa Rossi")));
+}
+
+// [res-1] the core gives the report what names the network: the adapters, the router and the other routers, the
+// computer's name
+void TstDiag::privateValuesOfTheState()
+{
+    NetEnv env;
+    AdapterInfo a;
+    a.name = QStringLiteral("{4D36E972-E325-11CE-BFC1-08002BE10318}");
+    a.humanName = QStringLiteral("Marco's Wi-Fi");
+    a.ipv4 << QStringLiteral("192.168.1.70");
+    a.ipv6 << QStringLiteral("2001:db8:5::70");
+    AdapterInfo b;
+    b.name = QStringLiteral("eth0");
+    b.humanName = QStringLiteral("eth0");
+    b.ipv4 << QStringLiteral("10.0.0.5");
+    env.adapters << a << b;
+    env.defaultSource = QStringLiteral("192.168.1.70");
+    env.defaultAdapter = QStringLiteral("Marco's Wi-Fi");
+    env.gateway = QHostAddress(QStringLiteral("192.168.1.254"));
+    RouterInfo ri;
+    ri.upnpFound = true;
+    ri.friendlyName = QStringLiteral("Rossi Family Box");
+    ri.manufacturer = QStringLiteral("AVM Berlin");
+    ri.model = QStringLiteral("FRITZ!Box 7590");
+    ri.location = QStringLiteral("http://192.168.1.1:49000/igddesc.xml");
+    ri.controlUrl = QStringLiteral("http://192.168.1.1:49000/ctl");
+    ri.address = QStringLiteral("192.168.1.1");
+    ri.localAddress = QStringLiteral("192.168.1.71");
+    ri.gateway = QStringLiteral("192.168.1.254");
+    ri.otherNames << QStringLiteral("Kitchen Repeater");
+    ri.otherAddresses << QStringLiteral("192.168.1.2");
+    const DiagPrivateValues p = DiagnosticsManager::privateValuesOf(env, ri);
+    for (const char *v : {"192.168.1.70", "2001:db8:5::70", "10.0.0.5", "192.168.1.71"})
+        QVERIFY2(p.ownAddresses.contains(QLatin1String(v)), v);
+    for (const char *v : {"192.168.1.254", "192.168.1.1", "192.168.1.2"})
+        QVERIFY2(p.routerAddresses.contains(QLatin1String(v)), v);
+    for (const char *v : {"Rossi Family Box", "AVM Berlin", "FRITZ!Box 7590", "Kitchen Repeater"})
+        QVERIFY2(p.routerNames.contains(QLatin1String(v)), v);
+    QVERIFY(p.routerUrls.contains(ri.location) && p.routerUrls.contains(ri.controlUrl));
+    QCOMPARE(p.adapterNames, QStringList({QStringLiteral("{4D36E972-E325-11CE-BFC1-08002BE10318}"), QStringLiteral("Marco's Wi-Fi")}));
+    QVERIFY(p.hostNames.contains(QSysInfo::machineHostName()));
 }
 
 void TstDiag::torrentSentences_data()
@@ -584,6 +786,41 @@ void TstDiag::mapperPermanentLeaseAndRemoval()
     m.shutdown(3000);
     QCOMPARE(int(igd.table.size()), 0);
     QVERIFY(igd.calls.contains(QStringLiteral("DeletePortMapping UDP 6346")));
+}
+
+// [res-1] the router closes the connection on the first removal requests without an answer ("Connection closed"):
+// at shutdown each is asked once more, over a new connection, within the time given; every control request says
+// "Connection: close" (a kept connection that the router dropped in the meantime is not used again)
+void TstDiag::shutdownAsksAgainAfterAClosedConnection()
+{
+    FakeIgd igd;
+    PortMapper m;
+    m.setTestDescriptionUrl(igd.descriptionUrl());
+    m.setTestInternalClient(QStringLiteral("192.168.1.70"));
+    m.setTestRetryScale(0.01);
+    m.setEnabled(true, false);
+    QList<PortMapper::Want> wants;
+    for (const auto &p : {qMakePair(QStringLiteral("TCP"), 4662), qMakePair(QStringLiteral("UDP"), 4672), qMakePair(QStringLiteral("TCP"), 6346),
+                          qMakePair(QStringLiteral("UDP"), 6346)}) {
+        PortMapper::Want w;
+        w.net = Net::Gnutella;
+        w.proto = p.first;
+        w.port = p.second;
+        wants << w;
+    }
+    m.setWanted(wants);
+    QTRY_COMPARE_WITH_TIMEOUT(int(igd.table.size()), 4, 8000);
+    for (const PortMapper::Want &w : std::as_const(wants))
+        QTRY_COMPARE(int(mappingOf(m, w.proto, w.port).result), int(PortMapping::Mapped));
+    igd.closeOnce << QStringLiteral("DeletePortMapping UDP 4672") << QStringLiteral("DeletePortMapping TCP 6346");
+    QElapsedTimer t;
+    t.start();
+    m.shutdown(2000);
+    QCOMPARE(igd.closed, QStringList({QStringLiteral("DeletePortMapping UDP 4672"), QStringLiteral("DeletePortMapping TCP 6346")}));
+    QVERIFY2(igd.table.isEmpty(), qPrintable(QStringList(igd.table.keys()).join(QLatin1Char(' '))));
+    QVERIFY2(t.elapsed() < 2000, qPrintable(QString::number(t.elapsed())));
+    for (const QByteArray &h : std::as_const(igd.heads))
+        QVERIFY2(h.toLower().contains("\r\nconnection: close"), h.constData());
 }
 
 void TstDiag::mapperNatPmp()
@@ -1097,6 +1334,92 @@ void TstDiag::summaryReasons()
     QVERIFY(looksVirtualAdapter(QStringLiteral("{x}"), QStringLiteral("Office Wintun Userspace Tunnel")));
     QVERIFY(looksVirtualAdapter(QStringLiteral("{x}"), QStringLiteral("VMware Network Adapter VMnet8")));
     QVERIFY(!looksVirtualAdapter(QStringLiteral("{x}"), QStringLiteral("HOME_PC")));   // unknown: not guessed
+}
+
+// [fw-ui] what is said of a network others cannot reach: the summary's second sentence (only with files to share),
+// the rows that are good news only while others can reach us, and nothing of it while the ports are open
+void TstDiag::closedToOthersRules()
+{
+    auto item = [](const QString &id, DiagLevel lv, const QString &result) {
+        DiagItem i;
+        i.id = id;
+        i.level = lv;
+        i.result = mx::ShownText::untyped(result);
+        return i;
+    };
+    auto group = [](Net n, const QList<DiagItem> &items) {
+        DiagGroup g;
+        g.id = QStringLiteral("net.") + netName(n);
+        g.title = netName(n);
+        g.net = n;
+        g.level = DiagLevel::Ok;
+        for (const DiagItem &i : items) g.level = diagWorse(g.level, i.level);
+        g.items = items;
+        return g;
+    };
+    DiagGroup gen;
+    gen.id = QStringLiteral("general");
+    gen.title = QStringLiteral("General");
+    gen.level = DiagLevel::Ok;
+    gen.items << item(QStringLiteral("general.router"), DiagLevel::Ok, QStringLiteral("Home Router (at 192.168.1.1)"));
+    QList<DiagGroup> gs{gen,
+                        group(Net::Kad, {item(QStringLiteral("kad.reach.tcp"), DiagLevel::Limited, QStringLiteral("No")),
+                                         item(QStringLiteral("kad.buddy"), DiagLevel::Ok, QStringLiteral("Yes"))}),
+                        group(Net::Soulseek, {item(QStringLiteral("soulseek.reach.tcp"), DiagLevel::Limited, QStringLiteral("No"))}),
+                        group(Net::Rats, {item(QStringLiteral("rats.reach.tcp"), DiagLevel::Limited, QStringLiteral("No"))})};
+    const QString first = QStringLiteral("Works, but you cannot be reached from the internet on Kad, Soulseek, Rats (slower, fewer sources).");
+    QCOMPARE(QString(reportSummary(gs, 3).sentence),
+             first.chopped(1) + QStringLiteral(". Others can hardly get your shared files: Kad through your buddy, Soulseek only to users whose "
+                                               "port is open. Forward the ports named under each network below."));   // not the index network
+    QCOMPARE(QString(reportSummary(gs, 0).sentence), first);   // nothing shared: as before
+    // the rows: a buddy is good news, the Published row needs its time, the eD2k offer with a LowID is a limit
+    ReachFacts kad;
+    kad.net = Net::Kad;
+    kad.tcp = Reach::No;
+    kad.hasTcp = true;
+    QList<DiagItem> rows{item(QStringLiteral("kad.buddy"), DiagLevel::Ok, QStringLiteral("No")),
+                         item(QStringLiteral("kad.publish"), DiagLevel::Ok, QStringLiteral("0 of 13 files"))};
+    QList<DiagItem> r = rows;
+    markReachLimits(r, kad, 300);
+    QCOMPARE(r[0].level, DiagLevel::Limited);
+    QVERIFY(!r[0].explain.isEmpty());
+    QCOMPARE(r[1].level, DiagLevel::Ok);   // 5 minutes: the buddy search has just begun
+    r = rows;
+    markReachLimits(r, kad, 600);
+    QCOMPARE(r[1].level, DiagLevel::Limited);
+    r = rows;
+    kad.kadBuddy = true;
+    r[0].result = mx::ShownText::untyped(QStringLiteral("Yes"));
+    markReachLimits(r, kad, 3600);
+    QCOMPARE(r[0].level, DiagLevel::Ok);
+    QCOMPARE(r[1].level, DiagLevel::Ok);
+    r = rows;
+    kad.kadBuddy = false;
+    kad.tcp = Reach::Yes;   // open: nothing changes
+    markReachLimits(r, kad, 3600);
+    QCOMPARE(r[0].level, DiagLevel::Ok);
+    QCOMPARE(r[1].level, DiagLevel::Ok);
+    ReachFacts ed;
+    ed.net = Net::ED2K;
+    ed.tcp = Reach::No;
+    ed.hasTcp = true;
+    QList<DiagItem> er{item(QStringLiteral("ed2k.id"), DiagLevel::Limited, QStringLiteral("LowID")),
+                       item(QStringLiteral("ed2k.offer"), DiagLevel::Ok, QStringLiteral("13 of 13 files offered"))};
+    markReachLimits(er, ed, 0);
+    QCOMPARE(er[0].level, DiagLevel::Limited);
+    QCOMPARE(er[1].level, DiagLevel::Limited);
+    // the words of the rows: none where the row says it already, "(UDP open)" when UDP comes in
+    QVERIFY(reachRowWords(ed).isNull());
+    ReachFacts bt;
+    bt.net = Net::BitTorrent;
+    bt.tcp = Reach::No;
+    bt.udp = Reach::Yes;
+    bt.hasTcp = true;
+    QCOMPARE(reachRowWords(bt).english(), QStringLiteral("firewalled (UDP open)"));
+    bt.udp = Reach::Unknown;
+    QCOMPARE(reachRowWords(bt).english(), QStringLiteral("firewalled"));
+    bt.tcp = Reach::Unknown;
+    QVERIFY(!closedToOthers(bt));   // not known is not closed
 }
 
 // a new search clears the router info; mappings made before must still be removed at shutdown

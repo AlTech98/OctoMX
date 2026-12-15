@@ -255,6 +255,7 @@ inline const Proof kProofs[] = {
     {"transfers/startPaused", "test", "tests/engine/tst_set1_engine.cpp", "foldersPausedAndReserved", ""},
     {"transfers/sequentialDefault", "test", "tests/engine/tst_engine_order.cpp", "sequentialMakesAPrefix", ""},
     {"transfers/firstLastDefault", "test", "tests/engine/tst_engine_order.cpp", "firstLastHeadThenTail", ""},
+    {"transfers/askTorrentFiles", "test", "tests/engine/tst_engine_askfiles.cpp", "settingOffDownloadsAll", ""},   // [ask-files]
     {"transfers/removeAction", "test", "tests/ui/tst_uij.cpp", "rememberedChoiceAndSetting", ""},   // [ui-j]
     {"transfers/minFreeSpaceMB", "test", "tests/engine/tst_set1_engine.cpp", "freeSpaceGuard", ""},
     {"transfers/verifyCompleted", "test", "tests/engine/tst_set1_engine.cpp", "finalCheck", ""},

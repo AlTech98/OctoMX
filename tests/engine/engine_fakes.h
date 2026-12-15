@@ -63,6 +63,7 @@ struct SourceConfig {
     // [up-1] claims the whole file but does not hold these ranges: a request touching one fails with
     // RangeSource::rangeNotAvailableError() and available() shrinks (a partial source's map catching up)
     QList<QPair<qint64, qint64>> missing;
+    bool missingStays = false;               // [ed3k2-604] and its map stays as it was: it says it again and again
 };
 
 struct SourceStats {                         // outlives the source (the engine deletes closed ones)
@@ -73,6 +74,7 @@ struct SourceStats {                         // outlives the source (the engine 
     qint64 served = 0;
     QString closeCode, closeText;            // [up-1] RangeSource::setCloseReason before close()
     int notAvailable = 0;                    // [up-1] requests answered "Range not available"
+    QList<qint64> notAvailableAt;            // [ed3k2-604] when (missingStays)
 };
 
 class TestSource : public RangeSource {
@@ -151,6 +153,11 @@ public:
         for (const auto &m : std::as_const(cfg.missing)) {
             if (offset >= m.second || offset + length <= m.first) continue;
             ++stats->notAvailable;
+            if (cfg.missingStays) {
+                stats->notAvailableAt << QDateTime::currentMSecsSinceEpoch();
+                QTimer::singleShot(0, this, [this, offset, length] { emit requestFinished(offset, length, false, rangeNotAvailableError()); });
+                return;
+            }
             QList<QPair<qint64, qint64>> av;
             qint64 at = 0;
             for (const auto &x : std::as_const(cfg.missing)) {
@@ -371,6 +378,7 @@ public:
     QList<QPair<int, bool>> reserveLog;  // (piece, reserve)
     int maxReservedSeen = 0;
     double maxReservedShareSeen = 0;
+    double maxReservedShareReceiving = 0;   // [rare-604] the same while peers send and the snapshot counts none
     QList<int> injectedOk, injectedBad;
     QStringList rechecks;
 
@@ -566,6 +574,8 @@ public:
         int missing = 0;
         for (int p = 0; p < t.numPieces(); ++p) if (!t.have.testBit(p)) ++missing;
         if (missing >= 20 && t.peers > 0) maxReservedShareSeen = qMax(maxReservedShareSeen, double(t.reserved.size()) / missing);
+        if (missing >= 20 && t.peers == 0 && t.peerPiecesPerTick > 0)
+            maxReservedShareReceiving = qMax(maxReservedShareReceiving, double(t.reserved.size()) / missing);
     }
     void injectPiece(const QString &id, int p, const QByteArray &data) override
     {

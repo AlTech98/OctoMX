@@ -5,7 +5,8 @@
 // (fine), yellow (works with limits), red (broken), white (unknown), gray (off). The box below the
 // list explains the selected row and says what to do. Buttons: Test Now (cancellable, progress on
 // top), Check Ports Online, Copy Report, Save Report..., Open Log Folder, Close; "Hide my IP
-// addresses in the report" (diag/hideAddresses). One window per application (open()).
+// addresses in the report" (diag/hideAddresses; [res-1] every address and the names of the own network,
+// mx::NetworkRedactor). One window per application (open()).
 // Script verbs: open-conntest [transferId], conntest-test, conntest-select <rowId | first-download>,
 // conntest-online, conntest-save <file>.
 #pragma once
@@ -87,7 +88,7 @@ private:
     QStandardItemModel *m_model;
     QPlainTextEdit *m_explain;
     QCheckBox *m_hide;
-    mx::AddressMasker m_windowMask;   // [ui-h] the same masking in the window while m_hide is ticked
+    mx::NetworkRedactor m_windowMask;   // [ui-h] the same masking in the window while m_hide is ticked ([res-1] the whole rule)
     PushButton *m_test, *m_online, *m_copy, *m_save, *m_logs, *m_close;
     QString m_selected;      // id of the selected row (kept across refreshes)
     QSet<QString> m_collapsed;

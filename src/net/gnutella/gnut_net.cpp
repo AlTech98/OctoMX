@@ -33,13 +33,36 @@ QList<UltrapeerConnection *> GnutellaPlugin::connectedUps() const
 
 void GnutellaPlugin::logAnsweredSummary()
 {
+    const qint64 secs = m_answeredLogSecs > 0 ? qMax<qint64>(1, nowSecs() - m_answeredLogSecs) : 60;
     if (m_answeredSinceLog > 0)
         log(QStringLiteral("answered %1 quer%2 with %3 result%4 in the last %5 s")
                 .arg(m_answeredSinceLog).arg(m_answeredSinceLog == 1 ? "y" : "ies")
                 .arg(m_hitsSinceLog).arg(m_hitsSinceLog == 1 ? "" : "s")
-                .arg(m_answeredLogSecs > 0 ? qMax<qint64>(1, nowSecs() - m_answeredLogSecs) : 60));
+                .arg(secs));
     m_answeredSinceLog = m_hitsSinceLog = 0;
     m_answeredLogSecs = nowSecs();
+    // [share-gnut] what could not work in the same time, by reason (numbers only)
+    const Stats &n = m_stats, &o = m_statsLogged;
+    QStringList push;
+    const auto part = [](QStringList *l, int count, const char *what) { if (count > 0) *l << QString::number(count) + QLatin1Char(' ') + QLatin1String(what); };
+    part(&push, n.pushesReceived - o.pushesReceived, "received");
+    part(&push, n.givsSent - o.givsSent, "connected back (GIV sent)");
+    part(&push, n.pushConnectFailed - o.pushConnectFailed, "connect-back failed");
+    part(&push, n.pushTimedOut - o.pushTimedOut, "connect-back timed out");
+    part(&push, n.pushesOverLimit - o.pushesOverLimit, "dropped: 8 connect-backs running");
+    part(&push, n.pushesRepeated - o.pushesRepeated, "dropped: repeated");
+    part(&push, n.pushesBadAddress - o.pushesBadAddress, "dropped: address not usable");
+    part(&push, n.pushesNotOurs - o.pushesNotOurs, "not for us");
+    part(&push, n.pushesUnknownIndex - o.pushesUnknownIndex, "for an index we do not list");
+    if (!push.isEmpty()) log(QStringLiteral("PUSH in the last %1 s: %2").arg(QString::number(secs), push.join(QStringLiteral(", "))));
+    QStringList queries;
+    const int both = n.queriesBothFirewalled - o.queriesBothFirewalled;
+    if (both > 0)
+        queries << QStringLiteral("%1 because both sides are firewalled (%2 of them for a file we share)")
+                       .arg(QString::number(both), QString::number(n.queriesBothFirewalledMatched - o.queriesBothFirewalledMatched));
+    part(&queries, n.hitsDropped - o.hitsDropped, "results dropped on a congested link");
+    if (!queries.isEmpty()) log(QStringLiteral("not answered in the last %1 s: %2").arg(QString::number(secs), queries.join(QStringLiteral(", "))));
+    m_statsLogged = m_stats;
 }
 
 void GnutellaPlugin::maintain()
@@ -97,7 +120,61 @@ void GnutellaPlugin::maintain()
         if (now - it.value() > 120) it = m_udpCbGuids.erase(it);
         else ++it;
     }
+    checkReachability();   // [share-gnut]
+    askPushProxies(false);
     emitStatus();
+}
+
+// [share-gnut] "Reachable" is evidence that goes old: an incoming connection proved it. Without one for
+// timing.reachableEvidenceMs (30 min) up to two ultrapeers are asked for a TCP connect-back, as at the
+// start; when none arrives within timing.connectBackWaitMs (90 s, the Connection Test's wait) we count as
+// firewalled again (hits say so, PUSH is needed, push proxies are asked for). While firewalled the same
+// requests go out every reachableEvidenceMs, and any incoming connection makes us reachable at once.
+// Only in the "auto" mode: the user's "open" or "firewalled" is not second-guessed.
+void GnutellaPlugin::checkReachability()
+{
+    if (!m_started || setting(QString(keys::connection::Firewalled), QStringLiteral("auto")).toString() != QLatin1String("auto")) return;
+    if (m_reachCheck.isValid()) {
+        if (m_reachCheck.elapsed() < timing.connectBackWaitMs) return;
+        m_reachCheck.invalidate();   // no incoming connection since it started (noteReachable ends it)
+        noteFirewalledAgain(QStringLiteral("no incoming connection for %1 min and no connect-back within %2 s")
+                                .arg(QString::number(timing.reachableEvidenceMs / 60000), QString::number(timing.connectBackWaitMs / 1000)));
+        return;
+    }
+    const QList<UltrapeerConnection *> ups = connectedUps();
+    if (ups.isEmpty()) return;
+    if (!m_lastReachCheck.isValid()) { m_lastReachCheck.start(); if (!m_reachable) return; }   // the handshake asked already
+    const bool due = m_reachable ? !m_evidence.isValid() || m_evidence.elapsed() >= timing.reachableEvidenceMs
+                                 : m_lastReachCheck.elapsed() >= timing.reachableEvidenceMs;
+    if (!due) return;
+    int asked = 0;
+    for (UltrapeerConnection *c : ups) {
+        if (asked >= 2) break;
+        if (c->vendorMessagesKnown() && !c->supportsVendor(kBEAR, 7)) continue;
+        askConnectBack(c);
+        ++asked;
+    }
+    m_lastReachCheck.start();
+    if (asked && m_reachable) m_reachCheck.start();
+    qCDebug(lcGnut).noquote() << "reachability check:" << asked << "connect-back requests" << (m_reachable ? "(reachable, evidence is old)" : "(firewalled)");
+}
+
+void GnutellaPlugin::askPushProxies(bool setChanged)
+{
+    if (!m_started || !firewalled()) return;
+    const qint64 now = nowSecs();
+    for (UltrapeerConnection *c : connectedUps()) {
+        if (c->pushProxyAddr.isValid()) continue;
+        if (c->pushProxyAskedAt) {
+            const qint64 ago = now - c->pushProxyAskedAt;
+            if (setChanged ? ago < 1 : ago * 1000 < timing.proxyRetryMs) continue;
+        }
+        sendVendor(c, kLIME, 21, 1, QByteArray(), m_guid);
+        c->pushProxyRequested = true;
+        c->pushProxyAskedAt = now;
+        ++m_stats.pushProxyRequests;
+        qCDebug(lcGnut).noquote() << "push proxy requested from" << userText(c->id()) << (setChanged ? "(the set of ultrapeers changed)" : "");
+    }
 }
 
 void GnutellaPlugin::startConnection(const HostPort &h, bool manual)
@@ -156,6 +233,11 @@ void GnutellaPlugin::learnExternalIp(UltrapeerConnection *c)
     // accept a private address only when the ultrapeer itself is on a private network (tests/LAN)
     if (!isRoutableIp(ip) && isRoutableIp(c->address().ip)) return;
     if (m_externalIp != ip) {
+        if (m_externalIp && m_reachable) {
+            // [share-gnut] the incoming connections proved the old address: check the new one
+            m_evidence.invalidate();
+            log(QStringLiteral("the external address changed: reachability is checked again"));
+        }
         m_externalIp = ip;
         log(QStringLiteral("external address %1 (reported by %2)").arg(userText(ipToString(ip)), userText(c->id())));
     }
@@ -201,14 +283,12 @@ void GnutellaPlugin::onHandshakeDone(UltrapeerConnection *c)
         for (UltrapeerConnection *o : connectedUps()) if (o->connectBackSent) ++sent;
         if (sent < 2) askConnectBack(c);
     }
-    if (firewalled() && !c->pushProxyRequested) {
-        sendVendor(c, kLIME, 21, 1, QByteArray(), m_guid);
-        c->pushProxyRequested = true;
-    }
+    askPushProxies(true);   // [share-gnut] the new one, and those that did not acknowledge yet
     c->send(Message::make(MsgPing, QByteArray(), 1));
     // running searches the new ultrapeer has not seen yet (first minute only)
     for (auto it = m_searches.begin(); it != m_searches.end(); ++it)
-        if (!it->done && it->started.elapsed() < 60000 && !it->sentTo.contains(c->address().key())) sendSearch(*it, c);
+        if (!it->done && !it->full && it->started.elapsed() < 60000 && !it->sentTo.contains(c->address().key()))   // [search-1]
+            sendSearch(*it, c);
     emitStatus();
     emit serversChanged();
 }
@@ -226,7 +306,11 @@ void GnutellaPlugin::onConnectionClosed(UltrapeerConnection *c, const QString &r
         m_hosts.markFailure(c->address(), 0);
     }
     m_manualConnect.remove(c->address().key());
+    // [share-gnut] its push proxy leaves our browse answers (hits are made from the links connected now), and
+    // the others are asked again
+    if (c->pushProxyAddr.isValid()) m_browseCache.clear();
     c->deleteLater();
+    askPushProxies(true);
     emitStatus();
     emit serversChanged();
     if (m_started) QTimer::singleShot(500, this, &GnutellaPlugin::maintain);
@@ -239,9 +323,13 @@ void GnutellaPlugin::sendQrp(UltrapeerConnection *c, bool force)
     const QList<QByteArray> msgs = m_qrp.encode(7, 4, true, 4096);
     for (const QByteArray &p : msgs) c->send(Message::make(MsgQrp, p, 1));
     c->qrpSentDigest = m_qrpDigest;
+    c->qrpSentAt = nowSecs();                  // [share-gnut]
+    c->qrpSentGeneration = m_qrpGeneration;
     c->qrpAcked = true;
     ++m_stats.qrpSent;
-    log(QStringLiteral("QRP table sent to %1: %2 slots, %3 filled, %4 messages").arg(userText(c->id()), QString::number(m_qrp.nslots()), QString::number(m_qrp.filled()), QString::number(msgs.size())));
+    // [share-gnut] with its generation: a file is in the tables of the links that got its generation or a later one
+    log(QStringLiteral("QRP table generation %1 sent to %2: %3 slots, %4 filled, %5 messages")
+            .arg(QString::number(m_qrpGeneration), userText(c->id()), QString::number(m_qrp.nslots()), QString::number(m_qrp.filled()), QString::number(msgs.size())));
 }
 
 void GnutellaPlugin::onMessage(UltrapeerConnection *c, const Message &m)
@@ -323,7 +411,8 @@ void GnutellaPlugin::onVendor(UltrapeerConnection *c, const Message &m)
         if (r.ok() && pp.isValid()) {
             c->pushProxyAddr = pp;
             ++m_stats.pushProxyAcks;
-            log(QStringLiteral("push proxy acknowledged by %1 (%2)").arg(userText(c->id()), userText(pp.toString())));
+            log(QStringLiteral("push proxy acknowledged by %1 (%2), %3 of %4 ultrapeers are push proxies")
+                    .arg(userText(c->id()), userText(pp.toString()), QString::number(pushProxyCount()), QString::number(connectedUps().size())));
             m_browseCache.clear();
         }
         return;

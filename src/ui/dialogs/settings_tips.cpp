@@ -250,6 +250,8 @@ const QHash<QString, const char *> &tipTable()
         {"transfers/verifyCompleted", QT_TRANSLATE_NOOP("QObject", "Check a finished file against its hash before it counts as complete.")},
         {"transfers/preallocate", QT_TRANSLATE_NOOP("QObject", "Reserve the whole size of a download on disk when it starts.")},
         {"transfers/startPaused", QT_TRANSLATE_NOOP("QObject", "New downloads wait paused until you resume them.")},
+        // [ask-files]
+        {"transfers/askTorrentFiles", QT_TRANSLATE_NOOP("QObject", "When you start a torrent of several files, OctoMX first fetches only its list of files and shows it: nothing is downloaded until you choose the files and click OK. Off: every file is downloaded at once, and you can untick files later with Select Files...")},
         {"transfers/confirmCancel", QT_TRANSLATE_NOOP("QObject", "Ask before a download is cancelled and its partial file deleted.")},
         {"transfers/removeAction", QT_TRANSLATE_NOOP("QObject", "What happens to the file when you remove a download from the Transfers list (Cancel, Clear, Del). Ask: a question each time. Keep the file: a finished file stays, a partial one can be continued later. Delete the file too: it goes to the trash or Recycle Bin; where there is none you are still asked. Default: Ask.")},
         {"transfers/shareCompleted", QT_TRANSLATE_NOOP("QObject", "Share finished downloads (the Incoming Files Folder) with other users, under the same rules as your shared folders. Finished torrents keep seeding as set on the Torrent Seeding page; one that was shared here stops seeding when its file stops being shared.")},

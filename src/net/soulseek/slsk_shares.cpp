@@ -13,7 +13,7 @@ namespace {
 constexpr int kMaxWanted = 12, kMaxWithout = 10;   // more words make no search better, only slower
 }
 
-void ShareIndex::set(QList<mx::SharedFile> files, const QByteArray &salt)
+void ShareIndex::set(QList<mx::SharedFile> files, const QByteArray &salt, const QStringList &rootsIn)
 {
     m_entries.clear();
     m_byPath.clear();
@@ -22,15 +22,35 @@ void ShareIndex::set(QList<mx::SharedFile> files, const QByteArray &salt)
     m_folders.clear();
     m_folderIndex.clear();
     m_otherNames.clear();
+    m_taken.clear();
     files.erase(std::remove_if(files.begin(), files.end(), [](const mx::SharedFile &f) {   // the library reads by hash
         return f.path.isEmpty() || f.size <= 0 || f.hashes.isEmpty();
     }), files.end());
     std::sort(files.begin(), files.end(), [](const mx::SharedFile &a, const mx::SharedFile &b) { return a.path < b.path; });
 
-    auto dirName = [](const QString &local) {
-        QString d = QDir(local).dirName();
+    auto part = [](QString d) {
         d.remove(QLatin1Char('\\'));
         return d.isEmpty() ? QStringLiteral("Files") : d;
+    };
+    auto dirName = [&part](const QString &local) { return part(QDir(local).dirName()); };
+    // [share-gnut] the deepest shared folder a local folder is in (or at)
+    QStringList roots;
+    for (const QString &r : rootsIn) {
+        QString c = QDir::fromNativeSeparators(r);
+        while (c.size() > 1 && c.endsWith(QLatin1Char('/'))) c.chop(1);
+        if (!c.isEmpty()) roots << c;
+    }
+    std::sort(roots.begin(), roots.end(), [](const QString &a, const QString &b) { return a.size() > b.size(); });
+    auto virtualFolder = [&](const QString &localIn) {
+        const QString local = QDir::fromNativeSeparators(localIn);
+        for (const QString &r : std::as_const(roots)) {
+            if (local != r && !local.startsWith(r.endsWith(QLatin1Char('/')) ? r : r + QLatin1Char('/'))) continue;
+            QStringList parts{dirName(r)};
+            const QString below = local.mid(r.size());
+            for (const QString &x : below.split(QLatin1Char('/'), Qt::SkipEmptyParts)) parts << part(x);
+            return QStringLiteral("OctoMX\\") + parts.join(QLatin1Char('\\'));
+        }
+        return QStringLiteral("OctoMX\\") + dirName(local);   // under no shared folder known: its own folder
     };
     // two folders of the same name ("Live" of two artists) stay two folders for the others
     QHash<QString, int> named;             // virtual name -> how many local folders want it
@@ -41,7 +61,7 @@ void ShareIndex::set(QList<mx::SharedFile> files, const QByteArray &salt)
         last = local;
         if (!m_folderIndex.contains(local)) {   // (used as a set here: a folder's files need not be neighbours)
             m_folderIndex.insert(local, 0);
-            ++named[dirName(local)];
+            ++named[virtualFolder(local)];
         }
     }
     m_folderIndex.clear();
@@ -51,18 +71,25 @@ void ShareIndex::set(QList<mx::SharedFile> files, const QByteArray &salt)
         const QString local = fi.path();
         QString folder = folderOf.value(local);
         if (folder.isEmpty()) {
-            const QString dir = dirName(local), plain = QStringLiteral("OctoMX\\") + dir;
+            const QString plain = virtualFolder(local);
             const QByteArray h = QCryptographicHash::hash(salt + local.toUtf8(), QCryptographicHash::Sha256).toHex();
-            const QString own = plain + QStringLiteral(" (%1)").arg(QString::fromLatin1(h.left(6)));
-            const bool shared = named.value(dir) > 1;
+            const QString suffix = QStringLiteral(" (%1)").arg(QString::fromLatin1(h.left(6)));
+            const QString own = plain + suffix;
+            const bool shared = named.value(plain) > 1;
             folder = shared ? own : plain;
             m_otherNames[shared ? plain : own] << folder;
+            // [share-gnut] the name it had before folders below the shared one were part of it
+            const QString older = QStringLiteral("OctoMX\\") + dirName(local);
+            if (older != plain) {
+                m_otherNames[older] << folder;
+                m_otherNames[older + suffix] << folder;
+            }
             folderOf.insert(local, folder);
         }
         QString name = f.name.isEmpty() ? fi.fileName() : f.name;
         name.replace(QLatin1Char('\\'), QLatin1Char('_')).replace(QLatin1Char('/'), QLatin1Char('_'));
         const QString path = folder + QLatin1Char('\\') + name;
-        if (m_byPath.contains(path)) continue;
+        if (m_byPath.contains(path)) { m_taken.insert(f.path, path); continue; }
         const int i = int(m_entries.size());
         m_entries << Entry{path, f};
         m_byPath.insert(path, i);
@@ -73,7 +100,7 @@ void ShareIndex::set(QList<mx::SharedFile> files, const QByteArray &salt)
             m_folders << qMakePair(folder, QVector<int>());
         }
         m_folders[*fit].second << i;
-        // "OctoMX" is in every path: not a word to find files by
+        // "OctoMX" is in every path: not a word to find files by; every folder below it is
         QStringList w = wordsOf(path.mid(7));
         w.removeDuplicates();
         for (const QString &x : std::as_const(w)) m_words[x] << i;

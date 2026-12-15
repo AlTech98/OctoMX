@@ -565,6 +565,7 @@ Kad::~Kad() = default;
 void Kad::start()
 {
     m_running = true;
+    m_ended = false;
     if (!m_file.isEmpty()) {
         QFile f(m_file);
         if (f.open(QIODevice::ReadOnly)) {
@@ -583,6 +584,11 @@ void Kad::start()
 
 void Kad::stop()
 {
+    // [hot-603] issue 54: a lookup still asking called back from the node's shutdown, when its connections closed,
+    // into callers the plugin had released (the publisher): it ends here, before them, and calls nobody
+    m_ended = true;
+    const auto running = findChildren<Lookup *>(Qt::FindDirectChildrenOnly);
+    for (Lookup *l : running) l->abandon();
     if (!m_running) return;
     m_running = false;
     m_timer.stop();
@@ -887,6 +893,14 @@ void Kad::heard()
 // third audit, round 2 item (9.2 "Address moved", 10.2): the host reporting a new local address in a family is a
 // local network signal and starts the maintenance of every bucket and contact; the first address after none is no
 // change (offline's end covers it). The interfaces are listed at most every 30 s
+// [ed3k-avail] the ed3k authors' finding 5 on 6.02 (9.2, 10.2): a virtual interface (Qt's type Virtual: a VPN's tunnel,
+// a bridge) counts too, so a VPN going up or down is a local signal; 10.2 makes no exception for it
+bool Kad::countsAsLocal(QNetworkInterface::InterfaceFlags f, QNetworkInterface::InterfaceType type)
+{
+    return (f & QNetworkInterface::IsUp) && (f & QNetworkInterface::IsRunning) && !(f & QNetworkInterface::IsLoopBack)
+           && type != QNetworkInterface::Loopback;
+}
+
 void Kad::checkLocalAddresses(qint64 t)
 {
     if (m_addrCheckedAt && t - m_addrCheckedAt < 30 * Node::second()) return;
@@ -894,17 +908,13 @@ void Kad::checkLocalAddresses(qint64 t)
     m_addrCheckedAt = t;
     // review of 0862668, Low 2: not counted are loopback, unspecified and link-local addresses (127.0.0.0/8, ::1,
     // 169.254.0.0/16, fe80::/10), IPv6 temporary (privacy) addresses, which the host replaces daily with no network
-    // change, and every address of an interface that is down, not running, loopback or virtual (Qt's type Virtual:
-    // tunnels, bridges)
+    // change, and every address of an interface that is down, not running or loopback (countsAsLocal)
     QList<QHostAddress> all;
     if (localAddresses) {
         all = localAddresses();
     } else {
         for (const QNetworkInterface &i : QNetworkInterface::allInterfaces()) {
-            const auto f = i.flags();
-            if (!(f & QNetworkInterface::IsUp) || !(f & QNetworkInterface::IsRunning) || (f & QNetworkInterface::IsLoopBack)
-                || i.type() == QNetworkInterface::Virtual || i.type() == QNetworkInterface::Loopback)
-                continue;
+            if (!countsAsLocal(i.flags(), i.type())) continue;
             for (const QNetworkAddressEntry &e : i.addressEntries())
                 if (!e.isTemporary()) all << e.ip();
         }
@@ -1203,6 +1213,9 @@ void Kad::maintain()
         const QByteArray own = ownRouting();
         QSet<int> buckets;
         for (const Entry &e : std::as_const(m_table)) buckets.insert(commonBits(own, routing(e.c)));
+        // [ed3k-avail] the authors' finding 6: a bucket whose contacts all went stays a bucket to refresh (at most 129)
+        m_bucketsHeld.unite(buckets);
+        buckets = m_bucketsHeld;
         m_bucketTouched.removeIf([&buckets](const auto &it) { return !buckets.contains(it.key()); });
         for (const int b : std::as_const(buckets)) {
             auto it = m_bucketTouched.find(b);
@@ -1252,6 +1265,7 @@ void Kad::maintain()
 
 void Kad::lookup(const KadRequestMsg &op, const Each &each, const Done &done, bool withIndex)
 {
+    if (m_ended) return;                                       // [hot-603] stopped: its callbacks never run
     if (op.target.size() == 16) {                              // 10.2: this lookup touches the target's bucket
         auto &b = m_bucketTouched[commonBits(ownRouting(), op.target)];
         b = qMakePair(Node::now(), randomSpread());
@@ -1354,7 +1368,9 @@ void Kad::answer(Exchange *x, QuicConn *c, const KadRequestMsg &m)
     // round, M1). Whether it fits is asked before the work, so a Store that was applied is always answered
     // (second fix round, N2); its bytes may then pass the bounds by that one answer
     qsizetype slot = -1;
-    const auto send = [&](const KadAnswerMsg &a) {
+    const auto send = [&](const KadAnswerMsg &a0) {
+        KadAnswerMsg a = a0;
+        if (answerHookForTests) answerHookForTests(m, &a);      // [ed3k-avail] a storing node that lies (tests)
         const QByteArray f = packedFrame(Msg::KadAnswer, a.encode());
         if (slot >= 0) {
             const qint64 n = frameBodyBytes(f);                   // the body as sent, compressed or not
@@ -1700,6 +1716,12 @@ void Lookup::answered(int i, int type, const QByteArray &body, QuicConn *conn)
     Q_UNUSED(ep)
     Q_UNUSED(index)
     step();
+}
+
+void Lookup::abandon()
+{
+    m_over = true;                                             // answered() and finish() call nothing from here on
+    deleteLater();
 }
 
 void Lookup::finish()

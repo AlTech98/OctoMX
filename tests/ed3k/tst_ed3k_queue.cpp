@@ -2562,7 +2562,7 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(u.hashFirsts.size(), 1, 3000);
         QTRY_COMPARE_WITH_TIMEOUT(c.errors, QStringList({RangeSource::rangeNotAvailableError()}), 3000);
         QVERIFY2(c.s->stateText().startsWith("This user is busy sending hash values, asks again in"), qPrintable(c.s->stateText()));
-        QVERIFY(c.s->available().isEmpty());            // no block has values yet: none offered while it waits
+        QCOMPARE(c.s->available(), RangeSource::nothingAvailable(content.size()));   // no block has values yet: none offered while it waits ([ed3k2-604] said as such)
         const qint64 wait = qint64(retry ? retry : 60) * 100;
         if (retry > 3600) {
             QCOMPARE(c.s->stateText(), QString("This user is busy sending hash values, asks again in 120 min"));
@@ -2574,7 +2574,7 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(u.hashFirsts.size() >= 2 || c.s->state() == RangeSource::Failed, wait + 3000);
         QVERIFY2(c.s->state() != RangeSource::Failed, qPrintable(c.s->stateText()));
         if (retry <= 3600) QVERIFY2(t.elapsed() >= wait - 50, qPrintable(QString::number(t.elapsed())));   // not sooner
-        QTRY_VERIFY_WITH_TIMEOUT(!c.s->available().isEmpty(), 3000);
+        QTRY_VERIFY_WITH_TIMEOUT(c.s->available() != RangeSource::nothingAvailable(content.size()), 3000);
         c.s->request(0, kBlock);
         QTRY_VERIFY_WITH_TIMEOUT(c.done == kBlock, 10000);
         QCOMPARE(u.hashFirsts.mid(0, 4), QList<quint64>({8, 8, 10, 0}));
@@ -2604,14 +2604,14 @@ private slots:
         c1.s->request(0, kBlock);
         QTRY_COMPARE_WITH_TIMEOUT(c1.errors, QStringList({RangeSource::rangeNotAvailableError()}), 3000);
         QVERIFY2(t.elapsed() < 2000, qPrintable(QString::number(t.elapsed())));
-        QVERIFY(c1.s->available().isEmpty());
+        QCOMPARE(c1.s->available(), RangeSource::nothingAvailable(content.size()));
         c2.s->open();
         QTRY_VERIFY_WITH_TIMEOUT(c2.ready(), 10000);
         c2.s->request(0, kBlock);
         QTRY_VERIFY_WITH_TIMEOUT(c2.done == kBlock, 10000);
         QVERIFY(c1.s->state() != RangeSource::Failed);
         QCOMPARE(u1.hashFirsts.size(), 1);              // not asked again before its 2 h
-        QTRY_VERIFY_WITH_TIMEOUT(!c1.s->available().isEmpty(), 3000);   // values from the other source: offered
+        QTRY_VERIFY_WITH_TIMEOUT(c1.s->available() != RangeSource::nothingAvailable(content.size()), 3000);   // values from the other source: offered
     }
 
     // third audit, L2: a hash Error (BUSY) that comes after the 30 s give-up is the late answer of that request:
@@ -2635,6 +2635,60 @@ private slots:
         QVERIFY(!u.requests.first().have.has_value()); // third audit, L4: the first FileRequest tells no `have`
         QTest::qWait(4200);                             // the BUSY came at 35 s
         QVERIFY(c.s->state() != RangeSource::Failed);
+        QCOMPARE(u.streams.size(), 1);
+        QVERIFY(u.streams.last());
+    }
+
+    // [ed3k-avail] the ed3k authors' finding 2 on 6.02 (12.4, 12.5): the uploader takes the slot back while a
+    // HashRequest is under way, then answers it BUSY. The source stays queued (it was shown Ready, the engine asked it,
+    // got "not ready" and dropped it after three times, leaving the uploader's queue)
+    void hashBusyWhileQueuedStaysQueued()
+    {
+        Node::setSecondForTests(100);
+        const qint64 n = 6;
+        const QByteArray content = randomBytes(int(n * kBlock));
+        FakeUp u(content);
+        u.hashBusy = 1;
+        u.hashMode = 3;
+        u.hashDelay = 600;
+        User b;
+        b.p->start();
+        Client c(b.p->openSource("d", hashesOf(u.root), content.size(), u.source()), content.size());
+        c.s->open();
+        QTRY_VERIFY_WITH_TIMEOUT(c.ready(), 10000);
+        c.s->request(0, kBlock);
+        QTRY_COMPARE_WITH_TIMEOUT(u.hashFirsts.size(), 1, 3000);
+        u.status(u.streams.last(), false, 3, 0);               // the slot taken back: third in the queue
+        QTRY_COMPARE_WITH_TIMEOUT(c.s->state(), RangeSource::Queued, 3000);
+        QTest::qWait(1200);                                     // the BUSY has come
+        QCOMPARE(c.s->state(), RangeSource::Queued);
+        QCOMPARE(c.s->stateText(), QString("Remotely Queued (3)"));
+        QCOMPARE(u.streams.size(), 1);
+        QVERIFY(u.streams.last());
+    }
+    // [ed3k-avail] the authors' finding 3 (rest of L2): the late BUSY of a HashRequest given up after 30 s, come while
+    // the slot was taken back, is not a full queue: the source stays queued on its stream
+    void lateHashBusyWhileQueued()
+    {
+        Node::setSecondForTests(100);
+        const qint64 n = 6;
+        const QByteArray content = randomBytes(int(n * kBlock));
+        FakeUp u(content);
+        u.hashBusy = 1;
+        u.hashMode = 3;
+        u.hashDelay = 3500;                                     // 35 s here
+        User b;
+        b.p->start();
+        Client c(b.p->openSource("d", hashesOf(u.root), content.size(), u.source()), content.size());
+        c.s->open();
+        QTRY_VERIFY_WITH_TIMEOUT(c.ready(), 10000);
+        c.s->request(0, kBlock);
+        QTRY_COMPARE_WITH_TIMEOUT(u.hashFirsts.size(), 1, 3000);
+        QTest::qWait(3200);                                     // given up at 30 s
+        u.status(u.streams.last(), false, 2, 0);
+        QTest::qWait(1000);                                     // the BUSY came at 35 s
+        QCOMPARE(c.s->state(), RangeSource::Queued);
+        QCOMPARE(c.s->stateText(), QString("Remotely Queued (2)"));
         QCOMPARE(u.streams.size(), 1);
         QVERIFY(u.streams.last());
     }

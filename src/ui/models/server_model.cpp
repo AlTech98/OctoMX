@@ -162,6 +162,30 @@ QString ServerModel::serverStatusText(const ServerEntry &e)
     }
 }
 
+QString ServerModel::networkRowText(const NetworkStatus &s, bool enabled, const ShownText &reachWords)
+{
+    QString row = networkRowText(s, enabled);
+    // [fw-ui] connected, but others cannot reach it: said in the row's own terse words, after its state
+    if (enabled && s.state == ConnState::Connected && !reachWords.isEmpty())
+        row += QStringLiteral(", ") + coreText(reachWords);
+    return row;
+}
+
+void ServerModel::setReachNotes(const QList<ReachNote> &notes)
+{
+    QHash<Net, ReachNote> fresh;
+    for (const ReachNote &n : notes) fresh.insert(n.net, n);
+    for (int i = 0; i < m_nets.size(); ++i) {
+        const Net n = m_nets[i].net;
+        const ReachNote a = m_reach.value(n), b = fresh.value(n);
+        if (a.rowWords != b.rowWords || a.tip != b.tip) {
+            m_reach = fresh;   // before the signal: data() reads it
+            emit dataChanged(index(i, 0), index(i, 0));
+        }
+    }
+    m_reach = fresh;
+}
+
 QString ServerModel::networkRowText(const NetworkStatus &s, bool enabled)
 {
     // [ui-e] the original WinMX wording uses commas; [lang-1] each part in the language shown
@@ -205,7 +229,10 @@ QVariant ServerModel::data(const QModelIndex &i, int role) const
         const NetworkStatus &s = m_nets[i.row()];
         const bool enabled = s.state != ConnState::Disabled;
         switch (role) {
-        case Qt::DisplayRole: return oneLine(networkRowText(s, enabled));   // [iss-13] one line
+        case Qt::DisplayRole: return oneLine(networkRowText(s, enabled, m_reach.value(s.net).rowWords));   // [iss-13] one line
+        case Qt::ToolTipRole:   // [fw-ui] what a closed port means for others getting your files, and what to do
+            if (enabled && s.state == ConnState::Connected && m_reach.contains(s.net)) return coreText(m_reach.value(s.net).tip);
+            return {};
         case Qt::ForegroundRole: return stateColor(s.state);
         case IdRole: return netName(s.net);
         case KindRole: return 0;

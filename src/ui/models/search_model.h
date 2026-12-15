@@ -84,7 +84,27 @@ public:
     bool flagSuspects() const { return m_flagSuspects; }
     QString suspectReason(const mx::SearchHit &h) const;   // empty when not flagged / flagging off
 
+    // [search-1] what SearchProxy sorts a top row by: data(SortRole) of the column and whether a source has a free
+    // slot, kept until a row changes (a sort of 20,000 rows asked each row's data some 30 times)
+    struct SortKey {
+        QVariant value;
+        qint64 number = 0;       // value.toLongLong()
+        bool isString = false;   // value is a QString
+        bool available = false;
+        bool valid = false;
+    };
+    const SortKey &sortKey(int row, int column) const;
+    // [search-1] a batch with this many changed or new rows is applied in one layout change (tests: a very large
+    // number gives the path before search-1, one signal per row)
+    void setLayoutBatchMin(int rows) { m_layoutMin = rows; }
+
 private:
+    void sortKeysStale() { m_sortKeysColumn = -1; }   // [search-1] every change of the rows
+    void staleSortKey(int row)                          // [search-1] a row changed (a proxy may sort before the next)
+    {
+        if (row < m_sortKeys.size())
+            m_sortKeys[row].valid = false;
+    }
     QVariant dataFor(const QModelIndex &i, int role) const;
     QVariant hitData(const mx::SearchHit &h, int col, int role) const;
     QVariant sourceData(const mx::SearchHit &h, const mx::SearchSource &s, int col, int role, bool child) const;
@@ -95,6 +115,9 @@ private:
     QHash<QString, int> m_rowOfKey;
     bool m_fullPaths = false;
     bool m_flagSuspects = true;
+    mutable QList<SortKey> m_sortKeys;   // [search-1] sortKey(), of the column m_sortKeysColumn
+    mutable int m_sortKeysColumn = -1;
+    int m_layoutMin = 32;                // [search-1] setLayoutBatchMin()
 };
 
 class SearchProxy : public QSortFilterProxyModel {

@@ -70,9 +70,23 @@ public:
     bool findByHash(const mx::FileHashes &h, mx::SharedFile *out) const override;
     QByteArray read(const mx::FileHashes &h, qint64 offset, qint64 length) override;
     QList<QByteArray> ed2kPartHashes(const mx::FileHashes &h) const override;
+    bool partialRanges(const mx::FileHashes &h, QList<QPair<qint64, qint64>> *have) const override;
+    QList<mx::SharedFile> partialShares() const override;   // [share-ed2k] round 2 the partials, as the engine lists them
     qint64 bytesRead() const { return m_read; }
+    // [share-ed2k] a running download the library serves as the engine's partial provider does: found by its hash,
+    // only the verified byte ranges can be read, its part hashes known (trusted) or not; never in sharedFiles()
+    mx::SharedFile addPartial(const QString &path, const QList<QPair<qint64, qint64>> &verified, bool partHashesKnown = true);
+    // [share-ed2k] round 2 the same without hashing (a large sparse file): `ed2k` is its hash, no part hashes
+    mx::SharedFile addPartialAs(const QString &path, const QByteArray &ed2k, const QList<QPair<qint64, qint64>> &verified);
+    void setVerified(const QByteArray &ed2k, const QList<QPair<qint64, qint64>> &verified);
+    void removePartial(const QByteArray &ed2k);     // cancelled: gone from the library
+    void completePartial(const QByteArray &ed2k);   // finished: a complete shared file now
+    void dropPartHashes(const QByteArray &ed2k);    // [share-ed2k] B4 a cache row with only the file hash
+    // [share-ed2k] round 2 reads of the file fail from now on, while partialRanges still says what it said (the
+    // engine's list of verified ranges is a snapshot made every second; its reader checks the live set)
+    void failReads(const QByteArray &ed2k, bool fail);
 private:
-    struct Entry { mx::SharedFile f; QList<QByteArray> parts; };
+    struct Entry { mx::SharedFile f; QList<QByteArray> parts; bool partial = false; QList<QPair<qint64, qint64>> have; bool partsKnown = true; bool failReads = false; };
     QHash<QByteArray, Entry> m_files;
     mutable QMutex m_mx;
     qint64 m_read = 0;

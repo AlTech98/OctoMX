@@ -399,7 +399,19 @@ bool PeerConnection::handleMisc(const Packet &p)
         send(PROT_EMULE, OP_PUBLICIP_ANSWER, w.data());
         return true;
     }
-    case OP_BUDDYPING: case OP_BUDDYPONG: case OP_CALLBACK: case OP_REASKCALLBACKTCP:
+    case OP_REASKCALLBACKTCP: {
+        // [share-ed2k] B8 as eMule (ListenSocket.cpp): our Kad buddy passes on the UDP re-ask of a downloader who cannot
+        // reach our UDP port: its IP and UDP port, then what OP_REASKFILEPING holds. We answer that downloader by UDP.
+        // Only from our buddy.
+        const LocalCaps &caps = m_core->caps();
+        Reader r(p.payload);
+        const quint32 destIp = r.u32();
+        const quint16 destPort = r.u16();
+        if (!caps.buddyIp || ip() != caps.buddyIp || !r.ok() || !destIp || !destPort || !m_core->uploads()) return true;
+        m_core->uploads()->handleUdpReask(destIp, destPort, p.payload.mid(6), false);
+        return true;
+    }
+    case OP_BUDDYPING: case OP_BUDDYPONG: case OP_CALLBACK:
     case OP_FWCHECKUDPREQ: case OP_KAD_FWTCPCHECK_ACK:
         emit m_core->kadTcpPacket(this, p.opcode, p.payload);   // handled by the Kad plugin (if running)
         return true;

@@ -3,10 +3,12 @@
 // * a download started with a folder of its own ends there, for every kind (other networks, torrents, a file
 //   that is in the list already), and a restart keeps the folder;
 // * TransferService::fileTraffic: what was uploaded of a file on all networks together, every byte once,
-//   the same on its download row and its upload rows, kept over a restart.
+//   the same on its download row and its upload rows, kept over a restart;
+// * [iss-51] the status line of Force Reannounce.
 #include <QtTest/QtTest>
 
 #include "engine_env.h"
+#include "mx/torrent_announce.h"
 
 using namespace mx;
 using namespace mx::etest;
@@ -27,6 +29,18 @@ TransferInfo upload(const QString &id, Net net, const FileHashes &h, qint64 size
     return t;
 }
 QString rowId(Net net, const QString &id) { return QStringLiteral("up:") + netShortName(net) + QLatin1Char(':') + id; }
+
+// [iss-51] a backend that answers Force Reannounce when the test says what libtorrent did
+struct AnnouncingBackend : FakeTorrentBackend, TorrentAnnouncer {
+    QStringList asked;
+    std::function<void(const AnnounceResult &)> done;
+    bool announceNow(const QString &id, std::function<void(const AnnounceResult &)> cb) override
+    {
+        asked << id;
+        done = std::move(cb);
+        return true;
+    }
+};
 } // namespace
 
 class TstEngineFolder : public QObject {
@@ -285,6 +299,109 @@ private slots:
             QCOMPARE(v.uploadedSession, qint64(0));
             env.engineDown(true);
         }
+    }
+
+    // [iss-47] round 3 (seen on the public instance): after a restart the torrent row's "Uploaded" and the stored
+    // total of BitTorrent (local API, uploadedBytes) differed. The row reads libtorrent's payload count (kept in the
+    // resume data), the stored total added the bytes of each peer's upload row when the row ended: a row still open
+    // when the program quit was never counted. The row is right; the stored total now grows with libtorrent's count.
+    void perNetworkTotalIsTheRows()
+    {
+        FakeTorrentBackend be;
+        Env env(QStringLiteral("u-pernet"), false, false);
+        env.uploads->setDatabase(env.db.get());
+        auto *bt = env.addPlugin(Net::BitTorrent, 0);
+        env.uploads->attach(bt);
+        const QByteArray data = randomBytes(200 * 1000, 46);
+        const QString tid = be.makeTorrent(QStringLiteral("debian.iso"), {{QStringLiteral("debian.iso"), data}}, 32 * 1024);
+        be.known[tid].peerPiecesPerTick = 4;
+        env.engineUp(&be, bt);
+        const QString id = env.engine->downloadUri(QStringLiteral("magnet:?xt=urn:btih:%1&dn=debian.iso").arg(tid));
+        QVERIFY2(env.waitDone(id, 20000), qPrintable(env.info(id).statusText));
+        FileHashes btih;
+        btih.btih = QByteArray::fromHex(tid.toLatin1());
+        // a peer gets 40000 bytes; its row is still open when the program quits
+        be.active[tid].uploaded = be.active[tid].uploadedSession = 40000;
+        bt->emitUpload(upload(QStringLiteral("p"), Net::BitTorrent, btih, data.size(), 40000, 100));
+        auto stored = [&] { return env.uploads->uploadTotals().value(Net::BitTorrent).bytes; };
+        QTRY_COMPARE_WITH_TIMEOUT(stored(), env.engine->fileTraffic().value(id).uploadedTotal, 5000);
+        QCOMPARE(stored(), qint64(40000));
+        env.engineDown(true);
+
+        // the next run: the stored total is read back, libtorrent's count of this run starts at 0
+        env.uploads = std::make_unique<UploadTracker>(&env.settings);
+        env.uploads->setDatabase(env.db.get());
+        env.uploads->attach(bt);
+        be.active[tid].uploadedSession = 0;
+        env.engineUp(&be, bt);
+        QTRY_VERIFY_WITH_TIMEOUT(env.info(id).state == TransferState::Completed, 10000);
+        QCOMPARE(env.engine->fileTraffic().value(id).uploadedTotal, qint64(40000));
+        QCOMPARE(stored(), qint64(40000));
+        // another peer gets 10000 bytes and its row ends: counted once
+        be.active[tid].uploaded = 50000;
+        be.active[tid].uploadedSession = 10000;
+        bt->emitUpload(upload(QStringLiteral("q"), Net::BitTorrent, btih, data.size(), 10000, 0, TransferState::Completed));
+        bt->emitUploadFinished(QStringLiteral("q"));
+        QTRY_COMPARE_WITH_TIMEOUT(stored(), qint64(50000), 5000);
+        QTest::qWait(2500);
+        QCOMPARE(stored(), env.engine->fileTraffic().value(id).uploadedTotal);
+        QCOMPARE(env.uploads->uploadTotals().value(Net::BitTorrent).sessions, qint64(1));
+    }
+
+    // [iss-51] Force Reannounce: offered for a torrent that runs, not for a paused one (with the reason) nor for what is
+    // no torrent; the status line says what libtorrent did, one sentence of ours per case
+    void forceReannounceSaysWhatWasDone()
+    {
+        AnnouncingBackend be;
+        Env env(QStringLiteral("reannounce"), false, false);
+        auto *bt = env.addPlugin(Net::BitTorrent, 0);
+        const QString tid = be.makeTorrent(QStringLiteral("ubuntu.iso"), {{QStringLiteral("ubuntu.iso"), randomBytes(100 * 1000, 47)}}, 32 * 1024);
+        be.known[tid].peerPiecesPerTick = 0;   // it stays downloading
+        env.engineUp(&be, bt);
+        const QString id = env.engine->downloadUri(QStringLiteral("magnet:?xt=urn:btih:%1&dn=ubuntu.iso").arg(tid));
+        QVERIFY(!id.isEmpty());
+        QString why = QStringLiteral("x");
+        QVERIFY(!env.engine->canForceReannounce(QStringLiteral("not-a-download"), &why));
+        QVERIFY2(why.isEmpty(), qPrintable(why));   // not a torrent: no reason to show
+        QTRY_VERIFY_WITH_TIMEOUT(env.engine->canForceReannounce(id), 10000);
+        QSignalSpy notices(env.engine.get(), &TransferService::downloadNotice);
+        auto ask = [&](const AnnounceResult &r) {
+            const qsizetype before = notices.size();
+            env.engine->forceReannounce(id);
+            if (be.asked.isEmpty() || be.asked.last() != tid || !be.done) return QStringLiteral("(not asked)");
+            be.asked.clear();
+            std::exchange(be.done, nullptr)(r);
+            return notices.size() == before + 1 ? notices.last().at(1).toString() : QStringLiteral("(no notice)");
+        };
+        AnnounceResult r;
+        r.found = true;
+        r.trackersNow = 2;
+        r.trackersLater = 1;
+        r.laterMs = 300000;
+        r.dht = true;
+        QCOMPARE(ask(r), QStringLiteral("Asked 2 trackers and the DHT for peers now; 1 tracker asked when the minimum interval "
+                                        "of the tracker is over, in 5 min"));
+        r.trackersLater = 0;
+        r.dht = false;
+        QCOMPARE(ask(r), QStringLiteral("Asked 2 trackers for peers now"));
+        r.trackersNow = 0;
+        r.dht = true;
+        QCOMPARE(ask(r), QStringLiteral("Asked the DHT for peers now"));
+        r.dht = false;
+        r.trackersLater = 1;
+        r.laterMs = 45000;
+        QCOMPARE(ask(r), QStringLiteral("1 tracker asked when the minimum interval of the tracker is over, in 45 s"));
+        r.trackersLater = 0;
+        QCOMPARE(ask(r), QStringLiteral("Nothing was asked: the torrent has no tracker and the DHT is not used for it"));
+        r.paused = true;
+        QCOMPARE(ask(r), QStringLiteral("Nothing was asked: the torrent is paused or not running"));
+        // paused by the user: not offered, with the reason, and nothing is asked
+        env.engine->pause(id);
+        QTRY_VERIFY_WITH_TIMEOUT(!env.engine->canForceReannounce(id, &why), 5000);
+        QCOMPARE(why, QStringLiteral("it is paused"));
+        env.engine->forceReannounce(id);
+        QVERIFY(be.asked.isEmpty());
+        env.engineDown(true);
     }
 };
 

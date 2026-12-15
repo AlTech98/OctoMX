@@ -27,6 +27,7 @@ struct ServerInfo {
     quint16 obfuscationTcpPort = 0, obfuscationUdpPort = 0;
     quint32 udpKey = 0, udpKeyIp = 0;
     bool    isStatic = false;  // user-added: never purged (stored as custom tag "mxstatic")
+    bool    chosen = false;    // [share-ed2k] issue 55 the server the user connected to by hand last (custom tag "mxchosen")
     // runtime
     qint64  lastConnectAttemptMs = 0;
     qint64  nextRetryMs = 0;

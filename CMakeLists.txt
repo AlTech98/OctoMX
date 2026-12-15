@@ -3,7 +3,7 @@
 # Modules are picked up automatically when their directory contains a CMakeLists.txt, so workers
 # never need to edit this file: just create src/<module>/CMakeLists.txt and tests/<module>/CMakeLists.txt.
 cmake_minimum_required(VERSION 3.21)
-project(OctoMX VERSION 6.2.0 LANGUAGES C CXX)
+project(OctoMX VERSION 6.10.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -24,7 +24,7 @@ find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets Network Sql Concurrent Tes
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     add_compile_options(-Wall -Wextra -Wno-unused-parameter)
 endif()
-# [post-1] the one version number: MX_VERSION_FULL "6.2.0" and MX_VERSION_STRING "6.02" (title bar,
+# [post-1] the one version number: MX_VERSION_FULL "6.10.0" and MX_VERSION_STRING "6.10" (title bar,
 # About, user agents, update check) come from project() above.
 # [ver-1] The shown version: <major>.<minor>, from 6 on with at least two digits in the minor (6.0.0 ->
 # "6.00", 6.1.0 -> "6.01", 6.12.0 -> "6.12"); 5.x kept its names ("5.15", "5.9"). The patch is not part

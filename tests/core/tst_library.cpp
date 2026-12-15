@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include <QtTest/QtTest>
+#include <QtCore/QScopeGuard>
 #include <QtTest/QSignalSpy>
 
 #include "core/dao.h"
@@ -10,6 +11,7 @@
 #include "mx/simple_settings.h"
 #include "mxhash/multi_hasher.h"
 
+#include <QtCore/QElapsedTimer>
 #include <QtCore/QRandomGenerator>
 #include <QtCore/QTemporaryDir>
 
@@ -282,6 +284,49 @@ private slots:
         lib.stop();
     }
 
+    // [share-ed2k] B4 a cache row with the eD2k file hash but without its part hashes (an older version, a broken
+    // write) was taken as hashed: the file was offered and shared, and every eMule that asked for its hashset before
+    // asking for a slot got no answer. Such a row is hashed again.
+    void missingPartHashesRehashed()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString share = dir.filePath(QStringLiteral("share"));
+        writeFile(share + QStringLiteral("/ubuntu-24.04-parts.iso"), randomBytes(10000000, 21));   // two eD2k parts
+        Database db;
+        QVERIFY(db.open(dir.filePath(QStringLiteral("octomx.db"))));
+        SimpleSettings settings;
+        settings.setValue(keys::library::WatchFolders, false);
+        FileHashes hashes;
+        QList<QByteArray> parts;
+        {
+            Library lib(&settings, &db);
+            lib.addFolder(share, true);
+            lib.start();
+            QVERIFY(lib.waitIdle(60000));
+            QCOMPARE(lib.fileCount(), 1);
+            hashes = lib.files().first().hashes;
+            parts = lib.ed2kPartHashes(hashes);
+            QCOMPARE(parts.size(), 2);
+            lib.stop();
+        }
+        {
+            LibraryDao dao(&db);
+            bool found = false;
+            for (LibraryRecord r : dao.all())
+                if (r.path.endsWith(QLatin1String("ubuntu-24.04-parts.iso"))) { r.ed2kParts.clear(); dao.store(r); found = true; }
+            QVERIFY(found);
+            db.flush();
+        }
+        Library lib(&settings, &db);
+        QSignalSpy hashed(&lib, &Library::fileHashed);
+        lib.start();
+        QVERIFY(lib.waitIdle(60000));
+        QCOMPARE(hashed.count(), 1);
+        QCOMPARE(lib.ed2kPartHashes(hashes), parts);
+        lib.stop();
+    }
+
     void cacheAvoidsRehash()
     {
         Library lib(&m_settings, &m_db);
@@ -345,6 +390,47 @@ private slots:
         }
     }
 
+    // [netcol-604] a file unshared while a scan runs stays unshared: the scan had read the shares before, and its
+    // result put the file back (shared and offered again until some later scan; tst_engine_netcol found it)
+    void unshareDuringScan()
+    {
+        Library lib(&m_settings, &m_db);
+        lib.start();
+        QVERIFY(lib.waitIdle(30000));
+        const QString a = QFileInfo(m_share + QStringLiteral("/a.mp3")).absoluteFilePath();
+        const auto back = qScopeGuard([&] {   // also when it fails: the next tests share both again
+            lib.reshareFile(a);
+            lib.reshareFile(m_share);
+            (void)lib.waitIdle(30000);
+            lib.stop();
+        });
+        const int before = lib.fileCount();
+        QVERIFY(lib.sharedFileAt(a, nullptr));
+        QSignalSpy done(&lib, &Library::scanFinished);
+        lib.rescan();          // a scan on its thread, with the shares as they are now
+        lib.unshareFile(a);    // unshared before its result came: gone at once
+        QVERIFY(!lib.sharedFileAt(a, nullptr));
+        QVERIFY(done.wait(30000));   // the scan's result is taken
+        QVERIFY(lib.waitIdle(30000));
+        QVERIFY2(!lib.sharedFileAt(a, nullptr), "the scan that ran shared the file again");
+        QCOMPARE(lib.fileCount(), before - 1);
+        // a folder the same way
+        lib.reshareFile(a);
+        QVERIFY(lib.waitIdle(30000));
+        QCOMPARE(lib.fileCount(), before);
+        done.clear();
+        lib.rescan();
+        lib.unshareFile(m_share);
+        QVERIFY(done.wait(30000));
+        QVERIFY(lib.waitIdle(30000));
+        QVERIFY(!lib.sharedFileAt(a, nullptr));
+        const QString shareDir = QFileInfo(m_share).absoluteFilePath() + QLatin1Char('/');
+        for (const SharedFile &f : lib.files()) QVERIFY2(!f.path.startsWith(shareDir), qPrintable(f.path));
+        lib.reshareFile(m_share);
+        QVERIFY(lib.waitIdle(30000));
+        QCOMPARE(lib.fileCount(), before);
+    }
+
     void requestHashOutsideShares()
     {
         Library lib(&m_settings, &m_db);
@@ -387,6 +473,107 @@ private slots:
         QCOMPARE(lib.fileCount(), 1);   // only the incoming dir's file is left
         QCOMPARE(lib.folders().size(), 1);
         lib.stop();
+    }
+
+    // [iss-47] round 2, audit B6: a shared folder that is missing for a while (a disk that is not connected) is offline:
+    // its files are not offered, but nothing of them is thrown away. They are offered again as soon as it is back,
+    // without being read again, also after a start while it was missing. A folder the user removes goes for good.
+    void offlineFolderKept()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString disk = dir.filePath(QStringLiteral("disk")), away = dir.filePath(QStringLiteral("disk-away"));
+        const QString home = dir.filePath(QStringLiteral("home"));
+        const QString f1 = disk + QStringLiteral("/Sample Show 01.mkv");
+        writeFile(f1, randomBytes(300000, 11));
+        writeFile(disk + QStringLiteral("/sub/Sample Show 02.mkv"), randomBytes(200000, 12));
+        writeFile(home + QStringLiteral("/Big Buck Bunny.mkv"), randomBytes(100000, 13));
+        SimpleSettings s;
+        s.setValue(keys::transfers::IncomingDir, dir.filePath(QStringLiteral("incoming")));
+        s.setValue(keys::transfers::ShareCompleted, false);
+        s.setValue(keys::library::WatchFolders, true);
+        Database db;
+        QVERIFY(db.open(dir.filePath(QStringLiteral("octomx.db"))));
+        auto offered = [&f1](const QList<SharedFile> &files) {
+            for (const SharedFile &f : files)
+                if (f.path == f1) return true;
+            return false;
+        };
+        auto folder = [&disk](const Library &lib, SharedFolder *out) {
+            for (const SharedFolder &f : lib.folders())
+                if (f.path == disk) {
+                    *out = f;
+                    return true;
+                }
+            return false;
+        };
+        SharedFolder sf;
+        {
+            Library lib(&s, &db);
+            lib.start();
+            lib.addFolder(disk, true);
+            lib.addFolder(home, true);
+            QVERIFY(lib.waitIdle(30000));
+            QVERIFY(offered(lib.sharedFiles()));
+            QCOMPARE(lib.fileCount(), 3);
+            const int runs = lib.hashRuns();
+            QSignalSpy pushes(&lib, &Library::sharedFilesUpdated);
+
+            QVERIFY(QDir().rename(disk, away));
+            lib.rescan();
+            QVERIFY(lib.waitIdle(30000));
+            QVERIFY(!offered(lib.sharedFiles()));
+            QVERIFY(!lib.sharedFileAt(f1, nullptr));
+            QCOMPARE(lib.fileCount(), 1);
+            QVERIFY(folder(lib, &sf));
+            QVERIFY(sf.offline);
+            QTRY_VERIFY_WITH_TIMEOUT(!pushes.isEmpty() && !offered(pushes.last().at(0).value<QList<SharedFile>>()), 5000);
+
+            s.setValue(keys::library::HashPaused, true);   // nothing can be read again: what comes back was kept
+            QVERIFY(QDir().rename(away, disk));
+            QElapsedTimer back;
+            back.start();
+            QTRY_VERIFY_WITH_TIMEOUT(offered(lib.sharedFiles()), 30000);   // nobody asked for a scan
+            qInfo("offered again %lld ms after the folder came back", back.elapsed());
+            QCOMPARE(lib.fileCount(), 3);
+            QCOMPARE(lib.hashRuns(), runs);
+            QVERIFY(folder(lib, &sf));
+            QVERIFY(!sf.offline);
+            QCOMPARE(sf.fileCount, 2);
+
+            QVERIFY(QDir().rename(disk, away));
+            lib.rescan();
+            QVERIFY(lib.waitIdle(30000));
+            QVERIFY(!offered(lib.sharedFiles()));
+            lib.stop();
+        }
+        {   // started while it is missing: not offered from the hash cache, but kept
+            Library lib(&s, &db);
+            lib.start();
+            QVERIFY(!offered(lib.sharedFiles()));
+            QVERIFY(lib.waitIdle(30000));
+            QVERIFY(!offered(lib.sharedFiles()));
+            QVERIFY(folder(lib, &sf));
+            QVERIFY(sf.offline);
+            QVERIFY(QDir().rename(away, disk));
+            QTRY_VERIFY_WITH_TIMEOUT(offered(lib.sharedFiles()), 30000);
+            QCOMPARE(lib.fileCount(), 3);
+            QCOMPARE(lib.hashRuns(), 0);
+
+            // removed by the user while it is missing: removed for good
+            QVERIFY(QDir().rename(disk, away));
+            lib.rescan();
+            QVERIFY(lib.waitIdle(30000));
+            lib.removeFolder(disk);
+            QVERIFY(lib.waitIdle(30000));
+            QVERIFY(!folder(lib, &sf));
+            QVERIFY(QDir().rename(away, disk));
+            lib.rescan();
+            QVERIFY(lib.waitIdle(30000));
+            QVERIFY(!offered(lib.sharedFiles()));
+            QCOMPARE(lib.fileCount(), 1);
+            lib.stop();
+        }
     }
 };
 

@@ -146,12 +146,21 @@ text.logged()  # marked where built: a Sentence (mx/log_text.h), the old and the
 userPathsIn(err)  # error of the BitTorrent backend, the home and program folders in it marked
 userValuesIn(why, {m_keepName, m_rec.name})  # program: why the name a promoted download keeps waits, the names marked
 
+[src/core/engine/download_choose.cpp]
+m_rec.id  # id: the download's id (random)
+realFiles  # number: the files of the torrent's list
+
 [src/core/engine/download.cpp]
+(nowMs() - m_flushSinceMs) / 1000  # number: [flush-1] seconds waited for the backend's flush answer
+it.value()  # number: the unwanted files that stay for one reason [after-files]
+it.key()  # program: why they stay (Download::whyLeftoverStays, texts of the program) [after-files]
+gone  # number: the unwanted files deleted [after-files]
 to  # number: the size a download starts again with (ed3k-12)
 before  # number: the indexes of the files it wanted before a widening (bundle-1)
 fresh  # number: the indexes of the files a widening adds (bundle-1)
 m_rec.id  # id
 err  # error
+pause  # number: milliseconds a source is not asked after it gave ranges back (ed3k2-604)
 pt.left(8)  # id
 m_torrentId.left(8)  # id
 why  # program
@@ -221,6 +230,8 @@ lostBytes  # number
 valuesMarked(m_rec, m_partPath, text)  # program: a store, torrent or Verify File text, the name, folders and paths marked
 valuesMarked(m_rec, m_partPath, notice)  # program: a Verify File notice, the name and paths marked
 why.logged()  # marked where built: a typed text (mx/typed_text.h logged()), the values of others marked
+d->m_rec.id  # id: [iss-47] round 3, a download checked against its finished file
+p  # number: [iss-47] round 3, a piece index
 
 [src/core/engine/download_order.cpp]
 m_rec.id  # id
@@ -240,9 +251,10 @@ n->id()  # id
 kept.at(i).rec.id  # id
 r.id  # id
 k.held  # number
+n  # number: the files a removed row left withheld [hot-603b]
 d->id()  # id
 p.id  # id
-r.errors  # error
+errorsFirst  # error: [del-1] the first three of a delete (system)
 si.bytesAvailable() / (1 << 20)  # number
 err  # error
 x->id()  # id
@@ -250,6 +262,13 @@ r.size  # number
 req.size  # number
 held  # number
 text.logged()  # marked where built: a Sentence (mx/log_text.h), the name and the path marked
+x.id  # id
+tune.removeFallbackMs  # number
+done.listMs  # number
+done.skipped  # number: [del2] stamped paths a delete did not take
+done.disposeMs  # number
+busy  # number: [del-1] deletes running at the quit
+d->disposer.pending()  # number
 
 [src/core/engine/part_store.cpp]
 lost.total()  # number
@@ -269,6 +288,7 @@ values.size() - salvaged  # number
 [src/core/library.cpp]
 cachedCount  # number
 r.error  # error
+back  # number: [iss-47] files offered again
 
 [src/core/memory_watch.cpp]
 m.openFiles  # number
@@ -342,10 +362,15 @@ s->served  # number
 se->api  # id
 id  # id
 
+[src/core/upload_tracker.cpp]
+info.done  # number: [iss-47] bytes of an upload
+how  # text of the program: [iss-47] how an upload ended
+
 [src/net/bt/bt_i2p.cpp]
 id.left(8)  # id
 
 [src/net/bt/bt_plugin.cpp]
+hexId(atp->info_hashes).left(8)  # hash prefix: the torrent's info hash, 8 hex digits ([parent-files] metadata kept from a fetch of its file list)
 why.logged()  # marked where built: a typed text, the values of others marked
 want  # number
 m.internalPort  # number
@@ -379,6 +404,8 @@ next  # number: the seconds until the names step is tried again
 sharedWith  # program: "torrent " and an id, or a fixed text (whose file a torrent takes as its data)
 
 [src/net/bt/bt_worker.cpp]
+wrong  # number: shared pieces not written back, their bytes did not match the torrent [after2]
+put  # number: the shared pieces written again after a drop [after-files]
 t.id.left(8)  # id
 k  # number: pieces, the test seam MX_TEST_RESUME_MID_CHECK
 i  # number: a file index
@@ -401,6 +428,7 @@ timeoutMs  # number
 n  # number
 endLimitMs  # number
 t->id  # id
+t->rec.seedBaseUpload  # number: [iss-47] bytes sent when the user lifted the seed limit
 id.left(8)  # id
 piece  # number
 msg  # marked: built in Worker::handleAlert (libtorrent alert texts); otherwise an error or program text with port numbers
@@ -414,6 +442,14 @@ qs(da->error.message())  # error
 lt::socket_type_name(la->socket_type)  # library: the kind of socket ("TCP", "uTP")
 what  # program: libtorrent's error words, what the tracker said marked
 userPathsIn(err)  # error of writing the .torrent of a held torrent, the home and program folders in it marked
+ta->num_peers  # number: [iss-47] peers in a tracker answer
+da->num_peers  # number: [iss-47] peers in a DHT answer
+t->rec.trace.announcedPort  # number: [iss-47] the port announced
+r.trackersNow  # number: [iss-51] trackers asked by Force Reannounce
+r.trackersLater  # number: [iss-51] trackers asked when their minimum interval is over
+r.dht  # program: [iss-51] whether the DHT was asked (a bool)
+budget  # number: [iss-47] round 3, the DHT send budget in B/s
+own  # number: [iss-47] round 3, own torrents on the DHT
 
 [src/net/ed2k/ed2k_core.cpp]
 what  # program: a literal naming the connection ("server callback request", "upload slot", ...)
@@ -433,6 +469,9 @@ port  # number
 toHex(fileHash)  # id
 origin  # program (server, udp server, Kad, source exchange)
 mx::netpolicy::forLog(m_cfg.s, why)  # program: why it does not listen, the adapter's name and the proxy marked
+p->property("mxWhat").toString()  # program: [share-ed2k] the literal of connectPeerNow naming the connection ("server callback request", ...)
+pc->property("mxWhat").toString()  # program: [share-ed2k] the same literal
+reason  # program or a socket error ([share-ed2k] why a callback connection ended before the hello)
 
 [src/net/ed2k/ed2k_peer.cpp]
 reason  # program or a socket error
@@ -457,24 +496,30 @@ why  # program, with a socket error
 
 [src/net/ed2k/ed2k_upload.cpp]
 why  # program
-formatBytes(c.sessionBytes)  # number
+shortHash(hash)  # id: [share-ed2k] the first 8 hex characters of a file hash (ed2k_trace.h)
+shortHash(f.hashes.ed2k)  # id: the same
+shortHash(c.fileHash)  # id: the same
+ranges(c.askedRanges)  # number: [share-ed2k] round 2 byte ranges "start-end" a client asked last
+ranges(c.sentBlocks.mid(qMax<qsizetype>(0, c.sentBlocks.size() - kAskedRangesKept)))  # number: the ranges sent last
 
 [src/net/ed2k/kad/kad_node.cpp]
 mx::countNoun(l->answers(), QStringLiteral("node"))  # number
-m_ctr.buddyOffers  # number
-m_id.toHex()  # id
+m_id.toHex().left(8)  # id: the first 8 characters of our Kad ID [share-kad]
+qMax(1, m_buddySeries)  # number [share-kad]
+now - o.at  # number [share-kad]
+why  # program: why a buddy connect failed (KadPlugin: a close reason or a socket error; KadNode: a time-out) [share-kad]
+c.publishRefused - m.publishRefused  # number [share-kad]
+target.toHex().left(8)  # id: the first 8 characters of a buddy search target [share-kad]
 contacts()  # number
 n  # number
 nd.version  # number
 opcode  # number
 c.port  # number
 added  # number
-r.tcpPort  # number
 port  # number
 m_host->kadUdpPort()  # number
 m.port  # number
 k.tcpPort  # number
-udpPort  # number
 l->answers()  # number
 it->hits  # number
 toHex(d.hash)  # id
@@ -490,6 +535,8 @@ v.logReason  # marked where built: netpolicy::verdictFor, the adapter's name mar
 reason  # program: a peer connection close reason (an opcode at most) or a socket error
 check.toHex().left(8)  # id: the first bytes of the buddy ID a relayed callback named
 file.toHex().left(8)  # id: the first bytes of the file hash a relayed callback named
+KadId::fromWire(fileWire).toHash().toHex().left(8)  # id: the first 8 characters of the file hash of a callback we relay [share-kad]
+fileId  # id: the first 8 characters of the file hash of a callback through our buddy [share-kad]
 
 [src/net/ed2k/kad/kad_plugin.h]
 text  # marked: built by the callers of kadLog() in KadNode
@@ -510,6 +557,10 @@ m_qrp.filled()  # number
 r->errorString().left(60)  # error
 hosts  # number
 caches  # number
+secs  # number ([share-gnut] seconds since the last summary)
+push.join(QStringLiteral(", "))  # program: counts with fixed words ("3 received, 1 dropped: repeated")
+queries.join(QStringLiteral(", "))  # program: counts with fixed words ("2 because both sides are firewalled")
+asked  # number
 
 [src/net/gnutella/gnut_plugin.cpp]
 t  # program: the keepAccepting line (mx/net_policy.h), a listener name and a system error
@@ -544,6 +595,9 @@ sha1Urn(q.sha1s.first())  # id
 sent  # number
 p.index  # number
 sha1Urn(sha1)  # id
+why  # program: why the leaf is firewalled again, or why a PUSH was dropped (fixed words and numbers)
+dropped  # number
+d->file  # id: "file " and the first 8 characters of the SHA-1, or "index N"
 
 [src/net/gnutella/gnut_source.cpp]
 t->tlsError()  # error
@@ -599,6 +653,9 @@ m_node->dhtNodes()  # number
 logWhy  # marked where built: netpolicy::bindAddressFor, the adapter's name marked
 v.logReason  # marked where built: netpolicy::verdictFor, the adapter's name marked
 
+[src/net/overlay/overlay_search.cpp]
+m_hlHeldSent  # number: [iss-47] hash links sent
+
 [src/net/overlay/overlay_transfer.cpp]
 reason  # marked: built in onGetClose (the peer's code and why); program words otherwise
 s->bytesSent  # number
@@ -636,6 +693,11 @@ t  # marked: built by the callers of log()
 why  # program or a socket error
 (ms + 999) / 1000  # number
 
+[src/net/soulseek/slsk_search.cpp]
+why  # program text of finishWait ("the user cannot be reached", "the user did not answer")
+fileTag(f)  # id: the first 8 hex digits of the SHA-1
+how  # program: the English text of the end of an upload (MX_TT texts of slsk_upload.cpp, no values of others)
+
 [src/net/soulseek/slsk_server.cpp]
 why  # program
 m_port  # number
@@ -661,6 +723,9 @@ s->dropped.value(b)  # number
 error  # error
 s->perBackend.value(b->id())  # number
 userPathsIn(m)  # program: a provider file message, the home and program folders marked
+b->health().consecutiveFailures  # number
+kOfflineBackoffSecs  # number
+changed->id()  # program: the search index id
 
 [src/ui/dialogs/rename_dialog.cpp]
 title  # program: the title of a message of the Rename window
@@ -784,5 +849,23 @@ why  # program: why a fetched list is not used (a reason of NodeListFetch, the n
 v.logReason  # marked where built: netpolicy's Verdict::logReason (the adapter's name marked)
 l  # marked where built: the lines of NodeListFetch, the host marked
 
+[src/net/ed3k/ed3k_source.cpp]
+wait  # number: seconds a hash BUSY told to wait (ed3k2-604)
+
 [src/net/ed3k/ed3k_share.cpp]
 skipped  # number: lines of roots.txt skipped
+
+[src/core/torrent_file_lists.cpp]
+id.toHex().left(8)  # hash prefix: the first 8 hex digits of the torrent's info hash ([parent-files])
+ticket  # id: the number of a fetch of a file list
+token  # id: the number of a fetch of a file list
+
+[src/net/bt/bt_probe.cpp]
+id.left(8)  # hash prefix: the first 8 hex digits of the torrent's info hash ([parent-files])
+found.toHex().left(8)  # hash prefix: the first 8 hex digits of the torrent's info hash
+ti->num_files()  # number
+err  # system or program: the network error of the download of a .torrent, or "not a .torrent file" / "it is another torrent"
+m_probeMs / 1000  # number
+failure  # program or library: a failure of the metadata fetch (a text of the program, with libtorrent's error message)
+msg  # library: libtorrent's error message of a torrent that could not be added
+st.total_payload_download  # number

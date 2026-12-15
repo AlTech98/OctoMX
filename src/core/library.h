@@ -23,6 +23,7 @@
 #include <QtCore/QFileSystemWatcher>
 #include <QtCore/QFutureWatcher>
 #include <QtCore/QHash>
+#include <QtCore/QPointer>
 #include <QtCore/QReadWriteLock>
 #include <QtCore/QSet>
 #include <QtCore/QThreadPool>
@@ -40,6 +41,7 @@ namespace mx {
 
 class Database;
 class LibraryDao;
+class PublishView;
 
 class Library : public LibraryService, public LibraryAccess {
     Q_OBJECT
@@ -65,6 +67,12 @@ public:
     QString hashingNote() const override;             // [hash-1] "paused", "slower while downloads run"
     void unshareFile(const QString &path) override;   // a file or a whole sub-directory
     void forgetPaths(const QStringList &paths) override;   // [ui-j] deleted from the disk
+    // [pubview] where a shared file is really published, through the core's PublishView (RealCore sets it;
+    // without one, as in the library's own tests, the answers are empty: not known)
+    QList<PublishInfo> publishInfo(const QString &path) const override;
+    QList<PublishTotals> folderPublishInfo(const QString &folder) const override;
+    QDateTime folderPublishCountedAt(const QString &folder) const override;
+    void setPublishView(PublishView *view);
     // [glue-3] Shared File Types filter (settings library/sharedTypes, otherExtensions,
     // shareUnlistedTypes), sub-folder exclusion, media folder suggestions
     QStringList sharedTypes() const override;
@@ -84,6 +92,7 @@ public:
     QByteArray read(const FileHashes &h, qint64 offset, qint64 length) override;
     QList<QByteArray> ed2kPartHashes(const FileHashes &h) const override;
     bool partialRanges(const FileHashes &h, QList<QPair<qint64, qint64>> *have) const override;   // [up-1]
+    QList<SharedFile> partialShares() const override;   // [share-ed2k] round 2
 
     // ---- extras for the core / engine
     QList<QByteArray> aichPartHashes(const FileHashes &h) const;
@@ -124,16 +133,23 @@ public:
     // provisional one). false = not a running download.
     using PartialDetails = std::function<bool(const FileHashes &, QList<QPair<qint64, qint64>> *, QList<QByteArray> *)>;
     void setPartialDetails(PartialDetails details);
+    // [share-ed2k] round 2 every download whose verified data the partial provider serves (partialShares)
+    using PartialLister = std::function<QList<SharedFile>()>;
+    void setPartialLister(PartialLister lister);
     // [up-1] Files a running download is still writing (a torrent's payload in the shared incoming
     // folder, a part file in a shared folder). They are never hashed by the scan and never offered as
     // complete files (hashes over a half-written file, holes included, are wrong); the engine serves
     // their verified part through the partial provider instead. A directory covers everything under
     // it (a torrent's folder). Set by the engine whenever its downloads change.
     void setBusyPaths(const QSet<QString> &paths);
+    // [iss-47] B6 the files kept for shared folders that are offline (not there at the last look): not offered,
+    // their hashes kept; offered again, without being read, when the folder is back
+    QStringList offlineFiles() const;
     bool isBusy(const QString &path) const;
     // [hash-1] What the download engine is doing now: hashing the shares gives way to it
     void setEngineLoad(HashGate::Load load);
     std::shared_ptr<HashGate> hashGate() const override { return m_gate; }   // [lt-1]
+    QStringList sharedFolderPaths() const override;                           // [share-gnut]
     HashGate::Load engineLoad() const { return m_load; }
     // The network plugins get the list again after at least this time when the last push took costMs
     // on the main thread (at most one per cent of it), and a change on the disk starts the next scan
@@ -143,6 +159,9 @@ public:
 
 signals:
     void sharedFilesUpdated(const QList<mx::SharedFile> &files);
+    // [iss-47] B6 the files of shared folders that are not there now (offlineFiles()); comes before the
+    // sharedFilesUpdated() that leaves them out, so a network can keep what it has for them
+    void offlineFilesChanged(const QStringList &paths);
     void fileHashed(const mx::SharedFile &file);
     void scanFinished();
 
@@ -152,6 +171,7 @@ private:
         QList<QByteArray> ed2kParts;
         QList<QByteArray> aichParts;
         bool shared = true;            // false: hashed on request only (not in a shared folder)
+        bool offline = false;          // [iss-47] B6 its shared folder is not there: kept, not offered, not indexed
     };
     struct ScanItem;
     struct ScanResult;
@@ -181,21 +201,28 @@ private:
     void updateWatcher(const QStringList &dirs);
     QString findPathLocked(const FileHashes &h) const;
     bool busyLocked(const QString &path) const;
+    bool hiddenLocked(const Entry &e) const { return e.offline || busyLocked(e.file.path); }   // [iss-47]
+    void setOfflineRoots(const QStringList &roots);   // [iss-47] B6
+    void emitOfflineFiles();                          // [iss-47] B6 when they changed
+    void lookForOfflineRoots();                       // [iss-47] B6
 
     Settings *m_settings;
     Database *m_db;
     LibraryDao *m_dao;
 
+    QPointer<PublishView> m_publishView;   // [pubview]
     mutable QReadWriteLock m_lock;     // guards m_entries + m_index + partial provider
     QHash<QString, Entry> m_entries;   // path -> entry (shared or hashed-on-request)
     QHash<QByteArray, QString> m_index;// kind byte + hash -> path
     PartialFinder m_partialFinder;
     PartialReader m_partialReader;
     PartialDetails m_partialDetails;   // [up-1]
+    PartialLister m_partialLister;     // [share-ed2k] round 2
     QSet<QString> m_busy;              // [up-1] normalised paths written by running downloads
 
     QList<SharedFolder> m_folders;     // user folders (main thread)
     QSet<QString> m_excluded;
+    QSet<QString> m_scanExcluded;   // [netcol-604] m_excluded when the running scan began
 
     std::shared_ptr<HashGate> m_gate = std::make_shared<HashGate>();   // [hash-1] before the pools: their threads use it until they end
     QThreadPool m_scanPool;
@@ -231,6 +258,10 @@ private:
     QTimer m_watchDebounce;
     QElapsedTimer m_scanClock;         // [hash-1] how long a scan takes
     QFileSystemWatcher *m_watcher = nullptr;
+    QStringList m_offlineRoots;        // [iss-47] B6 shared folders that were not there at the last look
+    QStringList m_offlineSent;         // what offlineFilesChanged() said last
+    QTimer m_offlineTimer;             // looks for them now and then (on the scan's thread: a dead network drive can hang)
+    bool m_offlineLooking = false;
     qint64 m_lastProgressMs = 0;
     bool m_suggestHome = true;
 };

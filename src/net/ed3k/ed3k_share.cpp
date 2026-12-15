@@ -9,6 +9,7 @@
 #include <QtCore/QFileInfo>
 #include <QtCore/QRandomGenerator>
 #include <QtCore/QSaveFile>
+#include <algorithm>
 #include <cctype>
 
 #include "ed3k_words.h"
@@ -119,6 +120,20 @@ bool ShareIndex::stillShared(const SharedFile &f, const QDateTime &mtime) const
     if (m_lib->findByHash(f.hashes, &now))
         return now.path == f.path && now.size == f.size && (!mtime.isValid() || QFileInfo(f.path).lastModified() == mtime);
     return !mtime.isValid() && m_lib->read(f.hashes, 0, 1).size() == 1;
+}
+
+QByteArray ShareIndex::rootOf(const SharedFile &f) const
+{
+    const QByteArray root = m_roots.value(keyOf(f));
+    return !root.isEmpty() && m_files.contains(root) ? root : QByteArray();
+}
+
+bool ShareIndex::waitsForTree(const SharedFile &f) const
+{
+    if (m_busy && m_reading.path == f.path) return true;
+    for (const SharedFile &q : m_queue)
+        if (q.path == f.path) return true;
+    return false;
 }
 
 const SharedRoot *ShareIndex::find(const QByteArray &root) const
@@ -320,6 +335,7 @@ void Publisher::addressChanged()
     // every source record names our address: store them again, at once the first time, then at most
     // every 10 minutes, doubling up to 4 hours
     const qint64 t = Node::now();
+    m_addressSince = unixNow();                                // the records stored before name the old address
     if (m_lastRestore && t - m_lastRestore > 4 * kHour) m_restoreWait = 0;
     const qint64 at = qMax(t, m_lastRestore + m_restoreWait);
     m_restoreWait = qBound(10 * kMin, m_restoreWait * 2, 4 * kHour);
@@ -335,6 +351,21 @@ qint64 Publisher::keywordDueIn(const QString &word) const
     for (const Item &i : m_words)
         if (i.word == word) return i.due - Node::now();
     return -1;
+}
+
+Publisher::SourceRecord Publisher::sourceRecord(const QByteArray &root) const
+{
+    for (const Item &i : m_sources) {
+        if (i.root != root) continue;
+        SourceRecord r;
+        r.known = true;
+        r.stored = i.storedAt > 0 && i.storedAt >= m_addressSince && unixNow() < i.storedAt + kSourceLifeSec;
+        r.storedAt = i.storedAt;
+        r.due = i.due;
+        r.spread = i.spread;
+        return r;
+    }
+    return {};
 }
 
 qint64 Publisher::sourceDueIn(const QByteArray &root) const
@@ -421,11 +452,15 @@ void Publisher::storeSource(int i)
             if (x.target != t) continue;
             x.due = Node::now() + (ok ? 4 * kHour - 10 * kMin : 10 * kMin);
             x.out = x.out || ok;
+            if (ok) x.storedAt = unixNow();
         }
         m_published = 0;
         for (const Item &x : std::as_const(m_sources)) m_published += x.out;
     };
-    m_node->kad()->lookup(op, {}, [this, op, target, done](const Kad::Result &r) {
+    // [hot-603] the callbacks check the publisher's own life too (the node's shutdown calls none of them)
+    const QPointer<Publisher> self(this);
+    m_node->kad()->lookup(op, {}, [this, self, op, target, done](const Kad::Result &r) {
+        if (!self) return;
         m_busy = false;
         // stored once a responsible node answered other than BUSY or DECLINED, REJECTED and OLDER included, or
         // 4 distinct nodes declined it (10.4 "Deadline"); else (no answer, BUSY only, fewer declining) again in 10 min
@@ -459,9 +494,9 @@ void Publisher::storeSource(int i)
             QuicConn *conn = m_node->connectionTo(c.id);
             if (!conn) continue;
             m_node->request(conn, Msg::KadRequest, more.encode(), 10000,
-                            [counts, need, done, also = more.store->also](int type, const QByteArray &b) {
+                            [self, counts, need, done, also = more.store->also](int type, const QByteArray &b) {
                 KadAnswerMsg a;
-                if (type != int(Msg::KadAnswer) || !a.parse(b) || !a.responsible) return;
+                if (!self || type != int(Msg::KadAnswer) || !a.parse(b) || !a.responsible) return;
                 for (qsizetype k = 0; k < also.size() / 16; ++k) {
                     const QByteArray t = also.mid(k * 16, 16);
                     const quint64 v = a.results.value(k + 1, 0);    // missing entries read STORED
@@ -489,7 +524,9 @@ void Publisher::storeKeyword(int i)
     m_busy = true;
     const QString word = m_words[i].word;
     // on Kad at level 0 only (10.8); at the index node by each file's level there (11, keyword-load.md 3)
-    m_node->kad()->lookup(op, {}, [this, target, part, word](const Kad::Result &r) {
+    const QPointer<Publisher> self(this);                     // [hot-603] as in storeSource()
+    m_node->kad()->lookup(op, {}, [this, self, target, part, word](const Kad::Result &r) {
+        if (!self) return;
         const auto finish = [this, target, part](bool counted) {
             m_busy = false;
             for (Item &x : m_words)
@@ -691,7 +728,8 @@ void Uploads::accept(Exchange *x, QuicConn *c, const QByteArray &body)
     connect(x->stream(), &QuicStream::failed, this, [this, peer, c = QPointer<QuicConn>(c)] {
         streamEnded(peer, !c || c->isClosed());
     });
-    status(u, true, m.brief);
+    noteAsker(peer, m.root, c, m);                             // [ed3k-avail]
+    status(u, true, m.brief, m.wantSources);
     if (old && old->stream()) {                                // closed only after the new one is answered
         if (!unsent.isEmpty()) {                               // counted as finishBlock does (second fix round, N5)
             old->stream()->write(unsent);
@@ -704,11 +742,51 @@ void Uploads::accept(Exchange *x, QuicConn *c, const QByteArray &body)
     if ((u = of(peer))) message(peer);
 }
 
-void Uploads::status(Up *u, bool full, bool brief)
+// [ed3k-avail] 12.1, source exchange: "Sources in FileStatus MUST be peers uploader itself had a verified connection
+// with for this file in the last hour", each with its observed endpoint and at most 2 relays. Of those, the ones
+// that said in their FileRequest that they hold a piece (a downloader that holds nothing is no source), newest
+// first, never the asker; at most what it asked for and 50
+void Uploads::noteAsker(const QByteArray &peer, const QByteArray &root, QuicConn *c, const FileRequestMsg &m)
+{
+    if (!c || root.size() != 32) return;
+    QHash<QByteArray, Seen> &seen = m_seen[root];
+    if (!seen.contains(peer) && seen.size() >= 256) {          // bounded: the one seen longest ago goes
+        auto oldest = seen.begin();
+        for (auto it = seen.begin(); it != seen.end(); ++it) if (it->at < oldest->at) oldest = it;
+        seen.erase(oldest);
+    }
+    Seen &x = seen[peer];
+    x.at = Node::now();
+    x.rec.id = peer;
+    x.rec.ep4 = c->remote().v4() ? c->remote().wire() : QByteArray();
+    if (m.relays4) x.rec.relays4 = m.relays4->left(2 * 22);
+    if (m.have) x.holds = std::any_of(m.have->cbegin(), m.have->cend(), [](char b) { return b != 0; });
+}
+
+QList<PeerRec> Uploads::sourcesFor(const QByteArray &root, const QByteArray &asker, quint32 want)
+{
+    m_sourcesSent.insert(asker + root, Node::now());
+    QList<const Seen *> l;
+    const auto it = m_seen.find(root);
+    if (it == m_seen.end()) return {};
+    it->removeIf([](const auto &e) { return Node::now() - e.value().at > 3600 * Node::second(); });
+    for (const Seen &x : std::as_const(*it))
+        if (x.holds && x.rec.id != asker && !m_node->banned(x.rec.id)) l << &x;
+    std::sort(l.begin(), l.end(), [](const Seen *a, const Seen *b) { return a->at > b->at; });
+    QList<PeerRec> out;
+    for (const Seen *x : std::as_const(l)) {
+        if (out.size() >= qsizetype(qMin<quint32>(want, 50))) break;
+        out << x->rec;
+    }
+    return out;
+}
+
+void Uploads::status(Up *u, bool full, bool brief, quint32 wantSources)
 {
     const SharedRoot *f = m_share->find(u->root);
     if (!u->x || !f) return;
     FileStatusMsg s;
+    if (wantSources) s.sources = sourcesFor(u->root, u->peer, wantSources);   // [ed3k-avail]
     if (full) {
         s.size = quint64(f->file.size);
         s.have = QByteArray();                                 // missing bits are 1: the complete file
@@ -761,7 +839,14 @@ void Uploads::message(const QByteArray &peer)
             if (m.have) u->have = *m.have;
             // 12.5: the slot and the entry go when it arrives, no hold (fourth fix round, 10: not at the stream's end)
             if (m.done) return drop(peer, MX_TT("Finished"), false);
-            if (m.wantSources) u->x->send(Msg::FileStatus, FileStatusMsg().encode());
+            // [ed3k-avail] 12.1: a later FileRequest is answered when it asks for sources, at most once per 10 min
+            noteAsker(peer, u->root, u->c, m);
+            const auto sent = m_sourcesSent.constFind(peer + u->root);
+            if (m.wantSources && (sent == m_sourcesSent.cend() || Node::now() - *sent >= 600 * Node::second())) {
+                FileStatusMsg s;
+                s.sources = sourcesFor(u->root, peer, m.wantSources);
+                u->x->send(Msg::FileStatus, s.encode());
+            }
             break;
         }
         case Msg::BlockRequest: {
@@ -1231,6 +1316,10 @@ void Uploads::tick()
         }
     }
     m_places.removeIf([t](const auto &it) { return it.value().until <= t; });
+    // [ed3k-avail] what source exchange keeps lasts an hour
+    for (auto &seen : m_seen) seen.removeIf([t](const auto &e) { return t - e.value().at > 3600 * Node::second(); });
+    m_seen.removeIf([](const auto &it) { return it.value().isEmpty(); });
+    m_sourcesSent.removeIf([t](const auto &it) { return t - it.value() >= 600 * Node::second(); });
     const qint64 minute = t / (60 * Node::second());
     m_valuesMinute.removeIf([minute](const auto &it) { return it.value().first != minute; });
     QList<QByteArray> readable;                                // files with a piece readable again: told (bug 7)

@@ -5,6 +5,7 @@
 #include <QtCore/QJsonDocument>
 #include <QtTest/QtTest>
 
+#include "core/engine/own_endpoints.h"   // [share-gnut]
 #include "core/network_manager.h"
 #include "core/search_manager.h"
 #include "engine_env.h"
@@ -143,6 +144,7 @@ private slots:
     void provisionalNeedsWholeFileHash();
     void indexOnlyHitsAlwaysAnswered();
     void gnutellaLyingTreeHashBanned();
+    void ownEndpointsNeverSources();   // [share-gnut] round 2
 };
 
 // One download, four sources in four states + a Kad search hit without an address: each source is a
@@ -672,6 +674,64 @@ void TstEngineSources::gnutellaLyingTreeHashBanned()
     }
     QVERIFY(liarBanned);
     QVERIFY(!honestBanned);
+}
+
+// [share-gnut] round 2: a source at one of our own endpoints (an address of this computer, loopback, the public
+// address a network reported; with a port we listen on or mapped) is never a row and never opened. The same
+// address with another port, and another address with our port, are sources.
+void TstEngineSources::ownEndpointsNeverSources()
+{
+    using engine::OwnEndpoints;
+    {   // the pieces
+        QString ip;
+        int port = 0;
+        QVERIFY(OwnEndpoints::parseEndpoint(QStringLiteral("[2001:db8::1]:6346"), &ip, &port));
+        QCOMPARE(ip, QStringLiteral("2001:db8::1"));
+        QVERIFY(!OwnEndpoints::parseEndpoint(QStringLiteral("alice"), &ip, &port));
+        QVERIFY(!OwnEndpoints::parseEndpoint(QStringLiteral("198.51.100.7:0"), &ip, &port));
+        test::FakePlugin p(Net::Ed3k, 0);
+        p.st.listenPort = 4000;
+        const OwnEndpoints::Snapshot sn = OwnEndpoints::snapshotOf({&p}, {QStringLiteral("192.0.2.10")});
+        QVERIFY(sn.has(QStringLiteral("192.0.2.10"), 4000));
+        QVERIFY(sn.has(QStringLiteral("::ffff:192.0.2.10"), 4000, true));
+        QVERIFY(sn.has(QStringLiteral("127.0.0.2"), 4000));
+        QVERIFY(!sn.has(QStringLiteral("192.0.2.11"), 4000));
+        QVERIFY(!sn.has(QStringLiteral("192.0.2.10"), 4001));
+    }
+    Env env(QStringLiteral("ownendpoints"));
+    auto *gn = env.addPlugin(Net::Gnutella, NetworkPlugin::CanFetchRanges);
+    gn->st.listenPort = 16346;
+    gn->st.externalAddress = QStringLiteral("198.51.100.7");   // as the network saw us
+    const QByteArray data = randomBytes(3 * 1000 * 1000, 431);
+    SourceConfig q;
+    q.data = data;
+    q.queuedMs = 600000;   // the rows stay, nothing finishes
+    const auto at = [&](const QString &name, const QString &address) {
+        SearchSource s = gn->addSource(QStringLiteral("gnut://%1/f").arg(address), q, name);
+        s.user.address = address;
+        return s;
+    };
+    const QList<SearchSource> all = {
+        at(QStringLiteral("hairpin"), QStringLiteral("198.51.100.7:16346")),   // our public address, our port
+        at(QStringLiteral("loop"), QStringLiteral("127.0.0.1:16346")),
+        at(QStringLiteral("otherport"), QStringLiteral("198.51.100.7:16347")),
+        at(QStringLiteral("otherhost"), QStringLiteral("198.51.100.8:16346")),
+    };
+    env.engineUp();
+    const QString id = env.engine->download(req(QStringLiteral("own.bin"), data, hashesOf(data, 1), all));
+    QTRY_VERIFY2_WITH_TIMEOUT(row(env.info(id), QStringLiteral("otherport")) && row(env.info(id), QStringLiteral("otherhost")),
+                              qPrintable(dump(env.info(id))), 5000);
+    // later: a network finds us again, as a found source
+    emit gn->sourcesFound(id, {at(QStringLiteral("later"), QStringLiteral("198.51.100.7:16346"))});
+    QTest::qWait(300);
+    const TransferInfo t = env.info(id);
+    qInfo("own endpoints: %s", qPrintable(dump(t)));
+    QVERIFY(!row(t, QStringLiteral("hairpin")));
+    QVERIFY(!row(t, QStringLiteral("loop")));
+    QVERIFY(!row(t, QStringLiteral("later")));
+    QCOMPARE(t.sourcesTotal, 2);
+    QVERIFY(!gn->source(QStringLiteral("gnut://198.51.100.7:16346/f")));
+    QVERIFY(!gn->source(QStringLiteral("gnut://127.0.0.1:16346/f")));
 }
 
 QTEST_GUILESS_MAIN(TstEngineSources)

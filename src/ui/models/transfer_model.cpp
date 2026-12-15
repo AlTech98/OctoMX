@@ -84,6 +84,13 @@ QString shownSourceStatus(const ShownText &st)
     return coreTextLines(st).replace(QLatin1Char('\n'), QStringLiteral(", "));
 }
 
+// [iss-48] issue 48: a BitTorrent upload row (one peer) says how fast that peer sends to us; the uploads of the other
+// networks know no such figure, their Down Speed stays the file's
+static bool peerSendsKnown(const TransferInfo &t)
+{
+    return t.isUpload && t.peer.net == Net::BitTorrent;
+}
+
 // [ui-e] the Network column: "BT+eD2k" for a file row, "eD2k", "OctoMX, DSL", "Kad network" ... for a source
 // [iss-10] issue #41: the networks of a download row. A torrent over I2P names I2P: "BT+I2P" on the open network and
 // over I2P, "I2P" only over I2P (the cell of a torrent client's Networks column: Public, I2P). spelled = the full
@@ -408,6 +415,8 @@ SortValue TransferModel::sortValue(const TransferInfo &t, int column) const
     case DFileDown: case DFileUp: case DSession: case DTotal: case DRatio: {   // [ui-l]
         if (m_uploads && column == DFileUp)   // [iss-1] this upload's own speed
             return number(running && t.rateUpBps > 0, t.rateUpBps);
+        if (m_uploads && column == DFileDown && peerSendsKnown(t))   // [iss-48] what this peer sends us
+            return number(t.rateDownBps > 0, t.rateDownBps);
         const auto it = m_traffic.constFind(t.id);
         if (it == m_traffic.cend())
             return {};
@@ -602,7 +611,8 @@ QVariant TransferModel::headerData(int section, Qt::Orientation o, int role) con
     }
     if (role == Qt::ToolTipRole) {   // [ui-l] of the header and of the entry in its menu
         switch (section) {
-        case DFileDown: return tr("How fast this file is downloaded now, from all networks together");
+        case DFileDown: return m_uploads ? tr("BitTorrent: how fast this user sends to us now. Other networks: how fast this file is downloaded now, from all networks together")   // [iss-48]
+                                         : tr("How fast this file is downloaded now, from all networks together");
         // [iss-1] a row of the uploads list is one upload to one user: its own speed (issue 25)
         case DFileUp: return m_uploads ? tr("How fast this upload goes now, to this user on this network")
                                        : tr("How fast this file is uploaded now, to everybody on all networks together");
@@ -694,6 +704,8 @@ QVariant TransferModel::data(const QModelIndex &i, int role) const
     if (m_uploads && i.column() == DFileUp && (role == Qt::DisplayRole || role == Qt::ToolTipRole))   // [iss-1]
         return role == Qt::DisplayRole && t.state == TransferState::Transferring && t.rateUpBps > 0 ? QVariant(fmt::rate(t.rateUpBps))
                                                                                                     : QVariant();
+    if (m_uploads && i.column() == DFileDown && peerSendsKnown(t) && (role == Qt::DisplayRole || role == Qt::ToolTipRole))   // [iss-48]
+        return role == Qt::DisplayRole && t.rateDownBps > 0 ? QVariant(fmt::rate(t.rateDownBps)) : QVariant();
     if (i.column() >= DFileDown && !isSourceRow(i) && (role == Qt::DisplayRole || role == Qt::ToolTipRole))   // [ui-l]
         return trafficData(t, i.column(), role);
     if (m_uploads)
@@ -846,6 +858,9 @@ QVariant TransferModel::fileData(const TransferInfo &t, int col, int role) const
             if (showsBar(t)) {
                 const QString line = piecebar::tipLine(t.done, t.size, t.pieceMap);
                 tip = plainTransferring(t) ? line : tip + QLatin1Char('\n') + line;
+                // [bar-1] what the parts of the bar mean, where it is a map with its progress line
+                if (!t.pieceMap.isEmpty() && fmt::percentInt(t.done, t.size) < 100)
+                    tip += QLatin1Char('\n') + piecebar::legendLine();
             }
             if (!t.isUpload && !t.torrentName.isEmpty())   // [bundle-1] the torrent this file is part of
                 tip += QLatin1Char('\n') + partOfTorrent(t);

@@ -66,6 +66,47 @@ struct KadCounters {
     quint64 lookups = 0;                                 // [kad-2] lookups started (every kind)
     quint64 udpTestLookups = 0;                          // [kad-3] lookups for UDP firewall testers started
     quint64 sparseResets = 0;                            // [kad-2] the sparse lookups back to 10 s / 60 s, not by a new contact
+    // [share-kad] buddy: searches started (each asks up to 11 nodes: buddyRequests), connects that failed at any stage,
+    // buddies found and lost
+    quint64 buddySearches = 0, buddyConnectFailures = 0, buddiesFound = 0, buddiesLost = 0;
+    // [share-kad] callbacks: relayed for the firewalled node we serve; from our buddy: taken, dropped, and the result of
+    // the connection we then made
+    quint64 callbacksRelayed = 0, callbacksTaken = 0, callbacksDropped = 0, callbackConnects = 0, callbackConnectFailures = 0;
+    // [share-kad] our store lookups that ended, those no node answered, the distinct nodes that answered (sum), files a
+    // keyword lookup could not carry (packet limits: they follow in the next one); store requests of others we refused
+    quint64 storesDone = 0, storesUnanswered = 0, storeNodes = 0, keywordFilesDeferred = 0, publishRefused = 0;
+    quint64 droppedFloodPublish = 0;   // [share-kad] of droppedFlood: PUBLISH_KEY_REQ / PUBLISH_SOURCE_REQ over the limit
+    quint64 storeStartsHeld = 0;       // [share-kad] store lookup turns that waited: their first nodes were at their KADEMLIA2_REQ limit
+};
+
+// [share-kad] where one shared file stands on Kad, as far as this node knows: the source entry (how to reach us, kept
+// 5 hours by the nodes that stored it) and the keyword entries (the file's words, kept 24 hours). The plugin hands it
+// out per file; times are wall clock seconds, 0 = never / not known.
+struct KadPublishState {
+    enum class Reason : quint8 {
+        None,               // published: a source entry is alive
+        PublishingOff,      // the setting kad/publish is off
+        NotConnected,       // Kad is not running or not connected
+        SelfLookupPending,  // the first lookup of our own ID has not ended (eMule publishes nothing before)
+        FirewalledNoBuddy,  // firewalled, no buddy and no direct callback: nobody could reach us (eMule: nothing published)
+        BuddyLost,          // as above, and the last entry named a buddy that is gone
+        WaitingForTurn,     // allowed, not alive now: queued for its store lookup
+        Publishing,         // its store lookup runs now
+        NoHashOrName,       // no ed2k hash, size 0 or no name: not a Kad file
+        NotShared           // not in the list the node publishes
+    };
+    enum class Via : quint8 { None, Open, DirectCallback, Buddy };
+    bool published = false;          // a source entry is alive: stored, not expired, and it still says how to reach us
+    qint64 storedAt = 0;             // the last store of the source that a node answered (first answer)
+    int nodes = 0;                   // distinct nodes (by address) that answered that store
+    Via via = Via::None;             // what that entry says: open, direct UDP callback, or through a buddy
+    qint64 expiresAt = 0;            // storedAt + 5 h
+    qint64 dueAt = 0;                // when the source is stored again (0: as soon as it is allowed and its turn comes)
+    int keywords = 0;                // the file's keywords
+    int keywordsAlive = 0;           // of them, stored with this file and not expired
+    qint64 keywordsStoredAt = 0;     // the oldest store among the alive ones
+    qint64 keywordsExpireAt = 0;     // the first of them to expire
+    Reason reason = Reason::NotShared;
 };
 
 class KadHost {
@@ -93,6 +134,8 @@ public:
     virtual bool kadRelayCallback(const QByteArray &checkWire, const QByteArray &fileWire, quint32 requesterHostIp, quint16 requesterTcpPort)
     { Q_UNUSED(checkWire) Q_UNUSED(fileWire) Q_UNUSED(requesterHostIp) Q_UNUSED(requesterTcpPort) return false; }
     virtual bool kadHasServedBuddy() const { return false; }
+    // [share-ed2k] 1c a file we serve though it is not in the shared list: one still downloading
+    virtual bool kadServesFile(const QByteArray &ed2kHash) const { Q_UNUSED(ed2kHash) return false; }
 };
 
 class KadNode : public QObject, public LookupHost {
@@ -169,6 +212,7 @@ public:
     // ---- searches
     bool search(const mx::SearchQuery &q, QString *error = nullptr);
     void cancelSearch(quint32 queryId);
+    void searchFull(quint32 queryId);   // [search-1] NetworkPlugin::searchFull
     void findSources(const QString &downloadId, const QByteArray &ed2kHash, qint64 size, const QString &name);
     void stopFindSources(const QString &downloadId);
     void setSharedFiles(const QList<mx::SharedFile> &files);
@@ -185,6 +229,12 @@ public:
     bool firewallKnown() const;
     bool buddySearchFailed() const { return m_buddySearchFailed; }
     QList<mx::MemoryUse> memoryUse() const;   // [iss-11]
+    // [share-kad] per file: published where, or why not (kad_node.h KadPublishState)
+    KadPublishState publishState(const mx::SharedFile &f) const;
+    bool savePublishState();                  // kadpublish.dat in the data dir (also every 10 min and at stop)
+    int buddyOffersWaiting() const { return int(m_buddyOffers.size()); }
+    KadId lastBuddySearchTarget() const { return m_lastBuddyTarget; }
+    int runningStoreLookups(bool keywords) const;   // not counting those that stopped and only wait to be removed
 
     // ---- TCP-side events (via the host)
     // [kad-2] theirConnection: the ACK came on a connection the tester opened to us (only that one proves our port)
@@ -194,6 +244,12 @@ public:
     void onUdpFirewallCheckFailed(quint32 ed2kIp);
     void buddyConnected(quint32 ed2kIp, quint16 udpPort);
     void buddyLost();
+    // [share-kad] the connection to an offered buddy failed (refused, not made, closed before the handshake): logged,
+    // counted, and the next offer of the search is tried
+    void buddyConnectFailed(quint32 ed2kIp, const QString &why);
+    // [share-kad] callbacks, for the counters (the TCP side lives in the plugin)
+    enum class CallbackEvent { Relayed, Taken, Dropped, Connected, ConnectFailed };
+    void noteCallback(CallbackEvent e);
     // OP_CALLBACK from our buddy: is it for us and for a file we have?
     bool checkCallback(const QByteArray &checkWire, const QByteArray &fileWire) const;
     // download from a firewalled source: ask its buddy to make it connect to us
@@ -211,6 +267,7 @@ signals:
     void sourcesFound(const QString &downloadId, const QByteArray &fileHash, const QList<mx::ed2k::kad::KadSource> &sources);
     void statusChanged();
     void logMessage(const QString &text);
+    void debugMessage(const QString &text);   // [share-kad] one line per store lookup (debug level: thousands an hour)
     void incomingSearches(int count);   // [engine-3] keyword search requests we answered (SPM figure)
 
 private:
@@ -230,6 +287,10 @@ private:
     // tracking
     void trackOut(quint32 ip, quint8 opcode);
     bool onOutTrackList(quint32 ip, quint8 opcode, bool remove = true);
+    // [share-kad] may one more request of this kind go to this node now? Never more in 60 s than an eMule or aMule
+    // receiver takes from one IP (PacketTracking.cpp): it drops the rest and bans at five times the number
+    bool outAllowed(quint32 ip, quint8 opcode, int count = 1) const;
+    bool storeStartFits(const KadId &target) const;   // [share-kad]
     bool inFloodAllowed(quint32 ip, quint8 opcode);
     bool takeToken();
 
@@ -267,8 +328,48 @@ private:
     void publishTick(qint64 now);
     void sourceSearchTick(qint64 now);
     void firewallTick(qint64 now);
+    void buddyTick(qint64 now);
     void udpFwQueryNext();
     TagList keywordTagsFor(const mx::SharedFile &f, quint8 targetVersion) const;
+
+    // [share-kad] publishing state
+    struct Reach { quint8 via = 0; quint32 ip = 0; quint16 port = 0; };   // via: KadPublishState::Via
+    Reach currentReach() const;
+    struct SrcPub {                   // per ed2k hash: the source entry
+        qint64 storedAt = 0;          // first answer of the last store that got one
+        quint16 nodes = 0;            // distinct nodes that answered it
+        Reach reach;                  // what that entry says
+        qint64 lastTry = 0;           // the last store lookup's start (order: the longest waiting first)
+        qint64 next = 0;              // an alive entry is stored again at (before it expires)
+        qint64 retryAt = 0;           // not alive: the last store got no answer, tried again at
+    };
+    struct KwPub {                    // per keyword target: the files stored under it
+        QHash<QByteArray, qint64> fileStoredAt;   // ed2k hash -> first answer of the lookup that carried it
+        qint64 lastTry = 0, next = 0;
+        quint16 nodes = 0;            // distinct nodes that answered its last store
+    };
+    bool srcAlive(const SrcPub &s, qint64 now) const;
+    bool kwFileAlive(const KwPub &k, const QByteArray &file, qint64 now) const;
+    QList<QByteArray> kwDueFiles(const KadId &target, qint64 now, int max) const;
+    struct StoreJob {                 // one running store lookup
+        QByteArray file;              // StoreFile: ed2k hash
+        QList<QByteArray> payloads[2];    // StoreKeyword: PUBLISH_KEY_REQ payloads (without, with AICH), built once
+        QList<QByteArray> carried[2];     // the files those payloads carry
+        bool built[2] = {false, false};
+        QSet<quint32> asked, answered;    // node addresses (host order)
+        QHash<quint32, int> askedCls;     // StoreKeyword: which payloads a node got
+        int reached = 0;                  // nodes in reach (within the tolerance), asked or not (our flood limit)
+        qint64 started = 0, firstAnswer = 0;
+        Reach reach;
+    };
+    void buildKeywordPackets(Lookup &l, StoreJob &j, int cls);
+    void storeFinished(Lookup &l, qint64 now);
+    void loadPublishState();
+    void publishSummaryTick(qint64 now);
+    // [share-kad] buddy search
+    KadId nextBuddyTarget();
+    void tryNextBuddyOffer(qint64 now);
+    int buddyRequestsLastHour(qint64 now) const;
 
     // persistence
     void loadPrefs();
@@ -339,6 +440,7 @@ private:
     struct InTrack { int count = 0; qint64 firstMs = 0; };
     QHash<quint64, InTrack> m_inTrack;    // (ip << 8 | opcode) -> counter
     QHash<quint32, qint64> m_banned;      // host ip -> until ms
+    QHash<quint64, QList<qint64>> m_floodOut;   // [share-kad] (ip << 8 | opcode) -> send times (ms) of the last 61 s
     qint64 m_lastInCleanup = 0;
     double m_tokens = 0;
     qint64 m_tokenMs = 0;
@@ -373,18 +475,35 @@ private:
     QHash<QString, Download> m_downloads;
 
     // publishing
-    struct PubKeyword { QString word; KadId target; QList<QByteArray> files; int rotate = 0; qint64 next = 0; };
+    struct PubKeyword { QString word; KadId target; QList<QByteArray> files; };
     QHash<KadId, PubKeyword> m_keywords;
-    QList<KadId> m_keywordOrder;
-    int m_keywordCursor = 0;
     QHash<QByteArray, mx::SharedFile> m_shared;     // ed2k hash -> file
-    // [iss-11] keywords / files a node stored (PUBLISH_RES), with the time (s): an entry counts until it expires
-    // (24 h keywords, 5 h sources); firewalled source entries name the buddy and go with it (M2)
-    QHash<KadId, qint64> m_storedKeywords;
-    QHash<KadId, qint64> m_storedSources;                    // [iss-11] files a node stored as a source (PUBLISH_RES)
-    QHash<QByteArray, qint64> m_nextSrcPublish;     // ed2k hash -> s
-    QList<QByteArray> m_sharedOrder;
-    int m_srcCursor = 0;
+    // [share-kad] what nodes stored (kept across restarts in kadpublish.dat): per file its source entry, per keyword
+    // the files stored under it. Replaces the session-only m_storedSources / m_storedKeywords / m_nextSrcPublish of
+    // [iss-11]; an entry counts while it lives (5 h sources, 24 h keywords) and, for a source, while it still says how
+    // to reach us (another buddy, our address or open / firewalled changed: not alive)
+    QHash<QByteArray, SrcPub> m_srcPub;
+    QHash<KadId, KwPub> m_kwPub;
+    QHash<quint32, StoreJob> m_storeJobs;           // lookup id -> its store job
+    bool m_pubDirty = false;
+    qint64 m_nextPubSave = 0;
+    bool m_lastGateOpen = true;                     // [share-kad] for the "publishing held / resumed" lines
+    bool m_sourceFirst = false;                     // [share-kad] publishTick: the kind of store lookup that did not start last
+    qint64 m_nextSummary = 0;
+    KadCounters m_summaryMark;                      // the counters at the last summary line
+    // [share-kad] buddy search: the series since the last buddy (the first search at ~ID as eMule, then other
+    // regions), the requests of the last hour, when each node was asked, the offers waiting for their turn
+    int m_buddySeries = 0;
+    QSet<quint8> m_buddyRegions;                    // first bytes of the targets asked in this series
+    KadId m_lastBuddyTarget;
+    QList<qint64> m_buddyReqTimes;                  // ms
+    QHash<quint32, qint64> m_buddyAsked;            // host ip -> ms
+    struct BuddyOffer { quint32 ed2kIp = 0; quint16 tcpPort = 0, udpPort = 0; QByteArray userHash; quint8 crypt = 0; qint64 at = 0; };
+    QList<BuddyOffer> m_buddyOffers;
+    bool m_buddyConnectPending = false;
+    quint32 m_buddyConnectIp = 0;
+    qint64 m_buddyConnectSince = 0;
+    bool m_buddyWasLost = false;                    // the last buddy went (for KadPublishState::BuddyLost)
 };
 
 } // namespace mx::ed2k::kad

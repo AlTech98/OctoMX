@@ -339,6 +339,39 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(called, 15000);
         QCOMPARE(relay.n->punchesForTests(), 1);        // nor does the next dial
     }
+    // [ed3k-avail] the ed3k authors' finding 4 on 6.02 (5.6): a relay's BUSY without retry_after holds it 60 s, not 1 s
+    // (Node::second() of 100 ms: 60 s are 6 s)
+    void relayBusyWithoutRetryHolds60s()
+    {
+        Node::setSecondForTests(100);
+        IndexNode relay;
+        relay.n->busyPunchesForTests(0);
+        Node::Options o;
+        o.network = kNet;
+        Node n(Identity::generate(), o);
+        auto *s = new QUdpSocket;
+        QVERIFY(s->bind(QHostAddress::LocalHost, 0));
+        n.start(s);
+        PeerAddr p;
+        p.id = randomBytes(16);
+        p.relays = {relay.contact};
+        bool called = false;
+        n.reach(p, [&](QuicConn *) { called = true; }, 3000);
+        QTRY_VERIFY_WITH_TIMEOUT(called, 15000);
+        QCOMPARE(relay.n->punchesForTests(), 1);
+        n.localSignal();                                // its dial marks gone, the relay's BUSY stays
+        QTest::qWait(2000);                             // 20 s here: past the 1 s of 6.02
+        called = false;
+        n.reach(p, [&](QuicConn *) { called = true; }, 3000);
+        QTRY_VERIFY_WITH_TIMEOUT(called, 15000);
+        QCOMPARE(relay.n->punchesForTests(), 1);        // still held
+        QTest::qWait(5000);                             // past the 60 s
+        n.localSignal();
+        called = false;
+        n.reach(p, [&](QuicConn *) { called = true; }, 3000);
+        QTRY_VERIFY_WITH_TIMEOUT(called, 15000);
+        QCOMPARE(relay.n->punchesForTests(), 2);        // asked again
+    }
     // third audit, transport 2 (9.5 step 4): a PROBE counts only with the nonce of the punch running, and only before
     // its answer or <= 5 s after; one PROBE source per family and punch. Seconds scaled: 8 s = 2 s, 5 s = 1.25 s
     void probeWindowPerPunch()

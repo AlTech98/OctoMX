@@ -11,6 +11,7 @@
 #include <QtCore/QObject>
 #include "mx/diagnostics.h"
 #include "mx/trackers.h"
+#include "mx/publish_info.h"
 #include "mx/types.h"
 #include "mx/ui_text.h"
 
@@ -137,7 +138,21 @@ public:
     // source (empty = everything that matched arrived, as far as the sources tell). Kept while the
     // search is open, also after stopSearch().
     virtual QList<SearchCut> searchCuts(quint32 id) const { Q_UNUSED(id) return {}; }
+    // [parent-files] the file list of a torrent a row comes from, whatever the search holds: from what is known (the
+    // searches, the lists fetched before, the torrents of the BitTorrent network), the .torrent of a web index, Rats
+    // and other users, and (ask.swarm is ignored: the core decides) the BitTorrent swarm. Returns a ticket (0: this core
+    // cannot); then torrentFilesProgress (what is asked now, again when it changes), and exactly one of
+    // torrentFilesReady / torrentFilesFailed, unless cancelTorrentFiles(ticket) came first.
+    virtual quint32 fetchTorrentFiles(const TorrentFilesAsk &ask) { Q_UNUSED(ask) return 0; }
+    virtual void cancelTorrentFiles(quint32 ticket) { Q_UNUSED(ticket) }
+    // [parent-files] the file list of this torrent (v1 info hash or the first 20 bytes of a v2 one) if it is known now,
+    // without asking anyone (empty: not known)
+    virtual QList<BundleFile> knownTorrentFiles(const QByteArray &id) const { Q_UNUSED(id) return {}; }
 signals:
+    // [parent-files] answers to fetchTorrentFiles(): asked = one line per source asked now (shown in the window)
+    void torrentFilesProgress(quint32 ticket, const QStringList &asked);
+    void torrentFilesReady(quint32 ticket, const QString &name, const QList<mx::BundleFile> &files);
+    void torrentFilesFailed(quint32 ticket, const QString &reason);
     void searchCutsChanged(quint32 id);                      // [iss-2] searchCuts(id) changed
     // A hit is new or was updated (more sources merged in). Identified by (queryId, key).
     void hitsChanged(quint32 id, const QList<mx::SearchHit> &addedOrUpdated);
@@ -159,7 +174,8 @@ public:
     using QObject::QObject;
     // Starts (or joins, if the same file is already downloading) a download. Returns transfer id.
     virtual QString download(const DownloadRequest &req) = 0;
-    virtual QString downloadHit(const SearchHit &hit, const QString &saveDir = QString()) = 0;
+    // [ask-files] askFiles: as DownloadRequest::askFiles (the window's requests)
+    virtual QString downloadHit(const SearchHit &hit, const QString &saveDir = QString(), bool askFiles = false) = 0;
     virtual QString downloadUri(const QString &uri, const QString &saveDir = QString()) = 0;
     virtual QList<TransferInfo> downloads() const = 0;
     virtual QList<TransferInfo> uploads() const = 0;
@@ -180,6 +196,16 @@ public:
     // before are added to it (a finished download downloads again, a download of one file of the torrent becomes the
     // torrent's row); files that are no longer wanted keep what they have, and one that holds nothing goes from the disk
     virtual void setWantedFiles(const QString &id, const QList<int> &indexes) = 0;
+    // [after-files] after setWantedFiles: the files it does not want that are complete go from the disk too (Select
+    // Files, its tick box), at once for a finished row, when it completes otherwise. The incomplete ones of its own go
+    // anyway when the row completes. Never a file that was on the disk before the download
+    // [after2] `shown`: size and time of each unwanted file when the window showed it (unwantedFileStamps); a complete
+    // file goes only when it is still so, of the torrent's size and with the torrent's content
+    virtual void dropCompleteUnwanted(const QString &id, const QHash<int, QPair<qint64, qint64>> &shown) { Q_UNUSED(id) Q_UNUSED(shown) }
+    virtual QHash<int, QPair<qint64, qint64>> unwantedFileStamps(const QString &id) const { Q_UNUSED(id) return {}; }
+    // [after-files] the torrent of several files a file or folder on the disk came from (Shared Files, Other Files Of This
+    // Torrent...): its row when it is in the list, else what was stored when its row completed or left the list
+    virtual TorrentOrigin torrentOfPath(const QString &path) const { Q_UNUSED(path) return {}; }
     virtual void openFile(const QString &id) = 0;             // launch with the OS handler
     virtual void openFolder(const QString &id) = 0;
     virtual QString incomingDir() const = 0;
@@ -250,6 +276,14 @@ public:
     // What the download has on disk now (what FileRemoval::Trash would remove, what always stays).
     // Default: nothing known (known = false), so an old core never deletes anything.
     virtual DownloadDiskInfo diskInfo(const QString &id) const { Q_UNUSED(id) return {}; }
+    // [iss-47] round 3: the info-hash of the torrent a shared file is seeded as now (bt/seedLibrary; not while that
+    // torrent is paused, its file not shared or its folder away), for Shared Files' Copy Torrent Magnet Link. Empty: none
+    virtual QByteArray librarySeedOf(const QString &path) const { Q_UNUSED(path) return {}; }
+    // [iss-51] Force Reannounce of a download that is a torrent: its trackers (each once its minimum interval is over)
+    // and the DHT are asked for peers now; downloadNotice says what was done. canForceReannounce: false while it is not
+    // a torrent that runs (*why for the tool tip; empty: it is not a torrent at all)
+    virtual bool canForceReannounce(const QString &id, QString *why = nullptr) const { Q_UNUSED(id) Q_UNUSED(why) return false; }
+    virtual void forceReannounce(const QString &id) { Q_UNUSED(id) }
     // Remove the download from the list; a running one is stopped first.
     //   Keep: a finished file stays where it is; partial data stays on disk with what is known about
     //     it, so Load Incomplete (partialFiles(): kept = true), the "matches incomplete local file"
@@ -352,6 +386,11 @@ signals:
     void downloadTrackers(const QString &id, const mx::TorrentTrackers &trackers);   // [trk-1] answer to requestTrackers()
     // [iss-12] the outcome of renameDownload(): ok, or why nothing changed (also in downloadNotice)
     void downloadRenamed(const QString &id, bool ok, const QString &text);
+    // [ask-files] the user is to choose the files of this torrent download (DownloadRequest::askFiles): its file list
+    // came and it waits (TransferInfo::chooseFiles 2), or a request for the whole torrent would add files to a
+    // download of it (`proposed`: the files it would want then; the download goes on as it was until the choice).
+    // The answer is setWantedFiles(id, ...); for a waiting download nothing else starts it
+    void filesToChoose(const QString &id, const QList<int> &proposed);
 };
 
 // ---------------------------------------------------------------- shared files page
@@ -390,10 +429,22 @@ public:
     // users browse or find update at once. Not an exclusion: a new file at the same place is shared
     // again. Default: rescan().
     virtual void forgetPaths(const QStringList &paths) { Q_UNUSED(paths) rescan(); }
+    // [pubview] where a shared file is really published (mx/publish_info.h): one entry per network that serves
+    // files, in the order of Net. Cheap (asks each network about this one file); call it for the rows on the
+    // screen. Empty: not a shared file, or the core cannot tell.
+    virtual QList<PublishInfo> publishInfo(const QString &path) const { Q_UNUSED(path) return {}; }
+    // [pubview] a folder and everything below it: per network, how many files are in each state. Returns what is
+    // counted already (possibly from a few seconds ago, empty the first time) and starts a new count when the
+    // last one is older than a few seconds; the count runs in small steps, never one pass over all files on the
+    // window's thread, and publishTotalsReady(folder) says when it is there.
+    virtual QList<PublishTotals> folderPublishInfo(const QString &folder) const { Q_UNUSED(folder) return {}; }
+    // [pubview] when the totals folderPublishInfo() gives now were counted (invalid: none yet)
+    virtual QDateTime folderPublishCountedAt(const QString &folder) const { Q_UNUSED(folder) return {}; }
 signals:
     void foldersChanged();
     void filesChanged();
     void scanProgress(int done, int total, const QString &currentFile);
+    void publishTotalsReady(const QString &folder);   // [pubview] a count of folderPublishInfo() is complete
 };
 
 // ---------------------------------------------------------------- chat page
@@ -505,6 +556,8 @@ public:
     virtual void checkPortsOnline() {}
     // The one-sentence diagnosis of a download (empty = nothing to say); also in TransferInfo::diagnosis.
     virtual QString downloadDiagnosis(const QString &transferId) const { Q_UNUSED(transferId) return QString(); }
+    // [fw-ui] the connected networks that others cannot reach from the internet (empty: none, or not known)
+    virtual QList<ReachNote> reachNotes() const { return {}; }
 signals:
     void reportChanged();                                    // <= 1/s
     void testProgress(int percent, const QString &step);

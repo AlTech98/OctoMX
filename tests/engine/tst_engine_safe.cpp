@@ -319,7 +319,15 @@ void TstEngineSafe::checkAfterUncleanStop()
         env.engine->pause(id);
         QVERIFY(env.waitState(id, TransferState::Paused, 5000));
     }
+    const qint64 doneBeforeCrash = env.info(id).done;
     env.engineDown(false);   // a crash
+    const QVariantMap rec = QCborValue::fromCbor(storedRecord(env.db.get(), id).engineState).toVariant().toMap();
+    const engine::RangeSet recVerified = engine::RangeSet::fromVariant(rec.value(QStringLiteral("verified")).toList());
+    const engine::RangeSet recHeld = engine::RangeSet::fromVariant(rec.value(QStringLiteral("held")).toList());
+    // [rare-604] the source goes on between the look at the record and the crash: a third part may be verified and
+    // recorded too (a loaded machine), so the check is measured against what was recorded at the crash
+    qInfo("before the crash: done %lld; recorded: verified %lld, held %lld", doneBeforeCrash, recVerified.total(), recHeld.total());
+    QVERIFY(recVerified.contains(P, 2 * P));
     corruptAt(env.root + QStringLiteral("/incomplete/") + id + QStringLiteral(".part"), P + 1000);   // part 1, recorded verified
     const qint64 servedBefore = served(ed);
     env.engineUp();
@@ -333,7 +341,7 @@ void TstEngineSafe::checkAfterUncleanStop()
         QTest::qWait(1500);
         QCOMPARE(env.info(id).state, TransferState::Paused);
         QCOMPARE(served(ed), servedBefore);   // nothing fetched while paused
-        QVERIFY(env.info(id).done < 2 * P);    // the lost part is no longer counted
+        QCOMPARE(env.info(id).done, recVerified.total() - P);   // the lost part is no longer counted, the rest of the record is
         env.engine->resume(id);
     }
     QVERIFY2(env.waitDone(id, 60000), qPrintable(env.info(id).statusText));

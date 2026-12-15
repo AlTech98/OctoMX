@@ -703,6 +703,8 @@ private slots:
         QCOMPARE(s.primary, 5);
         QCOMPARE(s.sources, 7);
         QCOMPARE(s.searchesPerMinute, 5);
+        QCOMPARE(env.nm->status(a->net()).searchesPerMinute, 3);   // [res-1] per network too
+        QCOMPARE(env.nm->status(b->net()).searchesPerMinute, 2);
         QCOMPARE(s.ownSearchesPerMinute, 2);
         QCOMPARE(s.networksOnline, 2);
         QCOMPARE(s.networksEnabled, 2);

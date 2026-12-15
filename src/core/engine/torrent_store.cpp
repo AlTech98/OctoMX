@@ -54,11 +54,19 @@ Range TorrentStore::fileSpan(int file) const
     return Range(f.offset, f.offset + f.size);
 }
 
+// a pad file's path, with libtorrent's separators ('\\' on Windows); no copy of the path: asked for every file of a piece
+bool TorrentStore::padPath(const QString &p)
+{
+    const auto sep = [&p](qsizetype i) { return p.at(i) == QLatin1Char('/') || p.at(i) == QLatin1Char('\\'); };
+    for (qsizetype at = p.indexOf(QLatin1String(".pad")); at >= 0; at = p.indexOf(QLatin1String(".pad"), at + 1))
+        if ((at == 0 || sep(at - 1)) && at + 4 < p.size() && sep(at + 4)) return true;
+    return false;
+}
+
 bool TorrentStore::isPadFile(int file) const
 {
     if (file < 0 || file >= m_snap.files.size()) return false;
-    const QString &p = m_snap.files.at(file).path;
-    return p.startsWith(QLatin1String(".pad/")) || p.contains(QLatin1String("/.pad/"));
+    return padPath(m_snap.files.at(file).path);
 }
 
 Range TorrentStore::pieceRange(int p) const
@@ -132,7 +140,8 @@ void TorrentStore::plan(const QList<Lane> &lanes, qint64 nowMs)
     for (int p = 0; p < m_snap.numPieces; ++p)
         if (!m_snap.have.testBit(p) && pieceWanted(p)) ++missing;
     if (missing == 0) return;
-    const bool btHasPeers = (m_snap.peers + m_snap.seeds) > 0;
+    // [rare-604] a torrent that receives payload has peers, counted or not (one that came and went between two snapshots)
+    const bool btHasPeers = (m_snap.peers + m_snap.seeds) > 0 || m_snap.rateDownBps > 0;
     const int shareCap = btHasPeers ? qMax(1, int(std::ceil(m_tuning->maxReservedShare * missing))) : missing;
     const qint64 assumed = rate > 0 ? rate : qint64(ready) * 256 * 1024;
     const int horizon = int(qMax<qint64>(2LL * ready, assumed * m_tuning->reserveHorizonSec / qMax<qint64>(1, L)));
@@ -405,7 +414,7 @@ void TorrentStore::mapOf(const TorrentSnapshot &sn, const QSet<int> &moving, int
     if (payload <= 0) payload = L * n;
     QList<Range> spans;
     for (const TorrentFile &f : sn.files) {
-        const bool pad = f.path.startsWith(QLatin1String(".pad/")) || f.path.contains(QLatin1String("/.pad/"));
+        const bool pad = TorrentStore::padPath(f.path);
         if (f.priority > 0 && !pad && f.size > 0) spans << Range(f.offset, f.offset + f.size);
     }
     if (sn.files.isEmpty()) spans << Range(0, payload);

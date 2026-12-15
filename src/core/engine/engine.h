@@ -95,7 +95,7 @@ public:
 
     // ---- TransferService (download half)
     QString download(const DownloadRequest &req) override;
-    QString downloadHit(const SearchHit &hit, const QString &saveDir = QString()) override;
+    QString downloadHit(const SearchHit &hit, const QString &saveDir = QString(), bool askFiles = false) override;
     QString downloadUri(const QString &uri, const QString &saveDir = QString()) override;
     QList<TransferInfo> downloads() const override;
     TransferInfo transfer(const QString &id) const override;
@@ -108,6 +108,9 @@ public:
     void setPriority(const QString &id, int priority) override;
     void clearCompleted() override;
     void setWantedFiles(const QString &id, const QList<int> &indexes) override;
+    void dropCompleteUnwanted(const QString &id, const QHash<int, QPair<qint64, qint64>> &shown) override;   // [after-files]
+    QHash<int, QPair<qint64, qint64>> unwantedFileStamps(const QString &id) const override;   // [after2]
+    TorrentOrigin torrentOfPath(const QString &path) const override;   // [after-files]
     void openFile(const QString &id) override;
     void openFolder(const QString &id) override;
     QString incomingDir() const override;
@@ -123,6 +126,9 @@ public:
     QList<PartialFile> partialFiles() const override;
     // [ui-j] removing a download, keeping or deleting its file
     DownloadDiskInfo diskInfo(const QString &id) const override;
+    QByteArray librarySeedOf(const QString &path) const override;   // [iss-47] round 3
+    bool canForceReannounce(const QString &id, QString *why = nullptr) const override;   // [iss-51]
+    void forceReannounce(const QString &id) override;
     // [api-2] a download that is finishing has exactly two outcomes, decided here: in its final check
     // the check is cancelled (a short wait for the hashing to stop, kRemoveCheckWaitMs) and it is removed
     // as a partial download; in its move to the target folder the move is never cut and the removal runs
@@ -161,6 +167,10 @@ public:
     engine::Tuning tuning() const;
     // Per-download internals: store kind, verified bytes per network, injected pieces, strikes...
     QVariantMap debugInfo(const QString &id) const;
+    // [load-604] the window thread's time per job of the engine's tick since the last reset: name -> runs, totalNs,
+    // maxNs (rows, checks, nameSearches, partials, offered, torrents, flush, tick; and rowOffered,
+    // rowInfo: the two parts of every row's emission, inside offered and flush)
+    QVariantMap jobCosts(bool reset = false);
     QString incompleteDir() const override;
     // [diag-1] Connection Test: counters per unfinished download, and the sentence it derived
     // (lands in TransferInfo::diagnosis; emits transferChanged when it changed)
@@ -187,14 +197,19 @@ signals:
     // that stay on the disk (Keep: its data and what it did not create; Trash / Delete: what it did not
     // create); inPlaceFile: removed as a partial download that was resumed in place from that file.
     void downloadRemoved(const QString &id, bool finished, const QStringList &kept, const QString &inPlaceFile);
+    // [iss-47] round 3: the shared files that are seeded as torrents right now (the torrent runs: not paused, its
+    // file shared and there), path -> info-hash, whenever that changes; the networks that tell others the torrent
+    // of a file they offer (the OctoMX network) read it
+    void librarySeedsChanged(const QHash<QString, QByteArray> &seeds);
 
 private slots:
     void onUrlTorrentAdded(const QString &url, const QString &id);
     void onUrlTorrentFailed(const QString &url, const QString &error);
     void onSeedReady(const QString &path, const QString &id);
+    void onSeedRestored(const QString &path, const QString &id);   // [pubview] B2
 
 private:
-    QString downloadHitRequest(const SearchHit &hit, const QString &saveDir);
+    QString downloadHitRequest(const SearchHit &hit, const QString &saveDir, bool askFiles);
     struct Private;
     std::unique_ptr<Private> d;
 };

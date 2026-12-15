@@ -9,24 +9,28 @@
 #include "../ed2k_plugin_impl.h"
 #include "../ed2k_server.h"
 #include "../ed2k_upload.h"
+#include "../ed2k_util.h"
 
 #include <QtCore/QDateTime>
 #include <QtCore/QDir>
+#include <QtCore/QPointer>
 #include <QtCore/QRegularExpression>
 #include <QtNetwork/QHostAddress>
 #include <QtNetwork/QHostInfo>
 
 #include "mx/log_text.h"
 #include "mx/net_policy.h"
+#include "mx/settings_keys.h"
 #include "mx/ui_text.h"
 #include <QtNetwork/QNetworkAccessManager>
 #include <QtNetwork/QNetworkReply>
 
 namespace mx::ed2k::kad {
 
+// [small-604] #56 over https (the same file as over http until 6.02; 2026-12-15: v2, 195 contacts, renewed daily).
+// www.alldivx.de/nodes/nodes.dat is no fallback any more: it answers, but the file dates from 31 March 2011
 static const char *const kDefaultNodesUrls[] = {
-    "http://upd.emule-security.org/nodes.dat",   // checked live 2026-11-20 (v2, 175 contacts)
-    "http://www.alldivx.de/nodes/nodes.dat",     // checked live 2026-11-20 (v2, 200 contacts)
+    "https://upd.emule-security.org/nodes.dat",
 };
 
 KadPlugin::KadPlugin(std::shared_ptr<Ed2kCore> core, QObject *parent) : mx::NetworkPlugin(parent), m_core(std::move(core))
@@ -118,7 +122,10 @@ void KadPlugin::start()
         connect(m_node.get(), &KadNode::searchDone, this, &NetworkPlugin::searchDone);
         connect(m_node.get(), &KadNode::sourcesFound, this, &KadPlugin::onSources);
         connect(m_node.get(), &KadNode::logMessage, this, &NetworkPlugin::logMessage);
-        connect(m_node.get(), &KadNode::incomingSearches, this, &NetworkPlugin::incomingSearches);   // [engine-3]
+        // [res-1] KadNode::incomingSearches (keyword requests answered from the index this node keeps for the network,
+        // not from our files) is not the "spm" figure: a Kad search for our files is answered by other nodes
+        // [share-kad] the per-lookup store lines: debug only (QT_LOGGING_RULES="mx.ed2k.debug=true")
+        connect(m_node.get(), &KadNode::debugMessage, this, [](const QString &t) { qCDebug(lcEd2k).noquote() << "Kad:" << t; });
         connect(m_node.get(), &KadNode::statusChanged, this, [this] { syncState(); emit statusChanged(status()); });
     }
     m_core->caps().kadPort = m_core->udpLocalPort();
@@ -334,16 +341,26 @@ mx::PluginDiagnostics KadPlugin::diagnostics() const
     d.dhtReplies = int(qMin<quint64>(m_node->counters().packetsIn, 0x7fffffff));
     d.items << mx::DiagItem{QStringLiteral("kad.buddy"), MX_TT("Buddy"), mx::DiagLevel::Ok,
                             m_node->hasBuddy() ? MX_TT("Yes") : MX_TT("No"),
-                            m_node->firewalled() ? MX_TT("firewalled users need one to be reached") : MX_TT("not needed"), mx::TypedText()};
+                            // [share-kad] searches (lookups) and requests (nodes asked) apart; failed connects counted
+                            m_node->firewalled() ? MX_TT("firewalled users need one to be reached; searches %1, requests %2, offers %3, connects failed %4")
+                                                       .num(qint64(m_node->counters().buddySearches)).num(qint64(m_node->counters().buddyRequests))
+                                                       .num(qint64(m_node->counters().buddyOffers)).num(qint64(m_node->counters().buddyConnectFailures))
+                                                 : MX_TT("not needed"), mx::TypedText()};
     // [iss-11] how far publishing is, and what runs: for a firewalled user everything hangs on the buddy
     // [lang-1] numbers as numbers; the lookup kinds are protocol names (as they are)
     const QString lookups = m_node->lookupSummary();
-    d.items << mx::DiagItem{QStringLiteral("kad.publish"), MX_TT("Published"), mx::DiagLevel::Ok,
+    // [share-kad] firewalled without a buddy (and no direct callback) nothing is published, as in eMule: the row says so
+    // first, and a found keyword entry from before is no way to us
+    const bool waitsForBuddy = m_node->publishWaitsForBuddy() && m_node->sharedFileCount() > 0;
+    d.items << mx::DiagItem{QStringLiteral("kad.publish"), MX_TT("Published"), waitsForBuddy ? mx::DiagLevel::Limited : mx::DiagLevel::Ok,
                             MX_TT("%1, %2").arg(MX_TN("%1 of %n file", "%1 of %n files", m_node->sharedFileCount()).num(m_node->publishedFileCount()))
                                 .arg(MX_TN("%1 of %n keyword", "%1 of %n keywords", m_node->publishedKeywordCount()).num(m_node->storedKeywordCount())),
-                            lookups.isEmpty() ? MX_TT("lookups: none; buddy searches %1, offers %2").num(qint64(m_node->counters().buddyRequests)).num(qint64(m_node->counters().buddyOffers))
-                                              : MX_TT("lookups: %1; buddy searches %2, offers %3").user(lookups).num(qint64(m_node->counters().buddyRequests)).num(qint64(m_node->counters().buddyOffers)),
-                            MX_TT("Files and keywords a Kad node stored for this session. Firewalled, nothing is published while there is no buddy.")};
+                            // [share-kad] the buddy counts moved to the Buddy row; here the stores (lookups that ended)
+                            waitsForBuddy ? MX_TT("your port is closed and no buddy was found yet: nothing is published, nobody can download from you over Kad")
+                            : lookups.isEmpty() ? MX_TT("lookups: none; stores %1, unanswered %2").num(qint64(m_node->counters().storesDone)).num(qint64(m_node->counters().storesUnanswered))
+                                              : MX_TT("lookups: %1; stores %2, unanswered %3").user(lookups).num(qint64(m_node->counters().storesDone)).num(qint64(m_node->counters().storesUnanswered)),
+                            MX_TT("Files and keywords Kad nodes hold for you now: a file's entry lasts 5 hours, a keyword's 24 hours, and each is "
+                                  "renewed before it ends. Firewalled, nothing is published while there is no buddy (as in eMule).")};
     {   // [enc-1] Kad 2 packet obfuscation (contacts of version 6 and later; always on, as in eMule)
         const KadCounters &k = m_node->counters();
         const quint64 inAll = k.obfuscatedIn + k.plainIn;
@@ -374,9 +391,39 @@ void KadPlugin::portMappingChanged(const mx::PortMapping &m)
 }
 
 // ---------------------------------------------------------------- status / nodes list
+// [share-kad] where Kad publishing stands for one file (pubview adds the common interface)
+KadPublishState KadPlugin::filePublishState(const mx::SharedFile &f) const
+{
+    if (!m_node) {
+        KadPublishState s;
+        s.reason = KadPublishState::Reason::NotConnected;
+        return s;
+    }
+    return m_node->publishState(f);
+}
+
 bool KadPlugin::fileOffered(const mx::SharedFile &f) const   // [iss-15] #41
 {
     return m_started && m_node && m_node->running() && m_node->filePublished(f.hashes.ed2k);
+}
+
+// [pubview] what Kad proves today: a node stored the file as a source this session and it has not expired (no count
+// of nodes and no time are kept yet: share-kad adds them), or the reasons the node can tell
+mx::PublishInfo KadPlugin::publishInfo(const mx::SharedFile &f) const
+{
+    using mx::PublishInfo;
+    using mx::PublishReason;
+    using mx::PublishState;
+    if (!m_started || !m_node || !m_node->running())
+        return PublishInfo::make(mx::Net::Kad, PublishState::Off, PublishReason::NotConnected);
+    if (m_node->filePublished(f.hashes.ed2k))
+        return PublishInfo::make(mx::Net::Kad, PublishState::Confirmed);
+    const mx::Settings *st = m_ctx.settings;
+    if (st && !st->b(mx::keys::kad::Publish))
+        return PublishInfo::make(mx::Net::Kad, PublishState::Off, PublishReason::KadPublishingOff);
+    if (m_node->publishWaitsForBuddy())
+        return PublishInfo::make(mx::Net::Kad, PublishState::NotPossible, PublishReason::KadFirewalledNoBuddy);
+    return PublishInfo::make(mx::Net::Kad, PublishState::Waiting, PublishReason::KadPublishQueue);
 }
 
 mx::NetworkStatus KadPlugin::status() const
@@ -532,6 +579,7 @@ void KadPlugin::search(const mx::SearchQuery &q)
 }
 
 void KadPlugin::cancelSearch(quint32 queryId) { if (m_node) m_node->cancelSearch(queryId); }
+void KadPlugin::searchFull(quint32 queryId) { if (m_node) m_node->searchFull(queryId); }   // [search-1]
 
 void KadPlugin::findSources(const QString &downloadId, const mx::FileHashes &h, qint64 size, const QString &name)
 {
@@ -643,15 +691,22 @@ bool KadPlugin::kadUdpFirewallCheck(quint32 ed2kIp, quint16 tcpPort, quint16 int
 
 bool KadPlugin::kadRequestBuddy(quint32 ed2kIp, quint16 tcpPort, quint16 udpPort, const QByteArray &userHash, quint8 cryptOptions)
 {
-    if (m_buddyPc || m_buddyConnecting || !tcpPort || !m_core->acceptableSourceIp(ed2kIp)) return false;
+    if (m_buddyPc || m_buddyConnecting || !tcpPort) return false;
+    // [share-kad] every refusal is said (the node counts it and tries the next offer); no address in the line
+    if (!m_core->acceptableSourceIp(ed2kIp)) {
+        emit logMessage(QStringLiteral("buddy offer not taken: the address is not one we connect to"));
+        return false;
+    }
     // [iss-11] H1 the buddy offered itself for a short time: as eMule (TryToConnect(true, true)) past the limit
     QString why;
     PeerConnection *pc = m_core->connectPeerNow(descriptor(ed2kIp, tcpPort, userHash, cryptOptions), Ed2kCore::Asker::Own, "Kad buddy", &why);
-    if (!pc) emit logMessage(QStringLiteral("buddy offer from %1 not taken: %2").arg(userText(ipToString(ed2kIp)), why));
+    if (!pc) emit logMessage(QStringLiteral("buddy offer not taken: %1").arg(why));
     if (!pc) return false;
     m_buddyConnecting = true;
     m_buddyUdpPort = udpPort;
-    connect(pc, &PeerConnection::handshakeComplete, this, [this](PeerConnection *p) {
+    auto handshook = std::make_shared<bool>(false);
+    connect(pc, &PeerConnection::handshakeComplete, this, [this, handshook](PeerConnection *p) {
+        *handshook = true;
         m_buddyConnecting = false;
         if (m_buddyPc || !m_node) { p->close(QStringLiteral("buddy not needed")); return; }
         m_buddyPc = p;
@@ -660,12 +715,15 @@ bool KadPlugin::kadRequestBuddy(quint32 ed2kIp, quint16 tcpPort, quint16 udpPort
         m_node->buddyConnected(p->ip(), m_buddyUdpPort);
         syncState();
     });
-    connect(pc, &PeerConnection::closed, this, [this](PeerConnection *p, const QString &reason) {
+    connect(pc, &PeerConnection::closed, this, [this, handshook, ed2kIp](PeerConnection *p, const QString &reason) {
         // [iss-11] why the buddy went (the 3 hour run: who closes it, after how long)
         if (p == m_buddyPc.data()) emit logMessage(QStringLiteral("buddy connection closed: %1").arg(reason));
         if (p == m_buddyPc || !m_buddyPc) {
             m_buddyConnecting = false;
             if (p == m_buddyPc.data() && m_node) m_node->buddyLost();
+            // [share-kad] closed before the handshake: the connect failed (refused, timed out, the peer hung up);
+            // before, nothing was said and no other offer was tried until the next search 20 min later
+            else if (!*handshook && m_node) m_node->buddyConnectFailed(ed2kIp, QStringLiteral("connection closed before the handshake (%1)").arg(reason));
             syncState();
         }
     });
@@ -690,6 +748,9 @@ bool KadPlugin::kadRelayCallback(const QByteArray &checkWire, const QByteArray &
     Writer w(38);
     w.bytes(checkWire).bytes(fileWire).u32(requesterHostIp).u16(requesterTcpPort);
     m_servedBuddyPc->send(PROT_EMULE, OP_CALLBACK, w.data());
+    // [share-kad] we are someone's buddy: the relay is said (the node counts it); the file's first bytes only
+    emit logMessage(QStringLiteral("callback relayed to the firewalled node we serve (file %1)")
+                        .arg(QString::fromLatin1(KadId::fromWire(fileWire).toHash().toHex().left(8))));
     return true;
 }
 
@@ -730,14 +791,42 @@ void KadPlugin::onKadTcp(PeerConnection *pc, quint8 opcode, const QByteArray &pa
         const quint32 ip = r.u32();
         const quint16 tcp = r.u16();
         if (!r.ok() || !m_node->checkCallback(check, file)) {   // [kad-4] it was silent: say why nobody was called back
+            m_node->noteCallback(KadNode::CallbackEvent::Dropped);   // [share-kad]
             emit logMessage(QStringLiteral("callback from the buddy dropped: %1").arg(!r.ok() ? QStringLiteral("too short")
                             : QStringLiteral("not our buddy ID or not a shared file (check %1, file %2)").arg(QString::fromLatin1(check.toHex().left(8)), QString::fromLatin1(file.toHex().left(8)))));
             return;
         }
         const quint32 ed2kIp = kadIpToEd2k(ip);
-        if (!m_core->acceptableSourceIp(ed2kIp) || !tcp) return;
+        // [share-kad] every outcome is said and counted; the file by its first bytes, no address
+        const QString fileId = QString::fromLatin1(KadId::fromWire(file).toHash().toHex().left(8));
+        m_node->noteCallback(KadNode::CallbackEvent::Taken);
+        if (!m_core->acceptableSourceIp(ed2kIp) || !tcp) {
+            m_node->noteCallback(KadNode::CallbackEvent::ConnectFailed);
+            emit logMessage(QStringLiteral("Kad callback via buddy (file %1): not made, the downloader's address is not one we connect to").arg(fileId));
+            return;
+        }
         // [iss-11] H1 as eMule (TryToConnect(true)): past the connection limit and before the source connects
-        m_core->connectPeerNow(descriptor(ed2kIp, tcp, QByteArray(), 0), Ed2kCore::Asker::Buddy, "Kad callback via buddy");   // logs it
+        QString why;
+        PeerConnection *cb = m_core->connectPeerNow(descriptor(ed2kIp, tcp, QByteArray(), 0), Ed2kCore::Asker::Buddy, "Kad callback via buddy", &why);   // logs it
+        if (!cb) {
+            m_node->noteCallback(KadNode::CallbackEvent::ConnectFailed);
+            emit logMessage(QStringLiteral("Kad callback via buddy (file %1): not made: %2").arg(fileId, why));
+            return;
+        }
+        auto done = std::make_shared<bool>(false);
+        QPointer<KadNode> node(m_node.get());
+        connect(cb, &PeerConnection::handshakeComplete, this, [this, done, node, fileId](PeerConnection *) {
+            if (*done) return;
+            *done = true;
+            if (node) node->noteCallback(KadNode::CallbackEvent::Connected);
+            emit logMessage(QStringLiteral("Kad callback via buddy (file %1): connected, the downloader can ask for it").arg(fileId));
+        });
+        connect(cb, &PeerConnection::closed, this, [this, done, node, fileId](PeerConnection *, const QString &reason) {
+            if (*done) return;
+            *done = true;
+            if (node) node->noteCallback(KadNode::CallbackEvent::ConnectFailed);
+            emit logMessage(QStringLiteral("Kad callback via buddy (file %1): connect failed: %2").arg(fileId, reason));
+        });
         return;
     }
     case OP_BUDDYPING:

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // OctoMX: libtorrent session worker (runs in its own thread).
 #include "bt_worker.h"
+#include "mx/seed_limit.h"
 #include "bt_i2p.h"
 #include "bt_pacing.h"
 #include "bt_rename.h"            // [iss-12]
@@ -295,6 +296,7 @@ void Worker::init(const Config &cfg, const QStringList &userNodes, const QString
     m_idxLimUpBytes = lt::find_metric_idx("net.limiter_up_bytes");
     m_idxIncoming = lt::find_metric_idx("net.has_incoming_connections");
     m_idxDhtMsgIn = lt::find_metric_idx("dht.dht_messages_in");   // [diag-1]
+    m_idxDhtDropped = lt::find_metric_idx("dht.dht_messages_in_dropped");   // [iss-47] round 3
 
     m_tick = new QTimer(this);
     m_tick->setInterval(1000);
@@ -548,7 +550,8 @@ bool Worker::restoreRecord(Record rec, bool haveRecord, QList<TorrentSnapshot> *
     if (librarySeed(t))   // [lt-1]
         atp.total_uploaded = qMax<std::int64_t>(atp.total_uploaded, m_seedUploads.value(id));
     t.uploadedAtStart = atp.total_uploaded;   // [ui-l]
-    if (rec.seedPaused)   // [iss-5] the user paused its seeding: also when the resume data was lost or older
+    if (rec.seedPaused   // [iss-5] the user paused its seeding: also when the resume data was lost or older
+        || (rec.notShared && !rec.seededPath.isEmpty()))   // [iss-47] B6 a library seed whose folder is offline
         atp.flags = (atp.flags | lt::torrent_flags::paused) & ~lt::torrent_flags::auto_managed;
     prepareI2p(atp, m_cfg, rec);
     applyNamesAt(t, atp);   // [iss-12] each file under the name it is found under
@@ -560,9 +563,14 @@ bool Worker::restoreRecord(Record rec, bool haveRecord, QList<TorrentSnapshot> *
     if (const qint64 wait = rec.startAfter - QDateTime::currentMSecsSinceEpoch(); wait > 0) {   // [i2p-1] see releaseTorrent()
         t.later = std::make_shared<lt::add_torrent_params>(std::move(atp));
         QTimer::singleShot(int(qMin<qint64>(wait, 24 * 3600000LL)), this, [this, id] { releaseTorrent(id); });
+    } else if (rec.notShared && !rec.seededPath.isEmpty()) {
+        // [iss-47] B6 a library seed whose folder was offline: libtorrent would find its file missing, forget its
+        // pieces and read the whole file again when it is back. It is added when the file is in the list again
+        // (applySharing())
+        t.later = std::make_shared<lt::add_torrent_params>(std::move(atp));
+        qCInfo(lcBt) << "library seed" << id << "waits for its folder";
     } else {
-        noteRunsOpenly(t, &atp);
-        m_ses->async_add_torrent(std::move(atp));
+        sessionAdd(t, std::move(atp));   // [probe-604]
     }
     return true;
 }
@@ -572,7 +580,28 @@ void Worker::scheduleLibraryBatch()
     if (m_libBatchPosted)
         return;
     m_libBatchPosted = true;
+    // [probe-604] test seam (tests/bt/tst_bt_parent.cpp): each batch that much later, so a test can ask for a file list
+    // before a library seed of the same torrent comes
+    const int seamMs = qEnvironmentVariableIntValue("MX_TEST_LIBRARY_BATCH_DELAY_MS");
+    if (seamMs > 0) {
+        QTimer::singleShot(seamMs, this, [this] { restoreLibraryBatch(); });
+        return;
+    }
     QMetaObject::invokeMethod(this, [this] { restoreLibraryBatch(); }, Qt::QueuedConnection);
+}
+
+void Worker::sessionAdd(Torrent &t, lt::add_torrent_params atp, bool openly)
+{
+    if (m_probes.count(t.id)) {
+        t.later = std::make_shared<lt::add_torrent_params>(std::move(atp));
+        t.behindProbe = true;
+        qCInfo(lcBt).noquote() << "torrent" << t.id.left(8) << "waits for the fetch of its file list to leave the session";
+        stopProbe(t.id);
+        return;
+    }
+    if (openly)
+        noteRunsOpenly(t, &atp);
+    m_ses->async_add_torrent(std::move(atp));
 }
 
 // [iss-9] the next batch of the library seeds of the last session. The next one follows when libtorrent has
@@ -619,7 +648,8 @@ void Worker::restoreLibraryBatch()
             gone.append(qMakePair(rec.seededPath, rec.id));
             continue;
         }
-        m_libInFlight.insert(t->id);
+        if (!t->later)   // [iss-47] B6 one that waits for its folder is not added now
+            m_libInFlight.insert(t->id);
         items.append({one.first(), t->ti, t->rec.seededPath, rec.id});
     }
     m_libBatchMs = m_clock.elapsed();
@@ -909,6 +939,8 @@ void Worker::saveForQuit(Torrent &t)
 void Worker::periodicSave()
 {
     saveSeedUploads(false);   // [lt-1]
+    if (m_clock.elapsed() - m_tracesSavedMs >= 5 * 60000)   // [iss-47] at most every 5 minutes, and at the end
+        saveTraces(false);
     for (auto &kv : m_t) {
         Torrent &t = kv.second;
         if (t.inSession && !t.removing && t.haveStatus && ((needSave(t.st) && !librarySeed(t)) || t.resumeDirty))
@@ -998,6 +1030,7 @@ void Worker::goOffline(int timeoutMs)
     if (!m_ses)
         return;
     m_ses->pause();   // [safe-1] first: nothing changes after the resume data below is taken
+    saveTraces(true);   // [iss-47]
     const int n = saveAllResume(timeoutMs, true);
     m_quitSaving = false;
     saveSessionState();
@@ -1071,6 +1104,8 @@ void Worker::applyConfig(const Config &cfg)
     if (lanChanged)
         applyPeerClassFilter();
     applyAutoTrackersToAll(old.autoTrackers);   // [iss-4] turned on, or the list changed
+    if (old.seedRatioLimit != cfg.seedRatioLimit || old.seedTimeLimitMin != cfg.seedTimeLimitMin)
+        releaseSeedLimits();   // [iss-47]
     for (auto &kv : m_t) {
         Torrent &t = kv.second;
         if (!t.inSession)
@@ -1233,15 +1268,14 @@ void Worker::addTorrent(const AddRequest &req)
     if (req.held) {
         t.later = std::make_shared<lt::add_torrent_params>(std::move(atp));
     } else {
-        noteRunsOpenly(t, &atp);
-        m_ses->async_add_torrent(std::move(atp));
+        sessionAdd(t, std::move(atp));   // [probe-604] (a fetch of its file list leaves first)
     }
 }
 
 void Worker::releaseTorrent(const QString &id)
 {
     Torrent *t = find(id);
-    if (!m_ses || !t || !t->later)
+    if (!m_ses || !t || !t->later || t->behindProbe)   // [probe-604] behind a fetch: added when it has left
         return;
     // [i2p-1] moved to or from "only": the new session starts a random time later, so that the moment the
     // address leaves one side and the moment it comes to the other cannot be put together
@@ -1258,8 +1292,7 @@ void Worker::releaseTorrent(const QString &id)
         m_t.erase(id);
         post([sink = m_sink, id] { sink->wTorrentRemoved(id); });
     } else {
-        noteRunsOpenly(*t, atp.get());
-        m_ses->async_add_torrent(std::move(*atp));
+        sessionAdd(*t, std::move(*atp));   // [probe-604]
     }
 }
 
@@ -1339,21 +1372,41 @@ QString canonicalFile(const QString &path)
 }
 } // namespace
 
-void Worker::applySharing(const QSet<QString> &sharedPaths)
+void Worker::applySharing(const QSet<QString> &sharedPaths, const QSet<QString> &offlineSeeds)
 {
     m_sharedPaths = sharedPaths;
+    m_offlineSeeds = offlineSeeds;   // [iss-47] B6
     m_haveSharing = true;
+    QStringList back;
     for (auto &kv : m_t) {
-        kv.second.sharingChecked = false;
-        checkSharing(kv.second);
+        Torrent &t = kv.second;
+        t.sharingChecked = false;
+        if (t.later && t.rec.notShared && !t.rec.seededPath.isEmpty() && !t.removing && !m_offlineSeeds.contains(kv.first)) {
+            back << kv.first;   // [iss-47] B6 held since the start (restoreRecord()): its file is in the list again
+            continue;
+        }
+        checkSharing(t);
+    }
+    for (const QString &id : std::as_const(back)) {
+        Torrent *t = find(id);
+        t->rec.notShared = false;
+        persistRecord(*t);
+        if (!t->rec.seedPaused)
+            t->later->flags &= ~lt::torrent_flags::paused;
+        qCInfo(lcBt) << "library seed" << id << "seeds again: its folder is back";
+        releaseTorrent(id);
     }
 }
 
 void Worker::checkSharing(Torrent &t)
 {
-    if (!m_haveSharing || t.sharingChecked || !t.inSession || t.removing || !t.rec.seededPath.isEmpty() || !t.ti || !t.haveStatus)
+    if (!m_haveSharing || t.sharingChecked || !t.inSession || t.removing || !t.ti || !t.haveStatus)
         return;
     t.sharingChecked = true;
+    if (!t.rec.seededPath.isEmpty()) {   // [iss-47] B6
+        checkOfflineSeed(t);
+        return;
+    }
     const QString save = qs(t.st.save_path);
     const lt::file_storage &fs = t.ti->layout();
     QStringList current;
@@ -1400,6 +1453,75 @@ void Worker::checkSharing(Torrent &t)
     }
     if (dirty)
         persistRecord(t);
+}
+
+// [iss-47] B6 a shared file seeded as a torrent is in the list, or the plugin removes its torrent, unless its folder is
+// offline (the plugin says which): then it is kept, paused (notShared, saved: also after a restart) until the file is
+// in the list again. Its pieces are known from before; one libtorrent lost meanwhile (it checked the missing file) is
+// checked again
+void Worker::checkOfflineSeed(Torrent &t)
+{
+    const bool listed = !m_offlineSeeds.contains(t.id);
+    if (!listed && !t.rec.notShared) {
+        t.rec.notShared = true;
+        qCInfo(lcBt) << "library seed" << t.id << "paused: its folder is offline";
+        endUploads(t.id, MX_TT("Stopped: the file is no longer shared"));
+        t.h.unset_flags(lt::torrent_flags::auto_managed);
+        t.h.pause();
+        t.resumeDirty = true;
+        persistRecord(t);
+    } else if (listed && t.rec.notShared) {
+        t.rec.notShared = false;
+        persistRecord(t);
+        if (t.rec.seedPaused)
+            return;
+        const bool whole = t.st.is_seeding || (t.ti && t.st.num_pieces >= t.ti->num_pieces());
+        qCInfo(lcBt) << "library seed" << t.id << "seeds again: its folder is back" << (whole ? "" : "(checked again)");
+        t.h.clear_error();
+        if (!whole)
+            t.h.force_recheck();
+        runAgain(t);
+        t.resumeDirty = true;
+    }
+}
+
+// [iss-47] audit point 4 ---------------------------------------------------------------- traces
+void Worker::noteTrace(Torrent &t)
+{
+    t.traceSaved = false;
+    t.traceTold = false;
+}
+
+// written with the record: every 5 minutes (a library of 1,200 seeds is announced on the DHT about once in 15 minutes
+// each), and all of them when the session goes offline
+void Worker::saveTraces(bool all)
+{
+    m_tracesSavedMs = m_clock.elapsed();
+    int n = 0;
+    for (auto &kv : m_t) {
+        Torrent &t = kv.second;
+        if (t.traceSaved || t.removing)
+            continue;
+        t.traceSaved = true;
+        persistRecord(t);
+        ++n;
+    }
+    if (n > 0 && all)
+        qCInfo(lcBt) << "traces saved of" << n << "torrents";
+}
+
+void Worker::tellTraces()
+{
+    QHash<QString, TorrentTrace> changed;
+    for (auto &kv : m_t) {
+        Torrent &t = kv.second;
+        if (t.traceTold || t.removing)
+            continue;
+        t.traceTold = true;
+        changed.insert(kv.first, t.rec.trace);
+    }
+    if (!changed.isEmpty())
+        post([sink = m_sink, changed] { sink->wTraces(changed); });
 }
 
 void Worker::removeTorrent(const QString &id, bool deleteFiles, bool quiet)
@@ -1452,7 +1574,8 @@ void Worker::removeTorrent(const QString &id, bool deleteFiles, bool quiet)
             atp->url_seeds.clear();
             atp->dht_nodes.clear();
             atp->peers.clear();
-            m_ses->async_add_torrent(std::move(*atp));
+            t->behindProbe = false;
+            sessionAdd(*t, std::move(*atp), false);   // [probe-604] behind a fetch of its file list: after it
         } else {
             m_t.erase(id);
             post([sink = m_sink, id] { sink->wTorrentRemoved(id); });
@@ -1474,6 +1597,9 @@ void Worker::removeTorrent(const QString &id, bool deleteFiles, bool quiet)
 // [iss-12] So too while a torrent is held with its metadata until the names of its files are decided (namesHeld:
 // every file at priority 0, libtorrent takes it for finished). Not before its metadata: a magnet link that never gets
 // it changes nothing. The seeds libtorrent drops the moment the metadata arrives come back at once (NamesWait)
+// [rare-604] So too while a torrent has pieces reserved for other networks: when every piece it still misses is
+// reserved, libtorrent takes it for finished and closed its seeds, and a finished torrent never dials a seed; given
+// back, the pieces waited at least 60 s for the seed (one source that went silent held them again and again)
 void Worker::applyStreamPeers()
 {
     if (!m_ses)
@@ -1483,7 +1609,7 @@ void Worker::applyStreamPeers()
         const Torrent &o = kv.second;
         if (o.removing)
             continue;
-        if ((o.streamOn && o.streamRestrict) || o.namesHeld)
+        if ((o.streamOn && o.streamRestrict) || o.namesHeld || !o.reserved.empty())   // [rare-604]
             any = true;
     }
     if (any == m_streamPeersKept)
@@ -1492,8 +1618,8 @@ void Worker::applyStreamPeers()
     lt::settings_pack p;
     p.set_bool(lt::settings_pack::close_redundant_connections, !any);
     m_ses->apply_settings(std::move(p));
-    qCInfo(lcBt) << (any ? "streams or torrents that wait for their names: idle connections to seeds are kept"
-                         : "no stream and no torrent that waits for its names: redundant connections are closed again");
+    qCInfo(lcBt) << (any ? "streams or torrents that wait for their names or for pieces from other networks: idle connections to seeds are kept"
+                         : "no stream and no torrent that waits for its names or for pieces from other networks: redundant connections are closed again");
 }
 
 void Worker::pauseTorrent(const QString &id)
@@ -1592,7 +1718,16 @@ void Worker::setSeedingPaused(const QString &id, bool paused)
         endUploads(t->id, MX_TT("Stopped: seeding paused"));
     } else {
         t->h.clear_error();
-        // the seeding limits and the shared-files rule decide as before: a torrent they stopped stays stopped
+        // [iss-47] a torrent the seeding limit stopped seeds again when the user resumes it: the limit counts from now
+        if (t->rec.seedLimitReached) {
+            const lt::torrent_status st = t->haveStatus ? t->st : t->h.status(kStatusFlags);
+            t->rec.seedLimitReached = false;
+            t->rec.seedBaseUpload = st.all_time_upload;
+            t->rec.seedBaseSecs = std::chrono::duration_cast<std::chrono::seconds>(st.seeding_duration).count();
+            persistRecord(*t);
+            qCInfo(lcBt) << "seed limit of" << t->id << "lifted by the user: counted again from" << t->rec.seedBaseUpload << "bytes sent";
+        }
+        // the shared-files rule decides as before: a torrent it stopped stays stopped
         if (t->rec.seedLimitReached || t->rec.notShared || (!m_cfg.seedCompleted && t->rec.seededPath.isEmpty())) {
             qCInfo(lcBt) << "seeding of" << t->id << "no longer paused by the user, but it does not seed:"
                          << (t->rec.seedLimitReached ? "seed limit reached" : t->rec.notShared ? "not shared" : "seeding is off");
@@ -1634,6 +1769,7 @@ void Worker::applyWanted(Torrent &t, const QList<int> &indexes)
 {
     if (!t.ti)
         return;
+    t.waitingWish = false;   // [iss-47] round 3: a wish that waited is older than this one
     const lt::file_storage &fs = t.ti->layout();
     std::vector<lt::download_priority_t> v(std::size_t(fs.num_files()), lt::dont_download);
     for (int i : indexes)
@@ -1698,7 +1834,7 @@ void Worker::applyWanted(Torrent &t, const QList<int> &indexes)
         // libtorrent's open handles of those files are closed before the priorities change (its disk jobs run in order):
         // a file wanted again later is made anew, not written into the removed one
         if (removed)
-            t.h.flush_cache();
+            askFlush(t);   // [flush-1] counted: an uncounted flush made an earlier answer count for a later ask
     }
     t.h.prioritize_files(v);
     t.syncAll = true;   // [lt-1] data may leave the part file for the files
@@ -1717,6 +1853,21 @@ void Worker::applyWanted(Torrent &t, const QList<int> &indexes)
     t.resumeDirty = true;
 }
 
+// [iss-47] round 3: libtorrent takes a wish of files when its disk job for it has run (until then get_file_priorities
+// gives the one before). A file ticked and unticked before that job ran was made by the job afterwards and stayed, empty
+// (libtorrent keeps a file that is there when it is unwanted out of its part file): a wish waits until the one before
+// is taken, at most 10 s
+bool Worker::wishInFlight(Torrent &t) const
+{
+    if (!t.inSession || !t.ti || t.filePrio.empty())
+        return false;
+    const std::vector<lt::download_priority_t> applied = t.h.get_file_priorities();
+    for (std::size_t i = 0; i < t.filePrio.size() && i < applied.size(); ++i)
+        if ((t.filePrio[i] != lt::dont_download) != (applied[i] != lt::dont_download))
+            return true;
+    return false;
+}
+
 void Worker::setWantedFiles(const QString &id, const QList<int> &indexes)
 {
     Torrent *t = find(id);
@@ -1724,6 +1875,13 @@ void Worker::setWantedFiles(const QString &id, const QList<int> &indexes)
         return;
     if (!t->inSession || !t->ti || t->namesHeld) {   // [iss-12] held: applied once its names are decided
         t->pendingWanted = indexes;
+        return;
+    }
+    if (t->waitingWish || wishInFlight(*t)) {   // [iss-47] round 3: after the wish before (the latest one wins)
+        if (!t->waitingWish)
+            t->waitingSinceMs = QDateTime::currentMSecsSinceEpoch();
+        t->waitingWish = true;
+        t->waitingWanted = indexes;
         return;
     }
     applyWanted(*t, indexes);
@@ -1777,6 +1935,158 @@ void Worker::recheck(const QString &id)
     }
 }
 
+// [after-files] Unwanted files of a finished torrent off the disk. libtorrent 2.1.3 has no way to move a file it no longer
+// wants into its part file (mmap_storage / pread_storage set_file_priority: "this is not implemented yet", the file is
+// used as it is when it exists). So: the pieces a file shares with wanted files are read (read_piece), libtorrent closes
+// its files (flush_cache), the engine deletes the files it may (dropReleased, then dropFilesDone; nothing is deleted
+// here), a check makes libtorrent forget every piece it had of it and look at the files
+// anew (initialize: a missing unwanted file is kept in the part file from then on), and the shared pieces are written
+// again (add_piece): their part of the gone file lands in the part file, the wanted files are complete and seeded as
+// before. If a write fails, libtorrent fetches those pieces from peers as any missing piece; it never announces a piece
+// it does not hold, the check saw to that. A file is never released before its shared pieces are in memory
+void Worker::dropFiles(const QString &id, const QList<int> &files)
+{
+    Torrent *t = find(id);
+    if (defer(t, [this, id, files] { dropFiles(id, files); }))
+        return;
+    if (!t || !t->inSession || !t->ti || t->removing || t->renaming || t->naming > 0 || !t->rec.seededPath.isEmpty())
+        return;
+    if (t->drop.step == Torrent::Drop::Released) {   // the engine asks again (it started again): the same files
+        post([sink = m_sink, snaps = QList<TorrentSnapshot>{makeSnapshot(*t)}] { sink->wSnapshots(snaps); });
+        return;
+    }
+    if (t->drop.step != Torrent::Drop::None) {
+        qCInfo(lcBt).noquote() << "torrent" << id.left(8) << "drops files already: asked again later";
+        QTimer::singleShot(5000, this, [this, id, files] { dropFiles(id, files); });
+        return;
+    }
+    const lt::file_storage &fs = t->ti->layout();
+    // the wish as it was given (libtorrent reports a new one only once its disk job ran)
+    const std::vector<lt::download_priority_t> prio = t->filePrio.empty() ? t->h.get_file_priorities() : t->filePrio;
+    const lt::torrent_status st = t->h.status(lt::torrent_handle::query_pieces | lt::torrent_handle::query_save_path);
+    if (!st.is_finished)
+        return;   // the engine asks when it is finished
+    const std::string save = st.save_path.empty() ? t->rec.savePath.toStdString() : st.save_path;
+    QSet<int> going;
+    for (int i : files)
+        if (i >= 0 && i < fs.num_files() && !fs.pad_file_at(lt::file_index_t(i)) && std::size_t(i) < prio.size()
+            && prio[std::size_t(i)] == lt::dont_download && QFileInfo(QString::fromStdString(diskPath(fs, t->rec.names, lt::file_index_t(i), save))).isFile())
+            going.insert(i);
+    if (going.isEmpty())
+        return;
+    auto had = [&](int p) { return p >= 0 && p < int(st.pieces.size()) && st.pieces[lt::piece_index_t(p)]; };
+    Torrent::Drop d;
+    d.step = Torrent::Drop::Reading;
+    for (int i : std::as_const(going)) {
+        d.files << i;
+        const lt::file_index_t fi(i);
+        if (fs.file_size(fi) <= 0)
+            continue;
+        const int a = static_cast<int>(fs.map_file(fi, 0, 1).piece);
+        const int b = static_cast<int>(fs.map_file(fi, fs.file_size(fi) - 1, 1).piece);
+        for (int p = a; p <= b && !d.recheck; ++p)
+            d.recheck = had(p);
+        // [after2] every had piece across an edge of the file is read: its slice is what the file must hold there
+        const qint64 off = fs.file_offset(fi), end = off + fs.file_size(fi);
+        for (int p = a; p <= b; ++p) {
+            const qint64 ps = qint64(p) * fs.piece_length(), pe = ps + fs.piece_size(lt::piece_index_t(p));
+            if (!had(p) || (ps >= off && pe <= end))
+                continue;
+            d.edges.emplace(p, std::vector<char>());
+        }
+        for (int p : {a, b}) {
+            if (!had(p) || d.readd.count(p))
+                continue;
+            // a piece that holds bytes of a file that stays wanted
+            bool shared = false;
+            for (const lt::file_slice &sl : fs.map_block(lt::piece_index_t(p), 0, fs.piece_size(lt::piece_index_t(p)))) {
+                const int f = static_cast<int>(sl.file_index);
+                if (!fs.pad_file_at(sl.file_index) && !going.contains(f) && std::size_t(f) < prio.size() && prio[std::size_t(f)] != lt::dont_download)
+                    shared = true;
+            }
+            if (shared) {
+                d.edges.emplace(p, std::vector<char>());
+                d.readd.insert(p);
+            }
+        }
+    }
+    std::sort(d.files.begin(), d.files.end());
+    t->drop = d;
+    qCInfo(lcBt).noquote() << "torrent" << id.left(8) << "drops" << d.files.size() << "unwanted files," << int(d.readd.size()) << "pieces shared with wanted files kept";
+    if (d.edges.empty()) {
+        t->drop.step = Torrent::Drop::Flushing;
+        askFlush(*t);   // [flush-1]
+        t->drop.flushAt = t->flushesAsked;
+        return;
+    }
+    for (const auto &e : t->drop.edges)
+        t->h.read_piece(lt::piece_index_t(e.first));
+}
+
+// the files are closed (cache_flushed_alert): the engine is told (the snapshot's dropReleased) and deletes what it may
+void Worker::dropReleased(Torrent &t)
+{
+    t.drop.step = Torrent::Drop::Released;
+    // [after2] what libtorrent holds of each file now that they are closed: the pieces it has, by hash or by bytes
+    const lt::file_storage &fs = t.ti->layout();
+    const lt::torrent_status st = t.h.status(lt::torrent_handle::query_pieces);
+    t.drop.content.clear();
+    for (int i : std::as_const(t.drop.files)) {
+        TorrentFileContent c;
+        c.index = i;
+        c.known = true;
+        const lt::file_index_t fi(i);
+        const qint64 off = fs.file_offset(fi), size = fs.file_size(fi), end = off + size;
+        if (size > 0) {
+            const int a = static_cast<int>(fs.map_file(fi, 0, 1).piece);
+            const int b = static_cast<int>(fs.map_file(fi, size - 1, 1).piece);
+            for (int p = a; p <= b; ++p) {
+                if (p >= int(st.pieces.size()) || !st.pieces[lt::piece_index_t(p)])
+                    continue;   // not had: the file must be zero there
+                const qint64 ps = qint64(p) * fs.piece_length(), pe = ps + fs.piece_size(lt::piece_index_t(p));
+                TorrentContentPart part;
+                part.offset = qMax(ps, off) - off;
+                part.length = qMin(pe, end) - qMax(ps, off);
+                if (ps >= off && pe <= end) {
+                    if (!t.ti->v1()) {
+                        c.known = false;
+                        break;
+                    }
+                    const lt::sha1_hash h = t.ti->hash_for_piece(lt::piece_index_t(p));
+                    part.sha1 = QByteArray(reinterpret_cast<const char *>(h.data()), int(h.size()));
+                } else {
+                    const auto e = t.drop.edges.find(p);
+                    if (!t.drop.verified.count(p) || e == t.drop.edges.end() || qint64(e->second.size()) < pe - ps) {
+                        c.known = false;
+                        break;
+                    }
+                    part.bytes = QByteArray(e->second.data() + (qMax(ps, off) - ps), int(part.length));
+                }
+                c.parts << part;
+            }
+        }
+        t.drop.content << c;
+    }
+    qCInfo(lcBt).noquote() << "torrent" << t.id.left(8) << "unwanted files closed for the engine to delete:" << t.drop.files.size();
+    post([sink = m_sink, snaps = QList<TorrentSnapshot>{makeSnapshot(t)}] { sink->wSnapshots(snaps); });
+}
+
+// the engine has deleted what it may: a check if anything of them went that libtorrent had, then the kept pieces
+void Worker::dropFilesDone(const QString &id, bool removed)
+{
+    Torrent *t = find(id);
+    if (!t || t->drop.step != Torrent::Drop::Released)
+        return;
+    qCInfo(lcBt).noquote() << "torrent" << id.left(8) << "unwanted files" << (removed ? "went:" : "stay:") << t->drop.files.size();
+    if (!removed || !t->drop.recheck) {
+        t->drop = {};
+        post([sink = m_sink, snaps = QList<TorrentSnapshot>{makeSnapshot(*t)}] { sink->wSnapshots(snaps); });
+        return;
+    }
+    t->drop.step = Torrent::Drop::Checking;
+    recheck(t->id);
+}
+
 void Worker::moveStorage(const QString &id, const QString &dir)
 {
     Torrent *t = find(id);
@@ -1809,6 +2119,10 @@ void Worker::flush(const QString &id)
         return;
     }
     askFlush(*t);
+    // [flush-1] its own answer, not one of a flush asked before it. Asked again while it waits: the first mark stays, so
+    // that an answer libtorrent lost (its alert queue was full) is made up for by the next one, and never too early
+    if (t->engineFlushAt == 0)
+        t->engineFlushAt = t->flushesAsked;
 }
 
 void Worker::reannounce(const QString &id)
@@ -1821,6 +2135,57 @@ void Worker::reannounce(const QString &id)
     t->h.force_reannounce(0, -1, lt::torrent_handle::ignore_min_interval);
     if (m_online && m_cfg.dht)
         t->h.force_dht_announce();
+}
+
+// [iss-51] Force Reannounce (Transfers): every tracker and the DHT now, but a tracker only once the minimum interval it
+// asked for is over (libtorrent's force_reannounce without ignore_min_interval waits for it); what was done goes back
+void Worker::announceNow(const QString &id)
+{
+    Torrent *t = find(id);
+    if (defer(t, [this, id] { announceNow(id); }))
+        return;
+    AnnounceResult r;
+    if (t && t->inSession && !t->removing) {
+        r.found = true;
+        const lt::torrent_status st = t->h.status({});
+        r.paused = bool(st.flags & lt::torrent_flags::paused);
+        r.isPrivate = t->ti && t->ti->priv();
+        if (!r.paused) {
+            const auto now = lt::clock_type::now();
+            for (const lt::announce_entry &e : t->h.trackers()) {
+                bool any = false, later = false;
+                lt::time_point32 soonest = (lt::time_point32::max)();
+                for (const lt::announce_endpoint &ep : e.endpoints) {
+                    if (!ep.enabled)
+                        continue;
+                    for (const lt::announce_infohash &ih : ep.info_hashes) {
+                        any = true;
+                        if (ih.min_announce > now) {
+                            later = true;
+                            soonest = std::min(soonest, ih.min_announce);
+                        }
+                    }
+                }
+                if (!any)
+                    continue;
+                if (later) {
+                    ++r.trackersLater;
+                    const qint64 ms = std::chrono::duration_cast<std::chrono::milliseconds>(soonest - now).count();
+                    r.laterMs = r.laterMs > 0 ? std::min(r.laterMs, ms) : ms;
+                } else {
+                    ++r.trackersNow;
+                }
+            }
+            t->h.force_reannounce(0, -1);
+            if (m_online && m_cfg.dht && !r.isPrivate) {
+                t->h.force_dht_announce();
+                r.dht = true;
+            }
+        }
+    }
+    qCInfo(lcBt) << "force reannounce" << id.left(8) << ": trackers now" << r.trackersNow << ", later" << r.trackersLater
+                 << ", DHT" << r.dht << (r.paused ? ", paused" : "");
+    post([sink = m_sink, id, r] { sink->wAnnounced(id, r); });
 }
 
 lt::download_priority_t Worker::naturalPiecePriority(const Torrent &t, int piece) const
@@ -2092,6 +2457,7 @@ void Worker::reserve(const QString &id, const QList<int> &pieces, bool on)
         return;
     const int n = t->ti ? t->ti->num_pieces() : INT_MAX;
     std::vector<std::pair<lt::piece_index_t, lt::download_priority_t>> v;
+    const bool hadReserved = !t->reserved.empty();
     for (int p : pieces) {
         if (p < 0 || p >= n)
             continue;
@@ -2104,6 +2470,8 @@ void Worker::reserve(const QString &id, const QList<int> &pieces, bool on)
             v.emplace_back(lt::piece_index_t(p), naturalPiecePriority(*t, p));
         }
     }
+    if (hadReserved != !t->reserved.empty())
+        applyStreamPeers();   // [rare-604] before the priorities: libtorrent applies both in this order
     if (!v.empty() && t->inSession && t->ti) {
         const bool wasLtFinished = t->haveStatus && t->st.is_finished;
         t->h.prioritize_pieces(v);
@@ -2554,6 +2922,8 @@ void Worker::checkFinished(Torrent &t)
 
 void Worker::handleAlert(lt::alert *a)
 {
+    if (!m_probes.empty() && probeAlert(a))   // [parent-files]
+        return;
     switch (a->type()) {
     case lt::add_torrent_alert::alert_type: {
         auto *aa = static_cast<lt::add_torrent_alert *>(a);
@@ -2595,8 +2965,14 @@ void Worker::handleAlert(lt::alert *a)
         // there knows. A LAN peer that downloads one still finds this seed: its own announce reaches the session,
         // which connects to it whatever this flag says (librarySeedsQuietOnTheLan). Also a seed added before 6.01,
         // whose resume data has no such flag
-        if (librarySeed(*t))
-            t->h.set_flags(lt::torrent_flags::disable_lsd);
+        // [iss-47] round 3: nor by libtorrent on the DHT: it announced every torrent once in 15 minutes, 1,200 library
+        // seeds one every 0.75 s, and its own packets spent the DHT's send budget, so the queries of other nodes went
+        // without an answer (measured: none of 617 in a minute, tst_bt_dht) and the user's own torrents waited behind
+        // them. They take turns at a bounded rate instead (libDhtTick)
+        if (librarySeed(*t)) {
+            t->h.set_flags(lt::torrent_flags::disable_lsd | lt::torrent_flags::disable_dht);
+            libDhtJoin(*t);
+        }
         t->st = t->h.status(kStatusFlags);
         t->haveStatus = true;
         if (t->rec.priority > 0)
@@ -2619,6 +2995,8 @@ void Worker::handleAlert(lt::alert *a)
             if (!t)
                 break;
         }
+        if (m_trackersAsked.remove(t->id))   // [rare-604]
+            requestTrackers(t->id);
         for (const lt::tcp::endpoint &ep : t->pendingPeers)
             t->h.connect_peer(ep);
         t->pendingPeers.clear();
@@ -2649,6 +3027,10 @@ void Worker::handleAlert(lt::alert *a)
                 continue;
             const bool wasChecking = t->haveStatus && isChecking(t->st.state);
             const bool wasLtFinished = t->haveStatus && t->st.is_finished;
+            if (t->haveStatus && s.all_time_upload > t->st.all_time_upload) {   // [iss-47] it sent file data
+                t->rec.trace.lastUploadMs = QDateTime::currentMSecsSinceEpoch();
+                noteTrace(*t);
+            }
             t->st = s;
             if (wasLtFinished && !s.is_finished && !isChecking(s.state) && !(s.flags & lt::torrent_flags::paused))
                 wakeTorrent(*t);   // left "finished" (priorities changed): see wakeTorrent()
@@ -2721,6 +3103,8 @@ void Worker::handleAlert(lt::alert *a)
                 // verified reserved piece: give it its normal priority back so it counts as wanted
                 t->h.prioritize_pieces(std::vector<std::pair<lt::piece_index_t, lt::download_priority_t>>{
                     {pa->piece_index, naturalPiecePriority(*t, p)}});
+                if (t->reserved.empty())
+                    applyStreamPeers();   // [rare-604]
             }
             t->resumeDirty = true;
         }
@@ -2732,6 +3116,27 @@ void Worker::handleAlert(lt::alert *a)
         if (!t)
             break;
         const int p = static_cast<int>(ra->piece);
+        if (t->drop.step == Torrent::Drop::Reading && t->drop.edges.count(p)) {   // [after-files] a shared piece of a file that goes
+            if (ra->error || ra->size != t->ti->piece_size(ra->piece)) {
+                qCWarning(lcBt).noquote() << "torrent" << t->id.left(8) << "piece" << p << "could not be read: its unwanted files stay"
+                                          << QString::fromStdString(ra->error.message());
+                t->drop = {};
+            } else {
+                t->drop.edges[p].assign(ra->buffer.get(), ra->buffer.get() + ra->size);
+                if (t->ti->v1()) {   // [after2] the bytes are what the torrent verified, or they prove nothing
+                    lt::hasher h(ra->buffer.get(), ra->size);
+                    if (h.final() == t->ti->hash_for_piece(ra->piece)) t->drop.verified.insert(p);
+                }
+                bool all = true;
+                for (const auto &e : t->drop.edges)
+                    all = all && !e.second.empty();
+                if (all) {
+                    t->drop.step = Torrent::Drop::Flushing;
+                    askFlush(*t);   // [flush-1]
+                    t->drop.flushAt = t->flushesAsked;
+                }
+            }
+        }
         auto it = t->onDiskAsk.find(p);
         if (it == t->onDiskAsk.end())
             break;
@@ -2807,6 +3212,24 @@ void Worker::handleAlert(lt::alert *a)
                 // the libtorrent quirk of wakeTorrent(): a finished torrent that lost pieces in the
                 // check would never connect to the seeds it knows again
                 if (!t->h.status({}).is_finished) wakeTorrent(*t);
+            }
+            if (t->drop.step == Torrent::Drop::Checking) {   // [after-files] the shared pieces written again
+                const lt::torrent_status now = t->h.status(lt::torrent_handle::query_pieces);
+                int put = 0, wrong = 0;
+                for (auto &e : t->drop.edges) {
+                    const lt::piece_index_t pi(e.first);
+                    if (!t->drop.readd.count(e.first) || e.second.empty() || (e.first < int(now.pieces.size()) && now.pieces[pi]))
+                        continue;
+                    if (t->ti->v1() && !t->drop.verified.count(e.first)) {   // [after2] not the torrent's data: fetched again
+                        ++wrong;
+                        continue;
+                    }
+                    t->h.add_piece(pi, std::move(e.second));
+                    ++put;
+                }
+                qCInfo(lcBt).noquote() << "torrent" << t->id.left(8) << "checked after its unwanted files went:" << put
+                                       << "shared pieces written again," << wrong << "read with other data (fetched again)";
+                t->drop = {};
             }
             if (t->pauseAfterCheck) {
                 t->pauseAfterCheck = false;
@@ -2899,6 +3322,9 @@ void Worker::handleAlert(lt::alert *a)
     case lt::cache_flushed_alert::alert_type: {   // [safe-1]
         if (Torrent *t = find(static_cast<lt::cache_flushed_alert *>(a)->handle)) {
             onFlushed(*t);   // [lt-1]
+            // [after-files] [flush-1] the files are deleted only after the drop's own flush, not an earlier one
+            if (t->drop.step == Torrent::Drop::Flushing && t->ti && t->flushesDone >= t->drop.flushAt)
+                dropReleased(*t);
             if (std::exchange(t->saveAfterFlush, false)) {
                 if (m_resumePending > 0)
                     --m_resumePending;
@@ -2906,7 +3332,10 @@ void Worker::handleAlert(lt::alert *a)
                 if (m_resumePending == 0)
                     m_quitSaving = false;
             }
-            post([sink = m_sink, id = t->id] { sink->wFlushed(id); });
+            if (t->engineFlushAt > 0 && t->flushesDone >= t->engineFlushAt) {   // [flush-1] the answer to the engine's ask
+                t->engineFlushAt = 0;
+                post([sink = m_sink, id = t->id] { sink->wFlushed(id); });
+            }
         }
         break;
     }
@@ -3044,10 +3473,15 @@ void Worker::handleAlert(lt::alert *a)
         diagAlert(a);
         break;
     }
-    case lt::tracker_reply_alert::alert_type:
-        qCDebug(lcBt).noquote() << userText(qs(a->message()));
+    case lt::tracker_reply_alert::alert_type: {
+        // [iss-47] one line per torrent and answer: its id, the tracker marked, the peers it named
+        auto *ta = static_cast<lt::tracker_reply_alert *>(a);
+        const Torrent *t = find(ta->handle);
+        qCDebug(lcBt).noquote() << "torrent" << (t ? t->id.left(8) : QStringLiteral("?")) << userText(QString::fromUtf8(ta->tracker_url()))
+                                << "tracker answered:" << ta->num_peers << "peers";
         diagAlert(a);
         break;
+    }
     case lt::peer_connect_alert::alert_type:        // [diag-1]
     case lt::peer_disconnected_alert::alert_type:
     case lt::peer_error_alert::alert_type:
@@ -3065,6 +3499,10 @@ void Worker::handleAlert(lt::alert *a)
             m_incoming = true;
         if (m_idxDhtMsgIn >= 0)
             m_dhtMsgIn = qint64(c[m_idxDhtMsgIn]);
+        if (m_idxDhtDropped >= 0)   // [iss-47] round 3
+            m_dhtDropped = qint64(c[m_idxDhtDropped]);
+        if (m_idxDhtIn >= 0) m_dhtBytesIn = qint64(c[m_idxDhtIn]);
+        if (m_idxDhtOut >= 0) m_dhtBytesOut = qint64(c[m_idxDhtOut]);
         const qint64 recv = m_idxRecv >= 0 ? c[m_idxRecv] : 0;
         const qint64 sent = m_idxSent >= 0 ? c[m_idxSent] : 0;
         const qint64 recvP = m_idxRecvPayload >= 0 ? c[m_idxRecvPayload] : 0;
@@ -3127,6 +3565,7 @@ void Worker::tick()
     if (!m_ses)
         return;
     m_ses->post_torrent_updates(kStatusFlags);   // [bw-2] session stats: m_statsTimer
+    tellTraces();   // [iss-47]
     const qint64 now = m_clock.elapsed();
     checkListening(now);   // [lt-1]
     // [iss-9] an add alert of the library batch that never came (the alert queue was full): go on
@@ -3135,6 +3574,8 @@ void Worker::tick()
         m_libInFlight.clear();
         libraryBatchLanded();
     }
+    libDhtTick(now);     // [iss-47] round 3
+    applyDhtBudget();
     QStringList toRemove;
     for (auto &kv : m_t) {
         Torrent &t = kv.second;
@@ -3148,6 +3589,11 @@ void Worker::tick()
             t.st = t.h.status(kStatusFlags);
         }
         findPeersNow(t, now);   // [lt-1]
+        if (t.waitingWish && (!wishInFlight(t) || QDateTime::currentMSecsSinceEpoch() - t.waitingSinceMs > 10000)) {   // [iss-47] round 3
+            t.waitingWish = false;
+            applyWanted(t, t.waitingWanted);
+            requestResume(t);
+        }
         enforceSeedLimits(t);
         checkSharing(t);   // [net-3] a torrent restored or finished since the last shared list
         if (t.rec.seedLimitReached && m_cfg.seedLimitAction == QLatin1String("remove") && t.haveStatus
@@ -3164,6 +3610,97 @@ void Worker::tick()
     }
 }
 
+// [iss-47] round 3 ---------------------------------------------------------- library seeds on the DHT
+// A shared file seeded as a torrent is announced on the DHT by this worker, one at a time, never more often than one
+// every kLibDhtMinGapMs: 30 a minute. With few of them each comes every 15 minutes, as libtorrent does it; with more,
+// one round takes longer (1,200: 40 minutes, 5,000: 2 hours 47 minutes, 20,000: 11 hours 7 minutes). Why 30: a DHT
+// node keeps an announced peer for 30 to 45 minutes (libtorrent: 45), so 1,200 seeds, the size that was reported, stay
+// findable all the time; and 30 announces a minute send at most 3.3 KB/s (an announce on the internet is 20 to 50
+// get_peers queries of 104 bytes and 8 announce_peer of 161: 3.4 to 6.5 KB), well inside the DHT's budget, whose
+// default (8,000 B/s) then stays free for answers (applyDhtBudget). A seed that does not run (paused, its file not
+// shared or its folder away) lets its turn pass without using it. The user's own torrents are libtorrent's: they keep
+// its schedule and are announced at once when they start (findPeersNow)
+namespace {
+constexpr qint64 kLibDhtMinGapMs = 2000;
+constexpr qint64 kLibDhtRoundMs = 15 * 60 * 1000;
+constexpr int kAnswersBps = 8000;          // what the DHT's budget keeps for answers: libtorrent's whole default
+constexpr int kAnnounceBytes = 8000;       // one announce, at most (6.5 KB measured from the messages, rounded up)
+constexpr int kUpkeepBps = 1000;           // the routing table's own refresh and pings
+} // namespace
+
+qint64 Worker::libDhtGapMs() const
+{
+    const qint64 n = qint64(m_libDht.size());
+    return n > 0 ? qMax(kLibDhtMinGapMs, kLibDhtRoundMs / n) : 0;
+}
+
+void Worker::libDhtJoin(Torrent &t)
+{
+    if (m_libDhtIds.contains(t.id))   // also one removed and added again: its place is kept
+        return;
+    m_libDhtIds.insert(t.id);
+    m_libDht.push_back(t.id);
+    // its turn as counted now: after the ones before it
+    const qint64 wait = qMax<qint64>(0, m_libDhtNextMs - m_clock.elapsed()) + libDhtGapMs() * qint64(m_libDht.size() - 1);
+    t.rec.trace.libDueMs = QDateTime::currentMSecsSinceEpoch() + wait;
+    t.traceTold = false;   // told, not saved: the turn is counted anew at every start
+}
+
+void Worker::libDhtTick(qint64 nowMs)
+{
+    if (!m_online || !m_cfg.dht || m_dhtNodes <= 0 || m_libDht.empty() || nowMs < m_libDhtNextMs)
+        return;
+    for (size_t tries = m_libDht.size(); tries > 0 && !m_libDht.empty(); --tries) {
+        const QString id = m_libDht.front();
+        m_libDht.pop_front();
+        Torrent *t = find(id);
+        if (!t || t->removing || !librarySeed(*t)) {   // gone: out of the turns
+            m_libDhtIds.remove(id);
+            continue;
+        }
+        m_libDht.push_back(id);
+        const bool runs = t->inSession && t->haveStatus && t->st.is_seeding && !(t->st.flags & lt::torrent_flags::paused)
+                          && !isChecking(t->st.state);
+        if (!runs)
+            continue;
+        // as libtorrent announces a torrent (torrent::dht_announce): as a seed, with the port of announce_port, else
+        // the one the packet comes from while incoming uTP is on, else the listen port (port 0: the node takes it)
+        lt::dht::announce_flags_t flags = lt::dht::announce::seed;
+        const int port = m_cfg.announcePort > 0 ? m_cfg.announcePort : 0;
+        if (port == 0 && currentPack().get_bool(lt::settings_pack::enable_incoming_utp))
+            flags |= lt::dht::announce::implied_port;
+        t->st.info_hashes.for_each([&](const lt::sha1_hash &ih, lt::protocol_version) { m_ses->dht_announce(ih, port, flags); });
+        const qint64 gap = libDhtGapMs();
+        m_libDhtNextMs = nowMs + gap;
+        const qint64 epoch = QDateTime::currentMSecsSinceEpoch();
+        t->rec.trace.libAnnouncedMs = epoch;
+        t->rec.trace.libDueMs = epoch + gap * qint64(m_libDht.size());
+        noteTrace(*t);
+        return;
+    }
+}
+
+// libtorrent answers other nodes only while its DHT send budget is not spent, and its own queries take from it too:
+// the budget is what is kept for answers plus what this session's announces may send
+void Worker::applyDhtBudget()
+{
+    if (!m_ses || !m_online || !m_cfg.dht)
+        return;
+    int own = 0;
+    for (const auto &kv : m_t)
+        own += !kv.second.removing && !librarySeed(kv.second);
+    const qint64 libPerMin = m_libDht.empty() ? 0 : 60000 / libDhtGapMs();
+    const int budget = int(kAnswersBps + kUpkeepBps + libPerMin * kAnnounceBytes / 60 + qint64(own) * kAnnounceBytes * 1000 / kLibDhtRoundMs);
+    if (m_dhtBudgetBps > 0 && qAbs(budget - m_dhtBudgetBps) < 500)
+        return;
+    lt::settings_pack p;
+    p.set_int(lt::settings_pack::dht_upload_rate_limit, budget);
+    m_ses->apply_settings(std::move(p));
+    if (m_dhtBudgetBps < 0)
+        qCInfo(lcBt) << "DHT send budget" << budget << "B/s:" << m_libDht.size() << "library seeds take turns," << own << "own torrents";
+    m_dhtBudgetBps = budget;
+}
+
 // [lt-1] libtorrent looks for peers on the DHT one torrent after the other, 15 minutes for all of them: a
 // new download (a magnet link has nothing else to find its metadata with) waited for its turn behind every
 // seed, minutes with a thousand of them. A running download without peers asks at once, then after 1, 2,
@@ -3172,8 +3709,20 @@ void Worker::findPeersNow(Torrent &t, qint64 nowMs)
 {
     if (!m_online || !m_cfg.dht || m_dhtNodes <= 0 || librarySeed(t) || !t.haveStatus)
         return;
-    if ((t.st.flags & lt::torrent_flags::paused) || t.st.is_finished || isChecking(t.st.state) || (t.ti && t.ti->priv()))
+    if ((t.st.flags & lt::torrent_flags::paused) || isChecking(t.st.state) || (t.ti && t.ti->priv())) {
+        t.seedAnnounced = false;
         return;
+    }
+    // [iss-47] round 3: the user's own seed is announced as soon as it runs. libtorrent puts every torrent that starts
+    // into one queue and takes one from it every 0.75 s with 1,200 torrents: a seed of the user waited behind every
+    // library seed of the start (they are in that queue too, and only skipped when their turn comes)
+    if (t.st.is_finished) {
+        if (!t.seedAnnounced) {
+            t.seedAnnounced = true;
+            t.h.force_dht_announce();
+        }
+        return;
+    }
     if (t.st.num_peers > 0) {
         t.dhtAsks = 0;
         t.nextDhtAskMs = qMax(t.nextDhtAskMs, nowMs + 60000);
@@ -3211,22 +3760,50 @@ void Worker::checkListening(qint64 nowMs)
     applySettingsNow();
 }
 
+// [iss-47] the seeding limits, counted from the last time the user let a torrent they had stopped seed again
+bool Worker::seedLimitHolds(const Torrent &t, const lt::torrent_status &st) const
+{
+    if (m_cfg.seedRatioLimit > 0) {
+        const qint64 base = qMax<qint64>(1, st.total_wanted);
+        if (double(st.all_time_upload - t.rec.seedBaseUpload) / double(base) >= m_cfg.seedRatioLimit)
+            return true;
+    }
+    return m_cfg.seedTimeLimitMin > 0
+           && std::chrono::duration_cast<std::chrono::seconds>(st.seeding_duration).count() - t.rec.seedBaseSecs
+                  >= qint64(m_cfg.seedTimeLimitMin) * 60;
+}
+
+// [iss-47] the limits were changed in Settings: a torrent the old limit stopped seeds again when the new one is not
+// reached (a higher limit, or none); a lower one keeps it stopped
+void Worker::releaseSeedLimits()
+{
+    for (auto &kv : m_t) {
+        Torrent &t = kv.second;
+        if (!t.inSession || t.removing || !t.rec.seedLimitReached)
+            continue;
+        if (seedLimitHolds(t, t.haveStatus ? t.st : t.h.status(kStatusFlags)))
+            continue;
+        t.rec.seedLimitReached = false;
+        persistRecord(t);
+        if (t.rec.notShared || t.rec.seedPaused || !m_cfg.seedCompleted) {
+            qCInfo(lcBt) << "seed limit of" << t.id << "no longer reached, but it does not seed:"
+                         << (t.rec.notShared ? "not shared" : t.rec.seedPaused ? "paused by the user" : "seeding is off");
+        } else {
+            qCInfo(lcBt) << "seed limit of" << t.id << "no longer reached: it seeds again";
+            runAgain(t);
+        }
+        t.resumeDirty = true;
+        refreshSoon(t.id);
+    }
+}
+
 void Worker::enforceSeedLimits(Torrent &t)
 {
     if (!t.haveStatus || t.rec.seedLimitReached || !t.rec.seededPath.isEmpty())
         return;
     if (!t.st.is_seeding || (t.st.flags & lt::torrent_flags::paused))
         return;
-    bool reached = false;
-    if (m_cfg.seedRatioLimit > 0) {
-        const qint64 base = qMax<qint64>(1, t.st.total_wanted);
-        if (double(t.st.all_time_upload) / double(base) >= m_cfg.seedRatioLimit)
-            reached = true;
-    }
-    if (m_cfg.seedTimeLimitMin > 0
-        && std::chrono::duration_cast<std::chrono::seconds>(t.st.seeding_duration).count() >= qint64(m_cfg.seedTimeLimitMin) * 60)
-        reached = true;
-    if (!reached)
+    if (!seedLimitHolds(t, t.st))
         return;
     t.rec.seedLimitReached = true;
     persistRecord(t);
@@ -3471,10 +4048,11 @@ void Worker::refreshPeers(Torrent &t, qint64 nowMs, QList<TransferInfo> &upChang
         ti.size = t.ti ? t.ti->total_size() : 0;
         ti.isBundle = t.ti && t.ti->num_files() > 1;
         const qint64 before = ti.done;
-        const int beforeRate = ti.rateUpBps;
+        const int beforeRate = ti.rateUpBps, beforeDown = ti.rateDownBps;
         const TransferState beforeState = ti.state;
         ti.done = row.base + pi.total_upload;   // [core-5] every byte sent to this peer, not 0 after a reconnect
         ti.rateUpBps = pi.payload_up_speed;
+        ti.rateDownBps = pi.payload_down_speed;   // [iss-48] how fast this peer sends to us (its Down Speed in the uploads list)
         if (pi.payload_up_speed <= 0 && wants && chokedByUs) {
             ti.state = TransferState::Queued;
             ti.statusText = MX_TT("Queued");
@@ -3490,7 +4068,7 @@ void Worker::refreshPeers(Torrent &t, qint64 nowMs, QList<TransferInfo> &upChang
         ti.sources = {us};
         ti.sourcesTotal = ti.sourcesActive = 1;
         row.lastTotal = pi.total_upload;
-        if (!row.announced || before != ti.done || beforeRate != ti.rateUpBps || beforeState != ti.state) {
+        if (!row.announced || before != ti.done || beforeRate != ti.rateUpBps || beforeDown != ti.rateDownBps || beforeState != ti.state) {
             row.announced = true;
             upChanged.append(ti);
         }
@@ -3590,6 +4168,10 @@ TorrentSnapshot Worker::makeSnapshot(Torrent &t, bool withFiles)
     s.id = t.id;
     s.added = t.rec.added;
     s.checksDone = t.checksDone;   // [ver-1]
+    if (t.drop.step == Torrent::Drop::Released) {   // [after-files]
+        s.dropReleased = t.drop.files;
+        s.dropContent = t.drop.content;   // [after2]
+    }
     if (isChecking(st.state)) s.checkPpm = int(st.progress_ppm);
     s.name = !st.name.empty() ? qs(st.name) : (t.ti ? qs(t.ti->name()) : t.rec.name);
     if (s.name.isEmpty())
@@ -3645,7 +4227,7 @@ TorrentSnapshot Worker::makeSnapshot(Torrent &t, bool withFiles)
     s.seedPaused = s.finished && t.rec.seedPaused;
     if (s.finished && userPaused && !t.rec.seedPaused && t.rec.seededPath.isEmpty())
         s.notSeeding = t.rec.notShared ? MX_TR("no longer shared")
-                       : t.rec.seedLimitReached ? MX_TR("the seed limit was reached (Settings, Torrent Seeding)")
+                       : t.rec.seedLimitReached ? seedLimitReachedText()   // [iss-47] the engine offers Resume for it
                        : !m_cfg.seedCompleted ? MX_TR("seeding of finished torrents is off (Settings, Torrent Seeding)")
                                               : QString();
     // a paused torrent gets no further status updates: do not keep showing its last rate
@@ -3743,6 +4325,18 @@ void Worker::updateStatus()
     ns.rateDownBps = m_rateDown;
     ns.rateUpBps = m_rateUp;
     post([sink = m_sink, ns, n = m_dhtNodes] { sink->wStatus(ns, n); });
+    // [iss-47] round 3: what the DHT did, for the Connection Test and the local API
+    DhtCounts dc;
+    if (m_ses && m_cfg.dht) {
+        dc.messagesIn = m_dhtMsgIn;
+        dc.queriesDropped = m_dhtDropped;
+        dc.bytesIn = m_dhtBytesIn;
+        dc.bytesOut = m_dhtBytesOut;
+        dc.sendBudgetBps = m_dhtBudgetBps > 0 ? m_dhtBudgetBps : 8000;   // 8,000: libtorrent's default
+        dc.librarySeeds = int(m_libDht.size());
+        dc.libraryGapMs = int(libDhtGapMs());
+    }
+    post([sink = m_sink, dc] { sink->wDhtCounts(dc); });
 }
 
 
@@ -3791,9 +4385,18 @@ void Worker::diagAlert(lt::alert *a)
         Torrent *t = find(pa->handle);
         if (pa->direction == lt::peer_connect_alert::direction_t::out) {
             ++m_connectOk;
-            if (t) ++t->diag.connectAttempts;
+            if (t) {
+                ++t->diag.connectAttempts;
+                ++t->rec.trace.outgoing;   // [iss-47]
+                noteTrace(*t);
+            }
         } else if (t) {
             ++t->diag.fromIncoming;
+            const qint64 epoch = QDateTime::currentMSecsSinceEpoch();   // [iss-47]
+            ++t->rec.trace.incoming;
+            if (t->rec.trace.firstIncomingMs == 0) t->rec.trace.firstIncomingMs = epoch;
+            t->rec.trace.lastIncomingMs = epoch;
+            noteTrace(*t);
         }
         break;
     }
@@ -3838,6 +4441,16 @@ void Worker::diagAlert(lt::alert *a)
             ++t->diag.dhtLookups;
             t->diag.dhtPeers += da->num_peers;
             t->diag.fromDht += da->num_peers;
+            // [iss-47] the port it was announced with: libtorrent's announce_port, else implied (the DHT takes the
+            // packet's source port) while incoming uTP is on (torrent::dht_announce()), else the listen port
+            const lt::settings_pack pack = currentPack();
+            const int ap = pack.get_int(lt::settings_pack::announce_port);
+            t->rec.trace.dhtReplyMs = QDateTime::currentMSecsSinceEpoch();
+            t->rec.trace.dhtReplyPeers = da->num_peers;
+            t->rec.trace.announcedPort = ap > 0 ? ap : pack.get_bool(lt::settings_pack::enable_incoming_utp) ? 0 : m_listenPort;
+            noteTrace(*t);
+            qCDebug(lcBt) << "torrent" << t->id.left(8) << "announced on the DHT:" << da->num_peers << "peers in the answer, port"
+                          << t->rec.trace.announcedPort;
         }
         break;
     }
@@ -3850,6 +4463,8 @@ void Worker::diagAlert(lt::alert *a)
             td.error.clear();
             td.peersReturned = ta->num_peers;
             t->diag.fromTrackers += ta->num_peers;
+            t->rec.trace.trackerOkMs = QDateTime::currentMSecsSinceEpoch();   // [iss-47]
+            noteTrace(*t);
         }
         break;
     }
@@ -3865,6 +4480,9 @@ void Worker::diagAlert(lt::alert *a)
                            || qs(e.message()).contains(QLatin1String("host not found"), Qt::CaseInsensitive);
             const QString reason = qs(ta->failure_reason());
             td.error = (td.dnsFailed ? MX_TR("name does not resolve: ") : QString()) + (reason.isEmpty() ? qs(e.message()) : reason);
+            t->rec.trace.trackerErrorMs = QDateTime::currentMSecsSinceEpoch();   // [iss-47] its words, not its address
+            t->rec.trace.trackerError = td.error.left(300);
+            noteTrace(*t);
         }
         break;
     }
@@ -3976,6 +4594,29 @@ void Worker::postDiag()
     if (m_cfg.announcePort > 0 && m_cfg.announcePort != m_listenPort)
         s.items << DiagItem{QStringLiteral("bitTorrent.announce"), MX_TT("Announced port"), DiagLevel::Ok,
                             TypedText::outside(QString::number(m_cfg.announcePort)), MX_TT("the router's external port for %1").num(m_listenPort), ShownText()};
+    // [iss-47] round 3: queries of other DHT nodes that went without an answer (libtorrent's send budget was spent).
+    // Shown only when there are any
+    if (m_cfg.dht && m_online && m_dhtDropped > 0) {
+        DiagItem d;
+        d.id = QStringLiteral("bitTorrent.dhtDropped");
+        d.check = /*: Connection Test, BitTorrent group: the name of a row. The DHT is the part of BitTorrent that finds peers
+                     without a tracker; other computers ask this one there and should get an answer */
+            MX_TT("DHT questions not answered");
+        d.level = DiagLevel::Limited;
+        d.result = /*: Connection Test, BitTorrent, "DHT questions not answered": %n questions of other DHT nodes went
+                      without an answer since BitTorrent started */
+            MX_TN("%n not answered", "%n not answered", qMin<qint64>(m_dhtDropped, INT_MAX));
+        d.details = /*: Connection Test, BitTorrent, "DHT questions not answered", details. %n: every DHT message that came
+                       in since BitTorrent started (answers to this computer and questions of others) */
+            MX_TN("of %n DHT message received", "of %n DHT messages received", qMin<qint64>(m_dhtMsgIn, INT_MAX));
+        d.explain = /*: Connection Test, BitTorrent, "DHT questions not answered", the explanation. "Also seed shared library
+                       files as torrents" is the name of a setting (Settings, BitTorrent): keep it as translated there */
+            MX_TT("Other computers of the DHT asked this one and got no answer, because what BitTorrent may send on the DHT "
+                  "was used up. A computer that gets no answer forgets this one, and your torrents are found less often. A "
+                  "few now and then do no harm. If the number keeps growing, turn off \"Also seed shared library files as "
+                  "torrents\" or share fewer files, and tell us in a bug report.");
+        s.items << d;
+    }
     {   // [enc-1] protocol encryption (MSE / PE) of the connected peers
         DiagItem e;
         e.id = QStringLiteral("bitTorrent.encryption");

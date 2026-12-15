@@ -27,6 +27,8 @@
 #include <libtorrent/torrent_status.hpp>
 
 #include "bt_common.h"
+#include "mx/dht_counts.h"
+#include "mx/torrent_announce.h"
 #include "bt_pacing.h"
 #include "bt_up_memory.h"
 #include "mx/plugin.h"
@@ -80,6 +82,9 @@ public:
     virtual void wStatus(const NetworkStatus &st, int dhtNodes) = 0;
     virtual void wUploads(const QList<TransferInfo> &changed, const QStringList &finished) = 0;
     virtual void wLog(const QString &text) = 0;
+    virtual void wTraces(const QHash<QString, TorrentTrace> &traces) { Q_UNUSED(traces) }   // [iss-47] audit point 4
+    virtual void wDhtCounts(const DhtCounts &c) { Q_UNUSED(c) }   // [iss-47] round 3, with the status
+    virtual void wAnnounced(const QString &id, const AnnounceResult &r) { Q_UNUSED(id) Q_UNUSED(r) }   // [iss-51] -> announceNow
     // [glue-3] wire = peer traffic + DHT + tracker bytes since the last call; payload = file data
     virtual void wAccount(qint64 wireDown, qint64 wireUp, qint64 payloadDown, qint64 payloadUp) = 0;
     virtual void wWaiting(qint64 down, qint64 up) { Q_UNUSED(down) Q_UNUSED(up) }   // [bw-2] bytes queued for the rate limit
@@ -87,6 +92,10 @@ public:
     // [diag-1] connection test counters, once a second with the snapshots
     virtual void wDiag(const QHash<QString, TorrentDiag> &torrents, const PluginDiagnostics &session)
     { Q_UNUSED(torrents) Q_UNUSED(session) }
+    // [parent-files] bt_probe.cpp: a metadata-only fetch ended (ti null: failure says why); gone: it left the session
+    virtual void wProbeDone(const QString &id, const std::shared_ptr<const lt::torrent_info> &ti, const QString &failure)
+    { Q_UNUSED(id) Q_UNUSED(ti) Q_UNUSED(failure) }
+    virtual void wProbeGone(const QString &id) { Q_UNUSED(id) }
 };
 
 // Thread-agnostic helpers (no session calls).
@@ -140,7 +149,7 @@ public:
     void endUploads(const QString &id, const TypedText &why);
     // [net-3] the Library's shared files (canonical paths): a finished torrent whose shared file left
     // the list stops seeding ("not shared"), and seeds again once all of them are back
-    void applySharing(const QSet<QString> &sharedPaths);
+    void applySharing(const QSet<QString> &sharedPaths, const QSet<QString> &offlineSeeds = {});   // [iss-47] B6 offlineSeeds: library seeds kept while their folder is offline
     void pauseTorrent(const QString &id);
     void resumeTorrent(const QString &id);
     // [iss-5] the user pauses the seeding of a finished torrent, or lets it seed again (Record::seedPaused)
@@ -148,6 +157,8 @@ public:
     void setWantedFiles(const QString &id, const QList<int> &indexes);
     void setPriority(const QString &id, int priority);
     void recheck(const QString &id);
+    void dropFiles(const QString &id, const QList<int> &files);   // [after-files]
+    void dropFilesDone(const QString &id, bool removed);          // [after-files]
     void moveStorage(const QString &id, const QString &dir);   // [engine-3]
     // [iss-12] bt_rename.cpp: rename files on the disk (index -> path relative to the save folder), one after the
     // other, all or nothing (-> wRenamed; quiet: a rename a stop cut, finished at the next start, without an answer);
@@ -158,6 +169,7 @@ public:
     // folder, only the files that get a free name; text: what the engine is told, empty when nothing changed)
     void decideNames(const QString &id, const QMap<int, QString> &freeNames, const QString &text);
     void reannounce(const QString &id);
+    void announceNow(const QString &id);   // [iss-51] Force Reannounce: the minimum intervals kept -> wAnnounced
     void reserve(const QString &id, const QList<int> &pieces, bool reserve);
     // [dl-1] sequential_download flag + top priority for the head / tail band pieces of each wanted file
     void setOrder(const QString &id, bool sequential, bool firstLast);
@@ -175,6 +187,11 @@ public:
     // [safe-1] libtorrent's write queue of the torrent runs empty (flush_cache), then wFlushed
     void flush(const QString &id);
     void inject(const QString &id, int piece, const QByteArray &data);
+    // [parent-files] bt_probe.cpp: the metadata of a torrent and nothing else (upload mode: no piece is asked for; no
+    // record, no resume data, no file; never in m_t, so no snapshot, no upload row); removed when it has it
+    void startProbe(const QString &id, std::shared_ptr<lt::add_torrent_params> atp);
+    void stopProbe(const QString &id);
+    int probesInSession() const { return m_probesInSession.load(); }   // tests: probes libtorrent holds now
     void addPeer(const QString &id, const QString &endpoint);
     void banPeerAddress(const QString &address);
 
@@ -205,6 +222,7 @@ private:
         lt::torrent_handle h;
         bool inSession = false;
         std::shared_ptr<lt::add_torrent_params> later;   // [i2p-1]
+        bool behindProbe = false;   // [probe-604] `later` waits for the fetch of its file list to leave (sessionAdd())
         Record rec;
         std::shared_ptr<const lt::torrent_info> ti;
         std::vector<lt::download_priority_t> filePrio;
@@ -213,6 +231,22 @@ private:
         // folders that were missing for them (deepest first): only such a file is removed when it is unwanted holding
         // nothing, never a file of the user's (a torrent seeded in place, "Open Torrent File To" onto existing data)
         std::map<int, QStringList> madeWanted;
+        // [iss-47] round 3: a wish of files that waits until libtorrent has taken the one before (Worker::wishInFlight)
+        bool waitingWish = false;
+        QList<int> waitingWanted;
+        qint64 waitingSinceMs = 0;
+        // [after-files] dropFiles(): the files that go, the pieces they share with wanted files (read before, written
+        // again after the check that follows the removal) and where it stands
+        struct Drop {
+            enum Step { None, Reading, Flushing, Released, Checking } step = None;   // Released: the engine deletes
+            QList<int> files;
+            std::map<int, std::vector<char>> edges;   // piece -> its bytes (empty until read)
+            bool recheck = false;                     // a piece of the files was had: libtorrent must forget it
+            std::set<int> readd;                      // [after2] the edges shared with wanted files: written again
+            std::set<int> verified;                   // [after2] read pieces whose bytes match their v1 hash
+            QList<TorrentFileContent> content;        // [after2] taken when the files are closed
+            int flushAt = 0;                          // [flush-1] released when the flushes up to this one are done
+        } drop;
         std::vector<lt::tcp::endpoint> pendingPeers;   // addPeer() before the torrent was in the session
         std::vector<std::function<void()>> pendingOps; // commands issued before add_torrent_alert
         std::set<int> reserved;
@@ -222,6 +256,7 @@ private:
         bool checkRunning = false;       // [iss-5] a check runs: the pieces it finds were read from the files
         std::set<int> fenced;            // of them: written when flush number fenceAt is done
         int flushesAsked = 0, flushesDone = 0, fenceAt = 0;
+        int engineFlushAt = 0;   // [flush-1] the engine's flushTorrent(): answered once the flushes up to this one are done
         qint64 fenceMs = 0;
         bool wroteAll = false;           // the last verified piece was written: maybe the torrent is finished
         bool saveAfterFlush = false;     // [lt-1] quit: everything is written first, then the resume data
@@ -248,6 +283,8 @@ private:
         bool quiet = false;         // [i2p-1]
         bool deleteFiles = false;
         bool sharingChecked = false;     // [net-3] compared with the last shared list
+        bool traceSaved = true;          // [iss-47] rec.trace as in the record file
+        bool traceTold = false;          // [iss-47] rec.trace as the plugin knows it
         qint64 lastSeedLookMs = 0;       // [net-3] status refreshed for the seeding time limit
         QList<TransferSource> sources;
         QList<TransferSource> channels;  // [engine-4] DHT / trackers / PEX / web seeds (TorrentSnapshot::channels)
@@ -258,6 +295,7 @@ private:
         qint64 lastResumeMs = 0;
         qint64 nextDhtAskMs = 0;         // [lt-1] findPeersNow()
         int dhtAsks = 0;
+        bool seedAnnounced = false;      // [iss-47] round 3: the user's own seed asked the DHT since it runs
         bool resumeDirty = false;
         QList<int> pieceDone, pieceFail; // batched for the sink
         // [diag-1] connection test counters
@@ -335,6 +373,9 @@ private:
     void flushPieceEvents();
     Torrent &notePieces(Torrent &t);   // [iss-9] before adding to its pieceDone, pieceFail or pieceOnDisk
     QSet<QString> m_pieceEvents;       // [iss-9] ids of the torrents that have some
+    // [rare-604] requestTrackers() asked before the torrent was in the session: answered when a torrent of the id is. By id,
+    // not with the torrent: one added again in its place (Restart Download) answers it
+    QSet<QString> m_trackersAsked;
     std::atomic<qint64> m_pieceFlushSteps{0};
 
     Torrent *find(const QString &id);
@@ -362,6 +403,11 @@ private:
     void persistRecord(const Torrent &t);
     // [i2p-1] about to run in the normal session (libtorrent announces at once): no longer "never run", on the disk first
     void noteRunsOpenly(Torrent &t, const lt::add_torrent_params *atp = nullptr);
+    // [probe-604] every add of a torrent of ours to libtorrent: while a fetch of its file list (bt_probe.cpp) holds the
+    // same info hash, libtorrent would hand the add that fetch's torrent and remove it when the fetch ends. The torrent
+    // then waits as not yet in the session (`later`, behindProbe: defer() keeps its commands, removeTorrent() drops
+    // it), the fetch is stopped, and it is added when the fetch has left (probeAlert()). openly: noteRunsOpenly()
+    void sessionAdd(Torrent &t, lt::add_torrent_params atp, bool openly = true);
     void deletePersisted(const QString &id);
     void requestResume(Torrent &t, bool infoDict = true);
     // [lt-1] a library file seeded as a torrent: nothing of it needs to survive a crash (its record, its
@@ -416,6 +462,8 @@ private:
     void applyAutoTrackers(Torrent &t);
     void applyAutoTrackersToAll(const QStringList &old);
     void applyWanted(Torrent &t, const QList<int> &indexes);
+    bool wishInFlight(Torrent &t) const;   // [iss-47] round 3
+    void dropReleased(Torrent &t);                                 // [after-files]
     void applyStreamPriorities(Torrent &t, bool force = false);   // [str-1] every piece by naturalPiecePriority()
     void askOnDisk(Torrent &t, int piece);                         // [str-1]
     void readForOnDisk(const QString &id, int piece);
@@ -426,6 +474,8 @@ private:
     bool reallyFinished(const Torrent &t) const;
     void checkFinished(Torrent &t);
     void enforceSeedLimits(Torrent &t);
+    bool seedLimitHolds(const Torrent &t, const lt::torrent_status &st) const;   // [iss-47]
+    void releaseSeedLimits();                                                    // [iss-47]
     void flushHeld(Torrent &t);
     TorrentSnapshot makeSnapshot(Torrent &t, bool withFiles = true);
     void refreshQueue(Torrent &t);   // [ui-i]
@@ -460,8 +510,19 @@ private:
     QStringList m_userNodes, m_userTrackers;
     std::map<QString, Torrent> m_t;
     QSet<QString> m_sharedPaths;   // [net-3] the last shared list (canonical paths)
+    QSet<QString> m_offlineSeeds;   // [iss-47] B6 ids of library seeds the plugin keeps while their folder is offline
+    qint64 m_tracesSavedMs = 0;   // [iss-47] m_clock
     bool m_haveSharing = false;
     void checkSharing(Torrent &t);
+    void checkOfflineSeed(Torrent &t);   // [iss-47] B6
+    void noteTrace(Torrent &t);           // [iss-47] audit point 4: changed
+    void saveTraces(bool all);           // [iss-47]
+    void tellTraces();                   // [iss-47]
+    // [iss-47] round 3: library seeds take turns on the DHT, and the DHT's send budget leaves room for answers
+    void libDhtJoin(Torrent &t);
+    void libDhtTick(qint64 nowMs);
+    qint64 libDhtGapMs() const;
+    void applyDhtBudget();
     std::unordered_map<lt::torrent_handle, QString> m_byHandle;
     std::map<QString, UpRow> m_up;
     UpMemory m_upMem;   // [iss-1] ids of the upload rows, counts of ended ones (bounded, see bt_up_memory.h)
@@ -503,7 +564,26 @@ private:
     int m_connectOk = 0, m_connectFailed = 0;
     int m_idxDhtMsgIn = -1;
     qint64 m_dhtMsgIn = 0;
+    // [iss-47] round 3: queries of other nodes that libtorrent dropped (its DHT send budget was spent), the DHT's bytes
+    int m_idxDhtDropped = -1;
+    qint64 m_dhtDropped = 0, m_dhtBytesIn = 0, m_dhtBytesOut = 0;
+    std::deque<QString> m_libDht;        // library seeds in the order of their turns on the DHT
+    QSet<QString> m_libDhtIds;           // the ones in it
+    qint64 m_libDhtNextMs = 0;           // m_clock: the next turn
+    int m_dhtBudgetBps = -1;             // dht_upload_rate_limit as last set (-1: libtorrent's default, not set yet)
     QHash<QString, PortMapping> m_ownMaps;   // libtorrent's own mappings ("TCP/6881")
+    // [parent-files] metadata-only fetches (bt_probe.cpp)
+    struct Probe {
+        lt::torrent_handle h;
+        bool inSession = false;
+        bool stopping = false;
+    };
+    std::map<QString, Probe> m_probes;
+    std::unordered_map<lt::torrent_handle, QString> m_probeByHandle;
+    // [parent-files] a fetch asked for again while the cancelled one still leaves the session: started after it
+    std::map<QString, std::shared_ptr<lt::add_torrent_params>> m_probeRestart;
+    std::atomic<int> m_probesInSession{0};
+    bool probeAlert(lt::alert *a);   // true: the alert was a probe's and is handled
 };
 
 } // namespace bt

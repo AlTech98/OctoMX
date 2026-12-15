@@ -58,8 +58,37 @@ Verdict downloadVerdict(const DownloadFacts &f, const TorrentDiag &t, const Down
 // "banned", "other"), case-insensitive on the error message text.
 QString failureBucket(const QString &errorText);
 
-// Report summary from the groups (General first, then networks, then downloads).
-Verdict reportSummary(const QList<DiagGroup> &groups);
+// [fw-ui] Whether others can get our shared files on one network, as the Connection Test knows it: the one place
+// that decides what is said of a network whose port is closed (the report's summary and levels, the Networks pages).
+struct ReachFacts {
+    Net   net = Net::Unknown;
+    Reach tcp = Reach::Unknown, udp = Reach::Unknown;   // merged: the network, the overlay probe, the port checker
+    bool  hasTcp = false;      // it listens on TCP
+    bool  kadBuddy = false;    // Kad: a buddy carries the callbacks
+};
+// The facts of a network's group of the report ("<net>.reach.tcp" / ".reach.udp" results, "kad.buddy").
+ReachFacts reachFactsOf(const DiagGroup &g);
+// Others cannot connect to us on this network although it shares files there (eD2k, Kad, Gnutella, BitTorrent, the
+// OctoMX network, Soulseek; not the index networks, not ed3k, whose records say themselves whether they are offered).
+bool closedToOthers(const ReachFacts &f);
+// What still works for others on that network, a few words for a list ("Kad not at all (no buddy yet)")
+TypedText reachClause(const ReachFacts &f);
+// The words added to the network's row on the Networks page ("firewalled"); empty where the row says it already
+// (eD2k's LowID, Kad's "firewalled")
+TypedText reachRowWords(const ReachFacts &f);
+// The row's tool tip: what it means for uploads, and what to do
+TypedText reachTip(const ReachFacts &f);
+// "Others can hardly get your shared files: <clause>, <clause>." (empty when no network is closed)
+TypedText filesHardToGet(const QList<ReachFacts> &nets);
+
+// Report summary from the groups (General first, then networks, then downloads). [fw-ui] sharedFiles: the shared
+// files (-1 = not known): with files to share and a network closed to others, a second sentence says what others
+// can still get, and the advice.
+Verdict reportSummary(const QList<DiagGroup> &groups, int sharedFiles = -1);
+// [fw-ui] The rows that are good news only while others can reach us become a limit (yellow) when they cannot: Kad
+// "Buddy: No", Kad "Published" once publishing had its time (runningSec), the eD2k server's offer with a LowID; and
+// they say why where the network gave no explanation.
+void markReachLimits(QList<DiagItem> &items, const ReachFacts &f, qint64 runningSec);
 // The router's WAN address (and the addresses other networks see): "", "double NAT" or
 // "carrier-grade NAT" with a level and an explanation.
 struct NatVerdict {

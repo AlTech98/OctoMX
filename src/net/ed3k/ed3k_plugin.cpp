@@ -30,7 +30,10 @@ NetworkPlugin *createEd3kPlugin(QObject *parent, const QString &testNetwork) { r
 
 namespace mx::ed3k {
 
-namespace { constexpr qint64 kMin = 60 * 1000; }
+namespace {
+constexpr qint64 kMin = 60 * 1000;
+qint64 lookMinute() { return 60 * Node::second(); }   // [ed3k-avail] the waits between source lookups (tests: shorter)
+}
 
 Contact parseNodeLink(const QString &text)
 {
@@ -338,9 +341,13 @@ void Ed3kPlugin::stop()
     for (quint32 id : searches) emit searchDone(id);
     for (Wanted &w : m_wanted) w.running = false;
     m_uploads->stopAll();
+    // [hot-603] issue 54: the node ends first, while what its callbacks reach still exists; once shutdown() returned
+    // none of its lookups or requests calls back (ed3k_node.h), so the publisher and the uploads may go
+    m_node->shutdown();
+    m_node->onFileRequest = {};
+    m_node->onSlotOffer = {};
     m_uploads.reset();
     m_publish.reset();
-    m_node->shutdown();
     m_node.reset();
     m_port = 0;
     emit statusChanged(status());
@@ -426,6 +433,7 @@ void Ed3kPlugin::search(const SearchQuery &q)
     }
     Search s;
     s.q = q;
+    s.avail = Availability(m_publisherBound);
     m_searches.insert(q.id, s);
     KadRequestMsg op;
     op.kind = int(Kind::Keyword);
@@ -451,6 +459,14 @@ void Ed3kPlugin::finishSearch(quint32 id, qint64 latest)
         QTimer::singleShot(200, this, [this, id, latest] { finishSearch(id, latest); });
         return;
     }
+    // [ed3k-avail] what the counting saw: numbers only
+    emit logMessage(QStringLiteral("ed3k: search %1 done: %2 valid records, %3 files shown, %4 publishers, %5 records of a "
+                                   "publisher counted already, %6 over the bound")
+                        .arg(QString::number(id), QString::number(s->records), QString::number(s->hits),
+                             QString::number(s->avail.publishers()), QString::number(s->avail.duplicates()),
+                             QString::number(s->avail.over())));
+    m_lastAvail = s->avail;
+    m_lastAvailId = id;
     m_searches.remove(id);
     emit searchDone(id);
 }
@@ -459,8 +475,8 @@ void Ed3kPlugin::answerPage(quint32 id, const KadRequestMsg &op, const KadAnswer
 {
     const auto s = m_searches.find(id);
     if (s == m_searches.end()) return;
-    addHits(id, op, a);
-    if (s->hits >= s->q.maxResults || !from) return;
+    addHits(id, op, a, from ? from->peerId() : QByteArray());
+    if (s->hits >= s->q.maxResults || s->full || !from) return;   // [search-1] full: no next page, no level below
     // an index node with `spill` holds more under this word one level down (11, keyword-load.md 4): asked
     // there too, up to level 15; Kad has level 0 only
     const Node::Session *ses = m_node->session(from);
@@ -495,20 +511,41 @@ void Ed3kPlugin::answerPage(quint32 id, const KadRequestMsg &op, const KadAnswer
     });
 }
 
-void Ed3kPlugin::addHits(quint32 id, const KadRequestMsg &op, const KadAnswerMsg &a)
+// [ed3k-avail] Every valid record of every answer counts for its file: one source per publisher (the record's key),
+// a publisher's record from another node or page once, the record's own counts and the nodes' `sites` as
+// Availability says (ed3k_avail.h). The first record that passes the search's filters makes the row; when
+// later records raise the file's count the row is sent again, the same link with the new counts, and the search
+// merges it into its row (SearchMerger: same hash, same link: the numbers are replaced). Name and media fields
+// stay those of the first record.
+void Ed3kPlugin::addHits(quint32 id, const KadRequestMsg &op, const KadAnswerMsg &a, const QByteArray &node)
 {
     const auto s = m_searches.find(id);
     if (s == m_searches.end()) return;
     QList<SearchHit> hits;
+    QSet<QByteArray> raised;
     const qint64 now = QDateTime::currentSecsSinceEpoch();
-    for (int i = 0; i < a.files.size() && i < 100 && s->hits < s->q.maxResults; ++i) {
+    const auto counted = [](SearchSource &src, const Availability::Count &c) {
+        src.seeds = c.complete;
+        src.peers = c.complete + c.partial;
+    };
+    for (int i = 0; i < a.files.size() && i < 100; ++i) {
         const SignedMsg &r = a.files[i];
         RecordMsg rec;
         if (r.key >= quint32(a.keys.size()) || !keywordRecordValid(r, op.target, int(op.level), a.keys[r.key], now, false, &rec))
             continue;
         const FileInfo &f = *rec.file;
         // a size of 2^63 or more is valid in a record (third audit) but no file this client can hold: not shown
-        if (f.size == 0 || f.size > quint64(std::numeric_limits<qint64>::max()) || s->seen.contains(f.root)) continue;
+        if (f.size == 0 || f.size > quint64(std::numeric_limits<qint64>::max())) continue;
+        ++s->records;
+        const quint32 sites = i < a.sites.size() ? quint32(qMin<quint64>(a.sites[i], 255)) : 0;
+        if (s->avail.add(f.root, a.keys[r.key], rec.expires, r.body, f.sources, f.partial, node, sites) == Availability::Took::Over)
+            continue;
+        const auto shown = s->shown.find(f.root);
+        if (shown != s->shown.end()) {
+            raised.insert(f.root);
+            continue;
+        }
+        if (s->hits >= s->q.maxResults || s->seen.contains(f.root)) continue;
         SearchHit h;
         h.queryId = id;
         h.fileName = f.name.section(QLatin1Char('/'), -1).section(QLatin1Char('\\'), -1);
@@ -524,41 +561,84 @@ void Ed3kPlugin::addHits(quint32 id, const KadRequestMsg &op, const KadAnswerMsg
         src.net = Net::Ed3k;
         src.uri = hash::formatEd3kLink(h.fileName, h.size, h.hashes);         // the link of 13.2
         src.connection = QStringLiteral("ed3k");
-        src.seeds = int(qMin<quint32>(f.sources, 100000));
-        src.peers = int(qMin<quint64>(quint64(f.sources) + f.partial, 100000));
         if (!f.artist.isEmpty()) src.extra.insert(QStringLiteral("artist"), f.artist);
         if (!f.album.isEmpty()) src.extra.insert(QStringLiteral("album"), f.album);
         if (!f.title.isEmpty()) src.extra.insert(QStringLiteral("title"), f.title);
         if (!f.codec.isEmpty()) src.extra.insert(QStringLiteral("codec"), f.codec);
+        const Availability::Count c = s->avail.of(f.root);
+        counted(src, c);
         h.sources << src;
         s->seen.insert(f.root);
+        s->shown.insert(f.root, Shown{h, c});
         ++s->hits;
         hits << h;
+    }
+    for (const QByteArray &root : std::as_const(raised)) {
+        Shown &x = s->shown[root];
+        const Availability::Count c = s->avail.of(root);
+        if (c == x.count) continue;
+        x.count = c;
+        counted(x.hit.sources[0], c);
+        hits << x.hit;
     }
     if (!hits.isEmpty()) emit searchHits(id, hits);
 }
 
 void Ed3kPlugin::cancelSearch(quint32 id) { if (m_searches.remove(id)) emit searchDone(id); }
+// [search-1] the search's list is full: no further page or level of an index node is asked (answerPage). The keyword
+// lookup itself walks to its end (it has no handle to stop it by); its answers add sources to the rows there are
+void Ed3kPlugin::searchFull(quint32 id)
+{
+    const auto s = m_searches.find(id);
+    if (s != m_searches.end()) s->full = true;
+}
 
 // ---------------------------------------------------------------- sources
 void Ed3kPlugin::findSources(const QString &downloadId, const FileHashes &h, qint64, const QString &)
 {
     if (h.blake3.size() != 32) return;
+    const bool fresh = !m_wanted.contains(downloadId);
     Wanted &w = m_wanted[downloadId];
+    if (fresh || w.root != h.blake3) {                         // started or resumed, or another root: from the start
+        w.gap = lookMinute();
+        w.next = 0;
+    } else {
+        w.next = qMin(w.next, w.last + lookMinute());          // asked again by the engine: now, not twice in a minute
+    }
     w.root = h.blake3;
-    w.next = 0;
     if (m_hub) m_hub->allowRoot(h.blake3);                    // resumed: its uploaders' offers are wanted again
-    if (m_started) lookForSources(downloadId);
+    if (m_started && w.next <= Node::now()) lookForSources(downloadId);
 }
 
 void Ed3kPlugin::stopFindSources(const QString &downloadId) { m_wanted.remove(downloadId); }
 
+SearchSource Ed3kPlugin::sourceOf(const PeerAddr &p)
+{
+    SearchSource s;
+    s.net = Net::Ed3k;
+    s.user.net = Net::Ed3k;
+    s.user.id = QString::fromLatin1(p.id.toHex());
+    s.user.name = s.user.id.left(12);
+    s.user.address = p.ep.toString();
+    s.uri = peerUri(p);
+    s.connection = QStringLiteral("ed3k");
+    return s;
+}
+
+// [ed3k-avail] The lookups of a download's sources: at its start (and resume) and after 1, 3, 7 and 15 minutes, then
+// every 15 minutes; the engine's own asks (Auto Find Sources, Find Sources Now) at once, but never two lookups within a
+// minute. A source that starts sharing during a download is found within minutes, not only by the lookup of the 15th:
+// in the first quarter hour 5 lookups instead of 2, after it as before. Each lookup asks the file's closest nodes once
+// (10.3); eMuleQt looks again at most once a minute too (its m_researchGapMs)
 void Ed3kPlugin::lookForSources(const QString &downloadId)
 {
     Wanted &w = m_wanted[downloadId];
     if (w.running) return;
     w.running = true;
-    w.next = Node::now() + 15 * kMin;
+    w.last = Node::now();
+    if (w.gap <= 0) w.gap = lookMinute();
+    w.next = w.last + w.gap;
+    w.gap = qMin(2 * w.gap, 15 * lookMinute());
     const QByteArray root = w.root;
     KadRequestMsg op;
     op.kind = int(Kind::Source);
@@ -569,22 +649,14 @@ void Ed3kPlugin::lookForSources(const QString &downloadId)
         for (const PeerRec &r : a.sources) {
             const PeerAddr p = PeerAddr::from(r, m_node->named());
             if (!p.usable() || p.id == m_node->id() || l.size() >= 100) continue;
-            SearchSource s;
-            s.net = Net::Ed3k;
-            s.user.net = Net::Ed3k;
-            s.user.id = QString::fromLatin1(p.id.toHex());
-            s.user.name = s.user.id.left(12);
-            s.user.address = p.ep.toString();
-            s.uri = peerUri(p);
-            s.connection = QStringLiteral("ed3k");
-            l << s;
+            l << sourceOf(p);
         }
         if (!l.isEmpty() && m_wanted.contains(downloadId)) emit sourcesFound(downloadId, l);
     }, [this, downloadId](const Kad::Result &r) {
         const auto w = m_wanted.find(downloadId);
         if (w == m_wanted.end()) return;
         w->running = false;
-        if (!r.anyResponsible) w->next = Node::now() + kMin;   // nobody could answer: soon again
+        if (!r.anyResponsible) w->next = qMin(w->next, Node::now() + lookMinute());   // nobody could answer: soon again
     });
 }
 
@@ -648,6 +720,13 @@ RangeSource *Ed3kPlugin::openSource(const QString &downloadId, const FileHashes 
     auto *s = new Ed3kSource(m_node.get(), m_hub.get(), m_ctx.limiter, f, p, src);
     connect(s, &Ed3kSource::fileBytes, this, [this](qint64 n) { m_fileDown += n; });
     connect(s, &Ed3kSource::badBlock, this, &Ed3kPlugin::badBlock);
+    // [ed3k-avail] source exchange (12.1): the peers an uploader names become sources of the download that asked
+    connect(s, &Ed3kSource::sourcesNamed, this, [this, downloadId](const QList<PeerAddr> &peers) {
+        if (!m_wanted.contains(downloadId)) return;
+        QList<SearchSource> l;
+        for (const PeerAddr &p : peers) l << sourceOf(p);
+        emit sourcesFound(downloadId, l);
+    });
     connect(s, &Ed3kSource::ed2kHashSeen, this, [this, downloadId](const QByteArray &ed2k) {
         FileHashes more;                                       // a hint: the engine checks it before it trusts it
         more.ed2k = ed2k;
@@ -705,6 +784,35 @@ void Ed3kPlugin::setSharedFiles(const QList<SharedFile> &files)
 {
     m_files = files;
     if (m_started) m_share->setFiles(files);                   // hashed only while the network is on
+}
+
+// [pubview] ed3k: the BLAKE3 tree read or waiting, then the file's source record of this run (store times are not
+// kept over a restart: until the first store of a start the answer is "waiting", never a stored record of before)
+PublishInfo Ed3kPlugin::publishInfo(const SharedFile &f) const
+{
+    if (!m_started || !m_share || !m_publish || !m_node)
+        return PublishInfo::make(Net::Ed3k, PublishState::Off, PublishReason::NotConnected);
+    const QByteArray root = m_share->rootOf(f);
+    if (root.isEmpty())
+        return PublishInfo::make(Net::Ed3k, m_share->waitsForTree(f) ? PublishState::Waiting : PublishState::NotKnown,
+                                 m_share->waitsForTree(f) ? PublishReason::Ed3kTreeNotDone : PublishReason::None);
+    const Publisher::SourceRecord r = m_publish->sourceRecord(root);
+    if (!r.known) return PublishInfo::make(Net::Ed3k, PublishState::NotKnown);
+    const qint64 wall = Publisher::unixNow();
+    const auto at = [](qint64 sec) { return QDateTime::fromSecsSinceEpoch(sec); };
+    const auto dueAt = [&]() { return at(wall + qMax<qint64>(0, r.due - Node::now()) / 1000); };
+    if (r.stored) {
+        PublishInfo i = PublishInfo::make(Net::Ed3k, PublishState::Confirmed);
+        i.since = at(r.storedAt);
+        i.expires = at(r.storedAt + Publisher::kSourceLifeSec);
+        return i;
+    }
+    if (!m_node->sourceReachable())   // only keyword records go out: found by name, no source to connect to
+        return PublishInfo::make(Net::Ed3k, PublishState::NotPossible, PublishReason::Ed3kNotReachable);
+    PublishInfo i = PublishInfo::make(Net::Ed3k, PublishState::Waiting,
+                                      r.spread ? PublishReason::Ed3kFirstStores : PublishReason::Ed3kStoreQueue);
+    i.due = dueAt();
+    return i;
 }
 
 void Ed3kPlugin::cancelUpload(const QString &id) { if (m_uploads) m_uploads->cancel(id); }

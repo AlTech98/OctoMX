@@ -39,6 +39,7 @@ public:
     void stop() override;
     mx::NetworkStatus status() const override;
     bool fileOffered(const mx::SharedFile &f) const override;   // [iss-15] #41
+    mx::PublishInfo publishInfo(const mx::SharedFile &f) const override;   // [pubview]
 
     QList<mx::ServerEntry> servers() const override;
     void addServer(const QString &address, const QString &name) override;
@@ -47,6 +48,7 @@ public:
 
     void search(const mx::SearchQuery &q) override;
     void cancelSearch(quint32 queryId) override;
+    void searchFull(quint32 queryId) override;   // [search-1]
     void findSources(const QString &downloadId, const mx::FileHashes &h, qint64 size, const QString &name) override;
     void stopFindSources(const QString &downloadId) override;
     mx::RangeSource *openSource(const QString &downloadId, const mx::FileHashes &h, qint64 size,
@@ -63,6 +65,7 @@ public:
     void portMappingChanged(const mx::PortMapping &m) override;
 
     KadNode *node() const { return m_node.get(); }
+    KadPublishState filePublishState(const mx::SharedFile &f) const;   // [share-kad]
     Ed2kCore *core() const { return m_core.get(); }
     bool started() const { return m_started; }
     // download a nodes.dat now (setting kad/nodesDatUrl, else the built-in list)
@@ -78,6 +81,7 @@ public:
     quint16 kadUdpPort() const override { return m_core->udpLocalPort(); }
     quint8 kadCryptOptions() const override;
     quint32 kadPublicIp() const override { return m_core->publicIp(); }
+    bool kadServesFile(const QByteArray &h) const override { return m_core->sharedFile(h, nullptr); }   // [share-ed2k] 1c
     void kadLog(const QString &text) override { emit logMessage(text); }
     bool kadTcpFirewallCheck(quint32 ed2kIp, quint16 tcpPort, const QByteArray &userHash, quint8 cryptOptions) override;
     bool kadUdpFirewallCheck(quint32 ed2kIp, quint16 tcpPort, quint16 internPort, quint16 externPort, quint32 senderKey) override;

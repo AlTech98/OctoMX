@@ -70,7 +70,10 @@ const Entry kEntries[] = {
     {"Search For Similar...", QT_TRANSLATE_NOOP("MenuTips", "Start a new search with the words of this file's name")},
     {"Select Files...", QT_TRANSLATE_NOOP("MenuTips", "Choose which files of this torrent or folder to download")},
     // [bundle-1] Transfers and Search
-    {"Other Files Of This Torrent...", QT_TRANSLATE_NOOP("MenuTips", "This file is part of a torrent of several files: choose more of its files to download; what you have stays and is not downloaded again")},
+    {"Other Files Of This Torrent...", QT_TRANSLATE_NOOP("MenuTips", "This file comes from a torrent: see all its files and choose more of them to download; the list is fetched first when it is not known; what you have stays and is not downloaded again")},
+    // [parent-files] the torrent's own row; several torrents: a sub menu that names them
+    {"Files Of This Torrent...", QT_TRANSLATE_NOOP("MenuTips", "See every file of this torrent and choose which to download; the list is fetched first when it is not known")},
+    {"Other Files Of This Torrent", QT_TRANSLATE_NOOP("MenuTips", "This result comes from several torrents: choose the torrent whose files you want to see")},
     {"Change Destination...", QT_TRANSLATE_NOOP("MenuTips", "Choose another folder where the finished file is saved")},
     {"Start Transfer", QT_TRANSLATE_NOOP("MenuTips", "Let this queued user start downloading at once, before the others in the queue (where the network allows it)")},
     {"Enqueue", QT_TRANSLATE_NOOP("MenuTips", "Here the same as Open: the finished file opens with the program your system uses for it")},
@@ -82,6 +85,8 @@ const Entry kEntries[] = {
     {"Copy Magnet Link", QT_TRANSLATE_NOOP("MenuTips", "Copy a magnet link of this file, to paste in a message or another program")},
     {"Copy ed3k Link", QT_TRANSLATE_NOOP("MenuTips", "Copy an ed3k link of this file, to paste in a message or another program")},
     {"Copy ed2k Link", QT_TRANSLATE_NOOP("MenuTips", "Copy an ed2k link of this file, to paste in a message or another program")},
+    //: [iss-47] round 3, Shared Files menu. "Copy Torrent Magnet Link": shown while "Also seed shared library files as torrents" is on
+    {"Copy Torrent Magnet Link", QT_TRANSLATE_NOOP("MenuTips", "Copy the magnet link of the torrent this file is seeded as, for BitTorrent programs. Not while its seeding is paused or before its torrent is made")},
     {"Copy Name", QT_TRANSLATE_NOOP("MenuTips", "Copy the name of this row to the clipboard")},
     // users (every list with users)
     {"Browse", QT_TRANSLATE_NOOP("MenuTips", "Show the files this user shares (OctoMX, Gnutella and Soulseek users; other networks do not allow it)")},

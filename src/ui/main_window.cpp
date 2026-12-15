@@ -252,7 +252,7 @@ MainWindow::MainWindow(mx::Core *core, QWidget *parent) : QWidget(parent), m_cor
     updateTitle();
     updateNews();
     setupTray();
-    // [post-1] Check for Updates (the automatic one at most once a day, never in demo / test runs)
+    // [post-1] Check for Updates (the automatic one at most once a day, never in demo / test runs; [res-1] also while running)
     (new UpdateController(this))->scheduleStartCheck();
 }
 
@@ -957,16 +957,13 @@ void MainWindow::addLinks(const QStringList &uris, const QString &saveDir, int i
             skipped << QFileInfo(u).fileName().left(60);
             continue;
         }
-        QString id;
-        if (i2pMode < 0) {
-            id = m_core->transfers()->downloadUri(u, saveDir);
-        } else {
-            DownloadRequest req;
-            req.uri = u;
-            req.saveDir = saveDir;
-            req.i2pMode = i2pMode;
-            id = m_core->transfers()->download(req);
-        }
+        // [ask-files] a torrent of several files fetches its file list first: the user chooses its files
+        DownloadRequest req;
+        req.uri = u;
+        req.saveDir = saveDir;
+        req.i2pMode = i2pMode;
+        req.askFiles = true;
+        const QString id = m_core->transfers()->download(req);
         if (!id.isEmpty()) {
             ids << id;
             accepted << u;

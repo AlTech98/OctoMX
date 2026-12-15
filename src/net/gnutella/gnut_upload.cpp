@@ -167,6 +167,14 @@ void UploadSession::handleRequest(const HeaderBlock &req)
                    (http10 && !conn.contains(QLatin1String("keep-alive"), Qt::CaseInsensitive));
     // the downloader's own address (alt-loc mesh)
     const HostPort node = HostPort::parse(req.first(QStringLiteral("X-Node")).isEmpty() ? req.first(QStringLiteral("X-Listen-IP")) : req.first(QStringLiteral("X-Node")), 6346);
+    {   // [share-gnut] round 2: never an upload to ourselves
+        const QByteArray fwGuid = guidFromHex(req.first(QStringLiteral("X-FW-Node-Info")).section(QLatin1Char(';'), 0, 0).trimmed());
+        if (m_host->isSelf(node, fwGuid)) {
+            qCDebug(lcGnut).noquote() << "a request from ourselves refused";
+            sendSimple(403, QStringLiteral("Forbidden"), {}, QByteArray(), true);
+            return;
+        }
+    }
 
     const QString target = req.target;
     QString path = target;
@@ -183,6 +191,7 @@ void UploadSession::handleRequest(const HeaderBlock &req)
                             (!h.tth.isEmpty() && m_host->sharedByTth(h.tth, &f)));
         m_host->noteIncomingHttp(m_peer, QStringLiteral("%1 %2").arg(req.method, target.left(100)));
         if (!known) { sendSimple(404, QStringLiteral("Not Found"), {}, QByteArray(), m_closeAfter); return; }
+        m_host->noteFileRequest(f);   // [share-gnut]
         if (node.isValid() && !f.hashes.sha1.isEmpty() && req.first(QStringLiteral("X-Downloaded")).isEmpty())
             Q_UNUSED(node);                         // partial-file sharing downloaders are not advertised
         const QList<HostPort> alts = parseAltLocs(req.value(QStringLiteral("X-Alt")));
@@ -198,6 +207,7 @@ void UploadSession::handleRequest(const HeaderBlock &req)
         mx::SharedFile f;
         m_host->noteIncomingHttp(m_peer, QStringLiteral("%1 %2").arg(req.method, target.left(100)));
         if (!ok || !m_host->sharedByIndex(idx, &f)) { sendSimple(404, QString(), {}, QByteArray(), m_closeAfter); return; }
+        m_host->noteFileRequest(f);   // [share-gnut]
         serveFile(req, f, head);
         return;
     }
@@ -425,6 +435,7 @@ void UploadSession::pump()
         m_remaining -= data.size();
         m_sentTotal += data.size();
         m_rateBytes += data.size();
+        m_host->noteFileBytes(m_file, data.size());   // [share-gnut]
         m_idle.start();
         // [bw-1] a partial grant: the shared bucket is empty now, continue from the timer (looping on
         // would write the few bytes that trickle in per pass and keep the event loop busy)

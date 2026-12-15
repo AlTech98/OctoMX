@@ -124,6 +124,10 @@ QVariantMap Record::toVariant() const
         m.insert(QStringLiteral("seededPath"), seededPath);
     if (seedLimitReached)
         m.insert(QStringLiteral("seedLimitReached"), true);
+    if (seedBaseUpload > 0 || seedBaseSecs > 0) {   // [iss-47]
+        m.insert(QStringLiteral("seedBaseUpload"), seedBaseUpload);
+        m.insert(QStringLiteral("seedBaseSecs"), seedBaseSecs);
+    }
     if (!sharedFiles.isEmpty())
         m.insert(QStringLiteral("sharedFiles"), sharedFiles);
     if (notShared)
@@ -159,6 +163,25 @@ QVariantMap Record::toVariant() const
     m.insert(QStringLiteral("namesDecided"), namesDecided);
     if (namesRun)
         m.insert(QStringLiteral("namesRun"), namesRun);
+    {   // [iss-47] audit point 4
+        QVariantMap tr;
+        auto put = [&tr](const char *k, qint64 v) {
+            if (v != 0) tr.insert(QLatin1String(k), v);
+        };
+        put("dhtReply", trace.dhtReplyMs);
+        put("dhtPeers", trace.dhtReplyPeers);
+        if (trace.announcedPort >= 0) tr.insert(QStringLiteral("port"), trace.announcedPort);
+        put("trackerOk", trace.trackerOkMs);
+        put("trackerError", trace.trackerErrorMs);
+        if (!trace.trackerError.isEmpty()) tr.insert(QStringLiteral("trackerErrorText"), trace.trackerError);
+        put("in", trace.incoming);
+        put("out", trace.outgoing);
+        put("firstIn", trace.firstIncomingMs);
+        put("lastIn", trace.lastIncomingMs);
+        put("lastUpload", trace.lastUploadMs);
+        put("libAnnounced", trace.libAnnouncedMs);   // [iss-47] round 3
+        if (!tr.isEmpty()) m.insert(QStringLiteral("trace"), tr);
+    }
     if (!wantFiles.isEmpty()) {
         QVariantList w;
         for (int i : wantFiles)
@@ -179,8 +202,26 @@ Record Record::fromVariant(const QVariantMap &m)
     r.priority = m.value(QStringLiteral("priority")).toInt();
     r.seededPath = m.value(QStringLiteral("seededPath")).toString();
     r.seedLimitReached = m.value(QStringLiteral("seedLimitReached")).toBool();
+    r.seedBaseUpload = qMax<qint64>(0, m.value(QStringLiteral("seedBaseUpload")).toLongLong());   // [iss-47]
+    r.seedBaseSecs = qMax<qint64>(0, m.value(QStringLiteral("seedBaseSecs")).toLongLong());
     r.sharedFiles = m.value(QStringLiteral("sharedFiles")).toStringList();
     r.notShared = m.value(QStringLiteral("notShared")).toBool();
+    {   // [iss-47] audit point 4
+        const QVariantMap tr = m.value(QStringLiteral("trace")).toMap();
+        auto get = [&tr](const char *k) { return qMax<qint64>(0, tr.value(QLatin1String(k)).toLongLong()); };
+        r.trace.dhtReplyMs = get("dhtReply");
+        r.trace.dhtReplyPeers = int(get("dhtPeers"));
+        r.trace.announcedPort = tr.contains(QStringLiteral("port")) ? qBound(0, tr.value(QStringLiteral("port")).toInt(), 65535) : -1;
+        r.trace.trackerOkMs = get("trackerOk");
+        r.trace.trackerErrorMs = get("trackerError");
+        r.trace.trackerError = tr.value(QStringLiteral("trackerErrorText")).toString().left(300);
+        r.trace.incoming = get("in");
+        r.trace.outgoing = get("out");
+        r.trace.firstIncomingMs = get("firstIn");
+        r.trace.lastIncomingMs = get("lastIn");
+        r.trace.lastUploadMs = get("lastUpload");
+        r.trace.libAnnouncedMs = get("libAnnounced");   // [iss-47] round 3
+    }
     r.seedPaused = m.value(QStringLiteral("seedPaused")).toBool();   // [iss-5]
     r.trackers = TrackerEdit::fromVariant(m.value(QStringLiteral("trackers")).toMap());   // [trk-1]
     r.i2p = m.value(QStringLiteral("i2p")).toInt();
@@ -205,8 +246,10 @@ Record Record::fromVariant(const QVariantMap &m)
     r.afterRename = m.value(QStringLiteral("afterRename")).toInt() & 15;
     r.namesDecided = m.value(QStringLiteral("namesDecided"), true).toBool();   // a record of an earlier version: decided
     r.namesRun = qBound(0, m.value(QStringLiteral("namesRun")).toInt(), 3);
+    // [ask-files] -1 is kept: {-1} is "no file" (a magnet held for the user's choice, a promotion's "nothing yet"); read
+    // as an empty list it was "every file" after a crash before the names were decided
     for (const QVariant &v : m.value(QStringLiteral("wantFiles")).toList())
-        if (v.toInt() >= 0)
+        if (v.toInt() >= -1)
             r.wantFiles << v.toInt();
     return r;
 }

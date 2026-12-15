@@ -50,9 +50,16 @@ public:
     // complete shared file (every range) or not known. Thread-safe like read().
     virtual bool partialRanges(const FileHashes &h, QList<QPair<qint64, qint64>> *have) const
     { Q_UNUSED(h) Q_UNUSED(have) return false; }
+    // [share-ed2k] round 2 the downloads read() serves verified data of now (running, paused or queued): name,
+    // size, hashes, the part file's path. For networks that list such files (eMule's shared part files).
+    virtual QList<SharedFile> partialShares() const { return {}; }
     // [lt-1] who reads shared files in the background asks it between two blocks (mx/hash_gate.h): the user's
     // pause and speed limit, giving way to downloads and checks. null (tests, demo): nothing to ask.
     virtual std::shared_ptr<HashGate> hashGate() const { return {}; }
+    // [added by share-gnut] the shared folders the files are under (absolute, '/' separators: the user's
+    // folders, and the incoming folder while completed downloads are shared). A network that names a file by
+    // its place below its shared folder (Soulseek, as other Soulseek programs do) needs them. Empty: not known.
+    virtual QStringList sharedFolderPaths() const { return {}; }
 };
 
 struct PluginContext {
@@ -200,8 +207,10 @@ public:
     // TypedText gives it here, else the text is one of ours read as a whole
     virtual TypedText stateTyped() const { return TypedText::untyped(stateText()); }
     virtual QString clientName() const { return QString(); }
-    // Ranges [first, second) the remote has. Empty list while unknown; a single {0,size} = complete.
+    // Ranges [first, second) the remote has. Empty list while unknown; a single {0,size} = complete; one empty range
+    // (nothingAvailable(), as {size,size}) = known, nothing now. [ed3k2-604] An empty list is read as the whole file.
     virtual QList<QPair<qint64, qint64>> available() const = 0;
+    static QList<QPair<qint64, qint64>> nothingAvailable(qint64 size) { return {qMakePair(size, size)}; }
     // [up-1] A request that fails with this error asked for a range the remote does not hold (any
     // more): not a fault of the source; the engine asks again where available() says it can.
     static QString rangeNotAvailableError() { return MX_TR("Range not available"); }
@@ -280,6 +289,11 @@ public:
     // --- keyword search (CanSearch)
     virtual void search(const SearchQuery &q) { Q_UNUSED(q) }      // → searchHits*, searchDone
     virtual void cancelSearch(quint32 queryId) { Q_UNUSED(queryId) }
+    // [search-1] the search's list is full (search/maxResults rows across all networks): ask for no more results
+    // (no next page, no further server or node, no widening). The search stays open: what is already on its way
+    // still arrives and adds sources to the rows there are. Called once per search; a network whose answers
+    // simply arrive keeps this no-op.
+    virtual void searchFull(quint32 queryId) { Q_UNUSED(queryId) }
 
     // --- sources for a running download (CanFindSources). The plugin keeps looking (periodic
     // re-asks) until stopFindSources(). It may also learn more hashes of the same file.
@@ -297,6 +311,15 @@ public:
     // download). eD2k: offered to the server we are logged in to; Kad: its source publish was acknowledged and
     // has not expired. Default: every file it shares (while connected).
     virtual bool fileOffered(const SharedFile &f) const { Q_UNUSED(f) return true; }
+    // [pubview] where this shared file stands on this network (mx/publish_info.h): the plugin's own knowledge only.
+    // The core asks it only for a file that is hashed, while the plugin runs and is connected (it fills Off,
+    // NotHashed, NoEd2kHash and the like itself), on the window's thread, for the files on the screen: answer
+    // from what is in memory, without I/O and without a pass over all files. Default: InOurList when
+    // fileOffered() says so (that is all a plugin without a record can say), else NotKnown.
+    virtual PublishInfo publishInfo(const SharedFile &f) const
+    {
+        return PublishInfo::make(net(), fileOffered(f) ? PublishState::InOurList : PublishState::NotKnown);
+    }
 
     // --- hash links (CanHashLinks): "which other hashes does the file with these hashes have?"
     virtual void lookupHashLinks(const FileHashes &known, qint64 size) { Q_UNUSED(known) Q_UNUSED(size) }
@@ -328,6 +351,15 @@ public:
     // Lazily fetch the file list of a torrent bundle found by search (h.btih set). Plugins that can
     // answer emit bundleFiles(h, files) (possibly much later, or never); others ignore the call.
     virtual void requestBundleFiles(const FileHashes &h) { Q_UNUSED(h) }
+    // [parent-files] the user asked for the file list of a torrent (SearchService::fetchTorrentFiles). A plugin answers
+    // with bundleFiles(h, files) or torrentFilesAnswer(ask.token, ...); the default asks requestBundleFiles() for a
+    // torrent with a v1 info hash. ask.swarm: the dear way may be taken too (BitTorrent: a metadata-only fetch).
+    virtual void requestTorrentFiles(const TorrentFilesAsk &ask)
+    {
+        if (ask.hashes.btih.size() == 20) requestBundleFiles(ask.hashes);
+    }
+    // [parent-files] the asker went away: stop what runs only for this token
+    virtual void cancelTorrentFiles(quint32 token) { Q_UNUSED(token) }
 
     // --- [added by glue-2] more generic hooks; every default keeps old plugins working.
     // Edit a server/node entry. Default: remove + add (when the address changed) or re-add.
@@ -390,6 +422,10 @@ signals:
     void logMessage(const QString &text);              // shown in the network log / status bar
     // [added by core] answer to requestBundleFiles(): the files of the bundle identified by h.btih
     void bundleFiles(const mx::FileHashes &h, const QList<mx::BundleFile> &files);
+    // [parent-files] answer to requestTorrentFiles(): the files (failure empty; h.btih = the torrent's id as in
+    // TorrentFilesAsk::id(), its name), or why this plugin cannot give them (files empty, failure in plain words)
+    void torrentFilesAnswer(quint32 token, const mx::FileHashes &h, const QString &name, const QList<mx::BundleFile> &files,
+                            const QString &failure);
     // [added by glue-2] a message from a server (MOTD, OP_SERVERMESSAGE), shown in "View Server Messages"
     void serverMessage(const QString &serverId, const QString &text);
     // [added by glue-2] answer to ping()
@@ -406,6 +442,22 @@ signals:
 // the files of torrent-backed downloads and verifies every piece; the core engine can feed it
 // bytes obtained from other networks through injectPiece().
 struct TorrentFile { QString path; qint64 size = 0; qint64 offset = 0; int priority = 4; qint64 done = 0; };
+// [after2] what libtorrent holds of a file that is to be dropped, for the check of the file on the disk before it is
+// deleted: every byte of the file outside `parts` must be zero; each part (a piece the torrent has) must be on the disk
+// as the torrent verified it: sha1 = the v1 hash of a piece wholly inside the file, bytes = the file's slice of a piece
+// across its edge (read by libtorrent and checked against the piece's hash). known false: something could not be said
+// (a v2-only torrent, a piece that could not be read): the file stays
+struct TorrentContentPart {
+    qint64     offset = 0, length = 0;   // in the file
+    QByteArray sha1;                     // 20 bytes, or empty
+    QByteArray bytes;                    // the expected bytes, or empty
+};
+struct TorrentFileContent {
+    int  index = -1;
+    bool known = false;
+    QList<TorrentContentPart> parts;
+};
+
 struct TorrentSnapshot {
     QString   id;                  // info-hash v1, 40 hex chars (lower case)
     QString   name;
@@ -455,6 +507,10 @@ struct TorrentSnapshot {
     // metadata, its magnet link and its peers say); empty when nothing was renamed. origPaths: the renamed
     // files (index -> the path the torrent gives it; files[i].path is where it is). renaming: a rename runs.
     QString   origName;
+    // [after-files] files of a drop (TorrentBackend::dropFiles) that libtorrent has closed: the engine deletes those it may
+    // (its rules, its disposer) and then calls dropFilesDone(); empty otherwise
+    QList<int> dropReleased;
+    QList<TorrentFileContent> dropContent;   // [after2] with dropReleased: what libtorrent holds of each of them
     QMap<int, QString> origPaths;
     bool      renaming = false;
 };
@@ -535,6 +591,16 @@ public:
     // Check every piece on disk again. [ver-1] A paused torrent is checked too and stays paused
     // afterwards (nothing is fetched); TorrentSnapshot::checksDone grows by one when it has ended.
     virtual void recheck(const QString &id) = 0;
+    // [after-files] the files of `files` (indexes) of a finished torrent that it does not want (priority 0) are to go
+    // from the disk: the pieces they share with wanted files are read and kept in memory, libtorrent closes the files,
+    // then the snapshot names them in dropReleased. The backend deletes nothing: the engine does, then dropFilesDone();
+    // after it a check makes libtorrent forget what it had of them and the kept pieces are written again (their part of
+    // a gone file into the torrent's part file), so the wanted files stay complete and seeded. A piece that cannot be
+    // read: nothing is released
+    virtual void dropFiles(const QString &id, const QList<int> &files) { Q_UNUSED(id) Q_UNUSED(files) }
+    // [after-files] the engine is done with the released files: `removed` some went (the check and the kept pieces
+    // follow), false: none went (libtorrent goes on with them as they are)
+    virtual void dropFilesDone(const QString &id, bool removed) { Q_UNUSED(id) Q_UNUSED(removed) }
     virtual void reannounce(const QString &id) = 0;
     virtual QStringList torrents() const = 0;
     virtual TorrentSnapshot snapshot(const QString &id) const = 0;   // cheap (cached, ≤1 s old)

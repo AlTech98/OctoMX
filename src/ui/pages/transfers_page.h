@@ -62,7 +62,14 @@ public:
     // Select Files for that torrent, the files it wants ticked; OK makes the download want the ticked files (it becomes
     // the torrent's row; a finished one downloads the new files)
     void selectOtherFiles(const mx::TransferInfo &t);
+    // [parent-files] "Other Files Of This Torrent..." on a download (or one of its source rows) that comes from a torrent: one
+    // file of a torrent of several, or any download whose file has a torrent's info hash (the list is fetched when it is
+    // not known); greyed with the reason when its torrent is certainly this one file
+    void addTorrentFilesEntry(QMenu *menu, const mx::TransferInfo &t, int selected);
     static std::function<bool(BundleFilesDialog *)> s_otherFilesHook;   // tests: answer the window (false = Cancel)
+    // [after-files] Select Files... of a torrent's row (also from Shared Files, Other Files Of This Torrent...); tests
+    // answer its window through s_otherFilesHook
+    static void selectFilesOf(QWidget *parent, mx::Core *core, const mx::TransferInfo &t);
 
 protected:
     bool eventFilter(QObject *o, QEvent *e) override;

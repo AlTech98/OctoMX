@@ -255,6 +255,35 @@ nur die Erklärung. Seiten von Windows und macOS heißen so, wie das System sie 
 | asks again in %1 / later | fragt in %1 erneut / fragt später erneut | |
 | ed3k (QUIC) | ed3k (QUIC) | in same_de.txt |
 
+## Veröffentlicht-Spalte und „Wo ist das freigegeben?“ (pubview)
+
+Die sieben Zustände sind feste Wörter, überall genau so (Spalte „Zustand“, Tooltips, Ordnerzählungen „%n ...“):
+
+| Englisch | Deutsch | Anmerkungen |
+|---|---|---|
+| Confirmed | Bestätigt | der einzige Zustand, der „veröffentlicht“ heißen darf; „%n bestätigt“ |
+| Sent | Gesendet | an einen Server, der nichts bestätigt; nie „veröffentlicht“; „%n gesendet“ |
+| In your list | In Ihrer Liste | wir antworten auf Suchen daraus; nie „veröffentlicht“; „%n in Ihrer Liste“ |
+| Waiting | Wartet | „%n wartet“ / „%n warten“; Fragment „wartet: ...“ |
+| Off | Aus | „%n aus“ |
+| Not possible | Nicht möglich | „%n nicht möglich“ |
+| Not known | Unbekannt | „%n unbekannt“; Fragment „unbekannt“ |
+| Published (Spaltenkopf) | Veröffentlicht | |
+| Where Is This Shared? | Wo ist das freigegeben? | Fenstertitel und Menüeintrag |
+| Sent or listed / Not there (Zählspalten) | Gesendet/gelistet / Fehlt | Tooltip der Spalte: „%4 fehlt“ |
+| Network, State, Since, Details, Files, File, Why | Netzwerk, Zustand, Seit, Details, Dateien, Datei, Grund | |
+| Check Again | Erneut prüfen | |
+| not offered | nicht angeboten | Fragment nach „Netzwerk:“; danach Satz mit Großbuchstaben: „nicht angeboten: Die Datei ist leer“ |
+| not seeding / seeding / seeded as a torrent | seedet nicht / wird geseedet / als Torrent geseedet | |
+| announced to %1 of %2 trackers / to the DHT | an %1 von %2 Trackern gemeldet / an die DHT gemeldet | die DHT (feminin); „noch kein Announce beantwortet“ |
+| share list | Freigabeliste | |
+| store, stored (Kad, ed3k) | Speicherung, gespeichert | „auf %n Knoten gespeichert“, „wartet auf die Speicherung“ |
+| push proxy | Push-Proxy | |
+| search table (QRP) | Suchtabelle | |
+| due at %2 | fällig um %2 | |
+| asked for %n times / last asked for %1 ago | %n-mal angefragt / zuletzt angefragt vor %1 | |
+| %n times a file waits on a network or is kept from it | %n Fall / %n Fälle, in dem/denen eine Datei in einem Netzwerk wartet oder ausgeschlossen ist | |
+
 ## Namen, die nicht übersetzt werden
 
 OctoMX, WinMX, BitTorrent, eD2k, ed3k, eMule, Kad, Gnutella, OpenNap, Soulseek, I2P, DHT, UPnP, NAT-PMP, HTTP, TLS,

@@ -81,6 +81,9 @@ on by default: its specification is a draft and can still change. Settings > ed3
 turns it off.
 Downloading works without open ports. To be reachable by others, allow OctoMX in the macOS
 firewall and leave UPnP / NAT-PMP on (or forward the ports on your router).
+When a port is closed, the Networks page and the Connection Test say so and what others can
+still get from you; Shared Files shows in its Published column on which networks each file is
+published.
 
 Command line
 ------------

@@ -21,6 +21,9 @@ function(mx_engine_test name)
 endfunction()
 
 mx_engine_test(tst_engine)
+if(WIN32)
+    mx_engine_test(proven_remove_win_check)   # [after2] the delete of a proven leftover through one handle (Windows)
+endif()
 mx_engine_test(tst_engine_torrent)
 mx_engine_test(tst_engine_sources)   # [engine-4] source rows, discovery, per-download AFS/AEQ
 mx_engine_test(tst_engine_order)     # [dl-1] sequential / first and last pieces first, preview
@@ -29,6 +32,7 @@ mx_engine_test(tst_engine_merge)     # [merge-1] copies matched by name and size
 mx_engine_test(tst_engine_map)       # [ui-i] the map of the file for the Transfers bar
 mx_engine_test(tst_engine_join)      # [eng-1] torrents that hold the same file: ranking, no file list, restart, row
 mx_engine_test(tst_engine_folder)    # [ui-l] a folder for one download; what was uploaded of a file, counted once
+mx_engine_test(tst_engine_load)      # [load-604] the tick's cost with 10,000 library seeds and 300 rows (MX_LOAD_MEASURE=1)
 mx_engine_test(tst_engine_remove)    # [ui-j] removing a download: keep the file (and resume it) or delete it
 mx_engine_test(tst_engine_remove_finishing)   # [api-2] removing a download in its final check or its move
 # [api-2] the same with the move to the incoming folder as a copy (another volume, MX_TEST_COPY_MOVE)
@@ -71,6 +75,18 @@ if(TARGET mxnet_bt)
     # environment the root CMakeLists sets for every test (MX_LOOPBACK_ONLY)
     set_tests_properties(engine_engine_seedpause PROPERTIES TIMEOUT 1200)
     set_property(TEST engine_engine_seedpause APPEND PROPERTY ENVIRONMENT "QTEST_FUNCTION_TIMEOUT=900000")
+    # [iss-47] round 3: a torrent of the library named by the OctoMX network, downloaded over BitTorrent (a DHT of its own
+    # in a network namespace of its own: tests/bt/fake_dht.h)
+    if(TARGET mxnet_overlay)
+        mx_engine_test(tst_engine_btlink bt_node.h ${CMAKE_SOURCE_DIR}/tests/bt/fake_dht.h ${CMAKE_SOURCE_DIR}/tests/overlay/ovl_test_support.h)
+        target_link_libraries(tst_engine_btlink PRIVATE mxnet_bt mxnet_overlay Qt6::Network LibtorrentRasterbar::torrent-rasterbar)
+        target_include_directories(tst_engine_btlink PRIVATE ${CMAKE_SOURCE_DIR}/tests/bt ${CMAKE_SOURCE_DIR}/tests/overlay ${CMAKE_SOURCE_DIR}/src/net/overlay)
+        set(MX_BTLINK_TMP ${MX_ENGINE_TEST_TMP}/btlink)
+        file(MAKE_DIRECTORY ${MX_BTLINK_TMP})
+        target_compile_definitions(tst_engine_btlink PRIVATE MX_TEST_TMP="${MX_BTLINK_TMP}")
+        set_property(TEST engine_engine_btlink APPEND PROPERTY ENVIRONMENT "MX_OVERLAY_DISCOVERY=0")
+        set_tests_properties(engine_engine_btlink PROPERTIES TIMEOUT 900)
+    endif()
     mx_engine_test(tst_engine_rename bt_node.h)   # [iss-12] Rename... of downloads (#43), with the real BitTorrent plugin
     target_link_libraries(tst_engine_rename PRIVATE mxnet_bt LibtorrentRasterbar::torrent-rasterbar)
     mx_engine_test(tst_engine_rename_review bt_node.h)   # [iss-12] the scenarios of the review of Rename...
@@ -89,6 +105,19 @@ if(TARGET mxnet_bt)
     mx_engine_test(tst_engine_widen bt_node.h)   # [bundle-1] a request for more of a torrent widens its download
     target_link_libraries(tst_engine_widen PRIVATE mxnet_bt LibtorrentRasterbar::torrent-rasterbar)
     set_tests_properties(engine_engine_widen PROPERTIES TIMEOUT 2400)
+    # [del-1] deleting a young torrent of many files: nothing left, the window not held
+    mx_engine_test(tst_engine_delete bt_node.h)
+    target_link_libraries(tst_engine_delete PRIVATE mxnet_bt LibtorrentRasterbar::torrent-rasterbar)
+    set_tests_properties(engine_engine_delete PROPERTIES TIMEOUT 1200)
+    mx_engine_test(tst_engine_askfiles bt_node.h)   # [ask-files] a torrent of several files waits for the choice of its files
+    target_link_libraries(tst_engine_askfiles PRIVATE mxnet_bt LibtorrentRasterbar::torrent-rasterbar)
+    set_tests_properties(engine_engine_askfiles PROPERTIES TIMEOUT 1800)
+    if(TARGET mxui)   # [win-604] a torrent of folders: '/' paths in the rows, Select Files, the records, the problem report
+        mx_engine_test(tst_engine_winpaths bt_node.h)
+        target_link_libraries(tst_engine_winpaths PRIVATE mxnet_bt mxui Qt6::Widgets Qt6::Sql LibtorrentRasterbar::torrent-rasterbar)
+        target_include_directories(tst_engine_winpaths PRIVATE ${CMAKE_SOURCE_DIR}/src)
+        set_tests_properties(engine_engine_winpaths PROPERTIES TIMEOUT 600)
+    endif()
     # [eng-1] twoMagnetsSameName runs 20 times: past Qt's 300 s for a function at run 16 while other builds ran
     set_property(TEST engine_engine_names APPEND PROPERTY ENVIRONMENT "QTEST_FUNCTION_TIMEOUT=900000")
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux")

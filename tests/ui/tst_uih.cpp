@@ -646,6 +646,27 @@ private slots:
         hide->setChecked(true);
         QVERIFY(st()->b(keys::diag::HideAddresses));
         QCOMPARE(publicIn(model), 0);
+        // [res-1] the own network too: its addresses and the router's name (the demo's), in the cells and the tool tips
+        auto cellsWith = [model](const QString &v) {
+            int n = 0;
+            std::function<void(const QModelIndex &)> walk = [&](const QModelIndex &parent) {
+                for (int r = 0; r < model->rowCount(parent); ++r)
+                    for (int c = 0; c < model->columnCount(parent); ++c) {
+                        const QModelIndex i = model->index(r, c, parent);
+                        n += (i.data().toString() + i.data(Qt::ToolTipRole).toString()).contains(v);
+                        if (c == 0)
+                            walk(i);
+                    }
+            };
+            walk(QModelIndex());
+            return n;
+        };
+        for (const char *v : {"192.168.1.23", "192.168.1.1", "Home Router"})
+            QVERIFY2(cellsWith(QLatin1String(v)) == 0, v);
+        QVERIFY(cellsWith(QStringLiteral("pc-1")) > 0);
+        hide->setChecked(false);
+        QVERIFY(cellsWith(QStringLiteral("192.168.1.23")) > 0);
+        hide->setChecked(true);
         if (shown == 0)
             qInfo("the demo report shows no public address: masking checked only for the empty case");
         st()->setValue(keys::diag::HideAddresses, true);

@@ -94,6 +94,17 @@ void SoulseekPlugin::sendShareCounts()
     if (m_login != LoggedIn) return;
     if (!m_sharesReady) return;   // told when the list is there
     sendServer(srv::SharedFoldersFiles, Writer().u32(quint32(m_shares->folders())).u32(quint32(m_shares->files())).d);
+    // [share-gnut] what the server has from us, and when; said when it changes
+    m_countsTrace.sentAt = QDateTime::currentMSecsSinceEpoch();
+    m_countsTrace.folders = quint32(m_shares->folders());
+    m_countsTrace.files = quint32(m_shares->files());
+    ++m_countsTrace.times;
+    if (m_countsLogged[0] != m_countsTrace.folders || m_countsLogged[1] != m_countsTrace.files) {
+        m_countsLogged[0] = m_countsTrace.folders;
+        m_countsLogged[1] = m_countsTrace.files;
+        log(QStringLiteral("share counts sent to the server: %1 folders, %2 files")
+                .arg(QString::number(m_countsTrace.folders), QString::number(m_countsTrace.files)));
+    }
     const bool want = m_shares->files() > 0;   // nothing shared: the searches of others are no use here
     if (want != m_wantSearches) searchWanted(want);
 }

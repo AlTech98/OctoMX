@@ -47,6 +47,11 @@ public:
     void clearHistory() override;
     // Asks every active plugin (NetworkPlugin::requestBundleFiles); answers are cached per btih.
     void requestBundleFiles(quint32 id, const QString &hitKey) override;
+    // [parent-files] the file list of any torrent (core/torrent_file_lists.h)
+    quint32 fetchTorrentFiles(const TorrentFilesAsk &ask) override;
+    void cancelTorrentFiles(quint32 ticket) override;
+    QList<BundleFile> knownTorrentFiles(const QByteArray &id) const override;
+    class TorrentFilesFetcher *torrentFilesFetcher() const { return m_fetcher; }   // tests
 
     // [engine-4] A search the user does not see (the download engine's background size+name
     // search for more copies of a file): no history, not counted as an own search, no local flags.
@@ -116,6 +121,7 @@ private:
     bool m_nextIsBackground = false;   // [engine-4]
     QHash<QByteArray, QList<QPair<quint32, QString>>> m_pendingBundles;   // btih → (search, hit key) waiting
     int m_bundleTimeoutMs = 20000;
+    class TorrentFilesFetcher *m_fetcher = nullptr;   // [parent-files]
 };
 
 } // namespace mx

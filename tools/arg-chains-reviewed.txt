@@ -107,7 +107,6 @@ src/net/ed2k/ed2k_util.cpp|ipToString(d.serverIp)
 src/net/ed2k/ed2k_util.cpp|ipToString(ip)
 src/net/ed2k/ed2k_util.cpp|ipToString(serverIp)
 src/net/ed2k/ed2k_util.cpp|lowId
-src/net/ed2k/kad/kad_node.cpp|m_id.toHex()
 src/net/ed2k/kad/kad_plugin.cpp|text
 src/net/ed2k/kad/kad_wire.cpp|(ip >> 16) & 0xFF
 src/net/ed2k/kad/kad_wire.cpp|(ip >> 8) & 0xFF

@@ -100,8 +100,10 @@ void applyTrackerEdit(lt::add_torrent_params &atp, const TrackerEdit &edit)
 void Worker::requestTrackers(const QString &id)
 {
     Torrent *t = find(id);
-    if (defer(t, [this, id] { requestTrackers(id); }) || !t || !t->inSession)
+    if (!t || !t->inSession) {   // [rare-604] not with the torrent's own waiting operations: they go when it leaves
+        m_trackersAsked.insert(id);
         return;
+    }
     TorrentTrackers r;
     for (const lt::announce_entry &ae : t->h.trackers())
         r.list << trackerOf(ae);

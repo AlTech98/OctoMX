@@ -21,6 +21,7 @@
 #include "mx/log_text.h"
 #include "mx/services.h"
 #include "ui/dialogs/settings_binding.h"
+#include "ui/dialogs/simple_dialogs.h"
 #include "ui/kit/core_text.h"
 #include "ui/kit/plain_text.h"
 #include "ui/kit/scale.h"
@@ -347,7 +348,9 @@ void addToFilesDialog(QDialog *dlg, Core *core, const QString &id)
     auto *b = new PushButton(RenameDialog::tr("Rename..."), dlg);
     b->setObjectName(QStringLiteral("bundleRename"));
     b->setToolTip(RenameDialog::tr("Give the selected file, or a folder it is in, another name (also on the disk); the torrent stays the same"));
-    b->setGeometry(SR(172, 294, 75, 23));
+    // beside Select None (its row moved with the window's size: [ask-files])
+    const QWidget *none = dlg->findChild<QWidget *>(QStringLiteral("bundleSelectNone"));
+    b->setGeometry(none ? QRect(none->geometry().right() + 1 + S(5), none->y(), none->width(), none->height()) : SR(172, 294, 75, 23));
     b->show();
     auto enable = [tree, b, ts, id] {
         QString why;
@@ -361,6 +364,8 @@ void addToFilesDialog(QDialog *dlg, Core *core, const QString &id)
     enable();
     QObject::connect(b, &QPushButton::clicked, dlg, [dlg, tree, core, id] {
         QTreeWidgetItem *it = tree->currentItem();
+        while (it && it->childCount() > 0)   // [ask-files] a folder row: the window of its first file (it names the folders too)
+            it = it->child(0);
         if (!it)
             return;
         const TransferInfo t = core->transfers()->transfer(id);
@@ -376,13 +381,8 @@ void addToFilesDialog(QDialog *dlg, Core *core, const QString &id)
         if (rid != id)
             return;
         const TransferInfo t = ts->transfer(id);
-        for (int i = 0; i < tree->topLevelItemCount(); ++i) {
-            QTreeWidgetItem *it = tree->topLevelItem(i);
-            const int index = it->data(0, Qt::UserRole).toInt();
-            for (const BundleFile &f : t.files)
-                if (f.index == index && it->text(0) != f.path)
-                    it->setText(0, f.path);
-        }
+        if (auto *files = qobject_cast<BundleFilesDialog *>(tree->window()))   // [ask-files] a tree of folders
+            files->renameFiles(t.files);
         enable();
     };
     QObject::connect(ts, &TransferService::downloadRenamed, dlg, [refresh](const QString &rid, bool, const QString &) { refresh(rid); });

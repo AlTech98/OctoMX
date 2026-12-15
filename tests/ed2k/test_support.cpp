@@ -65,7 +65,7 @@ mx::SharedFile FileLibrary::addFile(const QString &path)
     f.hashes.ed2k = h.fileHash;
     f.hashed = true;
     QMutexLocker l(&m_mx);
-    m_files.insert(h.fileHash, Entry{f, h.parts});
+    m_files.insert(h.fileHash, Entry{f, h.parts, false, {}, true});
     return f;
 }
 
@@ -73,8 +73,90 @@ QList<mx::SharedFile> FileLibrary::sharedFiles() const
 {
     QMutexLocker l(&m_mx);
     QList<mx::SharedFile> out;
-    for (const Entry &e : m_files) out.append(e.f);
+    for (const Entry &e : m_files) if (!e.partial) out.append(e.f);
     return out;
+}
+
+QList<mx::SharedFile> FileLibrary::partialShares() const
+{
+    QMutexLocker l(&m_mx);
+    QList<mx::SharedFile> out;
+    for (const Entry &e : m_files) if (e.partial) out.append(e.f);
+    return out;
+}
+
+mx::SharedFile FileLibrary::addPartial(const QString &path, const QList<QPair<qint64, qint64>> &verified, bool partHashesKnown)
+{
+    const mx::SharedFile f = addFile(path);
+    QMutexLocker l(&m_mx);
+    auto it = m_files.find(f.hashes.ed2k);
+    if (it == m_files.end()) return f;
+    it->partial = true;
+    it->have = verified;
+    it->partsKnown = partHashesKnown;
+    return f;
+}
+
+mx::SharedFile FileLibrary::addPartialAs(const QString &path, const QByteArray &ed2k, const QList<QPair<qint64, qint64>> &verified)
+{
+    const QFileInfo fi(path);
+    mx::SharedFile f;
+    f.path = fi.absoluteFilePath();
+    f.name = fi.fileName();
+    f.size = fi.size();
+    f.mtime = fi.lastModified();
+    f.type = mx::mediaTypeForFileName(f.name);
+    f.hashes.ed2k = ed2k;
+    f.hashed = true;
+    QMutexLocker l(&m_mx);
+    m_files.insert(ed2k, Entry{f, {}, true, verified, false});
+    return f;
+}
+
+void FileLibrary::failReads(const QByteArray &ed2k, bool fail)
+{
+    QMutexLocker l(&m_mx);
+    auto it = m_files.find(ed2k);
+    if (it != m_files.end()) it->failReads = fail;
+}
+
+void FileLibrary::setVerified(const QByteArray &ed2k, const QList<QPair<qint64, qint64>> &verified)
+{
+    QMutexLocker l(&m_mx);
+    auto it = m_files.find(ed2k);
+    if (it != m_files.end()) it->have = verified;
+}
+
+void FileLibrary::removePartial(const QByteArray &ed2k)
+{
+    QMutexLocker l(&m_mx);
+    m_files.remove(ed2k);
+}
+
+void FileLibrary::completePartial(const QByteArray &ed2k)
+{
+    QMutexLocker l(&m_mx);
+    auto it = m_files.find(ed2k);
+    if (it == m_files.end()) return;
+    it->partial = false;
+    it->have.clear();
+    it->partsKnown = true;
+}
+
+void FileLibrary::dropPartHashes(const QByteArray &ed2k)
+{
+    QMutexLocker l(&m_mx);
+    auto it = m_files.find(ed2k);
+    if (it != m_files.end()) it->partsKnown = false;
+}
+
+bool FileLibrary::partialRanges(const mx::FileHashes &h, QList<QPair<qint64, qint64>> *have) const
+{
+    QMutexLocker l(&m_mx);
+    auto it = m_files.constFind(h.ed2k);
+    if (it == m_files.cend() || !it->partial) return false;
+    if (have) *have = it->have;
+    return true;
 }
 
 bool FileLibrary::findByHash(const mx::FileHashes &h, mx::SharedFile *out) const
@@ -92,7 +174,12 @@ QByteArray FileLibrary::read(const mx::FileHashes &h, qint64 offset, qint64 leng
     {
         QMutexLocker l(&m_mx);
         auto it = m_files.constFind(h.ed2k);
-        if (it == m_files.cend()) return QByteArray();
+        if (it == m_files.cend() || it->failReads) return QByteArray();
+        if (it->partial) {   // [share-ed2k] a running download: only inside one verified range
+            bool inside = false;
+            for (const auto &r : it->have) inside = inside || (offset >= r.first && offset + length <= r.second);
+            if (!inside || length <= 0) return QByteArray();
+        }
         path = it->f.path;
     }
     QFile f(path);
@@ -107,7 +194,7 @@ QList<QByteArray> FileLibrary::ed2kPartHashes(const mx::FileHashes &h) const
 {
     QMutexLocker l(&m_mx);
     auto it = m_files.constFind(h.ed2k);
-    return it == m_files.cend() ? QList<QByteArray>() : it->parts;
+    return it == m_files.cend() || !it->partsKnown ? QList<QByteArray>() : it->parts;
 }
 
 mx::PluginContext makeContext(mx::Settings *s, mx::LibraryAccess *lib, mx::RateLimiter *lim, const QString &profile)

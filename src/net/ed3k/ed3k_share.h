@@ -37,6 +37,9 @@ public:
     std::shared_ptr<HashTree> tree(const QByteArray &root);     // null for a file of one block
     void forget(const QByteArray &root);                        // its data does not match any more
     int waiting() const { return int(m_queue.size()) + (m_busy ? 1 : 0); }
+    // [pubview] the root of a file shared now whose tree is done (empty: not done); whether it waits to be read
+    QByteArray rootOf(const SharedFile &f) const;
+    bool waitsForTree(const SharedFile &f) const;
     LibraryAccess *library() const { return m_lib; }
     QThreadPool *pool() { return &m_pool; }                     // disk reads; done before this object goes
     int hashedFiles() const { return m_hashedNow; }             // files read for their root since the start
@@ -82,6 +85,7 @@ public:
     void filesChanged();
     void addressChanged();
     int published() const { return m_published; }               // files whose source record is out
+    bool busyForTests() const { return m_busy; }               // [hot-603] a store is on its way
     int keywordCount() const { return int(m_words.size()); }    // measurements: keyword records (parts of 256 files)
     int keywordsDue() const                                     // ... not stored yet, or due again within the hour
     {
@@ -96,10 +100,16 @@ public:
     static qint64 unixNow();
     qint64 keywordDueIn(const QString &word) const;             // tests: ms until the keyword is stored again, -1: none
     qint64 sourceDueIn(const QByteArray &root) const;           // tests: likewise the file's source record
+    // [pubview] a file's source record as this run knows it: stored (a responsible node took it) at storedAt (Unix
+    // seconds) for our address of that time; due again at `due` (Node::now() ms); spread: a first deadline of a start
+    struct SourceRecord { bool known = false, stored = false, spread = false; qint64 storedAt = 0, due = 0; };
+    SourceRecord sourceRecord(const QByteArray &root) const;
+    static constexpr qint64 kSourceLifeSec = 5 * 3600;         // how long a node keeps a source record (ed3k_kad.cpp)
     SignedMsg recordForTests(const QByteArray &root, const QByteArray &target) const { return recordFor(root, target); }
 private:
     // a keyword with more than 256 files goes in several Stores of 256 records (10.3): one item per part
-    struct Item { QByteArray target; QByteArray root; QString word; qint64 due = 0; int part = 0; bool out = false, spread = false; };
+    struct Item { QByteArray target; QByteArray root; QString word; qint64 due = 0; int part = 0; bool out = false, spread = false;
+                  qint64 storedAt = 0; };                       // [pubview] Unix seconds of the last store taken
     void tick();
     void storeSource(int i);
     void storeKeyword(int i);
@@ -131,6 +141,7 @@ private:
     QByteArray m_levelsAt;                                     // that index node's ID
     QTimer m_timer;
     qint64 m_lastRestore = 0, m_restoreWait = 0;
+    qint64 m_addressSince = 0;                                 // [pubview] Unix seconds: our address changed then
     qint64 m_start = 0;
     bool m_busy = false;
     int m_published = 0;
@@ -208,7 +219,7 @@ private:
     struct Place { qint64 queued = 0, until = 0; };
     Up *of(const QByteArray &peer);
     void message(const QByteArray &peer);
-    void status(Up *u, bool full, bool brief);
+    void status(Up *u, bool full, bool brief, quint32 wantSources = 0);
     void promote();
     void takeSlot(Up *u, const QByteArray &why);
     void pump(const QByteArray &peer);
@@ -248,6 +259,13 @@ private:
     QTimer m_timer;
     int m_next = 1;
     qint64 m_day = 0;
+    // [ed3k-avail] source exchange (12.1): the peers that asked for a file within the last hour on a verified
+    // connection, their observed IPv4 endpoint and relays; named only while they said they hold a piece
+    struct Seen { PeerRec rec; bool holds = false; qint64 at = 0; };
+    QHash<QByteArray, QHash<QByteArray, Seen>> m_seen;          // root -> node ID -> what it was seen with
+    QHash<QByteArray, qint64> m_sourcesSent;                    // node ID + root -> when sources were last named to it
+    void noteAsker(const QByteArray &peer, const QByteArray &root, QuicConn *c, const FileRequestMsg &m);
+    QList<PeerRec> sourcesFor(const QByteArray &root, const QByteArray &asker, quint32 want);
 };
 
 } // namespace mx::ed3k

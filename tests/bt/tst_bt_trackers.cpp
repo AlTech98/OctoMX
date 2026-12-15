@@ -8,6 +8,7 @@
 #include <libtorrent/announce_entry.hpp>
 
 #include "bt_test_util.h"
+#include "bt_plugin_impl.h"   // [iss-47] torrentTrace()
 
 using namespace bttest;
 using namespace mx;
@@ -17,6 +18,7 @@ namespace {
 class HttpTracker : public QTcpServer {
 public:
     QStringList asked;
+    QByteArray body = "d8:completei3e10:incompletei2e8:intervali1800e5:peers0:e";   // [iss-51] what it answers
     HttpTracker()
     {
         listen(QHostAddress::LocalHost);
@@ -31,7 +33,6 @@ public:
                 s->setProperty("answered", true);
                 const QString line = QString::fromLatin1(q).section(QLatin1Char('\n'), 0, 0);
                 asked << line.section(QStringLiteral("k="), 1).section(QLatin1Char('&'), 0, 0);
-                const QByteArray body = "d8:completei3e10:incompletei2e8:intervali1800e5:peers0:e";
                 s->write("HTTP/1.0 200 OK\r\nContent-Length: " + QByteArray::number(body.size()) + "\r\n\r\n" + body);
                 s->disconnectFromHost();
             });
@@ -112,7 +113,10 @@ private slots:
     void whatOctoMXAdds();
     void metadataArrivesLater();
     void changedBeforeItIsAdded();
+    void askedWhileAddedAgain();   // [rare-604]
     void privateTorrents();
+    void tracesAreKept();   // [iss-47] round 2, audit point 4
+    void forceReannounceKeepsMinInterval();   // [iss-51]
 };
 
 void TstBtTrackers::addresses()
@@ -314,6 +318,29 @@ void TstBtTrackers::changedBeforeItIsAdded()
     QCOMPARE(urls(ask(n, id).list), QStringList{http.url("b")});
 }
 
+// [rare-604] what Restart Download does in the Edit Trackers window: asked before libtorrent has the torrent, then it
+// leaves and is added again (the same id) before it ever was in the session. The question was kept with the torrent
+// that left and went with it: the window showed "loading" for good. It is answered once the torrent is in the session
+void TstBtTrackers::askedWhileAddedAgain()
+{
+    const QString root = freshDir(QStringLiteral("trackers-again"));
+    const QString id = QString(40, QLatin1Char('d'));
+    const QString one = QStringLiteral("udp://127.0.0.1:9/one");
+    QString err;
+    Node n(root + QStringLiteral("/p"));
+    n.create();
+    QVERIFY(n.start());
+    QSignalSpy spy(n.ev, &TorrentEvents::torrentTrackers);
+    QSignalSpy added(n.ev, &TorrentEvents::torrentAdded);
+    QCOMPARE(n.be->addTorrent(magnet(id, {one}), {}, root, false, {}, &err), id);
+    QVERIFY(n.be->requestTrackers(id));   // the worker has not added it to libtorrent yet: the question waits
+    n.be->removeTorrent(id, false);
+    QCOMPARE(n.be->addTorrent(magnet(id, {one}), {}, root, false, {}, &err), id);
+    QVERIFY(QTest::qWaitFor([&] { return !added.isEmpty(); }, 60000));   // in the session (synced writes before it)
+    QVERIFY2(QTest::qWaitFor([&] { return toldFor(spy, id) >= 0; }, 10000), "the question asked before the torrent was added again got no answer");
+    QCOMPARE(urls(spy.at(toldFor(spy, id)).at(1).value<TorrentTrackers>().list), QStringList{one});
+}
+
 void TstBtTrackers::privateTorrents()
 {
     const QString root = freshDir(QStringLiteral("trackers5"));
@@ -340,5 +367,118 @@ void TstBtTrackers::privateTorrents()
     QCOMPARE(urls(ask(n, id).list), QStringList{members});
 }
 
+// [iss-51] Force Reannounce (Transfers): the DHT and every tracker now, but not a tracker before the minimum interval it
+// asked for is over (as libtorrent's own reannounce: a tracker that is asked sooner may refuse or ban the client). What
+// was done comes back: trackers asked now, trackers asked later and in how long, the DHT.
+void TstBtTrackers::forceReannounceKeepsMinInterval()
+{
+    const QString root = freshDir(QStringLiteral("reannounce"));
+    const QString file = root + QStringLiteral("/a/files/Sample Show 04.mkv");
+    makeFile(file, 300000, 48);
+    HttpTracker strict, plain;
+    strict.body = "d8:completei3e10:incompletei2e8:intervali1800e12:min intervali600e5:peers0:e";
+    plain.body = "d8:completei3e10:incompletei2e8:intervali1800e12:min intervali1e5:peers0:e";
+    lt::create_torrent ct(lt::list_files(QDir::toNativeSeparators(file).toStdString()), 16384, lt::create_torrent::v1_only);
+    lt::set_piece_hashes(ct, QDir::toNativeSeparators(QFileInfo(file).absolutePath()).toStdString());
+    ct.add_tracker(strict.url("s").toStdString(), 0);
+    ct.add_tracker(plain.url("p").toStdString(), 1);
+    std::vector<char> out;
+    lt::bencode(std::back_inserter(out), ct.generate());
+    const QByteArray torrent(out.data(), int(out.size()));
+    Node a(root + QStringLiteral("/a"));
+    a.create();
+    a.settings.setValue(QString(mx::keys::bt::AnnounceToAllTrackers), true);   // both trackers are asked
+    QVERIFY(a.start());
+    QString err;
+    const QString id = a.be->addTorrent(QString(), torrent, QFileInfo(file).absolutePath(), false, {}, &err);
+    QVERIFY2(!id.isEmpty(), qPrintable(err));
+    QVERIFY(QTest::qWaitFor([&] { return a.snap(id).finished; }, 30000));
+    QVERIFY2(QTest::qWaitFor([&] { return !strict.asked.isEmpty() && !plain.asked.isEmpty(); }, 30000), "the trackers were not asked");
+    QTest::qWait(2000);   // past the plain tracker's minimum interval of 1 s
+    const int strictBefore = int(strict.asked.size()), plainBefore = int(plain.asked.size());
+    auto *announcer = dynamic_cast<mx::TorrentAnnouncer *>(a.plugin.get());
+    QVERIFY(announcer);
+    bool told = false;
+    mx::AnnounceResult r;
+    QVERIFY(announcer->announceNow(id, [&](const mx::AnnounceResult &x) { r = x; told = true; }));
+    QVERIFY(QTest::qWaitFor([&] { return told; }, 20000));
+    qInfo("force reannounce: %d tracker(s) now, %d later (in %lld s), DHT %s", r.trackersNow, r.trackersLater,
+          static_cast<long long>(r.laterMs / 1000), r.dht ? "yes" : "no");
+    QVERIFY(r.found && !r.paused);
+    QCOMPARE(r.trackersNow, 1);
+    QCOMPARE(r.trackersLater, 1);
+    QVERIFY2(r.laterMs > 500 * 1000 && r.laterMs <= 600 * 1000, qPrintable(QString::number(r.laterMs)));
+    QVERIFY2(QTest::qWaitFor([&] { return plain.asked.size() > plainBefore; }, 20000), "the tracker whose minimum interval was over was not asked");
+    QTest::qWait(3000);
+    QCOMPARE(int(strict.asked.size()), strictBefore);   // the strict one waits for its minimum interval
+    QVERIFY(!r.dht);   // the DHT is off in these nodes
+
+    // an unknown torrent: not this backend's
+    QVERIFY(!announcer->announceNow(QStringLiteral("00112233445566778899aabbccddeeff00112233"), [](const mx::AnnounceResult &) {}));
+}
+
 QTEST_GUILESS_MAIN(TstBtTrackers)
+
+// [iss-47] round 2, audit point 4: what proves that a torrent is announced and reached is kept per torrent and saved with
+// it: the last tracker answer and error, the connections from and to others with the first and last one from others,
+// and the last time it sent file data
+void TstBtTrackers::tracesAreKept()
+{
+    const QString root = freshDir(QStringLiteral("traces"));
+    const QString file = root + QStringLiteral("/a/files/Sample Show 03.mkv");
+    makeFile(file, 600000, 47);
+    HttpTracker good;
+    QTcpServer closed;   // a port nothing answers on: refused
+    QVERIFY(closed.listen(QHostAddress::LocalHost));
+    const QString bad = QStringLiteral("http://127.0.0.1:%1/announce").arg(closed.serverPort());
+    closed.close();
+    lt::create_torrent ct(lt::list_files(QDir::toNativeSeparators(file).toStdString()), 16384, lt::create_torrent::v1_only);
+    lt::set_piece_hashes(ct, QDir::toNativeSeparators(QFileInfo(file).absolutePath()).toStdString());
+    ct.add_tracker(good.url("t").toStdString(), 0);
+    ct.add_tracker(bad.toStdString(), 1);
+    std::vector<char> out;
+    lt::bencode(std::back_inserter(out), ct.generate());
+    const QByteArray torrent(out.data(), int(out.size()));
+    auto traceOf = [](const Node &n, const QString &id) { return static_cast<const mx::bt::BtPlugin *>(n.plugin.get())->torrentTrace(id); };
+    QString err, id;
+    mx::TorrentTrace before;
+    {
+        Node a(root + QStringLiteral("/a")), b(root + QStringLiteral("/b"));
+        a.create();
+        b.create();
+        QVERIFY(a.start() && b.start());
+        id = a.be->addTorrent(QString(), torrent, QFileInfo(file).absolutePath(), false, {}, &err);
+        QVERIFY2(!id.isEmpty(), qPrintable(err));
+        QVERIFY(QTest::qWaitFor([&] { return a.snap(id).finished; }, 30000));
+        QVERIFY2(QTest::qWaitFor([&] { return traceOf(a, id).trackerOkMs > 0 && traceOf(a, id).trackerErrorMs > 0; }, 30000),
+                 qPrintable(traceOf(a, id).trackerError));
+        QVERIFY(!traceOf(a, id).trackerError.isEmpty());
+        QVERIFY(!traceOf(a, id).trackerError.contains(QStringLiteral("127.0.0.1")));   // no address
+        QCOMPARE(traceOf(a, id).incoming, qint64(0));
+        const qint64 t0 = QDateTime::currentMSecsSinceEpoch();
+        QVERIFY(b.be->addTorrent(QString(), torrent, root + QStringLiteral("/b/files"), false, {}, &err) == id);
+        b.ctl->addPeer(id, a.endpoint());
+        QVERIFY(QTest::qWaitFor([&] { return b.snap(id).finished; }, 30000));
+        QVERIFY(QTest::qWaitFor([&] { return traceOf(a, id).lastUploadMs > 0 && traceOf(b, id).outgoing > 0; }, 10000));
+        before = traceOf(a, id);
+        QVERIFY(before.incoming >= 1);
+        QVERIFY(before.firstIncomingMs >= t0 && before.lastIncomingMs >= before.firstIncomingMs);
+        QVERIFY(before.lastUploadMs >= t0);
+        QCOMPARE(traceOf(b, id).incoming, qint64(0));
+        QVERIFY(traceOf(b, id).lastUploadMs == 0 || traceOf(b, id).lastUploadMs >= t0);
+        a.plugin->stop();
+    }
+    Node a(root + QStringLiteral("/a"));   // saved with the torrent
+    a.create();
+    QVERIFY(QTest::qWaitFor([&] { return traceOf(a, id).incoming > 0; }, 10000));
+    const mx::TorrentTrace after = traceOf(a, id);
+    QCOMPARE(after.incoming, before.incoming);
+    QCOMPARE(after.firstIncomingMs, before.firstIncomingMs);
+    QCOMPARE(after.lastIncomingMs, before.lastIncomingMs);
+    QCOMPARE(after.lastUploadMs, before.lastUploadMs);
+    QCOMPARE(after.trackerOkMs, before.trackerOkMs);
+    QCOMPARE(after.trackerErrorMs, before.trackerErrorMs);
+    QCOMPARE(after.trackerError, before.trackerError);
+}
+
 #include "tst_bt_trackers.moc"

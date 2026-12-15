@@ -31,24 +31,107 @@ void SearchBackend::markOk(int latencyMs, int results)
     m_health.backoffUntil = QDateTime();
     m_health.lastError.clear();
     m_health.lastWhy.clear();
+    m_health.lastKind = FailKind::None;
     m_health.lastResultCount = results;
     emit healthChanged();
 }
 
-void SearchBackend::markFailed(const TypedText &error, int latencyMs, int minBackoffSec)
+qint64 SearchBackend::backoffSecs(int failures)
+{
+    const int f = qBound(1, failures, 11);
+    return qMin<qint64>(30LL << (f - 1), 6 * 3600);   // 30 s, 1 min, 2, 4 ... 4 h 16 min, then 6 h
+}
+
+void SearchBackend::markFailed(const TypedText &error, int latencyMs, int minBackoffSec, FailKind kind)
 {
     const QDateTime now = QDateTime::currentDateTimeUtc();
     m_health.lastAttempt = now;
     if (latencyMs >= 0) m_health.lastLatencyMs = latencyMs;
     m_health.lastError = error.english();
     m_health.lastWhy = error;
+    m_health.lastKind = kind;
     m_health.consecutiveFailures++;
-    // back-off: 30 s, 1 min, 2 min, ... capped at 30 min
-    const int f = qMin(m_health.consecutiveFailures, 7);
-    const qint64 secs = qMax<qint64>(minBackoffSec, qMin<qint64>(30LL << (f - 1), 1800));
+    // [small-604] #52 back-off: 30 s, 1 min, 2 min, ... at most 6 h (it was 30 min: an index the provider blocks
+    // was asked 48 times a day); the plugin asks a failing index again only by a probe, never in a search
+    const qint64 secs = qMax<qint64>(minBackoffSec, backoffSecs(m_health.consecutiveFailures));
     m_health.backoffUntil = now.addSecs(secs);
     m_health.state = BackendState::BackingOff;
     emit healthChanged();
+}
+
+// ---------------------------------------------------------------- [small-604] #52 failure words
+FailKind HttpIndexProvider::classifyFailure(int error, int status, const QByteArray &mitigated, const QByteArray &server,
+                                            TypedText *why)
+{
+    TypedText w;
+    FailKind k = FailKind::Broken;
+    const QByteArray srv = server.trimmed().toLower();
+    if (status > 0) {
+        // the site answered: a bot protection's refusal (Cloudflare marks its challenge, DDoS-Guard names itself)
+        const bool protection = mitigated.trimmed().toLower() == "challenge"
+                                || ((status == 403 || status == 503) && srv.startsWith("ddos-guard"));
+        if (status == 429) {
+            k = FailKind::SlowDown;
+            w = MX_TT("HTTP %1").num(status);
+        } else if (protection) {
+            k = FailKind::Protected;
+            /*: Networks page and Connection Test, a web torrent index: the site's anti-bot service (e.g. Cloudflare)
+                refused OctoMX's request. %1: the HTTP status number */
+            w = MX_TT("HTTP %1, refused by the site's bot protection").num(status);
+        } else if (status == 403) {
+            k = FailKind::Refused;
+            /*: Networks page and Connection Test, a web torrent index refused the request. %1: the HTTP status number */
+            w = MX_TT("HTTP %1, refused by the site").num(status);
+        } else if (status == 451) {
+            k = FailKind::Refused;
+            /*: Networks page and Connection Test, a web torrent index: HTTP 451 means "unavailable for legal reasons"
+                (a block ordered for this country or provider). %1: the HTTP status number */
+            w = MX_TT("HTTP %1, blocked for legal reasons").num(status);
+        } else if (status >= 500) {
+            k = FailKind::Broken;
+            /*: Networks page and Connection Test, a web torrent index answered with a server error. %1: the HTTP status number */
+            w = MX_TT("HTTP %1, error of the site").num(status);
+        } else {
+            k = FailKind::Broken;
+            w = MX_TT("HTTP %1").num(status);
+        }
+    } else {
+        k = FailKind::Unreachable;
+        switch (QNetworkReply::NetworkError(error)) {
+        case QNetworkReply::OperationCanceledError:
+        case QNetworkReply::TimeoutError:
+            /*: Networks page and Connection Test, a web torrent index: no answer came in time. "From this connection":
+                the user's provider may block it, or the site is down; OctoMX cannot tell which */
+            w = MX_TT("timed out, not reachable from this connection");
+            break;
+        case QNetworkReply::HostNotFoundError:
+            /*: Networks page and Connection Test, a web torrent index: the site's name could not be looked up (DNS) */
+            w = MX_TT("name not found, not reachable from this connection");
+            break;
+        case QNetworkReply::ConnectionRefusedError:
+            w = MX_TT("connection refused, not reachable from this connection");
+            break;
+        case QNetworkReply::RemoteHostClosedError:
+            /*: Networks page and Connection Test, a web torrent index closed the connection before answering */
+            w = MX_TT("connection closed, not reachable from this connection");
+            break;
+        case QNetworkReply::SslHandshakeFailedError:
+            /*: Networks page and Connection Test, a web torrent index: the HTTPS check failed (often another server,
+                such as a provider's block page, answered in the site's place) */
+            w = MX_TT("secure connection failed, not reachable from this connection");
+            break;
+        default:
+            if (error == QNetworkReply::NoError) {
+                k = FailKind::Broken;
+                w = MX_TT("no answer");
+            } else {
+                w = MX_TT("network error, not reachable from this connection");
+            }
+            break;
+        }
+    }
+    if (why) *why = w;
+    return k;
 }
 
 // ---------------------------------------------------------------- HttpIndexProvider
@@ -309,26 +392,30 @@ void HttpIndexProvider::pageFinished(quint64 serial, QNetworkReply *reply, bool 
     const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
     if (tooLarge) {
         const TypedText err = MX_TT("response larger than %1").arg(mx::typedNoun(j->def.maxBytes, MX_TR("byte")));
-        markFailed(err, int(latency));
+        markFailed(err, int(latency), 0, FailKind::Broken);
         finishJob(j, j->anyOk, err.english());
         return;
     }
     if (reply->error() != QNetworkReply::NoError) {
-        const bool timedOut = reply->error() == QNetworkReply::OperationCanceledError
-                              || reply->error() == QNetworkReply::TimeoutError;
-        const TypedText err = timedOut ? MX_TT("timed out")
-                              : (status > 0 ? MX_TT("HTTP %1").num(status) : TypedText::outside(reply->errorString()));
+        // [small-604] #52 words that say what can be known: not reachable from this connection (a provider's block
+        // or a site that is down), refused by the site or its bot protection, or an error of the site
+        TypedText err;
+        const FailKind kind = classifyFailure(int(reply->error()), status, reply->rawHeader("cf-mitigated"),
+                                              reply->rawHeader("Server"), &err);
         int minBackoff = 0;
         if (status == 429) {   // [diag-1] "too many requests": at least Retry-After, at least 5 minutes
             const int ra = reply->rawHeader("Retry-After").trimmed().toInt();
             minBackoff = qBound(300, ra, 3600);
         }
-        markFailed(err, int(latency), minBackoff);
+        markFailed(err, int(latency), minBackoff, kind);
         qCInfo(lcWeb) << m_def.id << "failed:" << err.logged();
         finishJob(j, j->anyOk, err.english());
         return;
     }
     const QByteArray body = reply->readAll();
+    // [small-604] #52 a challenge page answered with 200 (DDoS-Guard does so) cannot be parsed: say whose it is
+    j->behindProtection = reply->rawHeader("cf-mitigated").trimmed().toLower() == "challenge"
+                          || reply->rawHeader("Server").trimmed().toLower().startsWith("ddos-guard");
     ProviderDef def = j->def;
     auto *watcher = new QFutureWatcher<ParseResult>(this);
     connect(watcher, &QFutureWatcher<ParseResult>::finished, this, [this, watcher, serial, latency] {
@@ -344,7 +431,10 @@ void HttpIndexProvider::parsed(quint64 serial, const ParseResult &res, qint64 la
     Job *j = job(serial);
     if (!j) return;
     if (!res.ok) {
-        markFailed(res.why, int(latency));
+        if (j->behindProtection)   // [small-604] #52
+            markFailed(MX_TT("refused by the site's bot protection"), int(latency), 0, FailKind::Protected);
+        else
+            markFailed(res.why, int(latency), 0, FailKind::Broken);
         qCInfo(lcWeb) << m_def.id << "unparsable response:" << res.error;
         finishJob(j, j->anyOk, res.error);
         return;

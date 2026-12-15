@@ -15,16 +15,26 @@
 
 #include "bt_plugin.h"
 #include "bt_worker.h"
+#include "mx/dht_counts.h"
+#include "mx/torrent_announce.h"
+#include "mx/torrent_walk.h"
 #include "mx/hash_gate.h"
 #include "mx/i2p.h"
+#include "mx/offline_files.h"
+#include "mx/torrent_trace.h"
 #include "mx/settings_keys.h"
 
 class QNetworkAccessManager;
+class QNetworkReply;   // [parent-files]
 
 namespace mx {
 namespace bt {
 
-class BtPlugin : public NetworkPlugin, public TorrentBackend, public BitTorrentControl, public WorkerSink {
+class BtPlugin : public NetworkPlugin, public TorrentBackend, public BitTorrentControl, public WorkerSink,
+                 public OfflineFilesSink,    // [iss-47] B6
+                 public DhtCountsSource,     // [iss-47] round 3
+                 public TorrentAnnouncer,    // [iss-51]
+                 public TorrentWalker {      // [load-604]
     Q_OBJECT
 public:
     explicit BtPlugin(QObject *parent = nullptr);
@@ -57,12 +67,41 @@ public:
     void removeServer(const QString &id) override;
     void connectServer(const QString &id) override;
     void setSharedFiles(const QList<SharedFile> &files) override;
+    PublishInfo publishInfo(const SharedFile &f) const override;   // [pubview]
+    void setOfflineFiles(const QStringList &paths) override;   // [iss-47] B6
+    // [iss-47] audit point 4: what proves that the torrent is announced and reached (saved with it); empty if unknown
+    TorrentTrace torrentTrace(const QString &id) const { return m_traces.value(id); }
+    void setOwnIndexAgeForTests(qint64 ms) { m_ownMaxAgeMs = ms; }
+    DhtCounts dhtCounts() const override { return m_dhtCounts; }   // [iss-47] round 3
+    // [load-604] the snapshots of both sessions in place (the same torrents as torrents())
+    void forEachTorrent(const std::function<void(const TorrentSnapshot &)> &fn) const override
+    {
+        for (const TorrentSnapshot &s : std::as_const(m_snap)) fn(s);
+        if (m_hidden)
+            for (const TorrentSnapshot &s : std::as_const(m_hidden->m_snap)) fn(s);
+    }
+    bool announceNow(const QString &id, std::function<void(const AnnounceResult &)> done) override;   // [iss-51]
     void cancelUpload(const QString &uploadId) override;
     // [diag-1]
     PluginDiagnostics diagnostics() const override { return m_sessionDiag; }
     QList<MemoryUse> memoryUse() const override;   // [iss-11]
     void recheckConnectivity() override;
     void portMappingChanged(const PortMapping &m) override;
+    // [parent-files] bt_probe.cpp: the file list of a torrent for "Files Of This Torrent..."
+    void requestBundleFiles(const FileHashes &h) override;   // only what is here (cheap, never the swarm)
+    void requestTorrentFiles(const TorrentFilesAsk &ask) override;
+    void cancelTorrentFiles(quint32 token) override;
+    static constexpr int kMaxProbes = 3;           // metadata-only fetches at once (per session); more wait their turn
+    static constexpr int kProbeMs = 120000;        // one probe's limit (DHT lookup, trackers, peers, the metadata)
+    static constexpr int kMetaKeep = 16;           // fetched metadata kept for the download that may follow ...
+    static constexpr qint64 kMetaKeepMs = 3600000; // ... for an hour
+    void setProbeLimitMs(int ms) { m_probeMs = ms; if (m_hidden) m_hidden->m_probeMs = ms; }   // tests
+    int probesRunning() const { return m_probeRunning; }   // tests: started, not yet ended
+    int probesWaiting() const { return int(m_probeQueue.size()); }
+    int probesInSession() const { return m_worker ? m_worker->probesInSession() : 0; }
+    bool hasProbeMetadata(const QString &id) const { return m_meta.contains(id); }
+    // [probe-604] tests: a fetch of the swarm also for a torrent of ours (the worker must then keep the two apart)
+    void setProbeOwnTorrentsForTests(bool on) { m_probeOwnForTests = on; }
     TorrentDiag torrentDiagnostics(const QString &id) const override { return (hiddenSide(id) ? m_hidden : this)->m_torrentDiag.value(id); }
 
     // TorrentBackend
@@ -75,6 +114,8 @@ public:
     void setWantedFiles(const QString &id, const QList<int> &indexes) override;
     void setTorrentPriority(const QString &id, int priority) override;
     void recheck(const QString &id) override;
+    void dropFiles(const QString &id, const QList<int> &files) override;   // [after-files]
+    void dropFilesDone(const QString &id, bool removed) override;         // [after-files]
     bool moveStorage(const QString &id, const QString &newSaveDir) override;   // [engine-3]
     void reannounce(const QString &id) override;
     QStringList torrents() const override;
@@ -146,10 +187,15 @@ public:
     void wStatus(const NetworkStatus &st, int dhtNodes) override;
     void wUploads(const QList<TransferInfo> &changed, const QStringList &finished) override;
     void wLog(const QString &text) override;
+    void wTraces(const QHash<QString, TorrentTrace> &traces) override;   // [iss-47]
+    void wDhtCounts(const DhtCounts &c) override { m_dhtCounts = c; }   // [iss-47] round 3
+    void wAnnounced(const QString &id, const AnnounceResult &r) override;   // [iss-51]
     void wAccount(qint64 wireDown, qint64 wireUp, qint64 payloadDown, qint64 payloadUp) override;
     void wWaiting(qint64 down, qint64 up) override;   // [bw-2]
     void wAccountDiscovery(qint64 down, qint64 up) override;   // [bw-2]
     void wDiag(const QHash<QString, TorrentDiag> &torrents, const PluginDiagnostics &session) override;
+    void wProbeDone(const QString &id, const std::shared_ptr<const lt::torrent_info> &ti, const QString &failure) override;   // [parent-files]
+    void wProbeGone(const QString &id) override;
 
 private:
     template <typename F> void toWorker(F &&fn)
@@ -161,6 +207,33 @@ private:
     QString addParams(std::shared_ptr<lt::add_torrent_params> atp, Record rec, const QByteArray &torrentBytes,
                       const QList<int> &wanted, QString *error);
     void fetchUrl(const QString &url, const QString &saveDir, bool paused, const QList<int> &wanted);
+    // [parent-files] bt_probe.cpp
+    struct ProbeWant {
+        QSet<quint32> tokens;
+        QHash<quint32, QByteArray> askIds;   // token -> the id its ask named (answers carry it)
+        std::shared_ptr<lt::add_torrent_params> atp;
+        QTimer *timer = nullptr;
+        bool running = false;
+    };
+    QHash<QString, ProbeWant> m_probeWants;   // torrent id -> who waits for it
+    QStringList m_probeQueue;
+    int m_probeRunning = 0;
+    int m_probeMs = kProbeMs;
+    bool m_probeOwnForTests = false;   // [probe-604]
+    struct Meta { std::shared_ptr<const lt::torrent_info> ti; qint64 atMs = 0; };
+    QHash<QString, Meta> m_meta;   // id -> metadata fetched (a probe, a .torrent address)
+    QHash<QString, QHash<quint32, QByteArray>> m_waitMeta;   // a torrent of ours that fetches its metadata: tokens wait for it
+    QHash<quint32, QNetworkReply *> m_urlReplies;
+    std::shared_ptr<const lt::torrent_info> cachedMeta(const QString &id);
+    void keepMeta(const std::shared_ptr<const lt::torrent_info> &ti, const QString &alsoId);
+    void answerFiles(quint32 token, const QByteArray &askId, const QString &name, const QList<BundleFile> &files);
+    void answerFailure(quint32 token, const QByteArray &askId, const QString &why);
+    void fetchTorrentUrl(const TorrentFilesAsk &ask, int which);
+    void startProbe(quint32 token, const QByteArray &askId, const TorrentFilesAsk &ask);
+    void launchProbes();
+    void endProbe(const QString &id, const std::shared_ptr<const lt::torrent_info> &ti, const QString &failure);
+    void failAllProbes(const QString &why);
+    bool newTorrentsI2pOnly() const;
     void onSeedHashed(const QString &path, const QByteArray &torrent, const QString &error);
     QString defaultSaveDir() const;
     void loadNodes();
@@ -257,8 +330,18 @@ private:
     QList<SharedFile> m_lastShared;               // [net-3] the Library's last list
     QHash<QString, QString> m_canon;    // [hash-1] shared path -> canonicalPath()
     QSet<QString> m_seedWanted;                   // [net-3] canonical paths that may be seeded (bt/seedLibrary)
+    QSet<QString> m_offline;                      // [iss-47] B6 canonical paths of shared files whose folder is offline
+    QHash<QString, TorrentTrace> m_traces;        // [iss-47] the worker's, as it last told them
+    DhtCounts m_dhtCounts;                        // [iss-47] round 3
+    QHash<QString, QList<std::function<void(const AnnounceResult &)>>> m_announceAsked;   // [iss-51] id -> who waits
     bool m_haveShared = false;
     QHash<QString, QString> m_libraryDupes;       // [net-3] shared file -> the download torrent that is the same
+    // [pubview] the files of the user's own torrents (not library seeds): full path -> torrent id, made again from
+    // the snapshots when asked and older than m_ownMaxAgeMs (publishInfo is asked for many files in a row)
+    PublishInfo torrentInfo(const BtPlugin *side, const QString &id, PublishReason kind) const;
+    mutable QHash<QString, QString> m_ownFiles;
+    mutable QElapsedTimer m_ownBuilt;
+    qint64 m_ownMaxAgeMs = 2000;
     QSet<QString> m_confirmed;                    // ids the worker confirmed (torrentAdded emitted)
     QSet<QString> m_metaEmitted;
     bool m_restoring = false;

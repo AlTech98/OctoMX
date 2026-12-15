@@ -57,6 +57,8 @@ WebSearchPlugin::WebSearchPlugin(QObject *parent) : NetworkPlugin(parent)
     m_env.userAgent = defaultUserAgent();
     m_probeTimer.setInterval(10 * 60 * 1000);
     connect(&m_probeTimer, &QTimer::timeout, this, &WebSearchPlugin::probeStale);
+    m_retryTimer.setSingleShot(true);
+    connect(&m_retryTimer, &QTimer::timeout, this, &WebSearchPlugin::probeRecovered);
     m_statusTimer.setSingleShot(true);
     m_statusTimer.setInterval(200);
     connect(&m_statusTimer, &QTimer::timeout, this, [this] {
@@ -151,7 +153,11 @@ void WebSearchPlugin::wireBackend(SearchBackend *b)
 {
     connect(b, &SearchBackend::results, this, [this, b](quint32 id, const QList<TorrentRecord> &recs) { onResults(b, id, recs); });
     connect(b, &SearchBackend::finished, this, [this, b](quint32 id, bool ok, const QString &err) { onFinished(b, id, ok, err); });
-    connect(b, &SearchBackend::healthChanged, this, [this] { m_statusTimer.start(); });
+    connect(b, &SearchBackend::healthChanged, this, [this, b] {
+        m_statusTimer.start();
+        updateOffline(b);   // [small-604] review: before the retry is planned (it may shorten the back-offs)
+        scheduleRetry();    // [small-604]
+    });
     // [iss-2] "this index had more": the search page names it in the tool tip of its status line
     connect(b, &SearchBackend::cut, this, [this, b](quint32 id, const SearchCut &cut) {
         SearchCut c = cut;
@@ -226,6 +232,12 @@ void WebSearchPlugin::start()
             if (m_running) probeStale();
         });
     }
+    // [small-604] review: the indexes failing now (a restart for a new adapter or connection setting) are asked once,
+    // a second later; nothing to do on a first start
+    QStringList failing;
+    for (SearchBackend *b : std::as_const(m_backends))
+        if (b->isEnabled() && b->isFailing() && b->canProbe()) failing << b->id();
+    if (!failing.isEmpty()) QTimer::singleShot(1000, this, [this, failing] { probeFailingNow(failing); });
     m_statusTimer.start();
 }
 
@@ -241,15 +253,141 @@ void WebSearchPlugin::probeStale()
     m_statusTimer.start();
 }
 
+// [small-604] #52 An index whose last request failed is left out of searches: a search never waits for one that
+// does not answer (12 s before) and a blocked index is not asked at every search. When its back-off ends (30 s,
+// doubling, at most 6 h), one probe asks it again; a probe that gets an answer brings it back into searches.
+// A backend that cannot be probed (no probe query) is asked by searches again when its back-off ends, as before.
+bool WebSearchPlugin::searchable(const SearchBackend *b) const
+{
+    if (!b->isEnabled()) return false;
+    if (m_offline) return true;   // [small-604] review: no index answers: a search asks them all the same
+    if (b->isBackingOff()) return false;
+    return !(b->isFailing() && b->canProbe());
+}
+
+// [small-604] review: when every enabled index fails as not reachable, it is our connection (offline, asleep, a VPN
+// or router down), not the indexes. Then no back-off grows past kOfflineBackoffSecs and a search asks them all; the
+// first answer of any kind (an HTTP error is an answer too) brings every other index's probe forward, once. An index
+// that fails while another answers keeps its long back-off.
+static constexpr int kOfflineBackoffSecs = 120;
+
+bool WebSearchPlugin::noIndexAnswers() const
+{
+    int enabled = 0;
+    for (const SearchBackend *b : std::as_const(m_backends)) {
+        if (!b->isEnabled()) continue;
+        ++enabled;
+        if (!b->isFailing() || b->health().lastKind != FailKind::Unreachable) return false;
+    }
+    return enabled > 0;
+}
+
+void WebSearchPlugin::updateOffline(SearchBackend *changed)
+{
+    if (noIndexAnswers()) {
+        if (!m_offline) qCInfo(lcWeb) << "no index answers: the connection, not the indexes; asked again within" << kOfflineBackoffSecs << "s";
+        m_offline = true;
+        for (SearchBackend *b : std::as_const(m_backends)) b->capBackoff(kOfflineBackoffSecs);
+        return;
+    }
+    if (!m_offline) return;
+    // only an answer ends it: not an index switched off or on (its health reset), not one more "not reachable"
+    const BackendHealth &h = changed->health();
+    if (!changed->isEnabled() || !h.lastAttempt.isValid()) return;
+    if (changed->isFailing() && h.lastKind == FailKind::Unreachable) return;
+    m_offline = false;
+    if (!m_running) return;
+    qCInfo(lcWeb) << changed->id() << "answers again: the other indexes are asked now";
+    for (SearchBackend *b : std::as_const(m_backends))
+        if (b != changed && b->isEnabled() && b->isFailing() && b->canProbe()) b->probe();
+}
+
+// [small-604] review: the plugin starts again (also when the core restarts it for a new adapter or connection setting):
+// every failing index is asked once, whatever its back-off
+void WebSearchPlugin::probeFailingNow(const QStringList &ids)
+{
+    if (!m_running) return;
+    for (SearchBackend *b : std::as_const(m_backends))
+        if (ids.contains(b->id()) && b->isEnabled() && b->isFailing() && b->canProbe()) b->probe();
+}
+
+void WebSearchPlugin::scheduleRetry()
+{
+    if (!m_running) return;
+    const QDateTime now = QDateTime::currentDateTimeUtc();
+    qint64 next = -1;
+    for (SearchBackend *b : std::as_const(m_backends)) {
+        if (!b->isEnabled() || !b->isFailing() || !b->canProbe()) continue;
+        const QDateTime until = b->health().backoffUntil;
+        const qint64 ms = until.isValid() ? qMax<qint64>(0, now.msecsTo(until)) : 0;
+        if (next < 0 || ms < next) next = ms;
+    }
+    if (next < 0) { m_retryTimer.stop(); return; }
+    const int ms = int(qMin<qint64>(next + 100, 24LL * 3600 * 1000));
+    if (m_retryTimer.isActive() && m_retryTimer.remainingTime() <= ms) return;
+    m_retryTimer.start(ms);
+}
+
+void WebSearchPlugin::probeRecovered()
+{
+    if (!m_running) return;
+    for (SearchBackend *b : std::as_const(m_backends)) {
+        if (!b->isEnabled() || !b->isFailing() || !b->canProbe() || b->isBackingOff()) continue;
+        qCInfo(lcWeb) << b->id() << "asked again after" << b->health().consecutiveFailures << "failures";
+        b->probe();
+    }
+}
+
 void WebSearchPlugin::stop()
 {
     m_running = false;
     m_probing = false;
     m_probeTimer.stop();
+    m_retryTimer.stop();
     const QList<quint32> ids = m_searches.keys();
     for (quint32 id : ids) finishSearch(id);
     for (SearchBackend *b : std::as_const(m_backends)) b->cancelAll();
     m_statusTimer.start();
+}
+
+// [small-604] #52 the short result of a failing index in the Connection Test
+static TypedText failureResult(FailKind k)
+{
+    switch (k) {
+    case FailKind::Unreachable:
+        return MX_TT("Not reachable");
+    case FailKind::Protected:
+    case FailKind::Refused:
+        return MX_TT("Refused");
+    default:
+        return MX_TT("Fails");
+    }
+}
+
+// [small-604] #52 what a failing index means for the user, by the kind of its last failure
+static TypedText failureAdvice(const BackendHealth &h)
+{
+    if (h.lastKind == FailKind::SlowDown || h.lastError.contains(QLatin1String("429")))
+        return MX_TT("This torrent index asks for fewer requests: OctoMX waits a few minutes before asking it again. The other indexes still work.");
+    switch (h.lastKind) {
+    case FailKind::Unreachable:
+        /*: Connection Test, a web torrent index that gives no answer to this computer */
+        return MX_TT("This torrent index cannot be reached from your connection. Most often the internet provider blocks it; "
+                     "it may also be down. OctoMX leaves it out of searches and tries it again by itself, less often each time "
+                     "(at most every 6 hours). The other indexes still work.");
+    case FailKind::Protected:
+        /*: Connection Test, a web torrent index whose anti-bot service (e.g. Cloudflare) refuses OctoMX */
+        return MX_TT("The site's bot protection refuses OctoMX from your connection. OctoMX does not try to get around it: "
+                     "it leaves the index out of searches and tries it again by itself, less often each time. The other indexes still work.");
+    case FailKind::Refused:
+        return MX_TT("This torrent index refuses requests from your connection. OctoMX leaves it out of searches and tries it "
+                     "again by itself, less often each time. The other indexes still work.");
+    case FailKind::Broken:
+    default:
+        /*: Connection Test, a web torrent index that answers, but with an error or a page OctoMX cannot read */
+        return MX_TT("This torrent index answers with an error or with a page OctoMX cannot read: the site has a problem or has "
+                     "changed. OctoMX leaves it out of searches and tries it again by itself. The other indexes still work.");
+    }
 }
 
 // [diag-1] Connection Test: which index hosts we depend on and how the last requests went
@@ -268,15 +406,12 @@ PluginDiagnostics WebSearchPlugin::diagnostics() const
         const TypedText why = h.lastError.size() <= 80 ? h.lastWhy : TypedText::outside(h.lastError.left(80));
         d.items << DiagItem{QStringLiteral("web.index.") + b->id(), MX_TT("Index %1").user(b->displayName()),
                             ok ? DiagLevel::Ok : h.consecutiveFailures >= 3 ? DiagLevel::Limited : DiagLevel::Unknown,
-                            ok ? MX_TT("Answers (%1 ms)").num(h.lastLatencyMs) : MX_TT("Fails"),
+                            ok ? MX_TT("Answers (%1 ms)").num(h.lastLatencyMs) : failureResult(h.lastKind),
                             ok ? (h.lastResultCount >= 0 ? MX_TT("%1 last time").arg(typedNoun(h.lastResultCount, MX_TR("result"))) : TypedText())
                             : h.lastError.contains(QLatin1String("429"))
                                 ? MX_TT("%1 in a row: %2").arg(typedNoun(h.consecutiveFailures, MX_TR("failure"))).arg(MX_TT("asks us to slow down (HTTP 429)"))
                                 : MX_TT("%1 in a row: %2").arg(typedNoun(h.consecutiveFailures, MX_TR("failure"))).arg(why),
-                            ok ? TypedText()
-                               : h.lastError.contains(QLatin1String("429"))
-                                     ? MX_TT("This torrent index asks for fewer requests: OctoMX waits a few minutes before asking it again. The other indexes still work.")
-                                     : MX_TT("This torrent index does not answer: it may be down or blocked by your provider. The other indexes still work.")};
+                            ok ? TypedText() : failureAdvice(h)};
     }
     {   // [enc-1] which indexes are asked over HTTPS
         int https = 0, all = 0;
@@ -504,12 +639,12 @@ void WebSearchPlugin::search(const SearchQuery &q)
     s->merger = std::make_unique<HitMerger>(maxResults);
     s->started.start();
     for (SearchBackend *b : std::as_const(m_backends)) {
-        if (!b->isEnabled() || b->isBackingOff() || !b->accepts(bq)) continue;
+        if (!searchable(b) || !b->accepts(bq)) continue;   // [small-604] #52 not one that is failing
         s->pending.insert(b);
     }
     if (s->pending.isEmpty()) {
         delete s;
-        emit logMessage(QStringLiteral("Web search: no index available (all disabled or backing off)"));
+        emit logMessage(QStringLiteral("Web search: no index available (all disabled or not answering)"));
         doneLater();
         return;
     }
@@ -620,6 +755,16 @@ void WebSearchPlugin::cancelSearch(quint32 queryId)
     if (!s) return;
     for (SearchBackend *b : std::as_const(m_backends)) b->cancel(queryId);
     delete s;
+}
+
+// [search-1] the search's list is full (search/maxResults across all networks): no index fetches a further page;
+// the pages being fetched still arrive
+void WebSearchPlugin::searchFull(quint32 queryId)
+{
+    ActiveSearch *s = m_searches.value(queryId);
+    if (!s) return;
+    const QList<SearchBackend *> pending(s->pending.cbegin(), s->pending.cend());
+    for (SearchBackend *b : pending) b->stopPaging(queryId, s->q.maxResults);
 }
 
 void WebSearchPlugin::updateStatus()

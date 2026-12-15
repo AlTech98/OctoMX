@@ -54,6 +54,7 @@ public:
     PluginDiagnostics diagnostics() const override;   // [diag-1] index hosts + their health
     void search(const SearchQuery &q) override;
     void cancelSearch(quint32 queryId) override;
+    void searchFull(quint32 queryId) override;   // [search-1]
 
     // --- module-internal API (tests, future backends)
     QList<SearchBackend *> backends() const { return m_backends; }
@@ -86,6 +87,15 @@ private:
     void finishSearch(quint32 searchId);
     void updateStatus();
     void probeStale();
+    // [small-604] #52 a failing index is asked again by a probe when its back-off ends, never by a search
+    void probeRecovered();
+    void scheduleRetry();
+    // [small-604] #52 whether a search asks this backend now
+    bool searchable(const SearchBackend *b) const;
+    // [small-604] review: every enabled index fails as not reachable: our connection, not the indexes
+    bool noIndexAnswers() const;
+    void updateOffline(SearchBackend *changed);
+    void probeFailingNow(const QStringList &ids);
     bool persistedEnabled(const QString &id, bool def) const;
     void persistEnabled(const QString &id, bool on);
     QStringList trackers() const;
@@ -99,6 +109,8 @@ private:
     QByteArray m_builtinOverride;
     QTimer m_probeTimer;
     QTimer m_statusTimer;
+    QTimer m_retryTimer;   // [small-604] the next back-off that ends
+    bool m_offline = false;   // [small-604] review: no index answers (see noIndexAnswers())
     bool m_running = false;
     bool m_probing = false;
     NetworkStatus m_lastStatus;

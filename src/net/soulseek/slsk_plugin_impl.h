@@ -14,6 +14,7 @@
 #include "slsk_link.h"
 #include "slsk_proto.h"
 #include "slsk_shares.h"
+#include "slsk_trace.h"
 #include "soulseek_plugin.h"
 
 #include "mx/plugin.h"
@@ -71,6 +72,8 @@ public:
     void disconnectServer(const QString &id) override;
     void search(const mx::SearchQuery &q) override;
     void cancelSearch(quint32 queryId) override;
+    // [search-1] searchFull(): the no-op of NetworkPlugin. The server passes the search on once and the users'
+    // answers simply arrive; nothing is asked again
     mx::RangeSource *openSource(const QString &downloadId, const mx::FileHashes &h, qint64 size,
                                 const mx::SearchSource &src) override;
     void setSharedFiles(const QList<mx::SharedFile> &files) override;
@@ -113,6 +116,15 @@ public:
     void sourceGone(SlskSource *s) { m_sources.removeAll(s); }
     void reportUpload(const mx::TransferInfo &t) { emit uploadChanged(t); }
     void reportUploadFinished(const QString &id) { emit uploadFinished(id); }
+    // [share-gnut] what is counted about sharing (slsk_trace.h); the uploads tell theirs
+    ShareCountsTrace shareCountsTrace() const { return m_countsTrace; }
+    FileTrace fileTrace(const QString &localPath) const { return m_fileTraces.value(localPath); }
+    AnswerStats answerStats() const { return m_answerStats; }
+    mx::PublishInfo publishInfo(const mx::SharedFile &f) const override;   // [share-gnut] slsk_search.cpp
+    void noteUploadStarted(const mx::SharedFile &f, qint64 from);
+    void noteUploadBytes(const mx::SharedFile &f, qint64 n);
+    void noteUploadEnded(const mx::SharedFile &f, bool completed, const QString &how, qint64 sent, qint64 ms);
+    void logAnswerSummary();       // once a minute while something changed; the tests call it
     void account(bool up, qint64 wire, bool transfer = false);
     UploadQueue *uploads() const { return m_uploads; }
     QTcpSocket *newSocket(QString *why);
@@ -128,6 +140,9 @@ public:
         int addressMs = 10 * 60000;    // how long the server's address of a user counts
         int candidateMs = 60000;       // a possible parent that says nothing
         int parentMs = 5 * 60000;      // our parent, gone silent (it sends searches all the time)
+        // [share-gnut] an upload slot that moves nothing is given back (UploadQueue::tick says why these)
+        int slotAnswerMs = 30000;      // the answer to a TransferRequest, the offset on the file connection
+        int slotStallMs = 60000;       // no byte taken by the downloader
     } timing;
     SearchPace pace;
     SearchPace checkPace;                          // questions "who is this?" strangers can cause
@@ -143,7 +158,8 @@ private:
     QString setting(const QString &key) const;
     void login();                                  // connects (listeners first)
     bool accountConfirmed() const;                 // the user pressed Log In for exactly this account and server
-    void logout(LoginState next, const mx::TypedText &text);
+    // [share-gnut] `reconnect`: a new login follows by itself (login() itself, a retry): the upload queue stays
+    void logout(LoginState next, const mx::TypedText &text, bool reconnect = false);
     void retryLater(const mx::TypedText &why, int baseMs = 0);
     void emitStatus();
     void log(const QString &t);
@@ -222,6 +238,7 @@ private:
     void onSearchResponse(PeerLink *l, const QByteArray &d);
     void flushHits();
     void answerSearch(const QString &user, quint32 token, const QString &terms);
+    void noteAnswer(const QStringList &files, int how);   // [share-gnut]
     void buildShares();                            // on the worker, only for a login
     // Work that takes a while: job() runs on our one worker thread, what it returns on this one (unless
     // the plugin is gone by then)
@@ -285,7 +302,13 @@ private:
     bool m_wantSearches = false;
     QStringList m_excluded;
     int m_answering = 0;
-    int m_seenSearches = 0;
+    int m_answeredSearches = 0;   // [res-1] searches of others answered with our files since the last tick (the "spm" figure)
+    // [share-gnut] slsk_trace.h; kept apart from m_answeredSearches (the title's figure)
+    ShareCountsTrace m_countsTrace;
+    quint32 m_countsLogged[2] = {0xffffffffu, 0xffffffffu};
+    QHash<QString, FileTrace> m_fileTraces;        // by local path, files shared now
+    AnswerStats m_answerStats, m_answerStatsLogged;
+    qint64 m_answerLoggedAt = 0;
 
     // our searches
     QHash<quint32, std::shared_ptr<Search>> m_searches;    // by token
@@ -295,6 +318,7 @@ private:
 
     QList<SlskSource *> m_sources;
     QList<mx::SharedFile> m_shared;                // as the core gave it
+    QStringList m_sharedRoots;                     // [share-gnut] the shared folders, when it gave them
     std::shared_ptr<const ShareIndex> m_shares = std::make_shared<ShareIndex>();   // never null, never changed
     bool m_sharesReady = false, m_sharesDirty = true, m_sharesBuilding = false;
     QByteArray m_sharesMessage;                    // built when somebody browses

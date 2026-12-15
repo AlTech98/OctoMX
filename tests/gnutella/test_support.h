@@ -53,6 +53,8 @@ public:
     QByteArray read(const mx::FileHashes &h, qint64 offset, qint64 length) override;
     QList<QByteArray> ed2kPartHashes(const mx::FileHashes &) const override { return {}; }
     qint64 bytesRead() const { QMutexLocker l(&m_mx); return m_read; }
+    QStringList sharedFolderPaths() const override { return roots; }   // [share-gnut]
+    QStringList roots;                                // the shared folders the library says it has
 private:
     QHash<QByteArray, mx::SharedFile> m_files;        // by sha1
     mutable QMutex m_mx;

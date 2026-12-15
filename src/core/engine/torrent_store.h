@@ -47,6 +47,7 @@ public:
     qint64 payloadSize() const { return m_payload; }
     Range fileSpan(int file) const;                   // store range of file i (empty if unknown)
     bool isPadFile(int file) const;
+    static bool padPath(const QString &path);
 
     void plan(const QList<Lane> &lanes, qint64 nowMs);
     void releaseAll();                                // give every reservation back

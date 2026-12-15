@@ -9,6 +9,7 @@
 #include <QtCore/QPointer>
 #include <QtCore/QSet>
 #include <QtCore/QTimer>
+#include <QtNetwork/QNetworkInterface>
 #include <functional>
 #include <memory>
 
@@ -132,7 +133,7 @@ public:
     explicit Kad(Node *n);
     ~Kad() override;
     void start();
-    void stop();
+    void stop();                                               // [hot-603] its lookups end without calling back
     void load(const QString &file) { m_file = file; }          // saved contacts; read at start()
     void save() const;
 
@@ -214,6 +215,10 @@ public:
     void maintainForTests() { maintain(); }
     // 9.2, 10.2: the host's interface addresses, looked at every 30 s (tests set their own)
     std::function<QList<QHostAddress>()> localAddresses;
+    // [ed3k-avail] whether the addresses of an interface count for the local signal (9.2, 10.2)
+    static bool countsAsLocal(QNetworkInterface::InterfaceFlags f, QNetworkInterface::InterfaceType type);
+    // [ed3k-avail] tests: changes an answer before it is sent (a storing node that lies: a bad signature, `sites`)
+    std::function<void(const KadRequestMsg &, KadAnswerMsg *)> answerHookForTests;
     qint64 nextFirstContactInForTests() const { return m_nextSeeds - Node::now(); }
     void setPassiveForTests() { m_passive = true; }          // no lookups or dials of its own
     int requestsAnswered() const { return m_answered; }
@@ -313,6 +318,7 @@ private:
     // 10.2 per bucket (third audit, round 2 item): when a lookup last touched each bucket, and its spread
     QHash<int, QPair<qint64, qint64>> m_bucketTouched;
     int m_bucketRefreshes = 0, m_refreshSoon = 0;
+    QSet<int> m_bucketsHeld;                                    // [ed3k-avail] buckets that ever held a contact (10.2)
     qint64 m_addrCheckedAt = 0;
     QSet<QHostAddress> m_local4, m_local6;
     QList<Contact> closest(const QByteArray &target, int n) const;
@@ -345,6 +351,7 @@ private:
     QSet<QByteArray> m_failedSites;                            // sites of failed attempts since then
     int m_selfLookups = 0, m_answered = 0, m_refreshes = 0;
     bool m_running = false, m_offline = false, m_passive = false;
+    bool m_ended = false;                                      // [hot-603] stopped: lookups neither run nor start
 };
 
 // The walk of 10.4
@@ -352,6 +359,7 @@ class Lookup : public QObject {
     Q_OBJECT
 public:
     Lookup(Kad *k, const KadRequestMsg &op, const Kad::Each &each, const Kad::Done &done, bool withIndex);
+    void abandon();                                            // [hot-603] ended without calling back (Kad::stop)
 private:
     enum State { New, Asked, Answered, Failed };
     // router: its Hello on the connection asked said ROUTER and nat = 1

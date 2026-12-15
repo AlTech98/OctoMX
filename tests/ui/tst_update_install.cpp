@@ -319,6 +319,14 @@ private slots:
             upd1::writePackage(QDir(both).filePath(packageDirNameShown(v6)), v6, upd1::packageFiles(v6));
             QVERIFY(!checkStagedTree(both, v6, platformTag(), &t, &m, &why));   // still exactly one folder
         }
+        {   // [pkg-604] 6.10.0, the release after 6.2.0: its folder "OctoMX-6.10-..." is taken, a 6.2.0 one is not
+            const QString v610 = QStringLiteral("6.10.0");
+            const QString st = m_dir.filePath(QStringLiteral("stage610"));
+            upd1::writePackage(QDir(st).filePath(packageDirName(v610)), v610, upd1::packageFiles(v610));
+            QCOMPARE(packageDirName(v610), QStringLiteral("OctoMX-6.10-") + platformTag());
+            QVERIFY2(checkStagedTree(st, v610, platformTag(), &t, &m, &why), qPrintable(why));
+            QVERIFY(!checkStagedTree(st, QStringLiteral("6.2.0"), platformTag(), &t, &m, &why));
+        }
         // the program file is not a program
         const bool win = platformTag() == QLatin1String("win64");
         const QString exeRel = win ? QStringLiteral("octomx.exe") : QStringLiteral("bin/octomx");

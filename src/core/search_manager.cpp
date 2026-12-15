@@ -6,6 +6,7 @@
 #include "core/pinger.h"
 #include "core/search_hygiene.h"
 #include "core/search_merge.h"
+#include "core/torrent_file_lists.h"
 
 #include "mxhash/encoding.h"
 #include "mxhash/links.h"
@@ -14,6 +15,7 @@
 #include "mx/settings_keys.h"
 #include "mx/ui_text.h"
 
+#include <QtCore/QDir>
 #include <QtCore/QFileInfo>
 #include <QtCore/QPointer>
 #include <QtCore/QRegularExpression>
@@ -43,9 +45,20 @@ struct SearchManager::Search {
     int innerFileLists = 0;           // [merge-1] file lists asked for because a plain file may be inside
     QSet<QString> fileListAsked;      // [merge-1] bundle keys asked once
     QList<SearchCut> cuts;            // [iss-2] sources that had more than they delivered
+    QSet<size_t> overCap;             // [search-1] files the full list refused (overCapKey), counted once each
+    bool fullSent = false;            // [search-1] NetworkPlugin::searchFull() was called
 };
 
 namespace {
+
+// [search-1] one file the full list refused, for counting: its strongest hash, else its name and size
+size_t overCapKey(const SearchHit &h)
+{
+    if (!h.hashes.ed2k.isEmpty()) return qHash(h.hashes.ed2k, 1);
+    if (!h.hashes.sha1.isEmpty()) return qHash(h.hashes.sha1, 2);
+    if (!h.hashes.btih.isEmpty()) return qHash(h.hashes.btih, 3) ^ size_t(h.hashes.btFileIndex + 1);
+    return qHash(h.fileName.toLower(), 4) ^ qHash(h.size, 5);
+}
 
 const QStringList &adultWords()
 {
@@ -74,6 +87,13 @@ SearchManager::SearchManager(Settings *settings, NetworkManager *network, UserLi
 {
     m_flushTimer.setInterval(250);
     connect(&m_flushTimer, &QTimer::timeout, this, &SearchManager::flushNow);
+    // [parent-files] made before the plugins are connected (their answers go to it)
+    m_fetcher = new TorrentFilesFetcher(m_network, this);
+    m_fetcher->setKnownLookup([this](const QByteArray &id) { return knownTorrentFiles(id); });
+    connect(m_fetcher, &TorrentFilesFetcher::progress, this, &SearchService::torrentFilesProgress);
+    connect(m_fetcher, &TorrentFilesFetcher::ready, this, &SearchService::torrentFilesReady);
+    connect(m_fetcher, &TorrentFilesFetcher::failed, this, &SearchService::torrentFilesFailed);
+    connect(m_fetcher, &TorrentFilesFetcher::learned, this, &SearchManager::onBundleFiles);   // the rows learn it (mark, tool tip)
     if (m_network) {
         for (NetworkPlugin *p : m_network->plugins()) {
             connect(p, &NetworkPlugin::searchHits, this,
@@ -81,6 +101,11 @@ SearchManager::SearchManager(Settings *settings, NetworkManager *network, UserLi
             connect(p, &NetworkPlugin::searchDone, this, [this, p](quint32 id) { onDone(p, id); });
             connect(p, &NetworkPlugin::searchCut, this, [this, p](quint32 id, const SearchCut &c) { onCut(p, id, c); });
             connect(p, &NetworkPlugin::bundleFiles, this, &SearchManager::onBundleFiles);
+            // [parent-files] answers for "Files Of This Torrent..."
+            connect(p, &NetworkPlugin::torrentFilesAnswer, this,
+                    [this, p](quint32 token, const FileHashes &h, const QString &name, const QList<BundleFile> &files, const QString &failure) {
+                        m_fetcher->onAnswer(p, token, h, name, files, failure);
+                    });
             // [glue-2] search by hash: answers for our "search:<id>" pseudo downloads
             connect(p, &NetworkPlugin::sourcesFound, this,
                     [this, p](const QString &dl, const QList<SearchSource> &src) { onSourcesFound(p, dl, src); });
@@ -251,6 +276,7 @@ void SearchManager::onHits(NetworkPlugin *p, quint32 id, const QList<SearchHit> 
     Search *s = m_searches.value(id);
     if (!s || s->stopped) return;
     int accepted = 0;
+    const qsizetype overCapBefore = s->overCap.size();   // [search-1]
     const bool ed2kNet = p->net() == Net::ED2K || p->net() == Net::Kad;
     const bool dropBridges = m_settings->b(keys::search::DropTorrentBridges);
     const bool flagSuspects = m_settings->b(keys::search::FlagSuspects);
@@ -287,14 +313,8 @@ void SearchManager::onHits(NetworkPlugin *p, quint32 id, const QList<SearchHit> 
         const bool allowNew = s->merger->size() < s->q.maxResults;
         const SearchMerger::Result r = s->merger->add(h, allowNew);
         if (r.index < 0) {
-            if (!allowNew) {   // [iss-2] a new matching row the search limit (search/maxResults) refused
-                SearchCut c;
-                c.source = MX_TR("All networks");
-                c.reason = SearchCut::OurLimit;
-                c.limit = s->q.maxResults;
-                c.delivered = s->merger->size();
-                addCut(id, c);
-            }
+            if (!allowNew)   // [iss-2] a new matching row the search limit (search/maxResults) refused
+                s->overCap.insert(overCapKey(h));   // [search-1] counted: "the first 2,000 of 23,412"
             continue;
         }
         if (!r.removedKeys.isEmpty()) {
@@ -340,6 +360,29 @@ void SearchManager::onHits(NetworkPlugin *p, quint32 id, const QList<SearchHit> 
         }
     }
     s->counts[p] += accepted;
+    if (s->overCap.size() != overCapBefore) {
+        // [iss-2] the search limit (search/maxResults) refused new rows; [search-1] how many files it refused
+        SearchCut c;
+        c.source = MX_TR("All networks");
+        c.reason = SearchCut::OurLimit;
+        c.limit = s->q.maxResults;
+        c.delivered = s->merger->size();
+        c.total = s->merger->size() + s->overCap.size();
+        addCut(id, c);
+    }
+    if (!s->fullSent && s->merger->size() >= s->q.maxResults) {
+        // [search-1] the list is full: the networks ask for no more (the answers on their way still add sources)
+        s->fullSent = true;
+        qCInfo(lcSearch) << "search" << id << "list full at" << s->merger->size() << "results: no more requests";
+        const QList<QPointer<NetworkPlugin>> plugins = s->plugins;
+        for (const QPointer<NetworkPlugin> &q : plugins) {
+            s = m_searches.value(id);
+            if (!s) return;   // a plugin closed it
+            if (q && s->pending.contains(q.data())) q->searchFull(id);
+        }
+        s = m_searches.value(id);
+        if (!s) return;
+    }
     progress(s, p, !s->pending.contains(p));
     if (!s->dirty.isEmpty() && !m_flushTimer.isActive()) m_flushTimer.start();
 }
@@ -626,6 +669,7 @@ QList<MemoryUse> SearchManager::memoryUse() const
 void SearchManager::onBundleFiles(const FileHashes &h, const QList<BundleFile> &files)
 {
     if (h.btih.isEmpty() || files.isEmpty()) return;
+    m_fetcher->onBundleFiles(h, files);   // [parent-files] a window that waits for it
     // [iss-11] bounded: the file lists of torrents seen in results, not kept forever (a new search asks again)
     if (m_bundleCache.size() >= kBundleCacheMax && !m_bundleCache.contains(h.btih)) {
         int drop = kBundleCacheMax / 4;
@@ -661,6 +705,45 @@ void SearchManager::onBundleFiles(const FileHashes &h, const QList<BundleFile> &
         if (!removed.isEmpty()) emit hitsRemoved(it.key(), removed);
     }
     if (any) flushNow();
+}
+
+// [parent-files] the file list of any torrent a row comes from
+quint32 SearchManager::fetchTorrentFiles(const TorrentFilesAsk &ask)
+{
+    return m_fetcher->fetch(ask);
+}
+
+void SearchManager::cancelTorrentFiles(quint32 ticket)
+{
+    m_fetcher->cancel(ticket);
+}
+
+QList<BundleFile> SearchManager::knownTorrentFiles(const QByteArray &id) const
+{
+    if (id.isEmpty()) return {};
+    if (const auto it = m_bundleCache.constFind(id); it != m_bundleCache.constEnd() && wholeFileList(it.value())) return it.value();
+    for (const Search *s : m_searches) {
+        if (!s->merger) continue;
+        for (const SearchHit &h : s->merger->hits())
+            if (h.isBundle && h.hashes.btih == id && wholeFileList(h.files)) return h.files;
+    }
+    // a torrent of the BitTorrent network (a download, a seed) whose metadata is here
+    NetworkPlugin *bt = m_network ? m_network->plugin(Net::BitTorrent) : nullptr;
+    if (auto *be = dynamic_cast<TorrentBackend *>(bt)) {
+        const TorrentSnapshot sn = be->snapshot(QString::fromLatin1(id.toHex()));
+        if (sn.hasMetadata && !sn.files.isEmpty()) {
+            QList<BundleFile> out;
+            for (int i = 0; i < sn.files.size(); ++i) {
+                BundleFile f;
+                f.path = QDir::fromNativeSeparators(sn.files.at(i).path);   // '/' also on Windows
+                f.size = sn.files.at(i).size;
+                f.index = i;
+                out << f;
+            }
+            return out;
+        }
+    }
+    return {};
 }
 
 QStringList SearchManager::history() const

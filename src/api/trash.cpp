@@ -8,6 +8,7 @@
 #include <QtCore/QDirIterator>
 #include <QtCore/QFile>
 #include <QtCore/QFileInfo>
+#include <QtCore/QHash>
 #include <QtCore/QSaveFile>
 #include <QtCore/QStorageInfo>
 #include <QtCore/QUrl>
@@ -121,6 +122,22 @@ bool seamMove(const QString &path, QString *where, QString *error)
     return true;
 }
 
+// [del-1] available() once per folder of a list (it depends on the folder only)
+class AvailableCache {
+public:
+    bool operator()(const QString &path)
+    {
+        const QString dir = QFileInfo(path).absolutePath();
+        auto it = m_byDir.constFind(dir);
+        if (it == m_byDir.constEnd())
+            it = m_byDir.insert(dir, available(path));
+        return it.value();
+    }
+
+private:
+    QHash<QString, bool> m_byDir;
+};
+
 #if !defined(Q_OS_WIN)
 bool networkFs(const QByteArray &type)
 {
@@ -220,8 +237,9 @@ bool available(const QString &path)
 
 bool availableForAll(const QStringList &paths)
 {
+    AvailableCache can;
     for (const QString &p : paths)
-        if (!available(p))
+        if (!can(p))
             return false;
     return true;
 }
@@ -269,10 +287,13 @@ bool removeForGood(const QString &path, QString *error)
     return ok;
 }
 
-Result dispose(const QStringList &paths, bool allowForGood)
+Result dispose(const QStringList &paths, bool allowForGood, const std::atomic<bool> *stop)
 {
     Result r;
+    AvailableCache can;
     for (const QString &p : paths) {
+        if (stop && stop->load())
+            break;
         const QFileInfo fi(p);
         if (p.isEmpty() || fi.isRelative() || isRootLike(fi.absoluteFilePath())) {
             r.failed << p;
@@ -282,7 +303,7 @@ Result dispose(const QStringList &paths, bool allowForGood)
         if (!exists(fi))
             continue;
         QString err;
-        if (available(p)) {
+        if (can(p)) {
             if (moveToTrash(p, nullptr, &err))
                 r.trashed << p;
             else {
@@ -305,10 +326,12 @@ Result dispose(const QStringList &paths, bool allowForGood)
 }
 
 // [api-2]
-Result removeAllForGood(const QStringList &paths)
+Result removeAllForGood(const QStringList &paths, const std::atomic<bool> *stop)
 {
     Result r;
     for (const QString &p : paths) {
+        if (stop && stop->load())
+            break;
         const QFileInfo fi(p);
         if (p.isEmpty() || fi.isRelative() || isRootLike(fi.absoluteFilePath())) {
             r.failed << p;

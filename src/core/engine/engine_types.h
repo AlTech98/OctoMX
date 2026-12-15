@@ -38,6 +38,14 @@ struct Tuning {
     int     nameSearchDelayMs = 3000;      // first background size+name search after activation
     int     afsMinuteMs = 60000;           // one "minute" of Auto Find Sources (tests shrink it)
     int     deadEndMs = 5 * 60 * 1000;     // [set-1] no data for this long and every source failed: an error
+    // [del-1] a deleted torrent's files go when it has left the session, or after this long without word of it (then
+    // once more when it has); removeEventDelayMs: a test seam that hears of it that much later
+    int     removeFallbackMs = 10000;
+    // [flush-1] a complete torrent is announced only when the backend said that it wrote everything: asked again
+    // after this long (an answer may be lost), and when none came in flushGiveUpMs its files are checked again first
+    int     flushAskAgainMs = 15000;
+    int     flushGiveUpMs = 300000;
+    int     removeEventDelayMs = 0;
     // [merge-1] sources matched only by name and size (candidates) of a network that no verified unit
     // confirmed yet: at most this many units of the judge in flight / unverified at once (the waste
     // cap), and that network is dropped from the download after this many different sources failed
@@ -58,6 +66,12 @@ struct Tuning {
     // [str-1] a stream whose torrent gives no file list goes on as a part file from the other networks
     // after this (a normal download waits transfers/metadataTimeoutSec)
     int     streamMetadataFallbackMs = 10000;
+    // [after-files] unwanted, incomplete files of a finished torrent go from the disk (false: as 6.02 left them; tests
+    // make such a profile with it)
+    bool    dropUnwanted = true;
+    // [after-files] tests: the released files are recorded and nothing is deleted (a stop between the two)
+    bool    dropHold = false;
+    int     dropLateLooks = 0;      // tests: the backend says "finished" this many looks after the completion
     // [iss-7] a magnet with a web source (ws=) and its size (xl): the web source starts as a part file
     // when no peer gave the metadata after this long (three times as long while peers are connected);
     // the metadata search goes on and the part file becomes the torrent when it comes
@@ -149,6 +163,13 @@ struct SourceSlot {
     bool         ignoreHashSets = false;    // [up-1] it sent a hash set that proved wrong: never use its sets again
     int          orderedPicks = 0;         // [dl-1] requests chosen by the download order (rare-part protection)
     bool         descUnsaved = false;      // [ed3k-1] desc.extra grew in memory (a known source found again), not stored yet
+    // [ed3k2-604] ranges it gave back as not available since its last data or change of its map: the same one again, or
+    // a second, and it is not asked before naUntilMs (250 ms, doubled each time up to 10 s): never a loop
+    qint64       naOff = -1, naEnd = -1;   // the last one given back
+    int          naBacks = 0;              // given back since the last pause
+    int          naPauses = 0;
+    qint64       naUntilMs = 0;
+    void         naReset() { naOff = naEnd = -1; naBacks = naPauses = 0; naUntilMs = 0; }
     bool         sequentialOnly() const;
     bool         isOpen() const { return !rs.isNull(); }
     RangeSet     inflight() const;
