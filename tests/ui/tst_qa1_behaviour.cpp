@@ -239,9 +239,9 @@ private slots:
         MxListView *l = tp->downloadList();
         const QModelIndex first = l->model()->index(0, 0);
         l->selectionModel()->select(first, QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
+        uib::armMenu();   // [win-604] waited for, not 10 ms
         tp->showDownloadMenu(first, QPoint(5, 5));
-        QTest::qWait(10);
-        QMenu *menu = uib::openMenu();
+        QMenu *menu = uib::waitMenu("perDownloadAfsAeq");
         QVERIFY(menu);
         QMenu *afs = menu->findChild<QMenu *>(QStringLiteral("afsMenu"));
         QVERIFY(afs);

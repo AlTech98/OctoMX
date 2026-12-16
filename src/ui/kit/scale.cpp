@@ -376,7 +376,7 @@ bool keepOnScreen(QWidget *w)
     }
     const QPoint to = placeOnScreen(f, avail);
     if (qEnvironmentVariableIsSet("MX_GUARD_DEBUG"))
-        qInfo("screen guard: %s frame %d,%d %dx%d -> %d,%d", qPrintable(w->objectName()), f.x(), f.y(), f.width(), f.height(),
+        qInfo("screen guard: %s frame %d,%d %dx%d -> %d,%d", qUtf8Printable(w->objectName()), f.x(), f.y(), f.width(), f.height(),
               to.x(), to.y());
     if (to != f.topLeft()) {
         w->move(w->pos() + (to - f.topLeft()));   // pos() and move() agree on frame / client

@@ -5,6 +5,7 @@
 #include <QtTest/QtTest>
 
 #include "engine_env.h"
+#include "core/engine/own_note.h"   // [del-611]
 #include "mx/download_order.h"
 
 using namespace mx;
@@ -94,6 +95,7 @@ private slots:
     void survivesRestart();
     void torrentOrder();
     void previewPartFile();
+    void previewInTheWay();   // [del-611]
     void previewReaderKeepsFileOpen();
 };
 
@@ -418,6 +420,52 @@ void TstEngineOrder::previewPartFile()
     QVERIFY(env.engine->preparePreview(id2, -1, &err).isEmpty());
     QCOMPARE(err, QStringLiteral("Preview: not an audio or video file"));
     env.engine->cancel(id2, true);
+}
+
+// [del-611] a file of the user's where the preview would be made stays, and no preview is made over it; what OctoMX makes
+// there is noted in the folder, and the folder goes with the preview
+void TstEngineOrder::previewInTheWay()
+{
+    Env env(QStringLiteral("o-inway"));
+    env.settings.setValue(QString(keys::transfers::FirstLastDefault), true);
+    auto *http = env.addPlugin(Net::Http, NetworkPlugin::CanFetchRanges);
+    const QByteArray data = isoFile(24 * MiB, false, 83);
+    SourceConfig c;
+    c.data = data;
+    c.bytesPerSec = 4 << 20;
+    c.maxPending = 1;
+    const SearchSource a = http->addSource(QStringLiteral("https://a/way.mp4"), c);
+    env.engineUp();
+    const QString name = QStringLiteral("In The Way clip.mp4");
+    const QString id = env.engine->download(req(name, data, {a}));
+    QTRY_VERIFY_WITH_TIMEOUT(env.engine->previewInfo(id).files.value(0).ready, 15000);
+    const QString dir = env.engine->incompleteDir() + QStringLiteral("/Preview/") + id;
+    QVERIFY(QDir().mkpath(dir));
+    {
+        QFile f(dir + QLatin1Char('/') + name);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("the user's own file");
+    }
+    QString err;
+    QVERIFY(env.engine->preparePreview(id, -1, &err).isEmpty());
+    QVERIFY2(err.contains(QStringLiteral("in the way")), qPrintable(err));
+    {
+        QFile f(dir + QLatin1Char('/') + name);
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        QCOMPARE(f.readAll(), QByteArray("the user's own file"));
+    }
+    QVERIFY(QFile::remove(dir + QLatin1Char('/') + name));
+    const QString path = env.engine->preparePreview(id, -1, &err);
+    QVERIFY2(!path.isEmpty(), qPrintable(err));
+    const engine::ownnote::Note n = engine::ownnote::read(dir);
+    QVERIFY(n.ok);
+    QCOMPARE(n.kind, engine::ownnote::kindPreview());
+    QVERIFY(n.files.contains(name));
+    QVERIFY(n.files.value(name).known);
+    // made again: the file it made is taken away and made anew
+    QCOMPARE(env.engine->preparePreview(id, -1, &err), path);
+    QVERIFY2(env.waitDone(id, 30000), qPrintable(env.info(id).statusText));
+    QTRY_VERIFY_WITH_TIMEOUT(!QFileInfo::exists(dir), 5000);   // the preview, its note and its folder
 }
 
 void TstEngineOrder::previewReaderKeepsFileOpen()

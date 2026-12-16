@@ -42,6 +42,7 @@ using namespace mx;
 using namespace mx::etest;
 
 namespace {
+constexpr int kWaitMs = 180000;   // for a download of many small files or a notice on a busy disk (36 s measured)
 
 void writeFile(const QString &path, const QByteArray &data)
 {
@@ -213,7 +214,7 @@ void TstEngineRenameReview::crossTorrentCollision()
     const QString idA = env.engine->download(ra);
     QVERIFY(QTest::qWaitFor([&] { return !e.be->snapshot(tidA).id.isEmpty(); }, 10000));
     e.ctl->addPeer(tidA, s.endpoint());
-    QVERIFY2(env.waitDone(idA, 60000), qPrintable(env.info(idA).statusText));
+    QVERIFY2(env.waitDone(idA, kWaitMs), qPrintable(env.info(idA).statusText));
     QCOMPARE(readFile(incoming + QStringLiteral("/alpha.bin")), dataA);
 
     DownloadRequest rb;
@@ -232,7 +233,7 @@ void TstEngineRenameReview::crossTorrentCollision()
     QCOMPARE(readFile(incoming + QStringLiteral("/alpha.bin")), dataA);
     // B gets its peer now and writes into the same path
     e.ctl->addPeer(tidB, s.endpoint());
-    const bool bDone = env.waitDone(idB, 60000);
+    const bool bDone = env.waitDone(idB, kWaitMs);
     QTest::qWait(2000);
     QVERIFY(bDone);
     QCOMPARE(readFile(incoming + QStringLiteral("/beta.bin")), dataB);
@@ -272,7 +273,7 @@ void TstEngineRenameReview::raceFinishedFile()
     r.hashes = hashesOf(data, 2);
     r.sources = {src};
     const QString id = env.engine->download(r);
-    QVERIFY(env.waitDone(id, 60000));
+    QVERIFY(env.waitDone(id, kWaitMs));
     const QString incoming = env.root + QStringLiteral("/incoming");
     // first: QFile::rename (what PartStore uses) under the same race, for comparison
     writeFile(incoming + QStringLiteral("/probe.bin"), "probe");
@@ -321,7 +322,7 @@ void TstEngineRenameReview::raceTorrentFile()
     const QString id = env.engine->download(r);
     QVERIFY(QTest::qWaitFor([&] { return !e.be->snapshot(tid).id.isEmpty(); }, 10000));
     e.ctl->addPeer(tid, s.endpoint());
-    QVERIFY(env.waitDone(id, 60000));
+    QVERIFY(env.waitDone(id, kWaitMs));
     qputenv("REVIEW_RACE_TARGET", "/song (live).bin");
     qputenv("REVIEW_RACE_CONTENT", "VICTIM: a file that appeared meanwhile");
     const Answer ans = renameAndWait(env, id, QStringLiteral("song (live).bin"));
@@ -367,7 +368,7 @@ void TstEngineRenameReview::pluginAheadOfEngine()
     const QString id = env.engine->download(r);
     QVERIFY(QTest::qWaitFor([&] { return !e->be->snapshot(tid).id.isEmpty(); }, 10000));
     e->ctl->addPeer(tid, s.endpoint());
-    QVERIFY(env.waitDone(id, 60000));
+    QVERIFY(env.waitDone(id, kWaitMs));
     QTest::qWait(1000);
     env.engineDown(true);
     // the plugin renames on its own (the engine's record keeps "Album")
@@ -407,7 +408,7 @@ void TstEngineRenameReview::pluginAheadOfEngine()
     qInfo("rename again: accepted %d ok %d %s; row savePath %s", int(again.accepted), int(again.ok), qPrintable(again.text), qPrintable(env.info(id).savePath));
     QSignalSpy notice(env.engine.get(), &TransferService::downloadNotice);
     qInfo("can verify: %d", int(env.engine->canVerifyDownload(id)));
-    if (env.engine->verifyDownload(id) && QTest::qWaitFor([&] { return !notice.isEmpty(); }, 60000))
+    if (env.engine->verifyDownload(id) && QTest::qWaitFor([&] { return !notice.isEmpty(); }, kWaitMs))
         qInfo("verify: %s", qPrintable(notice.last().at(1).toString()));
     t = env.info(id);
     qInfo("end: row name %s, savePath %s, state %s", qPrintable(t.name), qPrintable(t.savePath), qPrintable(t.statusText));
@@ -442,7 +443,7 @@ void TstEngineRenameReview::removeWhileRenaming()
     const QString id = env.engine->download(r);
     QVERIFY(QTest::qWaitFor([&] { return !e->be->snapshot(tid).id.isEmpty(); }, 10000));
     e->ctl->addPeer(tid, s.endpoint());
-    QVERIFY(env.waitDone(id, 60000));
+    QVERIFY(env.waitDone(id, kWaitMs));
     QTest::qWait(1500);
     const QString rec = env.root + QStringLiteral("/nodeE/bt/torrents/") + tid + QStringLiteral(".json");
     qInfo("record before: %d", int(QFileInfo::exists(rec)));
@@ -586,7 +587,7 @@ void TstEngineRenameReview::killDuringFolderRename()
     QCOMPARE(nOld + nNew, 400);
     QSignalSpy notice(env.engine.get(), &TransferService::downloadNotice);
     QVERIFY(env.engine->verifyDownload(t.id));
-    QVERIFY(QTest::qWaitFor([&] { return !notice.isEmpty(); }, 60000));
+    QVERIFY(QTest::qWaitFor([&] { return !notice.isEmpty(); }, kWaitMs));
     qInfo("verify: %s", qPrintable(notice.last().at(1).toString()));
     QVERIFY(notice.last().at(1).toString().contains(QLatin1String("intact")));
     QVERIFY(QFileInfo::exists(env.info(t.id).savePath));
@@ -619,7 +620,7 @@ void TstEngineRenameReview::oldFolderWithTwoSubfolders()
     const QString id = env.engine->download(r);
     QVERIFY(QTest::qWaitFor([&] { return !e.be->snapshot(tid).id.isEmpty(); }, 10000));
     e.ctl->addPeer(tid, s.endpoint());
-    QVERIFY(env.waitDone(id, 60000));
+    QVERIFY(env.waitDone(id, kWaitMs));
     const Answer ans = renameAndWait(env, id, QStringLiteral("Disc (2001)"));
     QVERIFY2(ans.ok, qPrintable(ans.text));
     qInfo("old folder Disc still there: %d (entries: %s)", int(QFileInfo::exists(incoming + QStringLiteral("/Disc"))),
@@ -651,7 +652,7 @@ void TstEngineRenameReview::ourFileNamesInIncomplete()
         r.sources = {src};
         ids << env.engine->download(r);
     }
-    for (const QString &id : ids) QVERIFY(env.waitDone(id, 60000));
+    for (const QString &id : ids) QVERIFY(env.waitDone(id, kWaitMs));
     for (int i = 0; i < ids.size(); ++i) {
         QString err;
         const bool ok = env.engine->renameDownload(ids.at(i), newNames.at(i), QString(), &err);
@@ -720,7 +721,7 @@ void TstEngineRenameReview::keepNameAfterPromotion()
     QSignalSpy ready(a.ev, &BitTorrentEvents::seedReady);
     QString err;
     QVERIFY2(a.be->seedLocalFile(src, &err), qPrintable(err));
-    QVERIFY(QTest::qWaitFor([&] { return !ready.isEmpty(); }, 60000));
+    QVERIFY(QTest::qWaitFor([&] { return !ready.isEmpty(); }, kWaitMs));
     const QString tid = ready.first().at(1).toString();
     BtNode b(env.root + QStringLiteral("/nodeB"));
     QVERIFY(b.start());
@@ -783,7 +784,7 @@ void TstEngineRenameReview::windowsRecordRepair()
     const QString id = env.engine->download(r);
     QVERIFY(QTest::qWaitFor([&] { return !e->be->snapshot(tid).id.isEmpty(); }, 10000));
     e->ctl->addPeer(tid, s.endpoint());
-    QVERIFY(env.waitDone(id, 60000));
+    QVERIFY(env.waitDone(id, kWaitMs));
     QTest::qWait(1000);
     const QString first = QDir::fromNativeSeparators(e->be->snapshot(tid).files.first().path);   // the torrent's first file
     env.engineDown(true);
@@ -835,7 +836,7 @@ void TstEngineRenameReview::addedLaterSameName()
     const QString idA = env.engine->download(ra);
     QVERIFY(QTest::qWaitFor([&] { return !e.be->snapshot(tidA).id.isEmpty(); }, 10000));
     e.ctl->addPeer(tidA, s.endpoint());
-    QVERIFY2(env.waitDone(idA, 60000), qPrintable(env.info(idA).statusText));
+    QVERIFY2(env.waitDone(idA, kWaitMs), qPrintable(env.info(idA).statusText));
     const Answer ans = renameAndWait(env, idA, QStringLiteral("beta.bin"));
     QVERIFY2(ans.accepted && ans.ok, qPrintable(ans.text));
     QCOMPARE(readFile(incoming + QStringLiteral("/beta.bin")), dataA);
@@ -857,7 +858,7 @@ void TstEngineRenameReview::addedLaterSameName()
     QVERIFY(env.engine->setDownloadTarget(idB, env.root + QStringLiteral("/elsewhere"), QString()));
     QVERIFY(QTest::qWaitFor([&] { return QDir::cleanPath(e.be->snapshot(tidB).savePath) == QDir::cleanPath(env.root + QStringLiteral("/elsewhere")); }, 20000));
     e.ctl->addPeer(tidB, s.endpoint());
-    QVERIFY2(env.waitDone(idB, 60000), qPrintable(env.info(idB).statusText));
+    QVERIFY2(env.waitDone(idB, kWaitMs), qPrintable(env.info(idB).statusText));
     QCOMPARE(readFile(env.root + QStringLiteral("/elsewhere/beta (2).bin")), dataB);
     QCOMPARE(readFile(incoming + QStringLiteral("/beta.bin")), dataA);
     // both can be renamed
@@ -888,7 +889,7 @@ void TstEngineRenameReview::linkLeftover()
     r.hashes = hashesOf(data, 2);
     r.sources = {ed->addSource(QStringLiteral("ed2k://link"), c, QStringLiteral("192.0.2.20:4662"))};
     const QString id = env.engine->download(r);
-    QVERIFY(env.waitDone(id, 60000));
+    QVERIFY(env.waitDone(id, kWaitMs));
     env.engineDown(true);
     const QString from = incoming + QStringLiteral("/Field Recording.wav"), to = incoming + QStringLiteral("/Field Recording 2.wav");
     std::error_code ec;

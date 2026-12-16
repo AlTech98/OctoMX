@@ -5,7 +5,7 @@ set(MX_ENGINE_TEST_TMP ${CMAKE_BINARY_DIR}/tmp)
 file(MAKE_DIRECTORY ${MX_ENGINE_TEST_TMP})
 # [engine-4] a real core in a test must never write into the real $HOME (default incoming dir =
 # <Downloads>/OctoMX): every test runs with HOME / XDG dirs inside the build tree; [ui-j] MX_OS_ROOT
-# there too, so a deleted download's data goes to the trash seam of mx/trash.h, never the real trash
+# there too: it marks a test run for mx/trash.h ([del-611] whose test hook can stand for a file in use)
 set(MX_TEST_HOME ${CMAKE_BINARY_DIR}/test-home)
 file(MAKE_DIRECTORY ${MX_TEST_HOME})
 
@@ -14,7 +14,7 @@ function(mx_engine_test name)
     target_link_libraries(${name} PRIVATE mxcore Qt6::Test)
     target_include_directories(${name} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_SOURCE_DIR}/tests/core)
     string(REPLACE "tst_" "engine_" test_name ${name})
-    add_test(NAME ${test_name} COMMAND ${name})
+    add_test(NAME ${test_name} COMMAND ${name} ${MX_ENGINE_TEST_FUNCTIONS})   # empty: all of them
     set_tests_properties(${test_name} PROPERTIES
         ENVIRONMENT "MX_PORT_MAPPING=0;TMPDIR=${MX_ENGINE_TEST_TMP};QT_QPA_PLATFORM=offscreen;HOME=${MX_TEST_HOME};XDG_DOWNLOAD_DIR=${MX_TEST_HOME}/Downloads;XDG_CONFIG_HOME=${MX_TEST_HOME}/.config;XDG_DATA_HOME=${MX_TEST_HOME}/.local/share;MX_OS_ROOT=${CMAKE_BINARY_DIR}/os-root"
         TIMEOUT 600)
@@ -102,13 +102,40 @@ if(TARGET mxnet_bt)
     mx_engine_test(tst_engine_names bt_node.h)   # [iss-12] the names of a torrent's files, decided before it writes
     target_link_libraries(tst_engine_names PRIVATE mxnet_bt LibtorrentRasterbar::torrent-rasterbar)
     set_tests_properties(engine_engine_names PROPERTIES TIMEOUT 1500)
+    # two entries, each with rows of minutes (together they came near the limit on a loaded machine): the functions named
+    # here in engine_engine_widen_files, every other one, also a new one, in engine_engine_widen
+    set(_widen_files untickedFragmentsNotShared untickedFragmentsGo moreFilesAfterCompletion leftoversByContent beganFilesGo
+        runningDrop runningDropOtherNets)
+    file(READ tst_engine_widen.cpp _widen_src)
+    string(REGEX REPLACE ".*private slots:(.*)\n};.*" "\\1" _widen_src "${_widen_src}")
+    string(REGEX MATCHALL "void [A-Za-z0-9]+\\(\\);" _widen_all "${_widen_src}")
+    list(TRANSFORM _widen_all REPLACE "void ([A-Za-z0-9]+).*" "\\1")
+    foreach(f IN LISTS _widen_files)
+        if(NOT f IN_LIST _widen_all)
+            message(FATAL_ERROR "tst_engine_widen has no function ${f} (tests/engine/CMakeLists.txt, _widen_files)")
+        endif()
+    endforeach()
+    set(MX_ENGINE_TEST_FUNCTIONS ${_widen_all})
+    list(REMOVE_ITEM MX_ENGINE_TEST_FUNCTIONS ${_widen_files} initTestCase cleanupTestCase init cleanup)
     mx_engine_test(tst_engine_widen bt_node.h)   # [bundle-1] a request for more of a torrent widens its download
-    target_link_libraries(tst_engine_widen PRIVATE mxnet_bt LibtorrentRasterbar::torrent-rasterbar)
+    target_link_libraries(tst_engine_widen PRIVATE mxnet_bt Qt6::Network LibtorrentRasterbar::torrent-rasterbar)   # [frag-611] Network: a tracker
+    unset(MX_ENGINE_TEST_FUNCTIONS)
+    get_test_property(engine_engine_widen ENVIRONMENT _widen_env)
+    add_test(NAME engine_engine_widen_files COMMAND tst_engine_widen ${_widen_files})
+    set_tests_properties(engine_engine_widen_files PROPERTIES ENVIRONMENT "${_widen_env}" TIMEOUT 3600)
     set_tests_properties(engine_engine_widen PROPERTIES TIMEOUT 2400)
     # [del-1] deleting a young torrent of many files: nothing left, the window not held
     mx_engine_test(tst_engine_delete bt_node.h)
     target_link_libraries(tst_engine_delete PRIVATE mxnet_bt LibtorrentRasterbar::torrent-rasterbar)
     set_tests_properties(engine_engine_delete PROPERTIES TIMEOUT 1200)
+    # [del-611] a delete whose file is in use: tried again, the rest goes, never offered while it waits, the next start
+    mx_engine_test(tst_engine_delete_wait bt_node.h)
+    target_link_libraries(tst_engine_delete_wait PRIVATE mxnet_bt LibtorrentRasterbar::torrent-rasterbar)
+    set_tests_properties(engine_engine_delete_wait PROPERTIES TIMEOUT 1200)
+    # [seed-611] a finished torrent goes on without its row: the owner's case, re-adding, lost notes, auto-clear
+    mx_engine_test(tst_engine_rowless bt_node.h)
+    target_link_libraries(tst_engine_rowless PRIVATE mxnet_bt LibtorrentRasterbar::torrent-rasterbar)
+    set_tests_properties(engine_engine_rowless PROPERTIES TIMEOUT 1800)
     mx_engine_test(tst_engine_askfiles bt_node.h)   # [ask-files] a torrent of several files waits for the choice of its files
     target_link_libraries(tst_engine_askfiles PRIVATE mxnet_bt LibtorrentRasterbar::torrent-rasterbar)
     set_tests_properties(engine_engine_askfiles PROPERTIES TIMEOUT 1800)
@@ -129,6 +156,15 @@ if(TARGET mxnet_bt)
         # the target appears between the check and the rename: race_shim plants it inside rename() / renameat2()
         add_library(mx_race_shim SHARED race_shim.c)
         target_link_libraries(mx_race_shim PRIVATE ${CMAKE_DL_LIBS})
+        # [net-611] a move to another drive cut by a stop (taken over from the second review of 6.11): cutmove_shim
+        # makes rename() into the other drive fail with EXDEV, so libtorrent copies, and stops the child in the copy
+        mx_engine_test(tst_engine_cutmove bt_node.h)
+        target_link_libraries(tst_engine_cutmove PRIVATE mxnet_bt LibtorrentRasterbar::torrent-rasterbar)
+        add_library(mx_cutmove_shim SHARED cutmove_shim.c)
+        target_link_libraries(mx_cutmove_shim PRIVATE ${CMAKE_DL_LIBS})
+        add_dependencies(tst_engine_cutmove mx_cutmove_shim)
+        set_tests_properties(engine_engine_cutmove PROPERTIES TIMEOUT 3600)
+        set_property(TEST engine_engine_cutmove APPEND PROPERTY ENVIRONMENT "MX_TEST_MOVE_SHIM=$<TARGET_FILE:mx_cutmove_shim>;QTEST_FUNCTION_TIMEOUT=1200000")
         add_test(NAME engine_engine_rename_race COMMAND tst_engine_rename_review raceFinishedFile raceTorrentFile)
         set_tests_properties(engine_engine_rename_race PROPERTIES
             ENVIRONMENT "MX_PORT_MAPPING=0;TMPDIR=${MX_ENGINE_TEST_TMP};QT_QPA_PLATFORM=offscreen;HOME=${MX_TEST_HOME};XDG_DOWNLOAD_DIR=${MX_TEST_HOME}/Downloads;XDG_CONFIG_HOME=${MX_TEST_HOME}/.config;XDG_DATA_HOME=${MX_TEST_HOME}/.local/share;MX_OS_ROOT=${CMAKE_BINARY_DIR}/os-root;LD_PRELOAD=$<TARGET_FILE:mx_race_shim>"

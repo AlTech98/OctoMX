@@ -49,6 +49,9 @@ enum class PublishReason : quint16 {
     Downloading,            // a download still writes it (shared once complete)
     FolderNotAvailable,     // Off: its shared folder is not available (a disk not mounted). Reserved: the library's
                             // state for it is still to come, nothing sets this code yet
+    FolderNetOff,           // [net-611] Off: the network is switched off for its folder (Shared Files); args: the folder it
+                            // was chosen for, then (when there is one) the path of a copy of the same content in a folder
+                            // that is on, which is offered instead (user data)
     // ---- eD2k
     Ed2kOfferQueue = 100,   // Waiting: its turn in the paced offer to the server
     Ed2kTooLarge,           // NotPossible: over the eD2k limit; args: the limit in bytes
@@ -73,6 +76,15 @@ enum class PublishReason : quint16 {
     BtTorrentPaused,        // NotPossible: the torrent is paused
     BtQueued,               // Waiting: queued for an active slot
     BtNoDhtNodes,           // Waiting: no tracker answered and the DHT has no nodes yet
+    BtKeptTorrent,          // [seed-611] the state is about the torrent the file came from, its row removed from Transfers;
+                            // args: peers now
+    BtOtherFileUnshared,    // [seed-611] NotPossible: another file of its torrent left the shared list, the torrent does
+                            // not seed; args: that file's name
+    BtOtherFileFolderOff,   // [net-611] G4 NotPossible: another file of its torrent lies in a folder switched off for
+                            // BitTorrent, the torrent does not seed; args: that file's name
+    BtEndedWithRow,         // [seed-611] NotPossible: its torrent ended when its row was removed from Transfers, as another
+                            // file of it was not shared; args: that file's name, true when that file lies in a folder
+                            // switched off for BitTorrent
     // ---- Gnutella
     GnutNoUltrapeer = 400,  // Off: not connected to an ultrapeer
     GnutNoPushProxy,        // InOurList with it (Gnutella worker): firewalled, no push proxy; a PUSH along a hit's path

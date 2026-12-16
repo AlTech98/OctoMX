@@ -145,6 +145,21 @@ void WebSearchPlugin::reloadProviders()
         b->deleteLater();
     }
     m_backends = keep;
+    // [audit-611] the on/off of a provider that no definition names any more goes (only when every file was read
+    // without a fault: a file that could not be read may name it again)
+    if (m_ctx.settings && set.messages.isEmpty()) {
+        QVariantMap m = m_ctx.settings->value(wkeys::ProviderEnabled).toMap();
+        bool changed = false;
+        for (auto it = m.begin(); it != m.end();) {
+            if (!ids.contains(it.key()) && !backend(it.key())) {
+                it = m.erase(it);
+                changed = true;
+            } else {
+                ++it;
+            }
+        }
+        if (changed) m_ctx.settings->setValue(wkeys::ProviderEnabled, m);
+    }
     qCInfo(lcWeb) << "providers:" << m_backends.size();
     m_statusTimer.start();
 }

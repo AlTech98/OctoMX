@@ -217,6 +217,50 @@ private slots:
         lib.stop();
     }
 
+    // [del-611] a file a delete is to take while it is read is not read on: the read stops and closes the file (on
+    // Windows it is open without FILE_SHARE_DELETE: a delete of it would fail). A file a download holds (a torrent added
+    // for the file being read) is read to its end as before (tst_hashing busyWhileRead: its hashes are kept)
+    void busyStopsRunningHash_data()
+    {
+        QTest::addColumn<bool>("deleting");
+        QTest::newRow("a delete is to take it") << true;
+        QTest::newRow("a download holds it") << false;
+    }
+    void busyStopsRunningHash()
+    {
+        QFETCH(bool, deleting);
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString share = dir.filePath(QStringLiteral("share"));
+        const QString big = share + QStringLiteral("/Sample Lecture 03.bin");
+        writeFile(big, randomBytes(64LL * 1024 * 1024, 21));
+        Database db;
+        QVERIFY(db.open(dir.filePath(QStringLiteral("octomx.db"))));
+        SimpleSettings settings;
+        settings.setValue(keys::library::WatchFolders, false);
+        settings.setValue(keys::library::HashLimit, 1);   // 1 MB/s: the whole file would take a minute
+        Library lib(&settings, &db);
+        lib.addFolder(share, true);
+        lib.start();
+        QVERIFY2(QTest::qWaitFor([&] { return lib.hashingNow() == 1; }, 20000), "the file was not read");
+        QTest::qWait(300);   // a block or two into it
+        QElapsedTimer t;
+        t.start();
+        const QString p = QFileInfo(big).absoluteFilePath();
+        lib.setBusyPaths({p}, deleting ? QSet<QString>{p} : QSet<QString>{});
+        const bool stopped = QTest::qWaitFor([&] { return lib.hashingNow() == 0; }, deleting ? 10000 : 3000);
+        qInfo("the read stopped %lld ms after the file became busy (%s)", t.elapsed(), stopped ? "stopped" : "still reading");
+        if (!deleting) {
+            QVERIFY2(!stopped, "the read of a file a download holds stopped");
+            lib.stop();
+            return;
+        }
+        QVERIFY2(stopped, "the read went on after a delete wanted the file");
+        QVERIFY(QFile::remove(big));   // nothing of the library holds it (Windows: a handle without FILE_SHARE_DELETE)
+        QCOMPARE(lib.fileCount(), 0);
+        lib.stop();
+    }
+
     void scanAndHash()
     {
         Library lib(&m_settings, &m_db);
@@ -574,6 +618,61 @@ private slots:
             QCOMPARE(lib.fileCount(), 1);
             lib.stop();
         }
+    }
+    // [net-611] the same content in two shared folders: when one copy leaves the shares (unshared, deleted, its folder
+    // unshared), the other is still found by its hashes and read. The index held one path per hash and dropped the hash
+    // with the copy it named, so the other copy could not be read by hash until a restart (an eD2k or OctoMX request
+    // for it failed)
+    void twoCopiesOneLeaves_data()
+    {
+        QTest::addColumn<int>("leaving");   // 0 / 1: which copy goes
+        QTest::addColumn<int>("how");       // 0 unshareFile, 1 forgetPaths (deleted), 2 its folder unshared
+        for (int leaving = 0; leaving < 2; ++leaving)
+            for (int how = 0; how < 3; ++how)
+                QTest::addRow("copy %d, way %d", leaving, how) << leaving << how;
+    }
+    void twoCopiesOneLeaves()
+    {
+        QFETCH(int, leaving);
+        QFETCH(int, how);
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QByteArray content = randomBytes(300000, 23);
+        const QString one = dir.filePath(QStringLiteral("one")), two = dir.filePath(QStringLiteral("two"));
+        writeFile(one + QStringLiteral("/copy-of-lark.bin"), content);
+        writeFile(two + QStringLiteral("/copy-of-lark.bin"), content);
+        Database db;
+        QVERIFY(db.open(dir.filePath(QStringLiteral("octomx.db"))));
+        SimpleSettings settings;
+        settings.setValue(keys::library::WatchFolders, false);
+        Library lib(&settings, &db);
+        lib.addFolder(one, true);
+        lib.addFolder(two, true);
+        lib.start();
+        QVERIFY(lib.waitIdle(60000));
+        QCOMPARE(lib.fileCount(), 2);
+        const SharedFile f = lib.files().first();
+        QVERIFY(f.hashed);
+        const QString goes = QFileInfo((leaving ? two : one) + QStringLiteral("/copy-of-lark.bin")).absoluteFilePath();
+        const QString stays = QFileInfo((leaving ? one : two) + QStringLiteral("/copy-of-lark.bin")).absoluteFilePath();
+        if (how == 0) {
+            lib.unshareFile(goes);
+        } else if (how == 1) {
+            QVERIFY(QFile::remove(goes));
+            lib.forgetPaths({goes});
+        } else {
+            lib.removeFolder(leaving ? two : one);
+            QVERIFY(lib.waitIdle(30000));
+        }
+        QCOMPARE(lib.fileCount(), 1);
+        SharedFile found;
+        QVERIFY(lib.findByHash(f.hashes, &found));
+        QCOMPARE(found.path, stays);
+        FileHashes bySha1;
+        bySha1.sha1 = f.hashes.sha1;
+        QVERIFY(lib.findByHash(bySha1, &found));
+        QCOMPARE(lib.read(f.hashes, 1000, 64), content.mid(1000, 64));
+        lib.stop();
     }
 };
 

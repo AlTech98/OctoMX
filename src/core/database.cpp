@@ -4,7 +4,9 @@
 #include "mx/durable_file.h"
 #include "mx/log_text.h"
 
+#include <QtCore/QDateTime>
 #include <QtCore/QDir>
+#include <QtCore/QElapsedTimer>
 #include <QtCore/QFile>
 #include <QtCore/QFileInfo>
 #include <QtCore/QUuid>
@@ -106,7 +108,12 @@ Database::Database(QObject *parent)
 {
     m_flushTimer.setSingleShot(true);
     m_flushTimer.setInterval(200);
-    connect(&m_flushTimer, &QTimer::timeout, this, &Database::flush);
+    connect(&m_flushTimer, &QTimer::timeout, this, &Database::onFlushTimer);   // [freeze-611] in slices
+    // [audit-611] an hour: a kill loses nothing by it (the next start adds the wall clock's difference, at most 7 days),
+    // and the main thread is not to wait for the disk every minute
+    m_clockTimer.setInterval(3600 * 1000);
+    // [freeze-611] queued like the other deferred writes: it waits while a menu is open
+    connect(&m_clockTimer, &QTimer::timeout, this, [this] { deferWrite([this](QSqlDatabase &) { saveClock(); }); });
 }
 
 Database::~Database()
@@ -186,6 +193,17 @@ bool Database::openOnce(const QString &path, QString *error)
         closeConnection(false);
         return false;
     }
+    // [audit-611] tables beside the numbered schema: an older version opens the file as before and never reads them
+    QSqlQuery(db).exec(QStringLiteral("CREATE TABLE IF NOT EXISTS library_unshared (path TEXT PRIMARY KEY, since INTEGER NOT NULL, root TEXT)"));
+    {   // [audit-611] the clock of the profile goes on from where it was (mx/profile_clock.h)
+        QSqlQuery c(db);
+        c.prepare(QStringLiteral("SELECT value FROM kv WHERE ns='profileClock' AND key='clock'"));
+        m_clock = ProfileClock();
+        m_clock.start(c.exec() && c.next() ? c.value(0).toByteArray() : QByteArray());
+        c.finish();
+        saveClock();
+        m_clockTimer.start();
+    }
     qCInfo(lcDb) << "opened" << userText(path) << "schema version" << schemaVersion();
     emit opened();
     return true;
@@ -201,9 +219,23 @@ void Database::close()
     closeConnection(true);
 }
 
+void Database::saveClock()
+{
+    if (m_conn.isEmpty()) return;
+    QSqlDatabase db = QSqlDatabase::database(m_conn, false);
+    if (!db.isOpen()) return;
+    QSqlQuery q(db);
+    q.prepare(QStringLiteral("INSERT OR REPLACE INTO kv (ns, key, value, updated) VALUES ('profileClock', 'clock', ?, ?)"));
+    q.addBindValue(m_clock.saved());
+    q.addBindValue(QDateTime::currentMSecsSinceEpoch());
+    q.exec();
+}
+
 void Database::closeConnection(bool backup)
 {
     if (m_conn.isEmpty()) return;
+    m_clockTimer.stop();
+    if (backup) saveClock();   // [audit-611] (a damaged file being set aside: not written to)
     if (backup) flush();
     {
         QSqlDatabase db = QSqlDatabase::database(m_conn, false);
@@ -295,22 +327,63 @@ bool Database::transaction(const std::function<bool(QSqlDatabase &)> &fn)
 void Database::deferWrite(const std::function<void(QSqlDatabase &)> &fn)
 {
     m_pending.append(fn);
-    if (!m_flushTimer.isActive()) m_flushTimer.start();
+    if (!m_flushTimer.isActive()) m_flushTimer.start(200);
 }
 
 void Database::flush()
 {
+    flushSome(-1);
+}
+
+// [freeze-611] The timer runs the queued writes in slices of about kSliceMs of the main thread's time, one
+// transaction each, the rest in the next turn of the event loop (in their order): one batch of 5,004 rows held
+// the main thread 75 to 84 ms of processor time, and its commit waited for a busy disk on top (0.7 to 22 s here,
+// measured). flush() (a reader that needs them, close()) runs everything that is queued at once, as before.
+void Database::onFlushTimer()
+{
+    if (m_waitWhile && !m_pending.isEmpty() && m_waitWhile()) {
+        if (!m_waitingSince.isValid()) m_waitingSince.start();
+        if (m_waitingSince.elapsed() < kWaitMaxMs) {
+            m_flushTimer.start(100);   // looks again
+            return;
+        }
+    }
+    if (m_waitingSince.isValid() && !m_waitLogged) {
+        m_waitLogged = true;
+        qCInfo(lcDb) << m_pending.size() << "deferred writes waited" << m_waitingSince.elapsed() << "ms for an open menu";
+    }
+    flushSome(kSliceMs);
+}
+
+void Database::flushSome(int sliceMs)
+{
     m_flushTimer.stop();
     if (m_pending.isEmpty()) return;
-    const auto pending = std::move(m_pending);
-    m_pending.clear();
     QSqlDatabase d = db();
-    if (!d.isOpen()) return;
+    if (!d.isOpen()) {
+        m_pending.clear();
+        return;
+    }
+    QElapsedTimer clock;
+    clock.start();
+    qsizetype n = 0;
     const bool tx = d.transaction();
-    for (const auto &fn : pending) fn(d);
+    while (n < m_pending.size()) {
+        const auto fn = m_pending.at(n);   // a copy: a statement may queue another write meanwhile
+        fn(d);
+        ++n;
+        if (sliceMs >= 0 && clock.elapsed() >= sliceMs) break;
+    }
+    // what ran is taken off the queue before the commit: a write queued by a statement meanwhile stays behind it
+    m_pending.erase(m_pending.begin(), m_pending.begin() + n);
     if (tx && !d.commit()) {
         qCWarning(lcDb) << "deferred commit failed" << d.lastError().text();
         d.rollback();
+    }
+    if (!m_pending.isEmpty() && !m_flushTimer.isActive()) m_flushTimer.start(0);   // the rest in the next turn
+    if (m_pending.isEmpty()) {   // [freeze-611] the next queue may wait again
+        m_waitingSince.invalidate();
+        m_waitLogged = false;
     }
 }
 

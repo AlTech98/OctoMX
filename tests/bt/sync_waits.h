@@ -17,6 +17,7 @@
 #include <QtCore/QMutex>
 #include <QtCore/QThread>
 
+#include <atomic>
 #include <chrono>
 #include <utility>
 
@@ -79,6 +80,14 @@ inline qint64 calls()
     return n;
 }
 
+// [seed-611] a slow disk on demand: every sync of the program takes this much longer (ms; 0: as the disk is). For the
+// costs of synced writes without depending on what the machine's other programs write
+inline std::atomic<int> &extraDelayMs()
+{
+    static std::atomic<int> ms{0};
+    return ms;
+}
+
 #ifdef Q_OS_LINUX
 inline int timed(int (*real)(int), int fd)
 {
@@ -89,6 +98,8 @@ inline int timed(int (*real)(int), int fd)
         th.sinceNs = clockNs();
         ++th.calls;
     }
+    if (const int extra = extraDelayMs().load())
+        QThread::msleep(ulong(extra));
     const int r = real ? real(fd) : -1;
     QMutexLocker lock(&mutex());
     Thread &th = perThread()[self];

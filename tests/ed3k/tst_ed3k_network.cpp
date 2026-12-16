@@ -904,8 +904,8 @@ private slots:
             s.addReport(Endpoint::parse(p), Endpoint::parse(QString("203.0.113.6:%1").arg(++port)));
         QCOMPARE(s.nat(), Node::NatSymmetric);         // the old address's reports no longer count
     }
-    // spec 334c62b, 10.4 "Storing many source records": store times are not kept over a restart, so the files of a
-    // start take first deadlines spread over its first 4 h, no burst; a file shared later is due at once
+    // spec 334c62b, 10.4 "Storing many source records": the files of a start whose store time was not kept take first
+    // deadlines spread, no burst ([small-611] 20 s a file, at most 4 h: 80 s here); a file shared later is due at once
     void startSpread()
     {
         Publisher::s_startSpread = 4 * 3600 * 1000;
@@ -923,7 +923,7 @@ private slots:
         QSet<qint64> dues;
         for (const QByteArray &r : std::as_const(roots)) {
             const qint64 in = a.p->publisher()->sourceDueIn(r);
-            QVERIFY2(in > -60000 && in <= 4 * 3600 * 1000, qPrintable(QString::number(in)));
+            QVERIFY2(in > -60000 && in <= 4 * Publisher::s_spreadEach, qPrintable(QString::number(in)));
             dues.insert(in / 1000);
         }
         QVERIFY(dues.size() > 1);

@@ -382,6 +382,45 @@ private slots:
         QVERIFY(asked(Q, alone, 700002));
     }
 
+    // [net-611] G5: a link held until users are here, whose folder is switched off for the OctoMX network meanwhile,
+    // is not sent when they come (the one of a folder that stays on is)
+    void heldLinkOfAFolderSwitchedOff()
+    {
+        Instance P(QStringLiteral("Pia")), Q(QStringLiteral("Quill")), R(QStringLiteral("Rook"));
+        for (Instance *i : {&P, &Q, &R})
+            i->plugin->setTestOptions(opts());
+        auto linkOf = [](char c) {
+            mx::FileHashes h;
+            h.btih = QByteArray(20, c);
+            h.btFileIndex = -1;
+            h.sha1 = QByteArray(20, char(c + 1));
+            h.ed2k = QByteArray(16, char(c + 2));
+            return h;
+        };
+        const mx::FileHashes on = linkOf('c'), off = linkOf('p');
+        P.plugin->publishHashLinks(on, 700011, QStringLiteral("Sample Show 11.mkv"));    // not running yet: held
+        P.plugin->publishHashLinks(off, 700012, QStringLiteral("Sample Show 12.mkv"));
+        P.library.offHereSha1 << off.sha1;   // its folder switched off before anybody was met
+        P.start();
+        Q.start();
+        R.start();
+        QVERIFY(link(P, Q));
+        QVERIFY(link(Q, R));
+        auto asked = [](Instance &who, const mx::FileHashes &all, qint64 size, int ms) {
+            mx::FileHashes known;
+            known.btih = all.btih;
+            QSignalSpy hl(who.plugin, &mx::NetworkPlugin::hashLinksFound);
+            who.plugin->lookupHashLinks(known, size);
+            return waitFor([&] { return hl.count() >= 1; }, ms) && hl.first().at(1).value<mx::FileHashes>().ed2k == all.ed2k;
+        };
+        QTest::qWait(5000);   // the held links go 2 s after users are here
+        P.plugin->stop();
+        QVERIFY(waitFor([&] { return Q.plugin->connectedUsers() == 1; }, 5000));
+        QVERIFY2(asked(R, on, 700011, 5000), "the held link of a folder that is on never reached the others");
+        QVERIFY2(!asked(R, off, 700012, 3000), "the held link of a folder switched off was sent");
+        QVERIFY(!asked(Q, off, 700012, 2000));
+    }
+
     void conflictingAnswerDropped()
     {
         Instance X(QStringLiteral("Xavier"));

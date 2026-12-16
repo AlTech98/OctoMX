@@ -448,6 +448,9 @@ struct SharedFile {
     bool      hashed = false;
     qint64    uploadedBytes = 0;
     int       requests = 0;
+    // [net-611] the networks switched off for its folder (mx/folder_nets.h FolderNets::bit); a running download: of the
+    // folder it is downloaded into. The core gives a network only files whose bit is clear here
+    quint32   netsOff = 0;
 };
 
 // ---------------------------------------------------------------- network status
@@ -548,9 +551,9 @@ struct PartialFile {
 // (TransferService::diskInfo / removeDownload).
 enum class FileRemoval : int {
     Keep = 0,                          // the row goes; a finished file stays, partial data stays and can be resumed
-    Trash = 1,                         // the row goes; its data goes to the trash / Recycle Bin (what cannot stays)
-    TrashOrDelete = 2,                 // the same, and what cannot go to the trash is deleted for good (the user was told)
-    Delete = 3,                        // [api-2] the row goes; its data is deleted for good, never to the trash (the local API)
+    Trash = 1,                         // 6.10: its data to the trash. [del-611] no longer used: taken as Keep
+    TrashOrDelete = 2,                 // 6.10: the same, the rest for good. [del-611] no longer used: taken as Keep
+    Delete = 3,                        // [api-2] the row goes; its data is deleted for good ([del-611] every delete)
 };
 struct DownloadDiskInfo {
     bool        known = false;         // the core reported it (false: an old core, nothing is deleted)
@@ -559,13 +562,13 @@ struct DownloadDiskInfo {
     QStringList paths;                 // what "delete" removes: the finished file or folder, or the partial data
                                        // (part file, torrent files, libtorrent's .parts file); only what this
                                        // download created
-    qint64      bytes = 0;             // data in them now (finished: the file sizes; partial: what was received)
+    qint64      bytes = 0;             // [del-611] what they take on the disk now (what deleting them frees; a sparse
+                                       // file: only what was written)
     qint64      total = 0;             // size of the whole download (0 = unknown)
     QStringList kept;                  // files the download uses but did not create: stay in every case
     QString     keptWhy;               // why ("they were on the disk before this download", ...)
     QString     inPlaceFile;           // resumed from this file in place (Manually Resume / Load Incomplete):
                                        // deleting the data deletes this file
-    bool        trash = true;          // every path can go to the trash / Recycle Bin
     QString     folder;                // where the data is (for the question)
 };
 

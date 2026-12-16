@@ -127,6 +127,10 @@ void BtPlugin::makeHiddenSide()
     ctx.dataDir = m_dataDir + QStringLiteral("/i2p");
     m_hidden->init(ctx);
     m_hidden->setStreamCacheDir(m_streamDir);
+    if (!m_lastOffline.isEmpty())   // [net-611] the same list and folders as this session
+        m_hidden->setOfflineFiles(m_lastOffline);
+    if (m_haveShared)
+        m_hidden->setSharedFiles(m_lastShared);
     if (m_started) m_hidden->start();
 }
 

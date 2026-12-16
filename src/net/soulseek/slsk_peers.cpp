@@ -673,6 +673,9 @@ void SoulseekPlugin::handleMessage(PeerLink *l, quint32 code, const QByteArray &
                 if (idx == m_shares) m_sharesMessage = z;
                 if (!pl) return;
                 pl->listWaits = false;
+                // [net-611] files left while it was made: the list of now, when it is there
+                if (!m_sharesReady) return hold(pl, peer::SharesRequest, QByteArray());
+                if (idx != m_shares) return handleMessage(pl, peer::SharesRequest, QByteArray());
                 if (listFits(pl, z.size())) pl->send(peer::SharesResponse, z);
             };
         });

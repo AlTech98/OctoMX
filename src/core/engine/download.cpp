@@ -10,6 +10,7 @@
 #include "core/log.h"
 #include "core/search_merge.h"
 #include "mx/settings_keys.h"
+#include "mx/file_identity.h"
 #include "mx/trash.h"
 #include "mx/log_text.h"
 #include "mx/file_names.h"   // [iss-12]
@@ -31,6 +32,9 @@
 #include <QtCore/QRandomGenerator>
 #include <QtCore/QRegularExpression>
 #include <QtCore/QThreadPool>
+#include <QtConcurrent/QtConcurrentRun>   // [net-611]
+#include <QtCore/QFutureWatcher>
+#include "mx/background.h"
 #include <QtCore/QTimer>
 #include <QtCore/QUrl>
 
@@ -165,6 +169,7 @@ Download::Download(EngineHost *host, const DownloadRecord &rec, QObject *parent)
 
 Download::~Download()
 {
+    *m_cutProofStop = true;   // [net-611] a read of cut copies ends
     for (auto &s : m_slots) {
         if (s->rs) {
             QObject::disconnect(s->rs, nullptr, this, nullptr);
@@ -230,6 +235,8 @@ void Download::restoreState(const QByteArray &blob)
     for (auto it = strikes.constBegin(); it != strikes.constEnd(); ++it) m_strikes.insert(it.key(), it.value().toInt());
     for (const QVariant &v : m.value(QStringLiteral("banned")).toList()) m_banned.insert(v.toString());
     for (const QVariant &v : m.value(QStringLiteral("badSets")).toList()) m_badSetFrom.insert(v.toString());   // [up-1]
+    m_cutWaiting = m.value(QStringLiteral("cutWaiting")).toBool();   // [net-611]
+    m_cutWaitUserPaused = m.value(QStringLiteral("cutWaitUserPaused")).toBool();
     if (m.contains(QStringLiteral("removeMode"))) {   // [api-2]
         const int rm = m.value(QStringLiteral("removeMode")).toInt();
         if (rm >= int(FileRemoval::Keep) && rm <= int(FileRemoval::Delete)) m_removeMode = rm;
@@ -307,7 +314,12 @@ void Download::restoreState(const QByteArray &blob)
     m_repairPath = m.value(QStringLiteral("repairPath")).toString();
     m_damaged = m.value(QStringLiteral("damaged")).toBool();
     m_noChecksum = m.value(QStringLiteral("noSum")).toBool();
-    m_restartPending = m.value(QStringLiteral("restartPending")).toBool();
+    // [del-611] 6.11 writes 2: a plain true was written by 6.10, whose restart promised the trash where there was one
+    const QVariant restart = m.value(QStringLiteral("restartPending"));
+    m_restartPending = restart.toBool();
+    m_restartFrom610 = m_restartPending && restart.typeId() == QMetaType::Bool;
+    m_restartNote = m_restartPending ? m.value(QStringLiteral("restartNote")).toStringList() : QStringList();
+    m_cutMoveTo = m.value(QStringLiteral("movingTo")).toString();   // [del-611]
     m_repairWhole = !m_repairPath.isEmpty() && m.value(QStringLiteral("repairWhole")).toBool();
     m_checkFirst = m.value(QStringLiteral("checkFirst")).toBool();   // [safe-1]
     m_verifyWanted = m.value(QStringLiteral("verifyWait")).toBool();   // [iss-11]
@@ -396,6 +408,8 @@ QByteArray Download::saveState() const
     QVariantList badSets;   // [up-1]
     for (const QString &k : m_badSetFrom) badSets << k;
     if (!badSets.isEmpty()) m.insert(QStringLiteral("badSets"), badSets);
+    if (m_cutWaiting) m.insert(QStringLiteral("cutWaiting"), true);   // [net-611] paused for it: resumed when it is settled
+    if (m_cutWaiting && m_cutWaitUserPaused) m.insert(QStringLiteral("cutWaitUserPaused"), true);   // unless the user paused it
     if (m_removeMode >= 0) {   // [api-2] a removal that waits for the move (done at the next start after a quit)
         m.insert(QStringLiteral("removeMode"), m_removeMode);
         if (m_removeKeepIfFinished) m.insert(QStringLiteral("removeKeepIfFinished"), true);
@@ -463,7 +477,12 @@ QByteArray Download::saveState() const
     if (!m_repairPath.isEmpty()) m.insert(QStringLiteral("repairPath"), m_repairPath);   // [ver-1]
     if (m_damaged) m.insert(QStringLiteral("damaged"), true);
     if (m_noChecksum) m.insert(QStringLiteral("noSum"), true);
-    if (m_restartPending) m.insert(QStringLiteral("restartPending"), true);
+    if (m_restartPending) m.insert(QStringLiteral("restartPending"), m_restartFrom610 ? QVariant(true) : QVariant(2));   // [del-611]
+    if (m_restartPending && m_restartNote.size() == 2) m.insert(QStringLiteral("restartNote"), m_restartNote);
+    // [del-611] [net-611] also a cut one not taken up yet, or one that waits for the drive it left: the next start asks
+    // the backend again how it stands
+    if (const QString mt = !m_movingTo.isEmpty() ? m_movingTo : !m_cutMoveTo.isEmpty() ? m_cutMoveTo : m_cutWaitTo; !mt.isEmpty())
+        m.insert(QStringLiteral("movingTo"), mt);
     if (m_repairWhole) m.insert(QStringLiteral("repairWhole"), true);
     if (m_checkFirst) m.insert(QStringLiteral("checkFirst"), true);   // [safe-1]
     // [iss-11] asked for and not yet ended: a check that a stop interrupts runs again after the next start
@@ -571,6 +590,7 @@ void Download::ensureStore()
         m_promoteFile = -1;
         m_torrentId.clear();
         if (m_host->backend()->torrents().contains(m_promoteTorrent)) {
+            m_host->backend()->takeRowBack(m_promoteTorrent);   // [seed-611] a row has it again
             m_host->backend()->setWantedFiles(m_promoteTorrent, {-1});
             m_host->backend()->resumeTorrent(m_promoteTorrent);
         } else {
@@ -626,6 +646,7 @@ void Download::ensureStore()
             m_promoteSinceMs = nowMs();
             m_promoteAnnounceMs = m_promoteSinceMs;
             m_promotePeersMax = 0;
+            be->takeRowBack(pt);   // [seed-611] a row has it again
             be->setWantedFiles(pt, {-1});
             be->resumeTorrent(pt);
             be->reannounce(pt);
@@ -697,6 +718,56 @@ bool Download::startTorrent(QString *error)
         }
     }
     m_pendingTorrentUrl.clear();
+    // [seed-611] the same torrent added again while it goes on without its row (addTorrent gave the id of the one in the
+    // session): this row's torrent from now on, taken before the row reaches it. The row takes it as it is: its folder
+    // (its files are there) and the files it seeds stay wanted beside the ones the row asks for
+    if (const TorrentSnapshot was = be->snapshot(id); was.noRow && be->takeRowBack(id)) {
+        QStringList notices;
+        if (!was.savePath.isEmpty() && QDir::cleanPath(was.savePath) != QDir::cleanPath(saveDir)) {
+            qCInfo(lcEngine) << m_rec.id << "the torrent" << id.left(8) << "seeds from" << userText(QDir::toNativeSeparators(was.savePath))
+                             << "without a row: this row has it there";
+            m_rec.saveDir = QDir::cleanPath(was.savePath);
+            notices << MX_TR("\"%1\" was already here and seeding, so the download goes on in its folder, %2, not in %3.")
+                           .arg(outsideText(m_rec.name), outsideText(QDir::toNativeSeparators(QDir::cleanPath(was.savePath))),
+                                outsideText(QDir::toNativeSeparators(QDir::cleanPath(saveDir))));
+        }
+        if (was.hasMetadata && !askHolds()) {
+            QList<int> real, want, fresh;
+            for (int i = 0; i < was.files.size(); ++i)
+                if (!TorrentStore::padPath(QDir::fromNativeSeparators(was.files.at(i).path))) real << i;
+            for (int i : std::as_const(real)) {
+                const bool seeded = was.files.at(i).priority > 0;
+                if (m_rec.wantedFiles.isEmpty() || m_rec.wantedFiles.contains(i) || seeded) want << i;
+                // a file the torrent did not want that is on the disk in its folder: a file of the user's, or one this
+                // torrent made earlier (frag-611's origin). Never written into: the backend tells which are not its own
+                if (!seeded && want.contains(i)
+                    && QFileInfo::exists(QDir(was.savePath).filePath(QDir::fromNativeSeparators(was.files.at(i).path))))
+                    fresh << i;
+            }
+            const QList<int> foreign = fresh.isEmpty() ? QList<int>() : be->foreignFiles(id, fresh);
+            if (!foreign.isEmpty()) {
+                QStringList names;
+                for (int i : foreign) {
+                    want.removeAll(i);
+                    names << QFileInfo(QDir::fromNativeSeparators(was.files.at(i).path)).fileName();
+                }
+                qCWarning(lcEngine) << m_rec.id << "takes up the torrent" << id.left(8) << "without the files" << foreign
+                                    << ": a file that is not the torrent's lies under each name in its folder";
+                notices << MX_TR("%1 of \"%2\" is not downloaded: a file that this torrent did not make has its name in %3, and it stays "
+                                 "as it is.")
+                               .arg(outsideText(names.join(QStringLiteral(", "))), outsideText(m_rec.name),
+                                    outsideText(QDir::toNativeSeparators(QDir::cleanPath(was.savePath))));
+            }
+            m_rec.wantedFiles = want.size() == real.size() ? QList<int>() : want;
+            noteEverWanted(want);   // [after2]
+            be->setWantedFiles(id, want);
+            qCInfo(lcEngine) << m_rec.id << "takes up the torrent" << id.left(8) << "that went on without its row: files" << want;
+        }
+        if (!notices.isEmpty())   // [seed-611] what the user did not choose, said where they see it
+            QTimer::singleShot(0, this, [this, notices] {
+                for (const QString &n : notices) m_host->notice(this, n);
+            });
+    }
     m_torrentId = id;
     giveTrackerEdit(id);   // [trk-1] changed before the torrent was known
     const QByteArray raw = hash::fromHex(id);
@@ -709,6 +780,7 @@ bool Download::startTorrent(QString *error)
     if (m_active) be->resumeTorrent(id);
     else be->pauseTorrent(id);
     if (m_rec.priority) be->setTorrentPriority(id, m_rec.priority);
+    takeCutMove();   // [del-611] before anything may complete it
     onTorrentChanged();
     if (m_torrent->hasMetadata()) onTorrentMetadata();
     persist(true);
@@ -797,6 +869,19 @@ void Download::setUserPaused(bool paused)
     if (paused) m_awaitSetsUntil = 0;   // [ver-1] the wait for block hashes starts again on resume
     if (isFinished()) {
         setSharePaused(paused);   // [iss-5] a finished torrent: its seeding
+        return;
+    }
+    if (m_cutWaiting) {
+        // [net-611] its files are on a drive that is away: paused for that (it would write them elsewhere). What the user
+        // wants is kept for the end of the wait: a Pause now holds then, a Resume now runs it then
+        if (paused != m_cutWaitUserPaused) {
+            m_cutWaitUserPaused = paused;
+            persist(true);
+        }
+        if (!paused) {
+            qCInfo(lcEngine) << m_rec.id << "not resumed: a move a stop cut waits for the drive it left (a start of OctoMX settles it)";
+            if (m_host) m_host->notice(this, m_moveError);
+        }
         return;
     }
     if (paused == m_userPaused && !(!paused && !m_rec.errorText.isEmpty())) return;
@@ -897,6 +982,7 @@ QList<Net> Download::offeredNetworks() const
         for (qsizetype i = serve.size() - 1; i >= 0; --i) {
             NetworkPlugin *pl = serve.at(i);
             const Net n = pl->net();
+            if (f.netsOff & FolderNets::bit(n)) continue;   // [net-611] G6: switched off for its folder
             if (((n != Net::ED2K && n != Net::Kad) || f.hashes.ed2k.size() == 16) && pl->fileOffered(f)) {   // [iss-15] really offered
                 nets.insert(int(n));
                 serve.removeAt(i);
@@ -1022,7 +1108,9 @@ void Download::cancel(bool deleteData)
     stopFindSources();
     if (m_torrent) {
         m_torrent->releaseAll();
-        m_host->backend()->removeTorrent(m_torrentId, deleteData && !isFinished());
+        // [del-611] libtorrent never deletes a user's file (it would take the files without stamps or claims): every delete
+        // of a download's data goes through the engine's disposer
+        m_host->backend()->removeTorrent(m_torrentId, false);
     }
     if (!m_promoteTorrent.isEmpty() && m_host->backend()) m_host->backend()->removeTorrent(m_promoteTorrent, false);
     if (m_part) {
@@ -1253,7 +1341,7 @@ void Download::stopFinishing()
     m_finishPhase = Finishing::None;
 }
 
-void Download::stopForRemoval(bool keepData)
+void Download::stopForRemoval(bool keepData, bool torrentStays)
 {
     m_active = false;
     if (m_verifyJob) m_verifyJob->stop();   // [ver-1]
@@ -1263,8 +1351,8 @@ void Download::stopForRemoval(bool keepData)
     stopFindSources();
     TorrentBackend *be = m_host->backend();
     if (m_torrent) m_torrent->releaseAll();
-    if (be && !m_torrentId.isEmpty() && be->torrents().contains(m_torrentId)) be->removeTorrent(m_torrentId, false);
-    if (be && !m_promoteTorrent.isEmpty()) be->removeTorrent(m_promoteTorrent, false);
+    if (be && !torrentStays && !m_torrentId.isEmpty() && be->torrents().contains(m_torrentId)) be->removeTorrent(m_torrentId, false);
+    if (be && !m_promoteTorrent.isEmpty() && m_promoteTorrent != (torrentStays ? m_torrentId : QString())) be->removeTorrent(m_promoteTorrent, false);
     if (m_part) {
         if (keepData) {
             m_part->syncNow(60000);   // [safe-1] what is held reaches the disk, synced, then the kept record
@@ -1315,6 +1403,9 @@ void Download::setWantedFiles(const QList<int> &idxIn)
     if (m_torrent) {
         noteEverWanted(idx);   // [after2]
         m_host->backend()->setWantedFiles(m_torrentId, idx);
+        // [frag-611] what was unticked goes while it downloads: 2 s after the last change, at most once in 30 s
+        if (!isFinished() && m_host->tuning().dropUnwanted && m_host->tuning().dropWhileRunning && !idxIn.isEmpty())
+            m_dropRunAt = qMax(nowMs() + 2000, m_dropRunLast > 0 ? m_dropRunLast + 30000 : 0);
     }
     persist(true);
     markDirty(true);
@@ -1520,6 +1611,14 @@ void Download::setCheckFirst(bool on)
     markDirty(true);
 }
 
+// [small-611] why its files are checked before it runs or is shared: after an unclean stop, or (flush-1) because the
+// torrent backend did not say in flushGiveUpMs that it wrote everything (waitFlush): no stop at all then
+const char *Download::checkFirstWhy() const
+{
+    return m_flushChecked ? "check before it is announced (the torrent backend did not say that it wrote everything):"
+                          : "check after an unclean stop:";
+}
+
 bool Download::startCheckFirst()
 {
     if (!m_checkFirst || m_verify.running || m_quitting) return false;
@@ -1535,14 +1634,14 @@ bool Download::startCheckFirst()
         const bool soon = m_completing || m_promoting || !m_movingTo.isEmpty() || m_restartPending
                           || (torrentish && m_rec.done > 0 && nowMs() - m_checkFirstSinceMs < 60000);
         if (soon) return false;
-        qCInfo(lcEngine).noquote() << m_rec.id << "check after an unclean stop: nothing to check (" << why << ")";
+        qCInfo(lcEngine).noquote() << m_rec.id << checkFirstWhy() << "nothing to check (" << why << ")";   // [small-611]
         setCheckFirst(false);
         persist(true);
         m_host->finished(this);   // it may run now
         return false;
     }
     m_checkFirstRun = true;
-    qCInfo(lcEngine) << m_rec.id << "check after an unclean stop: verifying" << (m_userPaused ? "(paused, stays paused)" : "");
+    qCInfo(lcEngine).noquote() << m_rec.id << checkFirstWhy() << "verifying" << (m_userPaused ? "(paused, stays paused)" : "");   // [small-611]
     if (!startVerify()) {
         m_checkFirstRun = false;
         return false;
@@ -3000,10 +3099,16 @@ void Download::dropCopy()
 // Part files of copies that this download gave up, left by a stop at the wrong moment.
 void Download::removeStaleParts() const
 {
+    const QStringList names = {m_rec.id + QStringLiteral(".part"), m_rec.id + QStringLiteral("-*.part")};
+    removeStaleParts(QDir(m_host->incompleteDir()).entryInfoList(names, QDir::Files));
+}
+
+// [freeze-611] the same with the files of the incomplete folder listed once for every download (DownloadEngine::start):
+// `l` may hold any files, only the ones the rule below names go
+void Download::removeStaleParts(const QFileInfoList &l) const
+{
     const QString mine = QFileInfo(partPath()).fileName();   // (not the path: the folder can have two, a link for one)
     if (!ownPartFile(mine)) return;
-    const QStringList names = {m_rec.id + QStringLiteral(".part"), m_rec.id + QStringLiteral("-*.part")};
-    const QFileInfoList l = QDir(m_host->incompleteDir()).entryInfoList(names, QDir::Files);
     for (const QFileInfo &fi : l)
         if (ownPartFile(fi.filePath()) && fi.fileName().compare(mine, Qt::CaseInsensitive) != 0 && !m_host->keptPart(fi.filePath())
             && !m_host->partInList(fi.filePath(), this))
@@ -3366,9 +3471,21 @@ void Download::publishLinks(const FileHashes &all)
     if (m_publishedLinks.contains(key)) return;
     m_publishedLinks.insert(key);
     if (HashLinksDao *links = m_host->links()) links->upsert(all, m_rec.isBundle ? -1 : m_rec.size, networkName(), QStringLiteral("download"));
+    const quint32 off = folderNetsOff();   // [net-611] G5: not on a network switched off for its folder
     for (NetworkPlugin *p : m_host->plugins())
-        if ((p->capabilities() & NetworkPlugin::CanHashLinks) && m_host->pluginUsable(p))
+        if ((p->capabilities() & NetworkPlugin::CanHashLinks) && m_host->pluginUsable(p) && !(off & FolderNets::bit(p->net())))
             p->publishHashLinks(all, m_rec.size, networkName());
+}
+
+// [net-611] the networks switched off for the folder this download is saved into (Shared Files)
+quint32 Download::folderNetsOff() const
+{
+    Library *lib = m_host->library();
+    if (!lib) return 0;
+    const QString target = !m_rec.savePath.isEmpty() ? m_rec.savePath
+                         : !m_rec.saveDir.isEmpty()  ? m_rec.saveDir
+                         : m_host->settings() ? m_host->settings()->s(keys::transfers::IncomingDir) : QString();
+    return target.isEmpty() ? 0 : lib->netsOffAt(target);
 }
 
 // ============================================================================ completion
@@ -3380,6 +3497,10 @@ void Download::maybeComplete()
     if (m_torrent) {
         if (!m_torrent->hasMetadata() || !m_torrent->snap().finished || m_torrent->reservedCount() != 0) return;
         if (m_checkFirst) return;   // [safe-1] the recheck decides first
+        // [del-611] its files are being moved (Change Destination): it completes where they are when the move is done (the
+        // row, the library, the sharing and the record would get the folder they leave); a move is not started once the
+        // completion began (setTarget)
+        if (!m_movingTo.isEmpty()) return;
         // [merge-1] "finished" alone is not enough: right after a promotion the snapshot can still be the
         // metadata-only one (no file wanted = finished) before the recheck; every wanted file must be done
         const TorrentSnapshot &sn = m_torrent->snap();
@@ -4403,6 +4524,7 @@ void Download::onTorrentMetadata()
 void Download::onTorrentChanged()
 {
     syncTorrentNames();   // [iss-12] also a finished seed (no store): the names the backend has
+    if (!m_cutMoveTo.isEmpty()) takeCutMove();   // [net-611] its report came with this snapshot
     if (!m_torrent) return;
     const bool had = m_torrent->hasMetadata();
     m_torrent->refresh();
@@ -4464,6 +4586,11 @@ void Download::torrentReAdd()
 
 void Download::onTorrentRemoved()
 {
+    if (!m_movingTo.isEmpty()) {   // [net-611] its move cannot end now
+        qCWarning(lcEngine) << m_rec.id << "its torrent left the session while its files were being moved to" << userText(m_movingTo);
+        m_movingTo.clear();
+        moveEnded();
+    }
     if (!m_torrent) return;
     qCWarning(lcEngine) << m_rec.id << "torrent removed from the backend behind our back";
     m_torrent.reset();
@@ -4533,11 +4660,27 @@ void Download::onUrlTorrentFailed(const QString &url, const QString &error)
 void Download::tick(qint64 now)
 {
     // [after-files] a finished row of an earlier session (6.02 left the fragments): once its torrent's state is known
-    if (m_dropAskedMs > 0 && m_disposing.isEmpty()) {   // [after-files] the backend closed the files of the drop?
+    if (m_disposing.isEmpty() && !m_torrentId.isEmpty() && (m_dropAskedMs > 0 || m_torrent)) {   // [after-files] the backend closed the files of the drop?
         TorrentBackend *be = m_host->backend();
         const TorrentSnapshot sn = !be ? TorrentSnapshot() : m_torrent && m_torrent->hasMetadata() ? m_torrent->snap() : be->snapshot(m_torrentId);
-        if (!sn.dropReleased.isEmpty()) dropReleased(sn);
-        else if (now - m_dropAskedMs > 10 * 60 * 1000) m_dropAskedMs = 0;   // the backend refused it (not finished)
+        // [frag-611] each answer once: files released (also by a drop a stop cut, taken up at the start), or nothing now
+        const bool fresh = sn.dropSerial > m_dropSerialSeen;
+        if (fresh) m_dropSerialSeen = sn.dropSerial;
+        if (!sn.dropReleased.isEmpty() && (fresh || m_dropAskedMs > 0)) dropReleased(sn);
+        else if (m_dropAskedMs > 0 && fresh && sn.dropReleased.isEmpty() && !sn.dropRunning) m_dropAskedMs = 0;   // nothing now
+        else if (m_dropAskedMs > 0 && now - m_dropAskedMs > 10 * 60 * 1000) m_dropAskedMs = 0;   // the backend refused it (not finished)
+        // [frag-611] unticked while it downloads: they go now
+        if (m_dropRunAt > 0 && now >= m_dropRunAt && m_dropAskedMs == 0 && !sn.dropRunning) {
+            m_dropRunAt = 0;
+            const QList<int> files = isFinished() ? QList<int>() : runningDropFiles(sn);
+            if (!files.isEmpty()) {
+                m_dropRunLast = now;
+                m_dropWithComplete = false;
+                m_dropAskedMs = qMax<qint64>(1, nowMs());
+                qCInfo(lcEngine) << m_rec.id << "unwanted files of its torrent go from the disk while it downloads:" << files.size();
+                be->dropFiles(m_torrentId, files);
+            }
+        }
     }
     if (!m_dropLooked && isFinished() && !m_torrentId.isEmpty() && (now / 1000) % 5 == 0) lookForUnwanted();
     if (m_sharePaused || (isFinished() && !m_torrentId.isEmpty() && (now / 1000) % 10 == 0)) syncSharePause();   // [iss-5]
@@ -5481,14 +5624,42 @@ bool Download::setSourcePriority(const QString &key, int priority)
     return true;
 }
 
+// [net-611] a seam for the tests: the cut move is taken up only right after the backend's report of the move's end (the
+// order a row that is not started at once, a paused or queued one, can see)
+static bool cutTakeAfterReport() { return qEnvironmentVariableIntValue("MX_ENGINE_TEST_CUT_TAKE_AFTER_REPORT") == 1; }
+
 void Download::onTorrentStorageMoved(const QString &path, bool ok, const QString &error)
 {
     m_offerKey.clear();   // [iss-47] its files are somewhere else now
-    if (m_movingTo.isEmpty() && ok && QDir::cleanPath(path) == QDir::cleanPath(m_rec.saveDir)) return;
+    const bool heldTake = cutTakeAfterReport() && !std::exchange(m_testMoveReported, true);
+    // [net-611] the backend moved it again after a cut move (Worker::settleCutMove) and that move has ended before this
+    // row took the cut move up: nothing is left to take up (else it would wait as "Moving..." for a report that came)
+    bool cutEnded = false;
+    if (m_movingTo.isEmpty() && !m_cutMoveTo.isEmpty()) {
+        qCInfo(lcEngine) << m_rec.id << "a move a stop cut ended before it was taken up:" << (ok ? "done" : "failed");
+        endCutWait(std::exchange(m_cutMoveTo, QString()));   // one that waited for its drive: settled by this start
+        cutEnded = true;
+    }
+    if (m_movingTo.isEmpty() && ok && QDir::cleanPath(path) == QDir::cleanPath(m_rec.saveDir)) {
+        if (cutEnded) {
+            persist(true);
+            m_host->sharingChanged();
+            moveEnded();
+            updateStatus();
+            markDirty(true);
+        }
+        if (heldTake) takeCutMove();
+        return;
+    }
     const QString wanted = m_movingTo;
     m_movingTo.clear();
     if (ok) {
+        const QString was = QDir::cleanPath(m_rec.saveDir);
         m_rec.saveDir = QDir::cleanPath(path.isEmpty() ? wanted : path);
+        // [del-611] the row's path moves along (it was taken from the folder it left)
+        const QString sp = QDir::cleanPath(m_rec.savePath);
+        if (!was.isEmpty() && !sp.isEmpty() && engine::pathKey(sp).startsWith(engine::pathKey(was) + QLatin1Char('/')))
+            m_rec.savePath = m_rec.saveDir + sp.mid(was.size());
         m_moveError.clear();
         qCInfo(lcEngine) << m_rec.id << "torrent storage moved to" << userText(m_rec.saveDir);
     } else {
@@ -5497,8 +5668,238 @@ void Download::onTorrentStorageMoved(const QString &path, bool ok, const QString
     }
     persist(true);
     if (m_torrent) onTorrentChanged();
+    m_host->sharingChanged();   // [net-611] the move's place is not busy any more (movePlace)
+    moveEnded();   // [net-611] a removal that waited for it
     updateStatus();
     markDirty(true);
+    if (heldTake) takeCutMove();   // the seam: what the row does when it takes it up only now
+}
+
+// [net-611] a cut move that waited for the drive it left is settled by this start: the row runs again; what was withheld
+// for it in the folder it went to is the outcome's to decide (withheld anew where it is given up)
+void Download::endCutWait(const QString &to)
+{
+    if (!m_cutWaiting) return;
+    m_cutWaiting = false;
+    m_cutWaitTo.clear();
+    m_moveError.clear();
+    m_host->releaseWithheld(this, QDir::cleanPath(to));
+    const bool userPaused = std::exchange(m_cutWaitUserPaused, false);
+    qCInfo(lcEngine) << m_rec.id << "the drive a cut move left is there again: the move is settled now"
+                     << (userPaused ? "(it stays paused: the user paused it)" : "");
+    if (userPaused) {   // the wait's reason goes, the user's Pause stays
+        m_rec.errorText.clear();
+        m_errorState = false;
+        updateStatus();
+        persist(true);
+        markDirty(true);
+    } else {
+        setUserPaused(false);
+    }
+    m_host->finished(this);   // its place in the queue is decided again
+}
+
+// [net-611]
+bool Download::torrentMoveRunning() const
+{
+    if (!m_movingTo.isEmpty()) return true;
+    TorrentBackend *be = m_host->backend();
+    return !m_cutMoveTo.isEmpty() && be && !m_torrentId.isEmpty() && be->torrents().contains(m_torrentId);
+}
+
+void Download::moveEnded()
+{
+    if (m_afterTorrentMove.empty()) return;
+    const std::vector<std::function<void()>> ops = std::exchange(m_afterTorrentMove, {});
+    QTimer::singleShot(0, this, [ops] {   // after what the end of the move does to the row (it may complete)
+        for (const auto &op : ops) op();
+    });
+}
+
+// [net-611] where its files go while a move of them runs (also one a stop cut, until the backend told how it ended): its
+// top folder (or its file) in the folder it goes to. What the move makes there is never read or offered meanwhile (a
+// copy across drives has its full size before a byte is in it)
+QString Download::movePlace() const
+{
+    const QString to = !m_movingTo.isEmpty() ? m_movingTo : m_cutMoveTo;
+    const QString top = QFileInfo(m_rec.savePath).fileName();
+    if (to.isEmpty() || top.isEmpty() || (!m_torrent && m_torrentId.isEmpty())) return QString();
+    return QDir::cleanPath(QDir(to).filePath(top));
+}
+
+// [del-611] a move of its files that a stop cut: the backend settled it at its start (Worker::settleCutMove) and its
+// snapshot tells how ([net-611] TorrentSnapshot::cut*); one it found done is taken up here (its report came before this
+// row was there). Taken up once, from the first snapshot of the torrent:
+//   moved again now         a move runs (it completes where its files are when it ends: maybeComplete waits)
+//   copies in both folders  the copies the move made in the new folder (proven its own by the backend) are deleted by
+//                           the engine's rules (the disposer: each only as it is now, below that folder, no link on the
+//                           way, not another download's); when all went the move is asked for again, else what stays is
+//                           withheld and it stays where it is
+//   not provable            nothing is deleted, the files the move may have made there are withheld, it stays where it is
+// The row is told why it stays (a notice)
+void Download::takeCutMove()
+{
+    TorrentBackend *be = m_host->backend();
+    if (m_cutMoveTo.isEmpty() || !be || m_torrentId.isEmpty()) return;
+    if (cutTakeAfterReport() && !m_testMoveReported) return;   // the seam (see onTorrentStorageMoved)
+    const TorrentSnapshot sn = be->snapshot(m_torrentId);   // also before this row has its store
+    if (sn.id.isEmpty()) return;   // the backend has not told of it yet
+    const QString to = QDir::cleanPath(std::exchange(m_cutMoveTo, QString()));
+    if (!sn.cutWaiting) endCutWait(to);
+    // the snapshot may be older than the report of the move's end (its cut* still set): a torrent that is in the folder
+    // the cut move went to has nothing left to move
+    if (sn.cutMoveTo.isEmpty() || QDir::cleanPath(sn.cutMoveTo) != to || (!sn.cutWaiting && QDir::cleanPath(sn.savePath) == to)) {
+        if (QDir::cleanPath(sn.savePath) == to && to != QDir::cleanPath(m_rec.saveDir)) {
+            onTorrentStorageMoved(to, true, QString());
+        } else {
+            persist(true);
+            m_host->sharingChanged();   // movePlace
+            moveEnded();
+            markDirty(true);
+        }
+        return;
+    }
+    const auto staysWith = [this, be, to](const QStringList &withheld, const QString &why) {
+        if (!withheld.isEmpty()) m_host->withholdFiles(this, withheld);
+        m_moveError = why;
+        qCWarning(lcEngine) << m_rec.id << "a move a stop cut is given up, it stays where it is;" << withheld.size()
+                            << "files in" << userText(to) << "are withheld";
+        if (be) be->cutMoveSettled(m_torrentId);
+        if (!why.isEmpty()) m_host->notice(this, why);
+        persist(true);
+        updateStatus();
+        markDirty(true);
+    };
+    if (sn.cutWaiting) {
+        // [net-611] the drive of the folder it left is not there: nothing is decided, it waits paused where it was until a
+        // later start; what the move may have made in the new folder is never offered
+        if (!sn.cutWithheld.isEmpty()) m_host->withholdFiles(this, sn.cutWithheld);
+        if (!m_cutWaiting) m_cutWaitUserPaused = m_userPaused;   // the user's Pause from before (a later start: as saved)
+        m_cutWaiting = true;
+        m_cutWaitTo = to;
+        m_moveError = sn.cutWhy;
+        qCWarning(lcEngine) << m_rec.id << "a move a stop cut waits for the drive it left;" << sn.cutWithheld.size() << "files in"
+                            << userText(to) << "are withheld";
+        setError(TypedText::either(sn.cutWhy), true);
+        if (!sn.cutWhy.isEmpty()) m_host->notice(this, sn.cutWhy);
+        moveEnded();
+        markDirty(true);
+        return;
+    }
+    if (!sn.cutWithheld.isEmpty() || !sn.cutWhy.isEmpty()) {
+        staysWith(sn.cutWithheld, sn.cutWhy);
+        moveEnded();
+        return;
+    }
+    m_movingTo = to;   // completed only where its files are when the move has ended
+    setState(TransferState(m_rec.state), MX_TT("Moving..."));
+    persist(true);
+    m_host->sharingChanged();   // movePlace
+    markDirty(true);
+    if (sn.cutCopies.isEmpty()) {
+        qCInfo(lcEngine) << m_rec.id << "a move a stop cut is done again now:" << userText(to);
+        return;
+    }
+    // [net-611] the copies: each goes only as it is now, as the backend proved it the move's own, when its content proves
+    // it too (read beside the file it was copied from, off the main thread) and when the library does not list it
+    QList<CutProofAsk> asks;
+    QStringList stays;
+    for (int i = 0; i < sn.cutCopies.size(); ++i) {
+        const QString p = QDir::cleanPath(sn.cutCopies.at(i));
+        const engine::FileStamp st = engine::stampOf(p);
+        const mx::FileIdentity proven = mx::FileIdentity::fromVariant(sn.cutCopyIds.value(i));
+        Library *lib = m_host->library();
+        if (st.link || !st.id.known || !proven.known || !st.id.sameFile(proven) || st.size != proven.size
+            || sn.cutCopyFrom.value(i).isEmpty() || (lib && lib->sharedFileAt(p, nullptr))) {
+            stays << p;
+            continue;
+        }
+        asks << CutProofAsk{p, QDir::cleanPath(sn.cutCopyFrom.value(i)), st};
+    }
+    qCInfo(lcEngine) << m_rec.id << "a move a stop cut left copies in" << userText(to) << ":" << asks.size()
+                     << "are read beside the files they were copied from;" << stays.size() << "changed since they were looked at";
+    QPointer<Download> self(this);
+    runCutProof(asks, [self, to, stays](const QList<CutProofAsk> &proven, const QStringList &unproven) {
+        if (!self) return;
+        engine::DisposeJob job;
+        job.id = self->m_rec.id;
+        job.name = self->m_rec.name;
+        job.save = to;
+        for (const CutProofAsk &a : proven) {
+            job.paths << a.copy;
+            job.stamps.insert(a.copy, a.stamp);   // the disposer looks at it once more right before the delete
+        }
+        if (!unproven.isEmpty())
+            qCWarning(lcEngine) << self->m_rec.id << unproven.size() << "files in" << userText(to)
+                                << "are not copies of the files they would be: they stay";
+        const auto done = [self, to, all = stays + unproven + job.paths](const engine::DisposeDone &) {
+            if (!self) return;
+            QStringList left = all;   // what is still there (failed, changed, unproven, or not asked for)
+            for (int i = int(left.size()) - 1; i >= 0; --i)
+                if (!QFileInfo::exists(left.at(i)) && !QFileInfo(left.at(i)).isSymLink()) left.removeAt(i);
+            TorrentBackend *b = self->m_host->backend();
+            if (left.isEmpty() && b && b->moveStorage(self->m_torrentId, to)) {
+                qCInfo(lcEngine) << self->m_rec.id << "the copies of a cut move went: moving it again to" << userText(to);
+                return;
+            }
+            self->m_movingTo.clear();
+            //: Transfers: why a Change Destination did not end (a stop cut the move; at the next start the copies it made
+            //: could not all be deleted). %1 the folder it went to
+            self->m_moveError = MX_TR("OctoMX was closed while its files were being moved to %1, and the copies it made there could not "
+                                      "all be deleted: it stays where it is, and those copies are not shared")
+                                    .arg(QDir::toNativeSeparators(to));
+            if (!left.isEmpty()) self->m_host->withholdFiles(self, left);
+            qCWarning(lcEngine) << self->m_rec.id << "a move a stop cut is given up:" << left.size() << "files stay in" << userText(to)
+                                << "(withheld)";
+            if (b) b->cutMoveSettled(self->m_torrentId);
+            self->m_host->notice(self, self->m_moveError);
+            self->persist(true);
+            self->moveEnded();
+            self->updateStatus();
+            self->markDirty(true);
+        };
+        // only when every copy is proven: one that is not means the files there are not (all) the move's
+        if (!unproven.isEmpty() || !stays.isEmpty() || job.paths.isEmpty()) done(engine::DisposeDone{});
+        else self->m_host->disposeFiles(job, done);
+    });
+}
+
+namespace {
+// [net-611] one thread of its own for the reads of cut copies (a lowered thread of a shared pool stays lowered)
+QThreadPool &cutProofPool()
+{
+    static QThreadPool pool;
+    pool.setMaxThreadCount(1);
+    return pool;
+}
+} // namespace
+
+void Download::runCutProof(const QList<CutProofAsk> &asks, std::function<void(const QList<CutProofAsk> &, const QStringList &)> then)
+{
+    if (asks.isEmpty()) {
+        then({}, {});
+        return;
+    }
+    auto *watch = new QFutureWatcher<QPair<QList<CutProofAsk>, QStringList>>(this);
+    connect(watch, &QFutureWatcherBase::finished, this, [watch, then] {
+        const auto r = watch->result();
+        watch->deleteLater();
+        then(r.first, r.second);
+    });
+    watch->setFuture(QtConcurrent::run(&cutProofPool(), [asks, stop = m_cutProofStop] {
+        background::lowerThread(background::Level::Low);
+        QList<CutProofAsk> proven;
+        QStringList unproven;
+        for (const CutProofAsk &a : asks) {
+            engine::SampleStamp expected;
+            expected.size = a.stamp.size;
+            expected.mtimeMs = a.stamp.mtimeMs;
+            expected.id = a.stamp.id;
+            if (!*stop && engine::contentIsCutCopy(a.copy, a.from, expected, stop.get())) proven << a;
+            else unproven << a.copy;
+        }
+        return qMakePair(proven, unproven);
+    }));
 }
 
 bool Download::setTarget(const QString &dir, const QString &name)
@@ -5506,6 +5907,11 @@ bool Download::setTarget(const QString &dir, const QString &name)
     if (!m_repairPath.isEmpty() || m_verify.running) return false;   // [ver-1] repaired where it is
     if (isRenaming()) return false;   // [iss-12] its files are moving
     if (isFinished() || m_completing) return false;
+    if (m_cutWaiting) {   // [net-611] its files are on a drive that is away: nothing is moved until a start settles that
+        qCInfo(lcEngine) << m_rec.id << "Change Destination refused: a move a stop cut waits for the drive it left";
+        m_host->notice(this, m_moveError);
+        return false;
+    }
     if (m_torrent) {
         // [engine-3] libtorrent owns the files: move them with move_storage (async; the
         // directory changes when the backend confirms). A torrent keeps its own file names.
@@ -5531,6 +5937,8 @@ bool Download::setTarget(const QString &dir, const QString &name)
         m_moveError.clear();
         qCInfo(lcEngine) << m_rec.id << "moving torrent storage to" << userText(d);
         setState(TransferState(m_rec.state), MX_TT("Moving..."));
+        persist(true);   // [del-611] a stop in the middle: the next start knows where it went (m_cutMoveTo)
+        m_host->sharingChanged();   // [net-611] where it goes is busy now, also at the next start (movePlace)
         markDirty(true);
         return true;
     }
@@ -7020,7 +7428,15 @@ QStringList Download::busyPaths() const
     // [ver-1] a finished file found damaged is not shared as a complete file (nor while it is repaired)
     const bool damagedNow = m_damaged || (m_verify.running && m_verify.finishedFile && m_verify.badUnits > 0);
     if (isFinished()) {
-        if (!damagedNow) return incompleteTorrentFiles() + m_disposing;   // [hot-603b] [after-files]
+        // [frag-611] while a drop of its unwanted files runs, the shared pieces are written again into the wanted files
+        // too (the same bytes, a new time): the library hashes them when it has ended, not in the middle
+        QStringList dropping;
+        if (m_torrent && m_torrent->hasMetadata() && m_torrent->snap().dropRunning) {
+            const TorrentSnapshot &sn = m_torrent->snap();
+            for (int i = 0; i < sn.files.size(); ++i)
+                if (m_rec.wantedFiles.isEmpty() || m_rec.wantedFiles.contains(i)) dropping << QDir(sn.savePath).filePath(sn.files.at(i).path);
+        }
+        if (!damagedNow) return incompleteTorrentFiles() + m_disposing + dropping;   // [hot-603b] [after-files]
         QStringList out = incompleteTorrentFiles() + m_disposing;
         if (!m_rec.savePath.isEmpty()) out << m_rec.savePath;
         if (m_verify.torrent && m_torrent && m_torrent->hasMetadata()) {
@@ -7030,6 +7446,7 @@ QStringList Download::busyPaths() const
         return out;
     }
     QStringList out;
+    if (const QString mp = movePlace(); !mp.isEmpty()) out << mp;   // [net-611]
     if (!m_repairPath.isEmpty()) out << m_repairPath;   // [ver-1] also before its part store exists
     if (m_part) out << m_part->path();
     if (m_torrent || !m_torrentId.isEmpty() || !m_promoteTorrent.isEmpty()) {
@@ -7119,6 +7536,46 @@ QStringList Download::incompleteTorrentFiles() const
     return out;
 }
 
+// [net-611] by the pieces of the torrent's snapshot: each piece the file touches gives its part of the file to `have` or
+// to `missing` (neighbours joined)
+QHash<QString, engine::FileGaps> Download::incompleteTorrentGaps() const
+{
+    QHash<QString, engine::FileGaps> out;
+    TorrentSnapshot copy;
+    const TorrentSnapshot *sn = nullptr;
+    if (m_torrent && m_torrent->hasMetadata()) {
+        sn = &m_torrent->snap();
+    } else if (TorrentBackend *be = m_host->backend(); be && !m_torrentId.isEmpty()) {
+        copy = be->snapshot(m_torrentId);
+        if (!copy.id.isEmpty() && copy.hasMetadata) sn = &copy;
+    }
+    if (!sn || sn->pieceLength <= 0 || sn->numPieces <= 0 || sn->have.size() != sn->numPieces) return out;
+    const QSet<QString> wanted = [this] {
+        const QStringList l = incompleteTorrentFiles();
+        return QSet<QString>(l.cbegin(), l.cend());
+    }();
+    const QDir dir(sn->savePath);
+    const auto add = [](engine::ByteRanges &r, qint64 off, qint64 len) {
+        if (!r.isEmpty() && r.last().first + r.last().second == off) r.last().second += len;
+        else r << qMakePair(off, len);
+    };
+    for (const TorrentFile &f : sn->files) {
+        if (f.size <= 0) continue;
+        const QString path = QDir::cleanPath(dir.filePath(QDir::fromNativeSeparators(f.path)));
+        if (!wanted.contains(path)) continue;
+        engine::FileGaps g;
+        g.known = true;
+        const qint64 a = f.offset / sn->pieceLength, b = (f.offset + f.size - 1) / sn->pieceLength;
+        if (a < 0 || b >= sn->numPieces) continue;
+        for (qint64 p = a; p <= b; ++p) {
+            const qint64 from = qMax(p * sn->pieceLength, f.offset), to = qMin((p + 1) * sn->pieceLength, f.offset + f.size);
+            if (to > from) add(sn->have.testBit(int(p)) ? g.have : g.missing, from - f.offset, to - from);
+        }
+        out.insert(path, g);
+    }
+    return out;
+}
+
 QList<int> Download::unwantedFiles(bool complete) const
 {
     TorrentBackend *be = m_host->backend();
@@ -7129,6 +7586,23 @@ QList<int> Download::unwantedFiles(bool complete) const
     QList<int> out;
     for (int i = 0; i < sn.files.size(); ++i)
         if (whyLeftoverStays(sn, i, complete).isEmpty()) out << i;
+    return out;
+}
+
+// [frag-611] the unticked files of a torrent that downloads that may go now: the same rules as at the completion, with the
+// files as libtorrent closes them (the backend's content check decides by their bytes); none that is complete
+QList<int> Download::runningDropFiles(const TorrentSnapshot &sn)
+{
+    if (!m_host->tuning().dropUnwanted || !m_host->tuning().dropWhileRunning || !m_ownKnown || m_rec.wantedFiles.isEmpty()
+        || m_rec.wantedFiles.contains(-1))
+        return {};
+    if (sn.id.isEmpty() || !sn.hasMetadata || sn.finished || !sn.seededPath.isEmpty() || sn.savePath.isEmpty()) return {};
+    if (hidden() || streamRestricts() || m_completing || m_removing || m_verify.running || !m_movingTo.isEmpty() || isRenaming()) return {};
+    const bool fresh = std::exchange(m_dropFresh, true);   // as libtorrent closes them (the content check decides)
+    QList<int> out;
+    for (int i = 0; i < sn.files.size(); ++i)
+        if (whyLeftoverStays(sn, i, false).isEmpty()) out << i;
+    if (out.isEmpty()) m_dropFresh = fresh;
     return out;
 }
 
@@ -7230,6 +7704,9 @@ void Download::lookForUnwanted()
             return;
         }
     }
+    // [frag-611] a drop asked before the end is not answered yet, or its files are being deleted: what is left is looked at
+    // after it (tick asks again every 5 s). Taken for looked at here, files unticked since would stay for good
+    if (m_dropAskedMs > 0 || !m_disposing.isEmpty()) return;
     m_dropLooked = true;
     const bool complete = std::exchange(m_dropComplete, false);
     if (dropUnwantedFiles(complete) || !m_dropFresh || m_rec.wantedFiles.isEmpty()) return;
@@ -7275,7 +7752,11 @@ void Download::dropReleased(const TorrentSnapshot &sn)
             continue;
         }
         const TorrentFile &f = sn.files.at(i);
-        const QString path = QDir::cleanPath(QDir(save).filePath(f.path));
+        QString path = QDir::cleanPath(QDir(save).filePath(f.path));
+        // [frag-611] set aside by a drop while it ran and its name taken meanwhile: decided where it is (the file at its
+        // name is somebody else's, never touched)
+        for (const TorrentFileContent &c : sn.dropContent)
+            if (c.index == i && !c.at.isEmpty() && QFileInfo(c.at).absolutePath() == QFileInfo(path).absolutePath()) path = QDir::cleanPath(c.at);
         if (m_dropFresh) {
             const QFileInfo fi(path);
             m_leftovers.insert(QDir::fromNativeSeparators(f.path), Leftover{fi.size(), fi.lastModified(QTimeZone::UTC).toMSecsSinceEpoch()});
@@ -7288,7 +7769,10 @@ void Download::dropReleased(const TorrentSnapshot &sn)
         for (const TorrentFileContent &c : sn.dropContent)
             if (c.index == i && c.known) {
                 known = true;
-                for (const TorrentContentPart &cp : c.parts) rule.parts << engine::ContentPart{cp.offset, cp.length, cp.sha1, cp.bytes};
+                for (const TorrentContentPart &cp : c.parts)
+                    rule.parts << engine::ContentPart{cp.offset, cp.length, cp.sha1, cp.bytes, cp.written};
+                // [frag-611] the identity libtorrent's file had when it was first seen (none: the blocks count for nothing)
+                rule.origin = mx::FileIdentity::fromVariant(c.origin);
             }
         if (!known || !engine::takeIdentity(path, &rule)) {
             stay[QStringLiteral("what libtorrent holds of it is not known")] += 1;
@@ -7319,7 +7803,6 @@ void Download::dropReleased(const TorrentSnapshot &sn)
     job.name = m_rec.name;
     job.paths = paths;
     job.pruneDirs = prune;
-    job.direct = true;   // a fragment is worth nothing: for good, not to the trash
     job.content = contents;   // [after2] each goes only by what it holds, deleted through the descriptors
     job.stamps = stamps;   // looked at once more right before: only what is still as it was, below the save folder, no
     job.save = save;       // link on the way and not another download's (the engine adds the claims)
@@ -7470,7 +7953,7 @@ bool Download::startVerify()
         m_checkFirstRun = false;
         if (firstRun) {
             setCheckFirst(false);
-            qCInfo(lcEngine).noquote() << m_rec.id << "check after an unclean stop:" << valuesMarked(m_rec, m_partPath, notice);
+            qCInfo(lcEngine).noquote() << m_rec.id << checkFirstWhy() << valuesMarked(m_rec, m_partPath, notice);
             persist(true);
             m_host->finished(this);
             markDirty(true);
@@ -7805,7 +8288,7 @@ void Download::endVerify(const QString &text, const TypedText &status)
         if (!status.isEmpty()) setVerifyNote(status, m_userPaused);
         updateStatus();
     }
-    qCInfo(lcEngine).noquote() << m_rec.id << (firstRun ? "check after an unclean stop:" : "Verify File:") << valuesMarked(m_rec, m_partPath, text);   // [iss-10]
+    qCInfo(lcEngine).noquote() << m_rec.id << (firstRun ? checkFirstWhy() : "Verify File:") << valuesMarked(m_rec, m_partPath, text);   // [iss-10]
     persist(true);
     if (!firstRun) m_host->notice(this, text);
     m_host->sharingChanged();
@@ -8477,6 +8960,8 @@ void Download::sizeTrialOver()
 void Download::setRestartPending(bool on)
 {
     m_restartPending = on;
+    m_restartFrom610 = false;   // [del-611]
+    if (!on) m_restartNote.clear();
     persist(true);
     markDirty(true);
 }

@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ed3k_share.h"
 
+#include <QtCore/QRegularExpression>
+#include <QtCore/QSaveFile>
+
 #include <QtCore/QCoreApplication>
+#include <QtCore/QDataStream>
 #include <QtCore/QDateTime>
 #include <QtCore/QDir>
 #include <QtCore/QElapsedTimer>
@@ -36,8 +40,8 @@ constexpr int kMaxOutstanding = 16;
 } // namespace
 
 // ---------------------------------------------------------------- the trees of shared files
-ShareIndex::ShareIndex(LibraryAccess *lib, const QString &dir, QObject *parent)
-    : QObject(parent), m_lib(lib), m_dir(dir), m_stop(std::make_shared<std::atomic_bool>(false))
+ShareIndex::ShareIndex(LibraryAccess *lib, const QString &dir, const ProfileClock *clock, QObject *parent)
+    : QObject(parent), m_lib(lib), m_dir(dir), m_stop(std::make_shared<std::atomic_bool>(false)), m_clock(clock)
 {
     m_pool.setMaxThreadCount(2);
     m_hashPool.setMaxThreadCount(1);
@@ -46,6 +50,10 @@ ShareIndex::ShareIndex(LibraryAccess *lib, const QString &dir, QObject *parent)
     connect(&m_changeSoon, &QTimer::timeout, this, &ShareIndex::changed);
     if (m_lib) m_gate = m_lib->hashGate();
     QDir().mkpath(QDir(m_dir).filePath(QStringLiteral("trees")));
+    m_runClock.start();   // [audit-611]
+    m_sweepTimer.setInterval(s_sweepEveryMs);
+    connect(&m_sweepTimer, &QTimer::timeout, this, &ShareIndex::sweep);
+    m_sweepTimer.start();
     QFile f(QDir(m_dir).filePath(QStringLiteral("roots.txt")));
     if (!f.open(QIODevice::ReadOnly)) return;
     // review 2, Low 6: a root is 64 hex digits, nothing else (QByteArray::fromHex would skip what is not one); a torn
@@ -59,14 +67,133 @@ ShareIndex::ShareIndex(LibraryAccess *lib, const QString &dir, QObject *parent)
     while (!f.atEnd()) {
         const QByteArray line = f.readLine(512).trimmed();
         const QList<QByteArray> w = line.split(' ');
-        if (w.size() == 2 && !w[0].isEmpty() && hex(w[1])) m_roots.insert(w[0], QByteArray::fromHex(w[1]));
-        else if (!line.isEmpty()) ++skipped;
+        if (w.size() == 2 && !w[0].isEmpty() && hex(w[1])) {
+            if (m_roots.contains(w[0])) m_rewriteRoots = true;   // [audit-611] a line twice (forget() of 6.10)
+            m_roots.insert(w[0], QByteArray::fromHex(w[1]));
+        } else if (!line.isEmpty()) {
+            ++skipped;
+        }
     }
     if (skipped) qDebug("ed3k: %d lines of roots.txt skipped (not a size, a hash and a root)", skipped);
+    if (skipped) m_rewriteRoots = true;
+    f.close();
+    // [audit-611] when each root was listed; a root of 6.10 (no line here) counts as listed now
+    QFile sf(QDir(m_dir).filePath(QStringLiteral("roots-seen.txt")));
+    if (sf.open(QIODevice::ReadOnly))
+        while (!sf.atEnd()) {
+            const QList<QByteArray> w = sf.readLine(512).trimmed().split(' ');
+            if (w.size() == 3 && m_roots.contains(w[0])) m_seen.insert(w[0], {w[1].toLongLong(), w[2].toLongLong()});
+        }
+    const qint64 now = sweepNow();
+    // a time more than a day ahead was made by another clock (the wall clock of 6.11 before its review, a copied
+    // profile): its days start again
+    for (Seen &s : m_seen)
+        if (s.listedMs > now + ProfileClock::kFutureSlackMs) s.listedMs = now;
+    for (auto it = m_roots.cbegin(); it != m_roots.cend(); ++it)
+        if (!m_seen.contains(it.key())) m_seen.insert(it.key(), {now, 0});
+}
+
+qint64 ShareIndex::sweepNow() const { return (m_clock ? m_clock->now() : ProfileClock::wallMs()) + s_sweepClockShift; }
+
+qint64 ShareIndex::ageOf(qint64 stamp) const
+{
+    const qint64 now = sweepNow();
+    qint64 from = qMax(stamp, m_clock ? m_clock->floor() : 0);
+    if (from > now + ProfileClock::kFutureSlackMs) from = now;
+    return qMax<qint64>(0, now - from);
+}
+
+void ShareIndex::saveSeen() const
+{
+    QSaveFile f(QDir(m_dir).filePath(QStringLiteral("roots-seen.txt")));
+    if (!f.open(QIODevice::WriteOnly)) return;
+    for (auto it = m_seen.cbegin(); it != m_seen.cend(); ++it)
+        f.write(it.key() + ' ' + QByteArray::number(it->listedMs) + ' ' + QByteArray::number(it->unlistedRunMs) + '\n');
+    f.commit();
+}
+
+void ShareIndex::rewriteRoots() const
+{
+    QSaveFile f(QDir(m_dir).filePath(QStringLiteral("roots.txt")));
+    if (!f.open(QIODevice::WriteOnly)) return;
+    for (auto it = m_roots.cbegin(); it != m_roots.cend(); ++it) f.write(it.key() + ' ' + it.value().toHex() + '\n');
+    f.commit();
+}
+
+// [audit-611] see the header
+void ShareIndex::sweep()
+{
+    const qint64 ran = m_runClock.restart() + s_sweepRunExtraMs;
+    if (!m_lib || !m_lib->scanComplete()) {   // nothing is known to be gone: nothing goes, no time counts
+        if (m_rewriteRoots) {
+            rewriteRoots();
+            m_rewriteRoots = false;
+        }
+        saveSeen();
+        return;
+    }
+    QSet<QByteArray> away;
+    for (const SharedFile &f : m_lib->awayFiles())
+        if (const QByteArray k = keyOf(f); !k.isEmpty()) away.insert(k);
+    QSet<QByteArray> gone;
+    for (auto it = m_roots.cbegin(); it != m_roots.cend(); ++it) {
+        const QByteArray &k = it.key();
+        if (m_listedKeys.contains(k) || (m_busy && keyOf(m_reading) == k)) continue;
+        Seen &s = m_seen[k];
+        if (away.contains(k)) {
+            if (ageOf(s.listedMs) >= kAwayMs) gone.insert(k);
+            continue;
+        }
+        s.unlistedRunMs += ran;
+        if (s.unlistedRunMs >= kUnlistedRunMs) gone.insert(k);
+    }
+    qint64 bytes = 0;
+    if (!gone.isEmpty()) {
+        QSet<QByteArray> kept;   // roots another key still has (the same content under another hash)
+        for (auto it = m_roots.cbegin(); it != m_roots.cend(); ++it)
+            if (!gone.contains(it.key())) kept.insert(it.value());
+        for (const QByteArray &k : gone) {
+            const QByteArray root = m_roots.take(k);
+            m_seen.remove(k);
+            if (kept.contains(root) || m_files.contains(root)) continue;
+            m_trees.remove(root);
+            const QFileInfo tf(treeFile(root));
+            if (tf.exists()) {
+                bytes += tf.size();
+                QFile::remove(tf.absoluteFilePath());
+            }
+        }
+        m_forgotten += int(gone.size());
+        m_rewriteRoots = true;
+    }
+    // trees no line names (a stop between the tree and its line): once a run
+    int orphans = 0;
+    if (!m_orphansDone) {
+        m_orphansDone = true;
+        QSet<QString> named;
+        for (const QByteArray &r : std::as_const(m_roots)) named.insert(QString::fromLatin1(r.toHex()));
+        static const QRegularExpression hex64(QStringLiteral("^[0-9a-f]{64}$"));
+        const QDir td(QDir(m_dir).filePath(QStringLiteral("trees")));
+        for (const QFileInfo &fi : td.entryInfoList(QDir::Files)) {
+            if (!hex64.match(fi.fileName()).hasMatch() || named.contains(fi.fileName())) continue;
+            if (m_busy && fi.lastModified().msecsTo(QDateTime::currentDateTime()) < 60 * 1000) continue;   // being written
+            bytes += fi.size();
+            if (QFile::remove(fi.absoluteFilePath())) ++orphans;
+        }
+    }
+    if (m_rewriteRoots) {
+        rewriteRoots();
+        m_rewriteRoots = false;
+    }
+    saveSeen();
+    if (!gone.isEmpty() || orphans)
+        qInfo("ed3k: trees of files no longer shared removed: %d (and %d without a line), %lld KB freed", int(gone.size()), orphans,
+              bytes / 1024);
 }
 
 ShareIndex::~ShareIndex()
 {
+    saveSeen();   // [audit-611]
     *m_stop = true;
     if (m_gate) m_gate->cancel(*m_job);
     m_pool.clear();
@@ -91,6 +218,13 @@ void ShareIndex::setFiles(const QList<SharedFile> &files)
 {
     m_files.clear();
     m_queue.clear();
+    m_listedKeys.clear();   // [audit-611]
+    const qint64 now = sweepNow();
+    for (const SharedFile &f : files)
+        if (const QByteArray k = keyOf(f); !k.isEmpty() && f.size > 0) {
+            m_listedKeys.insert(k);
+            if (m_roots.contains(k)) m_seen[k] = {now, 0};
+        }
     bool reading = false;                                      // the file read now is still in the list
     for (const SharedFile &f : files) {
         const QByteArray key = keyOf(f);
@@ -227,6 +361,7 @@ void ShareIndex::next()
                 }
                 if (saved) {
                     self->m_roots.insert(keyOf(f), root);
+                    self->m_seen[keyOf(f)] = {self->sweepNow(), 0};   // [audit-611]
                     QFile r(QDir(self->m_dir).filePath(QStringLiteral("roots.txt")));
                     if (r.open(QIODevice::Append)) r.write(keyOf(f) + ' ' + root.toHex() + '\n');
                     self->m_files.insert(root, {root, f});
@@ -271,26 +406,149 @@ void ShareIndex::forget(const QByteArray &root)
 Publisher::Publisher(Node *n, ShareIndex *s, QObject *parent) : QObject(parent), m_node(n), m_share(s)
 {
     m_start = Node::now();
+    m_nodeId = n->id();
+    m_addr = addrKey();
     connect(&m_timer, &QTimer::timeout, this, &Publisher::tick);
     connect(s, &ShareIndex::changed, this, &Publisher::filesChanged);
     connect(n, &Node::addressChanged, this, &Publisher::addressChanged);
 }
 
+Publisher::~Publisher() { save(); }   // [small-611] at the end
+
+// [small-611] publish.dat, big-endian: "MXEP" u32 version=1, node ID, i64 written (Unix s);
+//   u32 n; n x { target, i64 storedAt, addr }; u32 k; k x { target, u8 part, i64 storedAt, i64 expires, u32 files }
+// then the BLAKE3 hash of all before it (a damaged or cut file is not there). Only what the storing nodes still hold
+static constexpr quint32 kPubMagic = 0x4D584550, kPubVersion = 1;
+
+void Publisher::setStateFile(const QString &path)
+{
+    m_stateFile = path;
+    load();
+}
+
+void Publisher::load()
+{
+    m_savedSources.clear();
+    m_savedWords.clear();
+    QFile f(m_stateFile);
+    if (m_stateFile.isEmpty() || !f.open(QIODevice::ReadOnly) || f.size() > 64 * 1024 * 1024) return;
+    const QByteArray all = f.readAll();
+    if (all.size() < 32) return;
+    const QByteArray body = all.left(all.size() - 32);
+    if (mx::hash::Blake3::hash(body) != all.right(32)) return;  // damaged or cut
+    QDataStream ds(body);
+    ds.setVersion(QDataStream::Qt_5_15);
+    quint32 magic = 0, version = 0, n = 0;
+    QByteArray node;
+    qint64 written = 0;
+    ds >> magic >> version >> node >> written;
+    const qint64 now = unixNow();
+    if (ds.status() != QDataStream::Ok || magic != kPubMagic || version != kPubVersion || node != m_nodeId || written > now + 600)
+        return;                                                // another node's, or from the future: not there
+    QHash<QByteArray, Saved> src, words;
+    ds >> n;
+    for (quint32 i = 0; i < n && ds.status() == QDataStream::Ok; ++i) {
+        QByteArray target, addr;
+        qint64 at = 0;
+        ds >> target >> at >> addr;
+        if (target.size() == 16 && at > 0 && at <= now + 600 && at + kSourceLifeSec > now) src.insert(target, {at, 0, addr, 0});
+    }
+    ds >> n;
+    for (quint32 i = 0; i < n && ds.status() == QDataStream::Ok; ++i) {
+        QByteArray target;
+        quint8 part = 0;
+        qint64 at = 0, expires = 0;
+        quint32 count = 0;
+        ds >> target >> part >> at >> expires >> count;
+        if (target.size() == 16 && at > 0 && at <= now + 600 && expires > now && expires <= now + kKeywordMaxLife + 3600)
+            words.insert(target + char(part), {at, expires, {}, int(count)});
+    }
+    if (ds.status() != QDataStream::Ok || !ds.atEnd()) return;
+    m_savedSources = src;
+    m_savedWords = words;
+    for (auto it = words.cbegin(); it != words.cend(); ++it) {   // 10.7: a replacing record signs a later `expires`
+        qint64 &e = m_targetFloor[it.key().left(16)];
+        e = qMax(e, it->expires);
+    }
+}
+
+void Publisher::save()
+{
+    if (m_stateFile.isEmpty() || !m_dirty) return;
+    const qint64 now = unixNow();
+    QByteArray body;
+    {
+        QDataStream ds(&body, QIODevice::WriteOnly);
+        ds.setVersion(QDataStream::Qt_5_15);
+        ds << kPubMagic << kPubVersion << m_nodeId << now;
+        QList<std::pair<QByteArray, Saved>> src, words;
+        for (const Item &i : std::as_const(m_sources))
+            if (i.storedAt > 0 && i.storedAt + kSourceLifeSec > now) src.append({i.target, {i.storedAt, 0, i.addr, 0}});
+        for (auto it = m_savedSources.cbegin(); it != m_savedSources.cend(); ++it)
+            if (it->storedAt + kSourceLifeSec > now) src.append({it.key(), *it});
+        for (const Item &i : std::as_const(m_words))
+            if (i.storedAt > 0 && i.expires > now) words.append({i.target + char(i.part), {i.storedAt, i.expires, {}, i.count}});
+        for (auto it = m_savedWords.cbegin(); it != m_savedWords.cend(); ++it)
+            if (it->expires > now) words.append({it.key(), *it});
+        ds << quint32(src.size());
+        for (const auto &[t, v] : std::as_const(src)) ds << t << v.storedAt << v.addr;
+        ds << quint32(words.size());
+        for (const auto &[t, v] : std::as_const(words))
+            ds << t.left(16) << quint8(t.size() > 16 ? quint8(t.at(16)) : 0) << v.storedAt << v.expires << quint32(v.count);
+    }
+    QDir().mkpath(QFileInfo(m_stateFile).absolutePath());
+    QSaveFile f(m_stateFile);
+    const QByteArray all = body + mx::hash::Blake3::hash(body);
+    if (!f.open(QIODevice::WriteOnly) || f.write(all) != all.size() || !f.commit()) return;
+    m_dirty = false;
+    m_lastSave = Node::now();
+}
+
+QByteArray Publisher::addrKey() const { return mx::hash::Blake3::hash(m_node->ownAddr().rec().encode()).left(16); }
+
 void Publisher::filesChanged()
 {
+    if (addrKey() != m_addr) addressChanged();                 // [small-611] the address the kept ones are held against
+    // [small-611] what we signed and that has ended is held nowhere: forgotten
+    for (QHash<QByteArray, qint64> *h : {&m_lastExpires, &m_targetExpires, &m_targetFloor})
+        for (auto it = h->begin(); it != h->end();) it = it.value() < unixNow() ? h->erase(it) : std::next(it);
     QHash<QByteArray, Item> had;
     for (const Item &i : std::as_const(m_sources)) had.insert(i.target, i);
     for (const Item &i : std::as_const(m_words)) had.insert(i.target + char(i.part), i);
+    int storedBefore = 0, takenNow = 0;                        // [small-611] items stored; taken from publish.dat now
+    for (const Item &i : std::as_const(had)) storedBefore += i.storedAt > 0;
     m_sources.clear();
     m_words.clear();
     QHash<QString, int> words;
     QHash<QByteArray, QStringList> wordsOf;
+    // [small-611] a file whose store was kept (publish.dat) keeps its deadline; the others of a start are spread, 20 s
+    // a file and 4 h at most (10.4 "Storing many source records" is about many files; "A new file is stored at once")
+    const qint64 nowMs = Node::now(), wall = unixNow();
+    const bool spreading = s_startSpread > 0 && nowMs < m_start + s_startSpread;
+    qint64 unsaved = 0;
+    if (spreading)
+        for (const SharedRoot &f : m_share->files()) {
+            const QByteArray target = fileTarget(f.root);
+            const auto h = had.constFind(target);
+            unsaved += h == had.cend() ? !m_savedSources.contains(target) : (h->spread && !h->storedAt);
+        }
+    const qint64 window = qMin(s_startSpread, unsaved * s_spreadEach);
     for (const SharedRoot &f : m_share->files()) {
         const QByteArray target = fileTarget(f.root);
         Item i = had.value(target);
-        if (!had.contains(target) && s_startSpread > 0 && Node::now() < m_start + s_startSpread) {
-            i.due = m_start + qint64(QRandomGenerator::global()->bounded(quint64(s_startSpread)));   // no burst
-            i.spread = true;
+        if (!had.contains(target)) {
+            if (const auto kept = m_savedSources.constFind(target); kept != m_savedSources.cend()) {
+                i.storedAt = kept->storedAt;                   // stored again 4 h after, less 10 min, as after a store
+                i.addr = kept->addr;
+                i.out = true;
+                i.due = nowMs + qMax<qint64>(0, kept->storedAt + 4 * 3600 - 600 - wall) * kSec;
+                if (m_node->ownEndpoint().isValid() && kept->addr != m_addr) i.due = nowMs;   // it names another address
+                m_savedSources.erase(kept);
+                ++takenNow;
+            } else if (spreading && window > 0) {
+                i.due = nowMs + qint64(QRandomGenerator::global()->bounded(quint64(window)));   // no burst
+                i.spread = true;
+            }
         }
         i.target = target;
         i.root = f.root;
@@ -301,10 +559,20 @@ void Publisher::filesChanged()
         for (const QString &w : l) ++words[w];
     }
     m_wordsOf = wordsOf;
-    for (auto it = words.cbegin(); it != words.cend(); ++it) {
+    for (auto it = words.cbegin(); it != words.cend(); ++it) {   // (keyword parts: below)
         const QByteArray target = keywordTarget(it.key());
         for (int part = 0; part * 256 < it.value() && part < 64; ++part) {
+            const bool fresh = !had.contains(target + char(part));
             Item i = had.value(target + char(part));
+            if (const auto kept = m_savedWords.constFind(target + char(part)); fresh && kept != m_savedWords.cend()) {
+                i.storedAt = kept->storedAt;                   // [small-611] stored again 2 h before its end (10.3)
+                i.expires = kept->expires;
+                i.count = kept->count;
+                i.due = nowMs + qMax<qint64>(0, kept->expires - kRestoreBeforeEnd - wall) * kSec;
+                if (kept->count != it.value()) i.due = qMin(i.due, nowMs + kMin);   // files came or went meanwhile
+                m_savedWords.erase(kept);
+                ++takenNow;
+            }
             const bool grown = !i.word.isEmpty() && i.root != QByteArray::number(it.value());
             i.target = target;
             i.part = part;
@@ -315,6 +583,19 @@ void Publisher::filesChanged()
         }
     }
     std::sort(m_sources.begin(), m_sources.end(), [](const Item &a, const Item &b) { return a.target < b.target; });
+    // [small-611] what was kept for a file or word that is not shared now goes (a folder switched off for ed3k, a
+    // file unshared while the program was off); not while the list is empty (before the library gave its files)
+    const bool dropped = !m_share->files().isEmpty() && (!m_savedSources.isEmpty() || !m_savedWords.isEmpty());
+    if (dropped) {
+        m_savedSources.clear();
+        m_savedWords.clear();
+    }
+    int storedNow = 0;
+    for (const QList<Item> *l : {&m_sources, &m_words})
+        for (const Item &x : *l) storedNow += x.storedAt > 0;
+    if (storedNow - takenNow < storedBefore || dropped) m_dirty = true;   // publish.dat holds less now
+    m_published = 0;
+    for (const Item &x : std::as_const(m_sources)) m_published += x.out;
     RecordStore *own = m_node->options().indexNode ? m_node->kad()->records() : nullptr;
     if (own) {                                                 // an index node finds its own files too
         const qint64 t = QDateTime::currentSecsSinceEpoch();
@@ -335,13 +616,19 @@ void Publisher::addressChanged()
     // every source record names our address: store them again, at once the first time, then at most
     // every 10 minutes, doubling up to 4 hours
     const qint64 t = Node::now();
-    m_addressSince = unixNow();                                // the records stored before name the old address
+    // [small-611] only the records that name another address than ours now (also those of the last run); not while
+    // we know no address of ours (the first moments of a start)
+    m_addr = addrKey();
+    if (!m_node->ownEndpoint().isValid()) return;
+    bool other = false;
+    for (const Item &i : std::as_const(m_sources)) other = other || (i.storedAt > 0 && i.addr != m_addr);
+    if (!other) return;
     if (m_lastRestore && t - m_lastRestore > 4 * kHour) m_restoreWait = 0;
     const qint64 at = qMax(t, m_lastRestore + m_restoreWait);
     m_restoreWait = qBound(10 * kMin, m_restoreWait * 2, 4 * kHour);
     m_lastRestore = at;
     for (Item &i : m_sources)
-        if (!i.spread) i.due = qMin(i.due, at);               // the first deadlines of a start stay spread
+        if (!i.spread && (!i.storedAt || i.addr != m_addr)) i.due = qMin(i.due, at);   // the first deadlines of a start stay spread
 }
 
 qint64 Publisher::unixNow() { return QDateTime::currentSecsSinceEpoch() + s_clockShift; }
@@ -359,7 +646,7 @@ Publisher::SourceRecord Publisher::sourceRecord(const QByteArray &root) const
         if (i.root != root) continue;
         SourceRecord r;
         r.known = true;
-        r.stored = i.storedAt > 0 && i.storedAt >= m_addressSince && unixNow() < i.storedAt + kSourceLifeSec;
+        r.stored = i.storedAt > 0 && i.addr == m_addr && unixNow() < i.storedAt + kSourceLifeSec;   // [small-611] our address
         r.storedAt = i.storedAt;
         r.due = i.due;
         r.spread = i.spread;
@@ -403,7 +690,18 @@ SignedMsg Publisher::recordFor(const QByteArray &root, const QByteArray &target)
         const SharedRoot &f = *found;
         RecordMsg r;
         const qint64 now = unixNow();
-        r.expires = quint64(now + signedLifeAt(now));        // 24 h, from 2026-12-20 7 days (10.3)
+        qint64 expires = now + signedLifeAt(now);              // 24 h, from 2026-12-20 7 days (10.3)
+        // [small-611] 10.7 (spec 4e0a596): a record that replaces our own one is newer only with a later `expires`:
+        // two signings in one second, or the clock set back, sign the last one + 1 s; not further than an hour past
+        // the lifetime (a storing node's bound): a clock set back by more, or 7 days back to 24 h, signs as now (the
+        // later record held stays valid until its own end)
+        qint64 &last = m_lastExpires[target + f.root];
+        last = qMax(last, m_targetFloor.value(target));        // also what the last run signed there (publish.dat)
+        if (last >= expires && last + 1 <= expires + 3600) expires = last + 1;
+        last = expires;
+        qint64 &mostThere = m_targetExpires[target];
+        mostThere = qMax(mostThere, expires);
+        r.expires = quint64(expires);
         r.file.emplace();
         r.file->root = f.root;
         r.file->size = quint64(f.file.size);
@@ -420,26 +718,33 @@ SignedMsg Publisher::recordFor(const QByteArray &root, const QByteArray &target)
     return {};
 }
 
+// [small-611] at most 3 lookups at a time and one new a second; a keyword never before a source that is due
 void Publisher::tick()
 {
-    if (m_busy || !m_node->kad()->canStore()) return;
+    if (addrKey() != m_addr) addressChanged();                 // [small-611] also a change the node does not signal
+    if (m_dirty && Node::now() - m_lastSave >= kMin) save();
+    if (m_running >= kMaxLookups || !m_node->kad()->canStore()) return;
     const qint64 t = Node::now();
     const auto first = [t](const QList<Item> &l) {
         int best = -1;
         for (int i = 0; i < l.size(); ++i)
-            if (l[i].due <= t && (best < 0 || l[i].due < l[best].due)) best = i;
+            if (!l[i].running && l[i].due <= t && (best < 0 || l[i].due < l[best].due)) best = i;
         return best;
     };
-    const int s = m_node->sourceReachable() ? first(m_sources) : -1, w = first(m_words);
-    if (s >= 0 && (w < 0 || m_sources[s].due <= m_words[w].due)) storeSource(s);
-    else if (w >= 0) storeKeyword(w);
+    const int s = m_node->sourceReachable() ? first(m_sources) : -1;
+    if (s >= 0) return storeSource(s);
+    if (const int w = first(m_words); w >= 0) storeKeyword(w);
 }
 
 void Publisher::storeSource(int i)
 {
-    m_busy = true;
+    m_mostRunning = qMax(m_mostRunning, ++m_running);
+    ++m_lookups;
+    ++m_sourceLookups;
     m_sources[i].spread = false;
+    m_sources[i].running = true;
     const QByteArray target = m_sources[i].target;
+    const QByteArray addr = addrKey();                         // [small-611] the address this record names
     KadRequestMsg op;
     op.target = target;
     op.kind = int(Kind::Source);
@@ -447,12 +752,16 @@ void Publisher::storeSource(int i)
     op.store->source = m_node->ownAddr().rec();
     const SharedRoot *f = m_share->find(m_sources[i].root);
     if (f && f->file.name.toUtf8().size() <= 255) op.store->fileNames << f->file.name;
-    const auto done = [this](const QByteArray &t, bool ok) {
+    const auto done = [this, addr](const QByteArray &t, bool ok) {
         for (Item &x : m_sources) {
             if (x.target != t) continue;
             x.due = Node::now() + (ok ? 4 * kHour - 10 * kMin : 10 * kMin);
             x.out = x.out || ok;
-            if (ok) x.storedAt = unixNow();
+            if (ok) {
+                x.storedAt = unixNow();
+                x.addr = addr;
+                m_dirty = true;
+            }
         }
         m_published = 0;
         for (const Item &x : std::as_const(m_sources)) m_published += x.out;
@@ -461,7 +770,9 @@ void Publisher::storeSource(int i)
     const QPointer<Publisher> self(this);
     m_node->kad()->lookup(op, {}, [this, self, op, target, done](const Kad::Result &r) {
         if (!self) return;
-        m_busy = false;
+        --m_running;
+        for (Item &x : m_sources)
+            if (x.target == target) x.running = false;
         // stored once a responsible node answered other than BUSY or DECLINED, REJECTED and OLDER included, or
         // 4 distinct nodes declined it (10.4 "Deadline"); else (no answer, BUSY only, fewer declining) again in 10 min
         done(target, r.settled());
@@ -481,7 +792,7 @@ void Publisher::storeSource(int i)
         const qint64 soon = Node::now() + 2 * kHour;
         while (more.store->fileNames.size() < 1) more.store->fileNames << QString();
         for (const Item &x : std::as_const(m_sources)) {
-            if (x.target == target || x.due > soon || more.store->also.size() >= 256 * 16) continue;
+            if (x.target == target || x.running || x.due > soon || more.store->also.size() >= 256 * 16) continue;
             if (!onlyIndex && !(distance(x.target, target) < furthest)) continue;
             more.store->also += x.target;
             const SharedRoot *g = m_share->find(x.root);
@@ -521,20 +832,30 @@ void Publisher::storeKeyword(int i)
         m_words[i].due = Node::now() + 20 * kHour;
         return;
     }
-    m_busy = true;
+    m_mostRunning = qMax(m_mostRunning, ++m_running);
+    ++m_lookups;
+    m_words[i].running = true;
     const QString word = m_words[i].word;
     // on Kad at level 0 only (10.8); at the index node by each file's level there (11, keyword-load.md 3)
     const QPointer<Publisher> self(this);                     // [hot-603] as in storeSource()
     m_node->kad()->lookup(op, {}, [this, self, target, part, word](const Kad::Result &r) {
         if (!self) return;
         const auto finish = [this, target, part](bool counted) {
-            m_busy = false;
-            for (Item &x : m_words)
+            --m_running;
+            for (Item &x : m_words) {
+                if (x.target != target || x.part != part) continue;
+                x.running = false;
                 // judged over the nodes not answering BUSY, DECLINED or REJECTED; none: again in 10 min (10.3
                 // "Publisher")
                 // again 2 h before the records end (10.3 "7-day switch": 22 h, from 2026-12-20 7 days less 2 h)
-                if (x.target == target && x.part == part)
-                    x.due = Node::now() + (counted ? (signedLifeAt(unixNow()) - kRestoreBeforeEnd) * 1000 : 10 * kMin);
+                x.due = Node::now() + (counted ? (signedLifeAt(unixNow()) - kRestoreBeforeEnd) * 1000 : 10 * kMin);
+                if (counted) {                                 // [small-611] kept in publish.dat
+                    x.storedAt = unixNow();
+                    x.expires = m_targetExpires.value(target, unixNow() + signedLifeAt(unixNow()));
+                    x.count = x.root.toInt();
+                    m_dirty = true;
+                }
+            }
         };
         // keyword-load.md 3: counted are STORED, OLDER and FULL; 4 distinct nodes answering DECLINED or REJECTED
         // settle it too (next refresh); otherwise again in 10 min. REJECTED counts no more than that here, unlike
@@ -628,6 +949,30 @@ Uploads::Uploads(Node *n, ShareIndex *s, const PluginContext &ctx, QObject *pare
     connect(&m_timer, &QTimer::timeout, this, &Uploads::tick);
     m_timer.start(1000);
     if (ctx.uploadSlots) connect(ctx.uploadSlots, &UploadSlots::slotsFreed, this, &Uploads::promote);
+    if (s) connect(s, &ShareIndex::changed, this, &Uploads::sharesChanged);   // [net-611]
+}
+
+// [net-611] a file that left the list (unshared, or its folder switched off for ed3k): its uploads, running or queued,
+// end now with the reason, as on the other networks (before, at the downloader's next request: "Protocol error"). The
+// downloader is told DENIED: while one of its HashRequests is unanswered a bare NOT_FOUND would not close (12.1)
+void Uploads::sharesChanged()
+{
+    QList<QByteArray> gone;
+    for (auto it = m_ups.cbegin(); it != m_ups.cend(); ++it)
+        if (!it->root.isEmpty() && !m_share->find(it->root)) gone << it.key();
+    for (const QByteArray &peer : std::as_const(gone)) {
+        Up *u = of(peer);
+        if (!u) continue;
+        const TypedText why = goneText(*u);
+        if (u->x && u->x->stream()) u->x->error(Err::Denied);
+        drop(peer, why, true);
+    }
+}
+
+TypedText Uploads::goneText(const Up &u) const
+{
+    return m_ctx.library && m_ctx.library->offHere(u.hashes) ? MX_TT("Stopped: its folder is switched off for this network")
+                                                              : MX_TT("No longer shared");
 }
 
 Uploads::~Uploads() { stopAll(); }
@@ -706,6 +1051,7 @@ void Uploads::accept(Exchange *x, QuicConn *c, const QByteArray &body)
     u->x = x;
     u->c = c;
     u->root = m.root;
+    if (const SharedRoot *sr = m_share->find(m.root)) u->hashes = sr->file.hashes;
     u->want.clear();
     u->block.clear();
     u->sentAt.clear();
@@ -825,7 +1171,10 @@ void Uploads::message(const QByteArray &peer)
         const SharedRoot *f = m_share->find(u->root);
         // no longer shared: DENIED, not NOT_FOUND, which answering a HashRequest would not close the stream (12.1,
         // spec 334c62b: while one is unanswered, never a bare NOT_FOUND or BUSY that closes)
-        if (!f) return refuse(Err::Denied);
+        if (!f) {   // [net-611] with its reason, not "Protocol error"
+            u->x->error(Err::Denied);
+            return drop(peer, goneText(*u), true);
+        }
         const qint64 size = f->file.size;
         switch (Msg(type)) {
         case Msg::FileRequest: {
@@ -930,7 +1279,7 @@ void Uploads::pump(const QByteArray &peer)
         if (u->block.isEmpty()) {
             if (u->want.isEmpty() || u->reading) return;
             const SharedRoot *f = m_share->find(u->root);
-            if (!f) return drop(peer, MX_TT("No longer shared"));
+            if (!f) return drop(peer, goneText(*u));   // [net-611] (or its folder is switched off for ed3k)
             // the disk is read away from the main thread; the block comes back as it is sent
             const auto w = u->want.takeFirst();
             if (!held(u->root, w.first)) {                      // its piece became unreadable meanwhile: told now

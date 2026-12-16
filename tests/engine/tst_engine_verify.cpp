@@ -13,7 +13,7 @@
 //  * only a whole-file checksum: block hashes from a source locate the damage; none: honest answer;
 //  * no checksum at all: honest answer;
 //  * Restart Download on a paused, a running, an errored and a finished download and on a bundle:
-//    every byte fetched again, the old data in the (test) trash, the options kept;
+//    every byte fetched again, the old data deleted for good ([del-611] nothing in the test trash), the options kept;
 //  * a program restart in the middle of a check and in the middle of a repair; Pause during a check.
 #include <QtCore/QCborValue>
 #include <QtCore/QDir>
@@ -474,18 +474,24 @@ void TstEngineVerify::restartDownloads()
         QCOMPARE(t.autoFindSourcesMin, 25);
     }
     QTRY_VERIFY_WITH_TIMEOUT(notices.size() >= 4, 10000);
-    // the old data is in the trash: the finished file and the partial files
-    QTRY_VERIFY_WITH_TIMEOUT(trashed().size() >= trashBefore.size() + 3, 5000);
+    // [del-611] the old data is deleted for good (the finished file and the partial files), nothing goes to the trash
+    const auto forGood = [&] {
+        int n = 0;
+        for (const QList<QVariant> &x : std::as_const(notices)) n += x.at(1).toString().contains(QLatin1String("deleted for good")) ? 1 : 0;
+        return n;
+    };
+    QTRY_VERIFY_WITH_TIMEOUT(forGood() >= 3, 5000);
+    QCOMPARE(trashed(), trashBefore);
     for (const Case &k : std::as_const(cases)) {
         QVERIFY2(env.waitDone(k.id, 90000), qPrintable(k.name + QLatin1Char(' ') + env.info(k.id).statusText));
         QCOMPARE(readFile(env.info(k.id).savePath), k.data);
         // every byte fetched again (nothing of the old data was reused)
         QVERIFY2(http->served(k.uri) - servedBefore.value(k.uri) >= k.data.size(), qPrintable(k.name));
     }
-    QCOMPARE(env.info(cases[3].id).savePath, finishedPath);   // the old one went to the trash: no "(1)"
+    QCOMPARE(env.info(cases[3].id).savePath, finishedPath);   // the old one was deleted: no "(1)"
 }
 
-// ---- Restart Download of a torrent bundle (fake swarm): its own files to the trash, all pieces again
+// ---- Restart Download of a torrent bundle (fake swarm): its own files deleted for good, all pieces again
 
 void TstEngineVerify::restartTorrentBundle()
 {
@@ -509,8 +515,10 @@ void TstEngineVerify::restartTorrentBundle()
     const int firstRound = int(pieces.size());
     pieces.clear();
     const QStringList trashBefore = trashed();
+    QSignalSpy notices(env.engine.get(), &TransferService::downloadNotice);
     QVERIFY(env.engine->restartDownload(id));
-    QTRY_VERIFY_WITH_TIMEOUT(trashed().size() > trashBefore.size(), 10000);
+    QTRY_VERIFY_WITH_TIMEOUT(!notices.isEmpty() && notices.last().at(1).toString().contains(QLatin1String("deleted for good")), 10000);
+    QCOMPARE(trashed(), trashBefore);   // [del-611]
     QVERIFY(env.waitDone(id, 30000));
     QCOMPARE(int(pieces.size()), firstRound);   // every wanted piece again
     QCOMPARE(readFile(dir + QStringLiteral("/one.bin")), a);

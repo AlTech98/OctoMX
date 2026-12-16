@@ -59,9 +59,10 @@ void UploadSession::cancel()
     closeNow();
 }
 
-void UploadSession::stopNotShared()
+void UploadSession::stopNotShared(bool folderOff)
 {
-    endUpload(mx::TransferState::Error, MX_TT("Stopped: the file is no longer shared"));
+    endUpload(mx::TransferState::Error, folderOff ? MX_TT("Stopped: its folder is switched off for this network")
+                                                  : MX_TT("Stopped: the file is no longer shared"));
     closeNow();
 }
 

@@ -395,7 +395,7 @@ void Fonts::attach(mx::Settings *s)
         for (const char *key : {"ui/fontNormal", "ui/fontDynamic", "ui/fontLarge"})
             if (const QString v = m_settings->value(QLatin1String(key)).toString();
                 v != m_settings->defaultValue(QLatin1String(key)).toString())
-                qInfo("octomx: %s is %s (chosen in Settings, Appearance)", key, qPrintable(v));
+                qInfo("octomx: %s is %s (chosen in Settings, Appearance)", key, qUtf8Printable(v));
 }
 
 void Fonts::reload()

@@ -872,16 +872,16 @@ private slots:
         // [lang-1] a text shown and logged (mx/log_text.h): Sentence(MX_TR(...)), the shown form is the template
         // with plain values and translates; the logged form marks the user's values and is never shown
         const QString name = QStringLiteral("Zibble \u00abcut\u00bb quinvex.mkv");
-        const mx::Sentence first = mx::Sentence(MX_TR("'%1' starts again from zero: its old data went to the %2."))
-                                       .user(name).arg(MX_TR("Recycle Bin"));
+        // [del-611] a text of 6.11 (nothing goes to the Recycle Bin any more)
+        const mx::Sentence first = mx::Sentence(MX_TR("'%1' starts again from zero: its old data was deleted for good.")).user(name);
         const mx::Sentence both = mx::Sentence(MX_TR("%1 Could not be removed and stays on the disk: %2 (%3)."))
                                       .both(programText(first.shown()), first.logged())
                                       .user(QStringLiteral("/data/x \u00bb y.part"))
                                       .both(maybeProgramText(QStringLiteral("Permission denied")), QStringLiteral("Permission denied"));
         QVERIFY(!both.shown().contains(QStringLiteral("\u00ab\u00ab")) && both.logged().contains(QStringLiteral("\u00ab\u00ab")));
         const QString shown = coreText(both.shown());
-        const QString inner = QCoreApplication::translate("CoreText", "'%1' starts again from zero: its old data went to the %2.")
-                                  .arg(name, QCoreApplication::translate("CoreText", "Recycle Bin"));
+        const QString inner = QCoreApplication::translate("CoreText", "'%1' starts again from zero: its old data was deleted for good.")
+                                  .arg(name);
         QCOMPARE(shown, QCoreApplication::translate("CoreText", "%1 Could not be removed and stays on the disk: %2 (%3).")
                             .arg(inner, QStringLiteral("/data/x \u00bb y.part"), QStringLiteral("Permission denied")));
         QVERIFY2(shown.contains(QStringLiteral("riparte da zero")), qPrintable(shown));

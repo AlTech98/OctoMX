@@ -73,6 +73,12 @@ public:
     using FileSource = std::function<QList<mx::PublishInfo>(const QString &path)>;
     using FolderSource = std::function<QList<mx::PublishTotals>(const QString &folder)>;
     void setPublishSource(FileSource file, FolderSource folder);
+    // [net-611] a folder row's Path text and the tool tip lines of the networks switched off for it (the page gives
+    // them: SharedNets); netMarksChanged() when the choices changed
+    using NetText = std::function<QString(const QString &dirKey, const QString &shown)>;
+    using NetTip = std::function<QString(const QString &dirKey)>;
+    void setNetMarks(NetText text, NetTip tip) { m_netText = std::move(text); m_netTip = std::move(tip); }
+    void netMarksChanged();
     static constexpr int kPublishFreshMs = 5000;
     static constexpr int kPublishStep = 250;
     QList<mx::PublishInfo> publishOf(const QString &path) const;      // cached, asked again when older
@@ -113,6 +119,8 @@ private:
     QHash<QString, int> m_rowOfDir;
     QHash<QString, int> m_fileOfPath;
     QStringList m_roots;      // dir keys of the shared roots
+    NetText m_netText;        // [net-611]
+    NetTip m_netTip;
     qint64 m_total = 0;
     int m_hashed = 0;
 };

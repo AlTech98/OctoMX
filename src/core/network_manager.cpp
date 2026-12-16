@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "core/network_manager.h"
+#include "core/net_library.h"   // [net-611]
 #include "core/log.h"
 #include "core/pinger.h"
 #include "core/server_list.h"
@@ -144,8 +145,9 @@ void NetworkManager::initPlugins(const QString &profileDir, LibraryAccess *libra
     for (NetworkPlugin *p : std::as_const(m_plugins)) {
         PluginContext ctx;
         ctx.i2p = m_i2p;
+        ctx.profileClock = m_clock;   // [audit-611]
         ctx.settings = m_settings;
-        ctx.library = library;
+        ctx.library = viewFor(p->net(), library);   // [net-611] gate G2
         ctx.limiter = limiter;
         ctx.uploadSlots = m_uploadSlots;   // [net-3] one total over the queued-upload networks
         ctx.profileDir = profileDir;
@@ -242,7 +244,33 @@ void NetworkManager::setSharedFiles(const QList<SharedFile> &files)
     m_haveShared = true;
     if (!m_inited) return;
     for (NetworkPlugin *p : std::as_const(m_plugins))
-        if (p->capabilities() & NetworkPlugin::CanServe) p->setSharedFiles(files);
+        if (p->capabilities() & NetworkPlugin::CanServe) p->setSharedFiles(filesFor(p->net(), files));   // [net-611] G1
+}
+
+// [net-611] gate G1: a network never holds a file of a folder switched off for it. Without such a folder (the common
+// case) the list itself, no copy
+QList<SharedFile> NetworkManager::filesFor(Net n, const QList<SharedFile> &files)
+{
+    const quint32 deny = FolderNets::bit(n);
+    quint32 any = 0;
+    for (const SharedFile &f : files) any |= f.netsOff;
+    if (!(any & deny)) return files;
+    QList<SharedFile> out;
+    out.reserve(files.size());
+    for (const SharedFile &f : files)
+        if (!(f.netsOff & deny)) out << f;
+    return out;
+}
+
+// [net-611] gate G2: each network reads the library through a view that refuses what is switched off for it
+LibraryAccess *NetworkManager::viewFor(Net n, LibraryAccess *library)
+{
+    auto *lib = dynamic_cast<Library *>(library);
+    const quint32 deny = FolderNets::bit(n);
+    if (!lib || !deny) return library;   // a test's own library, or a network that offers no files
+    auto &v = m_views[deny];
+    if (!v) v = std::make_unique<NetLibrary>(lib, n);
+    return v.get();
 }
 
 void NetworkManager::startPlugin(NetworkPlugin *p)

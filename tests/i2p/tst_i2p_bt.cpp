@@ -6,12 +6,15 @@
 #include "net_record.h"
 
 #include "bt_plugin_impl.h"
+#include "mx/folder_nets.h"
 #include "mx/i2p.h"
 
 #include <QtCore/QElapsedTimer>
 #include <QtCore/QUrlQuery>
 #include <QtTest/QSignalSpy>
 
+#include <libtorrent/bencode.hpp>
+#include <libtorrent/create_torrent.hpp>
 #include <libtorrent/load_torrent.hpp>
 #include <libtorrent/torrent_info.hpp>
 
@@ -33,6 +36,48 @@ struct Canary {
     int port() const { return server.serverPort(); }
     QString url(const QString &path) const { return QStringLiteral("http://127.0.0.1:%1/%2").arg(port()).arg(path); }
 };
+
+// [net-611] the library as the plugin sees it: the folders switched off
+class FakeLibrary : public mx::LibraryAccess {
+public:
+    mx::FolderNets nets;
+    QList<mx::SharedFile> sharedFiles() const override { return {}; }
+    bool findByHash(const mx::FileHashes &, mx::SharedFile *) const override { return false; }
+    QByteArray read(const mx::FileHashes &, qint64, qint64) override { return {}; }
+    QList<QByteArray> ed2kPartHashes(const mx::FileHashes &) const override { return {}; }
+    mx::FolderNets folderNets() const override { return nets; }
+};
+
+QList<mx::SharedFile> sharedList(const QStringList &paths)
+{
+    QList<mx::SharedFile> l;
+    for (const QString &p : paths) {
+        mx::SharedFile s;
+        s.path = QFileInfo(p).absoluteFilePath();
+        s.name = QFileInfo(p).fileName();
+        s.size = QFileInfo(p).size();
+        l << s;
+    }
+    return l;
+}
+
+QByteArray privateTorrent(const QString &file, int pieceSize)
+{
+    lt::create_torrent ct(mxtest::torrentFiles(QDir::toNativeSeparators(file).toStdString()), pieceSize, lt::create_torrent::v1_only);
+    ct.set_priv(true);
+    lt::set_piece_hashes(ct, QDir::toNativeSeparators(QFileInfo(file).absolutePath()).toStdString());
+    std::vector<char> out;
+    lt::bencode(std::back_inserter(out), ct.generate());
+    return QByteArray(out.data(), int(out.size()));
+}
+
+bool announcedStopped(const FakeSam &sam)
+{
+    for (const QUrl &u : sam.announces())
+        if (QUrlQuery(u).queryItemValue(QStringLiteral("event")) == QLatin1String("stopped"))
+            return true;
+    return false;
+}
 
 struct I2pNode : Node {
     std::unique_ptr<mx::I2p> i2p;
@@ -516,6 +561,94 @@ private slots:
 
     // [iss-1] issue 23: libtorrent's I2P peer exchange runs in the hidden session: three users of a torrent only over
     // I2P offer i2p_pex in their extension handshakes and send each other the peers they are connected to
+    // [net-611] the torrents "only over I2P" follow the shared list and the folders switched off, as the open ones:
+    // without its row it stays while its file is shared (the session gets the list when it is made, too); unshared,
+    // its torrent stops (the tracker inside I2P hears "stopped"), shared again it seeds; the folder switched off for
+    // BitTorrent holds it with the words that name it.
+    // Nothing of it reaches anything but the router, and the library is not seeded there (6.10 gave that session no
+    // list at all: unsharing did not stop its torrents)
+    void onlyFollowsTheSharedList()
+    {
+        FakeSam sam;
+        const QString dir = freshDir(QStringLiteral("i2p-shared"));
+        const QString file = dir + QStringLiteral("/seed/only-shared.bin");
+        makeFile(file, 300000, 31);
+        const QString other = dir + QStringLiteral("/seed/library-only.bin");   // shared, from no torrent
+        makeFile(other, 70000, 32);
+        const QByteArray torrent = makeTorrent(file, 32768);
+        const QString id = infoHashOf(torrent);
+        FakeLibrary lib;
+        I2pNode a(dir + QStringLiteral("/a"), sam.address());
+        a.library = &lib;
+        a.up({sam.tracker()});
+        QTRY_VERIFY(a.i2p->ready());
+        const QList<mx::SharedFile> list = sharedList({file, other});
+        a.plugin->setSharedFiles(list);   // before the I2P session is there: it gets the list when it is made
+        QString err;
+        QCOMPARE(a.be->addTorrentI2p(QString(), torrent, dir + QStringLiteral("/seed"), false, {}, mx::I2pMode::Only, &err), id);
+        QTRY_VERIFY_WITH_TIMEOUT(a.snap(id).finished && a.snap(id).hasMetadata, 30000);
+        QTRY_VERIFY_WITH_TIMEOUT(!sam.announces().isEmpty(), 20000);
+        QTest::qWait(1500);
+        QVERIFY(!a.snap(id).paused);
+        // without its row: kept while its file is shared (the I2P session has the list it was made with)
+        QVERIFY(a.be->keepWithoutRow(id));
+        QTRY_VERIFY_WITH_TIMEOUT(a.snap(id).noRow, 10000);
+        // the open session seeds the library: the other file, in the open session only; none for the torrent's file
+        a.settings.setValue(QString(mx::keys::bt::SeedLibrary), true);
+        QTRY_VERIFY_WITH_TIMEOUT(a.seeded.contains(QFileInfo(other).canonicalFilePath()) || a.seeded.contains(QFileInfo(other).absoluteFilePath()), 30000);
+        QTest::qWait(1500);
+        QCOMPARE(a.be->torrents().size(), 2);
+        for (const QString &t : a.be->torrents())
+            QCOMPARE(a.snap(t).i2pMode, t == id ? 2 : 0);
+        netrecord::clear();
+
+        // unshared: it stops, the tracker inside I2P hears it
+        a.plugin->setSharedFiles(sharedList({other}));
+        QTRY_VERIFY_WITH_TIMEOUT(a.snap(id).paused, 15000);
+        QVERIFY2(a.snap(id).notSeeding.contains(QStringLiteral("no longer shared")), qPrintable(a.snap(id).notSeeding));
+        QTRY_VERIFY_WITH_TIMEOUT(announcedStopped(sam), 20000);
+        a.plugin->setSharedFiles(list);
+        QTRY_VERIFY_WITH_TIMEOUT(!a.snap(id).paused, 15000);
+
+        // its folder switched off for BitTorrent
+        QVERIFY(lib.nets.set(QFileInfo(dir + QStringLiteral("/seed")).absoluteFilePath(), mx::Net::BitTorrent, false));
+        a.plugin->setSharedFiles(list);   // (the core would leave it out of the list too)
+        QTRY_VERIFY_WITH_TIMEOUT(a.snap(id).paused, 15000);
+        QVERIFY2(a.snap(id).notSeeding.contains(QStringLiteral("switched off for BitTorrent")), qPrintable(a.snap(id).notSeeding));
+        QVERIFY(lib.nets.set(QFileInfo(dir + QStringLiteral("/seed")).absoluteFilePath(), mx::Net::BitTorrent, true));
+        a.plugin->setSharedFiles(list);
+        QTRY_VERIFY_WITH_TIMEOUT(!a.snap(id).paused, 15000);
+        QVERIFY(a.snap(id).noRow);
+#ifdef MX_NET_RECORD
+        const QStringList talked = netrecord::except({sam.port()});
+        QVERIFY2(talked.isEmpty(), qPrintable(QStringLiteral("also talked to: ") + talked.join(QStringLiteral(", "))));
+#endif
+    }
+
+    // [net-611] a private torrent only over I2P whose row is removed with its files kept: its file is never offered with
+    // a torrent of OctoMX in the open session (seed-611's rule for private torrents, across the two sessions)
+    void privateOnlyFileNeverSeededOpenly()
+    {
+        FakeSam sam;
+        const QString dir = freshDir(QStringLiteral("i2p-private"));
+        const QString file = dir + QStringLiteral("/seed/only-private.bin");
+        makeFile(file, 200000, 41);
+        const QByteArray torrent = privateTorrent(file, 32768);
+        const QString id = infoHashOf(torrent);
+        I2pNode a(dir + QStringLiteral("/a"), sam.address());
+        a.settings.setValue(QString(mx::keys::bt::SeedLibrary), true);
+        a.up({sam.tracker()});
+        QTRY_VERIFY(a.i2p->ready());
+        QString err;
+        QCOMPARE(a.be->addTorrentI2p(QString(), torrent, dir + QStringLiteral("/seed"), false, {}, mx::I2pMode::Only, &err), id);
+        QTRY_VERIFY_WITH_TIMEOUT(a.snap(id).finished && a.snap(id).hasMetadata, 30000);
+        a.be->removeTorrent(id, false);   // the row goes, its file stays
+        QTRY_VERIFY_WITH_TIMEOUT(!a.be->torrents().contains(id), 15000);
+        a.plugin->setSharedFiles(sharedList({file}));
+        QTest::qWait(4000);
+        QVERIFY2(a.seeded.isEmpty() && a.be->torrents().isEmpty(), qPrintable(a.be->torrents().join(QLatin1Char(','))));
+    }
+
     void i2pPexRuns()
     {
         FakeSam sam;

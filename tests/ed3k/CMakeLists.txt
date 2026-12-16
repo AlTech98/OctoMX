@@ -43,6 +43,10 @@ add_executable(tst_ed3k_queue tst_ed3k_queue.cpp ed3k_test_util.h ed3k_fake_up.h
 target_link_libraries(tst_ed3k_queue PRIVATE mxnet_ed3k mxui Qt6::Test Qt6::Network)
 add_test(NAME ed3k_queue COMMAND tst_ed3k_queue)
 set_tests_properties(ed3k_queue PROPERTIES TIMEOUT 600)
+# [audit-611] the BLAKE3 trees of files no longer shared, and what 6.10 left in roots.txt
+add_executable(tst_ed3k_sweep tst_ed3k_sweep.cpp ed3k_test_util.h)
+target_link_libraries(tst_ed3k_sweep PRIVATE mxnet_ed3k Qt6::Test Qt6::Network)
+add_test(NAME ed3k_sweep COMMAND tst_ed3k_sweep)
 
 if(TARGET mxcore)
     find_package(OpenSSL REQUIRED)
@@ -50,6 +54,12 @@ if(TARGET mxcore)
     add_executable(tst_ed3k_join tst_ed3k_join.cpp ed3k_test_util.h)
     target_link_libraries(tst_ed3k_join PRIVATE mxnet_ed3k mxnet_ed2k mxcore Qt6::Test Qt6::Network OpenSSL::SSL OpenSSL::Crypto)
     add_test(NAME ed3k_join COMMAND tst_ed3k_join)
+    # [small-611] publish.dat: a start stores only what ended (SimpleSettings: mxcore)
+    add_executable(tst_ed3k_publish tst_ed3k_publish.cpp ed3k_test_util.h)
+    target_link_libraries(tst_ed3k_publish PRIVATE mxnet_ed3k mxcore Qt6::Test Qt6::Network)
+    add_test(NAME ed3k_publish COMMAND tst_ed3k_publish)
+    set_tests_properties(ed3k_publish PROPERTIES TIMEOUT 600
+        ENVIRONMENT "MX_PORT_MAPPING=0;QT_QPA_PLATFORM=offscreen;HOME=${CMAKE_BINARY_DIR}/test-home;XDG_CONFIG_HOME=${CMAKE_BINARY_DIR}/test-home/.config;XDG_DATA_HOME=${CMAKE_BINARY_DIR}/test-home/.local/share")
     set_tests_properties(ed3k_join PROPERTIES TIMEOUT 300
         ENVIRONMENT "MX_PORT_MAPPING=0;QT_QPA_PLATFORM=offscreen;HOME=${CMAKE_BINARY_DIR}/test-home;XDG_CONFIG_HOME=${CMAKE_BINARY_DIR}/test-home/.config;XDG_DATA_HOME=${CMAKE_BINARY_DIR}/test-home/.local/share;MX_OS_ROOT=${CMAKE_BINARY_DIR}/os-root")
     add_executable(tst_ed3k_core tst_ed3k_core.cpp ed3k_fake_up.h ${CMAKE_SOURCE_DIR}/tests/engine/engine_fakes.h

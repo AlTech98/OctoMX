@@ -621,10 +621,13 @@ void UploadManager::sharedFilesChanged()
         if (it == m_clients.end()) continue;
         Client &c = *it;
         if (c.pc && c.pc->isOpen() && c.pc->handshakeDone()) sendNoFile(c.pc, c.fileHash);
+        // [net-611] still shared, only its folder is switched off for eD2k and Kad
+        const bool offHere = m_core->ctx().library && m_core->ctx().library->offHere(c.file.hashes);
         if (c.uploading) {
             ++c.counter;   // a block read in flight is dropped
-            c.endText = MX_TT("Stopped: the file is no longer shared");
-            endSession(c, QStringLiteral("file no longer shared"), false);
+            c.endText = offHere ? MX_TT("Stopped: its folder is switched off for this network")
+                                : MX_TT("Stopped: the file is no longer shared");
+            endSession(c, offHere ? QStringLiteral("folder switched off for eD2k") : QStringLiteral("file no longer shared"), false);
         } else {
             m_core->log(QStringLiteral("queued client %1 dropped: %2 is no longer shared").arg(userText(c.key), userText(c.file.name)));
             dropClient(k);

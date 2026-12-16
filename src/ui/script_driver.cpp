@@ -27,6 +27,26 @@
 
 namespace mx::ui {
 
+namespace {
+// [freeze-611] says once when the menu that was open at the script's quit is hidden
+class PopupHideWatch : public QObject {
+public:
+    PopupHideWatch(QObject *popup, QElapsedTimer *clock) : QObject(popup), m_clock(clock) {}
+    ~PopupHideWatch() override { delete m_clock; }
+    bool eventFilter(QObject *o, QEvent *e) override
+    {
+        if ((e->type() == QEvent::Hide || e->type() == QEvent::Close) && m_clock) {
+            qInfo("script: the open menu %s closed %lld ms after the quit", qUtf8Printable(o->objectName()), m_clock->elapsed());
+            delete m_clock;
+            m_clock = nullptr;
+        }
+        return false;
+    }
+private:
+    QElapsedTimer *m_clock;
+};
+} // namespace
+
 ScriptDriver::ScriptDriver(MainWindow *mw, QObject *parent) : QObject(parent), m_main(mw) {}
 
 static QList<ScriptDriver::CommandHandler> &commandHandlers()
@@ -116,6 +136,13 @@ void ScriptDriver::step()
     if (line == QLatin1String("quit")) {
         t->deleteLater();
         m_done = true;
+        // [freeze-611] tests (tst_quit_ui): how long a menu that is open at the quit stays open
+        if (QWidget *popup = QApplication::activePopupWidget()) {
+            auto *clock = new QElapsedTimer;
+            clock->start();
+            auto *watch = new PopupHideWatch(popup, clock);
+            popup->installEventFilter(watch);
+        }
         emit finished(m_errors.isEmpty() ? 0 : 2);
         return;
     }
@@ -145,7 +172,7 @@ void ScriptDriver::step()
             if (!done) {
                 const QString msg = QStringLiteral("script line %1: %2: %3").arg(pos).arg(line, fail);
                 m_errors << msg;
-                qWarning("%s", qPrintable(msg));
+                qWarning("%s", qUtf8Printable(msg));
                 if (m_stopOnError) {
                     m_done = true;
                     emit finished(2);
@@ -160,7 +187,7 @@ void ScriptDriver::step()
     if (!ok) {
         const QString msg = QStringLiteral("script line %1: %2: %3").arg(m_pos).arg(line, err);
         m_errors << msg;
-        qWarning("%s", qPrintable(msg));
+        qWarning("%s", qUtf8Printable(msg));
         if (m_stopOnError) {
             t->stop();
             t->deleteLater();
@@ -309,7 +336,7 @@ bool ScriptDriver::exec(const QString &line, QString *error, int *delay)
         return true;
     }
     if (verb == QLatin1String("echo")) {
-        qInfo("%s", qPrintable(rest));
+        qInfo("%s", qUtf8Printable(rest));
         return true;
     }
     if (verb == QLatin1String("shot")) {
@@ -425,6 +452,20 @@ bool ScriptDriver::exec(const QString &line, QString *error, int *delay)
         for (QWidget *w : QApplication::topLevelWidgets())
             if (auto *mm = qobject_cast<QMenu *>(w); mm && mm->isVisible())
                 mm->hide();
+        return true;
+    }
+    if (verb == QLatin1String("modal-probe")) {
+        // [freeze-611] tests (tst_quit_ui): a dialog in its own loop (exec), as a question the user has not answered
+        QTimer::singleShot(0, m_main, [main = m_main] {
+            QDialog box(main);
+            box.setObjectName(QStringLiteral("modalProbe"));
+            box.setModal(true);
+            qInfo("script: modal probe open");
+            QElapsedTimer t;
+            t.start();
+            const int r = box.exec();
+            qInfo("script: modal probe ended (%s) after %lld ms", r == QDialog::Rejected ? "rejected" : "accepted", t.elapsed());
+        });
         return true;
     }
     if (verb == QLatin1String("close-dialogs")) {

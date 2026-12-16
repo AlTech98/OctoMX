@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "ui/pages/shared_nets.h"
 #include "ui/kit/core_text.h"
 #include "ui/dialogs/setup_wizard.h"
 
@@ -746,9 +747,14 @@ void SetupWizard::applyFolders()
     for (const QString &f : std::as_const(m_folders))
         if (!existing.contains(f))
             m_core->library()->addFolder(f, true);
+    QStringList leaving;
     for (const QString &f : std::as_const(existing))
         if (!m_folders.contains(f))
-            m_core->library()->removeFolder(f);
+            leaving << f;
+    if (!SharedNets::confirmLeaving(this, m_core->library(), leaving))   // [net-611] No: they stay shared
+        return;
+    for (const QString &f : std::as_const(leaving))
+        m_core->library()->removeFolder(f);
 }
 
 void SetupWizard::accept()

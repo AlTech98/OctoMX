@@ -10,6 +10,8 @@
 
 #include <QtCore/QString>
 
+#include "mx/file_identity.h"
+
 #include <functional>
 
 namespace mx::engine {
@@ -31,6 +33,10 @@ struct ProvenRemoveResult {
 // hard link, a folder between saveRoot and it is a reparse point, its resolved path is not below the resolved
 // saveRoot, it is read-only, it has a named data stream, it is on a network drive, its path holds a colon, its size,
 // times or file ID differ after the check from before, the check says no or a read fails. Otherwise it is deleted through the open file, never by its path.
-ProvenRemoveResult removeIfProven(const QString &saveRoot, const QString &path, const ProvenCheck &check);
+// [frag-611] origin: when given, the file must be that one (volume, file id, creation time on the open handle), else it
+// stays before anything of it is read. changed: set to the change time on the open handle (FILE_BASIC_INFO.ChangeTime,
+// 0 when there is none, -1 on a file system without a real one: FAT, exFAT) before the check runs
+ProvenRemoveResult removeIfProven(const QString &saveRoot, const QString &path, const ProvenCheck &check,
+                                  const mx::FileIdentity *origin = nullptr, qint64 *changed = nullptr);
 
 }   // namespace mx::engine

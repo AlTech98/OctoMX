@@ -15,6 +15,7 @@
 #include <QtCore/QTimer>
 
 #include <functional>
+#include <memory>
 
 #include "mx/plugin.h"
 #include "mx/services.h"
@@ -24,6 +25,7 @@ namespace mx {
 class Pinger;
 namespace netpolicy { class Monitor; }
 class I2p;
+class ProfileClock;
 
 class NetworkManager : public NetworkService {
     Q_OBJECT
@@ -34,6 +36,7 @@ public:
     // Builds contexts and calls init() on every plugin (once). library/limiter may be null in tests.
     void initPlugins(const QString &profileDir, LibraryAccess *library, RateLimiter *limiter);
     void setUploadSlots(UploadSlots *pool) { m_uploadSlots = pool; }   // [net-3] before initPlugins()
+    void setProfileClock(const ProfileClock *clock) { m_clock = clock; }   // [audit-611] before initPlugins()
     // Starts the enabled plugins if network/connectOnStart (or force).
     void startNetworks(bool force = false);
     void stopAll();                                  // stop() on every running plugin (shutdown)
@@ -113,6 +116,13 @@ private:
     QString m_lastOverall;
     QList<SharedFile> m_lastShared;
     bool m_haveShared = false;
+    // [net-611] the library as each network sees it (core/net_library.h), by its FolderNets bits
+    std::map<quint32, std::unique_ptr<LibraryAccess>> m_views;
+    LibraryAccess *viewFor(Net n, LibraryAccess *library);
+public:
+    // [net-611] what network n is given of this list: only files of folders not switched off for it (gate G1)
+    static QList<SharedFile> filesFor(Net n, const QList<SharedFile> &files);
+private:
     // [glue-2]
     QHash<int, QList<ServerMessage>> m_messages;   // per Net
     std::deque<qint64> m_incoming;                       // ms timestamps of incoming searches (≤ 60 s)
@@ -124,6 +134,7 @@ private:
     // [net-2]
     netpolicy::Monitor *m_policy = nullptr;
     I2p *m_i2p = nullptr;                // [i2p-1]
+    const ProfileClock *m_clock = nullptr;   // [audit-611]
     QHash<NetworkPlugin *, ShownText> m_blocked;   // not running because of the policy: why
     QString m_policyPrint;
     QTimer m_policyTimer;

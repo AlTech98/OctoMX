@@ -7,13 +7,18 @@
 #include "core/download_request.h"
 #include "core/engine/download.h"
 #include "core/engine/engine.h"
+#include "core/engine/own_note.h"   // [del-611]
+#include "core/engine/upload_totals.h"   // [audit-611] engine::TrafficRow
+#include "core/library.h"   // [del-611] sharedFileAt
 #include "core/log.h"
 #include "core/network_manager.h"
 #include "mx/download_order.h"
 #include "mx/log_text.h"
 #include "mx/settings_keys.h"
+#include "mx/trash.h"   // [del-611] the safe walk
 #include "mx/ui_text.h"
 
+#include <QtCore/QCoreApplication>
 #include <QtCore/QCryptographicHash>
 #include <QtCore/QDir>
 #include <QtCore/QFile>
@@ -27,8 +32,11 @@
 #include <QtNetwork/QNetworkInterface>
 
 #include <algorithm>
+#include <memory>
+#include <utility>
 
 namespace mx::stream {
+namespace ownnote = mx::engine::ownnote;   // [del-611]
 
 using engine::Download;
 using engine::Range;
@@ -300,6 +308,8 @@ StreamService::StreamService(Settings *settings, SearchService *search, Download
 
 StreamService::~StreamService()
 {
+    m_stopping = true;
+    m_cleanPool.waitForDone();   // [audit-611]
     for (Stream *s : std::as_const(m_streams))
         for (StreamReader *r : std::as_const(s->readers)) r->m_svc = nullptr;
     m_http.close();
@@ -331,9 +341,31 @@ void StreamService::start()
     const QString root = m_engine->streamCacheRoot();
     QDir().mkpath(root);
     if (m_torrents) m_torrents->setStreamCacheDir(root);
-    cleanLeftovers();
+    // [del-611] the caches of earlier runs are looked at once the library knows what it shares: its list of the start
+    // holds only what was hashed before, a file still being hashed when OctoMX stopped is in it only after its first scan
+    // (no shared folder: at once). A scan that does not list within cleanWaitMs: the caches are left alone in this run
+    const auto clean = [this] {
+        cleanLeftovers();
+        QTimer::singleShot(15000, this, [this] { cleanLeftovers(); });   // torrents the backend restored late
+    };
+    if (m_library && m_library->listingPending()) {
+        qCInfo(lcCore) << "streaming: the stream caches of earlier runs are looked at after the library's first scan";
+        auto *wait = new QObject(this);
+        const auto over = std::make_shared<bool>(false);   // (one of the two, once)
+        connect(m_library.data(), &Library::scanListed, wait, [wait, clean, over] {
+            if (std::exchange(*over, true)) return;
+            wait->deleteLater();
+            clean();
+        });
+        QTimer::singleShot(m_tune.cleanWaitMs, wait, [wait, over] {
+            if (std::exchange(*over, true)) return;
+            qCInfo(lcCore) << "streaming: the library's first scan did not end in time: the stream caches of earlier runs stay in this run";
+            wait->deleteLater();
+        });
+    } else {
+        clean();
+    }
     loadOrigins();   // [api-2]
-    QTimer::singleShot(15000, this, [this] { cleanLeftovers(); });   // torrents the backend restored late
     m_timer.start();
     applySettings();
 }
@@ -341,6 +373,8 @@ void StreamService::start()
 void StreamService::shutdown()
 {
     if (!m_started) return;
+    m_stopping = true;   // [audit-611] no further step of cleanLeftovers()
+    m_cleanPool.waitForDone();
     m_timer.stop();
     for (Stream *s : std::as_const(m_streams))
         if (!s->ended) endStream(s, QStringLiteral("OctoMX was closed"));
@@ -354,43 +388,312 @@ void StreamService::shutdown()
 
 // every cache below <incomplete>/Streams that no download of the list uses: a stream of an
 // earlier session (or a crash) leaves nothing behind
+// [audit-611] what the caches of earlier streams are checked against is taken on the main thread in steps of
+// kCleanStep rows (with 5,000 rows the whole of it held the thread 125 ms, 15 s after the start: the disk paths of
+// every row); the listing and the deletions run on a thread of their own
 void StreamService::cleanLeftovers()
 {
-    const QString root = QDir::cleanPath(m_engine->streamCacheRoot());
-    QStringList used;
-    QSet<QString> live;
-    for (const Stream *s : std::as_const(m_streams))
-        if (!s->ended) live.insert(s->downloadId);
-    for (const TransferInfo &t : m_engine->downloads()) {
-        used << QDir::cleanPath(t.savePath);
-        for (const QString &p : m_engine->diskInfo(t.id).paths) used << QDir::cleanPath(p);
+    if (m_clean) {   // one at a time: the next one after it
+        m_clean->again = true;
+        return;
     }
-    if (m_torrents) {
-        for (const QString &tid : m_torrents->torrents()) {
-            const QString sp = QDir::cleanPath(m_torrents->snapshot(tid).savePath);
-            if (!sp.startsWith(root + QLatin1Char('/'))) continue;
-            bool mine = false;
-            for (const TransferInfo &t : m_engine->downloadsBrief())
-                if (QString::fromLatin1(t.hashes.btih.toHex()) == tid) mine = true;
-            if (!mine) {
-                qCInfo(lcCore) << "streaming: a torrent of an earlier stream leaves the session" << tid.left(8);
-                m_torrents->removeTorrent(tid, true);
-            }
+    m_clean = std::make_shared<CleanJob>();
+    m_clean->root = QDir::cleanPath(m_engine->streamCacheRoot());
+    for (const engine::TrafficRow &r : m_engine->trafficRows(true)) {
+        m_clean->ids << r.info.id;
+        m_clean->used << QDir::cleanPath(r.info.savePath);
+        m_clean->btih.insert(QString::fromLatin1(r.info.hashes.btih.toHex()));
+    }
+    if (m_torrents) m_clean->torrents = m_torrents->torrents();
+    cleanStep();
+}
+
+void StreamService::cleanStep()
+{
+    constexpr int kCleanStep = 200;
+    const std::shared_ptr<CleanJob> job = m_clean;
+    if (!job || !m_engine) return;
+    const QString under = job->root + QLatin1Char('/');
+    auto keep = [&](const QString &p) {   // only what can lie in the cache folder matters
+        const QString c = QDir::cleanPath(p);
+        if (c == job->root || c.startsWith(under)) job->used << c;
+    };
+    if (job->next < job->ids.size()) {
+        const int end = qMin(int(job->ids.size()), job->next + kCleanStep);
+        for (; job->next < end; ++job->next) {
+            job->visited.insert(job->ids.at(job->next));
+            for (const QString &p : m_engine->diskInfo(job->ids.at(job->next)).paths) keep(p);
         }
+    } else if (job->nextTorrent < job->torrents.size()) {
+        const int end = qMin(int(job->torrents.size()), job->nextTorrent + kCleanStep);
+        for (; job->nextTorrent < end; ++job->nextTorrent) {
+            const QString tid = job->torrents.at(job->nextTorrent);
+            const TorrentSnapshot sn = m_torrents->snapshot(tid);
+            const QString sp = QDir::cleanPath(sn.savePath);
+            if (!sp.startsWith(under)) continue;
+            // looked up again right before: a new stream may have taken it up since the job began (a player that
+            // came back at once)
+            if (job->btih.contains(tid) || torrentInUse(tid)) {
+                job->used << sp;
+                continue;
+            }
+            // [del-611] only a stream's torrent leaves, and never with its files by libtorrent: they go with its cache,
+            // by the rules of a cache, once libtorrent has let them go (another torrent there, one seeded without its
+            // row, a library seed or one with a file shared stays, and so does its folder)
+            QString why;
+            if (!streamTorrent(tid, sn, &why)) {
+                job->used << sp;
+                nameOnce(sp, why, tid.left(8));
+                continue;
+            }
+            QStringList files;
+            for (const TorrentFile &f : sn.files) files << QDir::fromNativeSeparators(f.path);
+            qCInfo(lcCore) << "streaming: a torrent of an earlier stream leaves the session" << tid.left(8);
+            m_torrents->removeTorrent(tid, false);
+            deleteCacheLater(sp, tid, 0, false, files);   // (the listing of this job leaves it alone)
+            job->used << sp;
+        }
+    } else {
+        // the last step: rows added meanwhile, the streams that run now, the caches on their way out
+        for (const engine::TrafficRow &r : m_engine->trafficRows(true)) {
+            if (job->visited.contains(r.info.id)) continue;
+            job->used << QDir::cleanPath(r.info.savePath);
+            for (const QString &p : m_engine->diskInfo(r.info.id).paths) keep(p);
+        }
+        QSet<QString> live;
+        for (const Stream *st : std::as_const(m_streams))
+            if (!st->ended) live.insert(st->downloadId);
+        const QSet<QString> leaving = m_cachesLeaving;
+        QPointer<StreamService> self(this);
+        m_cleanPool.start([self, job, live, leaving] {   // the listing: what may go
+            const QFileInfoList entries = QDir(job->root).entryInfoList(QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden | QDir::System);
+            for (const QFileInfo &fi : entries) {
+                const QString p = QDir::cleanPath(fi.absoluteFilePath());
+                bool inUse = live.contains(fi.fileName()) || leaving.contains(p);
+                for (const QString &u : std::as_const(job->used))
+                    if (!inUse && (u == p || u.startsWith(p + QLatin1Char('/')))) inUse = true;
+                // [flaky-1] a cache whose torrent still leaves the session: deleteCacheLater(). [del-611] judged here
+                if (!inUse) job->drop << judgeCache(job->root, p, false, {});
+            }
+            QMetaObject::invokeMethod(qApp, [self, job] {
+                if (self && self->m_clean == job) self->cleanDrop();
+            }, Qt::QueuedConnection);
+        });
+        return;
     }
-    const QFileInfoList entries = QDir(root).entryInfoList(QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden);
-    for (const QFileInfo &fi : entries) {
-        const QString p = QDir::cleanPath(fi.absoluteFilePath());
-        bool inUse = false;
-        for (const QString &u : std::as_const(used))
-            if (u == p || u.startsWith(p + QLatin1Char('/'))) inUse = true;
-        for (const QString &id : std::as_const(live))
-            if (fi.fileName() == id) inUse = true;
-        if (inUse || m_cachesLeaving.contains(p)) continue;   // [flaky-1] its torrent still leaves the session: deleteCacheLater()
-        qCInfo(lcCore) << "streaming: dropping the cache of an earlier stream" << fi.fileName();
-        if (fi.isDir() && !fi.isSymLink()) QDir(p).removeRecursively();
-        else QFile::remove(p);
+    QPointer<StreamService> self(this);
+    QTimer::singleShot(0, this, [self] {
+        if (self && !self->m_stopping) self->cleanStep();
+    });
+}
+
+// [del-611] Is the folder provably a stream cache of OctoMX's (see CachePlan)? ours: a stream of this run made it. Any
+// thread (nothing but the disk is looked at)
+StreamService::CachePlan StreamService::judgeCache(const QString &root, const QString &dir, bool ours, const QStringList &torrentFiles)
+{
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
+    const auto key = [](const QString &x) { return x.toCaseFolded(); };
+#else
+    const auto key = [](const QString &x) { return x; };
+#endif
+    CachePlan p;
+    p.dir = dir;
+    const QString name = QFileInfo(dir).fileName();
+    if (key(QDir::cleanPath(QFileInfo(dir).absolutePath())) != key(QDir::cleanPath(root))) {
+        p.why = QStringLiteral("it is not in the stream caches folder");
+        return p;
     }
+    const QFileInfo fi(dir);
+    if (fi.isSymLink() || fi.isJunction() || !fi.isDir()) {
+        p.why = QStringLiteral("it is not a folder of OctoMX's (a file, a link or a junction)");
+        return p;
+    }
+    if (!ownnote::isDownloadId(name)) {
+        p.why = QStringLiteral("its name is not one OctoMX gives a stream cache");
+        return p;
+    }
+    const trash::TreeListing l = trash::listTree(dir);
+    if (!l.ok) {
+        p.why = QStringLiteral("it cannot be read as a folder of its own");
+        return p;
+    }
+    const ownnote::Note note = ownnote::read(dir);
+    const bool marked = note.ok && note.kind == ownnote::kindStream() && note.id == name;
+    if (note.ok && note.kind == ownnote::kindKept() && note.id == name) {
+        // a stream kept as a download (its download may have completed in it): only the note and empty folders go
+        for (const trash::TreeEntry &e : l.entries)
+            if (!e.dir && e.rel != ownnote::fileName()) {
+                p.why = QStringLiteral("its stream was kept as a download");
+                p.detail = e.rel;
+                return p;
+            }
+        p.go = true;
+        return p;
+    }
+    if (note.ok && !marked) {
+        p.why = QStringLiteral("its note says it is another folder of OctoMX's");
+        return p;
+    }
+    QSet<QString> theirs;
+    for (const QString &f : torrentFiles) theirs.insert(key(QDir::cleanPath(f)));
+    if (marked)   // the files of its torrent, as the stream noted them
+        for (auto it = note.files.cbegin(); it != note.files.cend(); ++it) theirs.insert(key(QDir::cleanPath(it.key())));
+    // what a stream writes there: its part file (or the part file of a copy it took up), libtorrent's part file, the
+    // files of its torrent
+    const auto streamWrote = [&](const QString &rel) {
+        if (rel == name + QStringLiteral(".part")) return true;
+        if (rel.startsWith(name + QLatin1Char('-')) && rel.endsWith(QLatin1String(".part")) && rel.size() == name.size() + 14
+            && !rel.contains(QLatin1Char('/')))
+            return true;
+        if (rel.startsWith(QLatin1Char('.')) && rel.endsWith(QLatin1String(".parts")) && (rel.size() == 47 || rel.size() == 71)) {
+            for (int i = 1; i < rel.size() - 6; ++i)
+                if (!QStringLiteral("0123456789abcdef").contains(rel.at(i))) return false;
+            return true;
+        }
+        return theirs.contains(key(rel));
+    };
+    for (const trash::TreeEntry &e : l.entries) {
+        if (e.dir) continue;
+        if (e.special || ((e.link || e.foreign) && !ours && !marked)) {
+            p.why = QStringLiteral("it holds a link, a junction, a mount or something else that is no file");
+            p.detail = e.rel;
+            return p;
+        }
+        if (e.link || e.foreign) continue;   // (never followed, never entered: it stays, and so does the folder)
+        if (marked && e.rel == ownnote::fileName()) continue;   // (it goes last, when nothing else is left)
+        if (!streamWrote(e.rel)) {
+            if (!ours && !marked) {   // 6.10: in doubt the whole folder stays
+                p.why = QStringLiteral("it has no note of OctoMX's and holds a file that a stream does not write");
+                p.detail = e.rel;
+                return p;
+            }
+            p.kept << e.rel;   // with OctoMX's note: only what a stream wrote goes, this stays
+            continue;
+        }
+        p.files << dir + QLatin1Char('/') + e.rel;
+        p.take << e.rel;
+    }
+    p.noted = ours || marked;
+    p.go = true;
+    return p;
+}
+
+// [del-611] may this torrent of the session, whose folder is in the stream caches folder, leave it? Only a stream's: its
+// folder is a stream cache (named with a download id; its note, where it has one, names no other torrent), it is not
+// seeded without its row, it is no library seed, and no file of it is shared
+bool StreamService::streamTorrent(const QString &tid, const TorrentSnapshot &sn, QString *why) const
+{
+    const QString sp = QDir::cleanPath(sn.savePath), name = QFileInfo(sp).fileName();
+    const QString root = QDir::cleanPath(m_engine->streamCacheRoot());
+    const auto no = [why](const char *text) {
+        *why = QString::fromLatin1(text);
+        return false;
+    };
+    if (QDir::cleanPath(QFileInfo(sp).absolutePath()) != root || !ownnote::isDownloadId(name))
+        return no("a torrent there whose folder is not a stream cache stays in the session");
+    if (sn.noRow) return no("a torrent there that is seeded without its row stays in the session");
+    if (!sn.seededPath.isEmpty()) return no("a torrent there that seeds a shared file stays in the session");
+    const ownnote::Note note = ownnote::read(sp);
+    if (note.ok && (note.kind != ownnote::kindStream() || note.id != name || (!note.torrent.isEmpty() && note.torrent != tid)))
+        return no("a torrent there that its cache's note does not name stays in the session");
+    QStringList files;
+    for (const TorrentFile &f : sn.files) files << QDir(sp).filePath(f.path);
+    if (sharedAny(files, sp, note.ok)) return no("a torrent there with a file that is shared stays in the session");
+    return true;
+}
+
+// [del-611] whether a file of a cache is shared: listed by the library or in a shared folder (hashed or not yet: the list
+// of the start holds only what was hashed before). A cache that is provably OctoMX's (its note, or a stream of this run)
+// counts as shared only by a shared folder that is the cache or lies inside it: the user shared it on purpose. A shared
+// folder around it (Downloads shared with the incomplete folder inside) would else keep every cache for ever
+bool StreamService::sharedAny(const QStringList &files, const QString &dir, bool noted) const
+{
+    if (!m_library) return false;
+    SharedFile f;
+    for (const QString &p0 : files) {
+        const QString p = QDir::cleanPath(p0);
+        if (noted ? m_library->inSharedFolderWithin(p, dir) : (m_library->sharedFileAt(p, &f) || m_library->inSharedFolder(p))) return true;
+    }
+    return false;
+}
+
+void StreamService::nameOnce(const QString &path, const QString &why, const QString &detail)
+{
+    const QString key = path + QLatin1Char('\n') + why;
+    if (m_named.contains(key)) return;
+    m_named.insert(key);
+    qCInfo(lcCore).noquote() << "streaming: stays:" << userText(QDir::toNativeSeparators(path)) << "-" << why
+                             << (detail.isEmpty() ? QString() : QStringLiteral("(%1)").arg(userText(detail)));
+}
+
+void StreamService::noteCache(const Stream *s)
+{
+    if (!s->owned || s->cacheDir.isEmpty()) return;
+    ownnote::Note n;
+    n.ok = true;
+    n.kind = ownnote::kindStream();
+    n.id = s->downloadId;
+    n.torrent = s->torrentId;
+    // the files of its torrent: what goes with the cache when the torrent's list is not known any more
+    if (!s->torrentId.isEmpty() && m_torrents)
+        for (const TorrentFile &f : m_torrents->snapshot(s->torrentId).files) n.files.insert(QDir::fromNativeSeparators(f.path), FileIdentity{});
+    if (!ownnote::write(s->cacheDir, n))
+        qCWarning(lcCore) << "streaming: cannot write the note of the cache" << userText(QDir::toNativeSeparators(s->cacheDir));
+}
+
+// [audit-611] a torrent that a row or a stream that runs has now
+bool StreamService::torrentInUse(const QString &tid) const
+{
+    for (const Stream *st : std::as_const(m_streams))
+        if (!st->ended && st->torrentId == tid) return true;
+    for (const engine::TrafficRow &r : m_engine->trafficRows(true))
+        if (QString::fromLatin1(r.info.hashes.btih.toHex()) == tid) return true;
+    return false;
+}
+
+// [audit-611] the caches that may go, one at a time: looked at again on the main thread right before (a stream or a
+// row that took it up since the listing keeps it), deleted on the cleaning thread
+void StreamService::cleanDrop()
+{
+    const std::shared_ptr<CleanJob> job = m_clean;
+    if (!job || m_stopping) return;
+    QPointer<StreamService> self(this);
+    while (job->nextDrop < job->drop.size()) {
+        const CachePlan plan = job->drop.at(job->nextDrop++);
+        const QString p = plan.dir;
+        const QString name = QFileInfo(p).fileName();
+        bool inUse = m_cachesLeaving.contains(p) || m_engine->downloadObject(name);
+        for (const Stream *st : std::as_const(m_streams))
+            if (!st->ended && (st->downloadId == name || QDir::cleanPath(st->cacheDir) == p)) inUse = true;
+        if (inUse) continue;
+        // [del-611] only a provable stream cache, and none with a file in it that is shared
+        if (!plan.go) {
+            nameOnce(p, plan.why, plan.detail);
+            continue;
+        }
+        if (sharedAny(plan.files, p, plan.noted)) {
+            nameOnce(p, QStringLiteral("a file in it is shared"));
+            continue;
+        }
+        if (!plan.kept.isEmpty())
+            nameOnce(p, QStringLiteral("files in it that a stream does not write stay: %1").arg(plan.kept.size()), plan.kept.first());
+        const QSet<QString> take(plan.take.cbegin(), plan.take.cend());
+        m_cleanPool.start([self, job, p, take] {
+            qCInfo(lcCore) << "streaming: dropping the cache of an earlier stream" << QFileInfo(p).fileName();
+            // [del-611] the safe walk (no link, junction, mount or other drive entered; a link in it stays), only what a
+            // stream wrote there
+            const trash::TreeOutcome o = ownnote::removeOwn(p, [take](const trash::TreeEntry &e) { return !e.link && (e.dir || take.contains(e.rel)); });
+            const QString errors = o.errors.join(QStringLiteral("; "));
+            QMetaObject::invokeMethod(qApp, [self, job, p, o, errors] {
+                if (self && !o.topRemoved)
+                    self->nameOnce(p, QStringLiteral("not all of it could be deleted now (%1 entries left)").arg(o.kept), errors);
+                if (self && self->m_clean == job) self->cleanDrop();
+            }, Qt::QueuedConnection);
+        });
+        return;
+    }
+    m_clean.reset();
+    if (job->again) cleanLeftovers();
 }
 
 void StreamService::applySettings()
@@ -553,6 +856,14 @@ void StreamService::housekeeping()
         if (s->torrentId != d->torrentId()) {   // the part file became a torrent (promotion): other coordinates
             s->unverifiedSet.clear();
             s->torrentId = d->torrentId();
+            noteCache(s);   // [del-611] its torrent, in the note of its cache
+        }
+        if (s->owned && !s->torrentId.isEmpty() && m_torrents) {   // [del-611] and its files, once they are known
+            const int files = int(m_torrents->snapshot(s->torrentId).files.size());
+            if (files != s->notedFiles) {
+                s->notedFiles = files;
+                noteCache(s);
+            }
         }
         const bool players = !s->readers.isEmpty();
         bool waiting = false;
@@ -652,14 +963,20 @@ void StreamService::endStream(Stream *s, const QString &reason, bool allowKeep)
         } else if (s->owned) {
             const QString tid = d->torrentId();
             const bool inSession = !tid.isEmpty() && m_torrents && m_torrents->torrents().contains(tid);   // [flaky-1]
+            QStringList files;   // [del-611] what of the cache is the stream's: its torrent's files too
+            if (inSession)
+                for (const TorrentFile &f : m_torrents->snapshot(tid).files) files << QDir::fromNativeSeparators(f.path);
             m_engine->dropStream(s->downloadId);
-            deleteCacheLater(s->cacheDir, inSession ? tid : QString());
+            deleteCacheLater(s->cacheDir, inSession ? tid : QString(), 0, true, files);
         } else {
             d->endStream(false, QString());
         }
     } else if (s->owned) {
         const bool inSession = !s->torrentId.isEmpty() && m_torrents && m_torrents->torrents().contains(s->torrentId);   // [flaky-1]
-        deleteCacheLater(s->cacheDir, inSession ? s->torrentId : QString());
+        QStringList files;   // [del-611]
+        if (inSession)
+            for (const TorrentFile &f : m_torrents->snapshot(s->torrentId).files) files << QDir::fromNativeSeparators(f.path);
+        deleteCacheLater(s->cacheDir, inSession ? s->torrentId : QString(), 0, true, files);
     }
     s->ended = true;
     s->endedMs = m_clock.elapsed();
@@ -669,7 +986,7 @@ void StreamService::endStream(Stream *s, const QString &reason, bool allowKeep)
     emit stateChanged();
 }
 
-void StreamService::deleteCacheLater(const QString &dir, const QString &torrentId, int attempt)
+void StreamService::deleteCacheLater(const QString &dir, const QString &torrentId, int attempt, bool ours, const QStringList &torrentFiles)
 {
     const QString root = QDir::cleanPath(m_engine->streamCacheRoot());
     const QString d = QDir::cleanPath(dir);
@@ -683,24 +1000,42 @@ void StreamService::deleteCacheLater(const QString &dir, const QString &torrentI
     if (ev && attempt == 0) {
         auto *wait = new QObject(this);
         m_cachesLeaving.insert(d);   // cleanLeftovers() leaves it alone meanwhile
-        const auto left = [this, wait, dir, d] {
+        const auto left = [this, wait, dir, d, ours, torrentFiles] {
             if (wait->property("left").toBool()) return;   // the signal and the time limit, both before the delete below
             wait->setProperty("left", true);
             wait->deleteLater();
             m_cachesLeaving.remove(d);
-            deleteCacheLater(dir, QString());
+            deleteCacheLater(dir, QString(), 0, ours, torrentFiles);
         };
         connect(ev, &TorrentEvents::torrentRemoved, wait, [torrentId, left](const QString &id) { if (id == torrentId) left(); });
         QTimer::singleShot(30000, wait, left);
         return;
     }
-    QTimer::singleShot(attempt == 0 ? 50 : 1000, this, [this, d, torrentId, attempt] {
-        if (!QFileInfo::exists(d)) return;
-        if (QDir(d).removeRecursively() || attempt >= 60) {
-            if (QFileInfo::exists(d)) qCWarning(lcCore) << "streaming: cannot delete the cache" << userText(d) << "(it goes at the next start)";
+    QTimer::singleShot(attempt == 0 ? 50 : 1000, this, [this, root, d, attempt, ours, torrentFiles] {
+        if (!QFileInfo::exists(d) && !QFileInfo(d).isSymLink()) return;
+        // [del-611] judged as every cache (a stream of this run made it: its name and its being a folder are enough), the
+        // shared files looked up, deleted by the safe walk (a link in it stays, and so does the folder then)
+        const CachePlan plan = judgeCache(root, d, ours, torrentFiles);
+        if (!plan.go) {
+            nameOnce(d, plan.why, plan.detail);
             return;
         }
-        deleteCacheLater(d, QString(), attempt + 1);   // a file still open (Windows): again in a moment
+        if (sharedAny(plan.files, d, plan.noted)) {
+            nameOnce(d, QStringLiteral("a file in it is shared"));
+            return;
+        }
+        if (!plan.kept.isEmpty())
+            nameOnce(d, QStringLiteral("files in it that a stream does not write stay: %1").arg(plan.kept.size()), plan.kept.first());
+        const QSet<QString> take(plan.take.cbegin(), plan.take.cend());
+        const trash::TreeOutcome o = ownnote::removeOwn(d, [take](const trash::TreeEntry &e) { return !e.link && (e.dir || take.contains(e.rel)); });
+        if (o.topRemoved) return;
+        if (!o.again || attempt >= 60) {
+            if (o.errors.isEmpty() && o.kept <= plan.kept.size()) return;   // (only what is not the stream's stayed: named above)
+            qCWarning(lcCore) << "streaming: cannot delete the cache" << userText(d) << "(it goes at the next start):" << o.kept << "entries left"
+                              << userText(o.errors.join(QStringLiteral("; ")));
+            return;
+        }
+        deleteCacheLater(d, QString(), attempt + 1, ours, torrentFiles);   // a file still open (Windows): again in a moment
     });
 }
 
@@ -1316,7 +1651,11 @@ void StreamService::selectResult(const HttpRequest &req, HttpResponse &resp, con
     s->size = size;
     s->normal = normal;
     s->owned = d->streamRestricts();
-    if (s->owned) s->cacheDir = QDir(m_engine->streamCacheRoot()).filePath(id);
+    if (s->owned) {
+        s->cacheDir = QDir(m_engine->streamCacheRoot()).filePath(id);
+        s->torrentId = d->torrentId();
+        noteCache(s);   // [del-611] what says that the folder is OctoMX's
+    }
     if (!d->streaming() && !d->isFinished()) d->setStream(true, false, file);   // joined a normal download: its order follows the player
     d->setStreamNote(MX_TT("Streaming: waiting for a player"));
     if (h.durationSec > 0 && !h.isBundle && size > 0) s->bitrate = size / h.durationSec;

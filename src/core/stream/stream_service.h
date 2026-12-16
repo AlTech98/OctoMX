@@ -22,6 +22,7 @@
 #include <QtCore/QJsonObject>
 #include <QtCore/QObject>
 #include <QtCore/QPointer>
+#include <QtCore/QThreadPool>
 #include <QtCore/QTimer>
 
 #include <memory>
@@ -57,6 +58,7 @@ public:
         int     maxSearches = 16;
         int     maxStreams = 8;
         int     endedKeepMs = 10 * 60 * 1000;      // an ended stream's status stays readable this long
+        int     cleanWaitMs = 10 * 60 * 1000;      // [del-611] the caches of earlier runs wait for the library's first scan
         int     idleMinuteMs = 60000;              // one minute of api/idleMin (tests shrink it)
         int     releaseMs = 20000;                 // no player connected this long: the sources are let go
         int     pausedMs = 3000;                   // a player that took nothing this long has paused
@@ -124,6 +126,7 @@ private:
         qint64 failedServed = 0;       // unverified bytes sent that failed their check later
         bool overLimit = false;
         QString torrentId;             // to delete its folder once libtorrent let it go
+        int notedFiles = 0;            // [del-611] the files of its torrent named in the note of its cache
         qint64 longestWaitMs = 0;
     };
 
@@ -132,8 +135,44 @@ private:
     void tick();                  // pollMs: reads to the engine; 1 s: status texts, idle, limits
     void housekeeping();
     void cleanLeftovers();
+    void cleanStep();   // [audit-611]
+    void cleanDrop();
+    bool torrentInUse(const QString &tid) const;
+    // [del-611] a folder in the stream caches folder as it was judged: the incomplete folder can be any folder (Downloads,
+    // Videos), and what is in <incomplete>/Streams the user's. A folder goes only when it is provably a stream cache of
+    // OctoMX's: named with a download id, and its note (core/engine/own_note.h) says so, or (6.10 had no note) it holds
+    // only what a stream writes (its part file, the files of the torrent whose folder it is, libtorrent's part file).
+    // Of a folder with the note too only what a stream writes goes (the files of its torrent as the note names them, or as
+    // the session knows them); anything else in it stays, named in the log, and so does the folder
+    struct CachePlan {
+        QString dir;
+        bool go = false;
+        QString why, detail;    // why it stays (a fixed text), and what in it (a name of the user's)
+        QStringList files;      // what goes (the shared files are looked up in it on the main thread)
+        QStringList take;       // the same, below the folder (what the safe walk deletes)
+        QStringList kept;       // a cache with OctoMX's note: files in it that a stream does not write (they stay)
+        bool noted = false;     // OctoMX's note says it is a stream cache, or a stream of this run made it
+    };
+    static CachePlan judgeCache(const QString &root, const QString &dir, bool ours, const QStringList &torrentFiles);
+    bool streamTorrent(const QString &tid, const TorrentSnapshot &sn, QString *why) const;   // [del-611]
+    bool sharedAny(const QStringList &files, const QString &dir, bool noted) const;                                         // [del-611]
+    void nameOnce(const QString &path, const QString &why, const QString &detail = QString());   // [del-611]
+    void noteCache(const Stream *s);   // [del-611] the note of a stream's cache (made by it, its torrent)
+    QSet<QString> m_named;   // [del-611] what stays, named in the log once per run
+    struct CleanJob {
+        QString root;
+        QStringList ids, torrents, used;
+        QSet<QString> visited, btih;
+        QList<CachePlan> drop;   // what the listing found unused (each looked at again before it goes)
+        int next = 0, nextTorrent = 0, nextDrop = 0;
+        bool again = false;
+    };
+    std::shared_ptr<CleanJob> m_clean;
+    QThreadPool m_cleanPool;   // (one job at a time: m_clean)
+    bool m_stopping = false;
     void endStream(Stream *s, const QString &reason, bool allowKeep = true);
-    void deleteCacheLater(const QString &dir, const QString &torrentId, int attempt = 0);
+    // [del-611] ours: the cache of a stream of this run (else judged as one of an earlier one, with the torrent's files)
+    void deleteCacheLater(const QString &dir, const QString &torrentId, int attempt = 0, bool ours = true, const QStringList &torrentFiles = {});
     Stream *streamById(const QString &id) const;
     Search *searchById(quint32 id) const;
     QJsonObject streamJson(const Stream *s) const;

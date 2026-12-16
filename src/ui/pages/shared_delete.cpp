@@ -4,10 +4,17 @@
 
 #include <QtCore/QDir>
 #include <QtCore/QDirIterator>
+#include <QtCore/QFile>
 #include <QtCore/QFileInfo>
+#include <QtCore/QSet>
+#include <QtCore/QStorageInfo>
 #include <QtGui/QFontMetrics>
 
 #include <algorithm>
+
+#ifndef Q_OS_WIN
+#include <sys/stat.h>
+#endif
 
 #include "mx/trash.h"
 #include "ui/kit/format.h"
@@ -15,6 +22,8 @@
 #include "ui/kit/theme.h"
 
 namespace mx::ui::shdel {
+
+std::function<bool(const QString &dir)> g_seamLinkedDir;   // [del-611]
 
 namespace {
 #if defined(Q_OS_WIN) || defined(Q_OS_MACOS)   // [mac-1] APFS / HFS+ ignore case by default
@@ -86,6 +95,34 @@ bool exists(const QString &p)
     return fi.exists() || fi.isSymLink();
 }
 
+// [del-611] the walk below a chosen folder: never into a link, a junction, a mounted folder, or (Linux, macOS) another
+// drive or a bind mount
+struct Walk {
+    quint64 device = 0;          // the chosen folder's
+    QSet<QString> mounts;        // where something is mounted (a bind mount too)
+    explicit Walk(const QString &top)
+    {
+#ifndef Q_OS_WIN
+        struct stat st {};
+        if (::lstat(QFile::encodeName(top).constData(), &st) == 0) device = quint64(st.st_dev);
+#endif
+        for (const QStorageInfo &v : QStorageInfo::mountedVolumes()) mounts.insert(QDir::cleanPath(v.rootPath()));
+        Q_UNUSED(top);
+    }
+    bool enters(const QFileInfo &d) const
+    {
+        if (d.isSymLink() || d.isJunction()) return false;
+        const QString p = QDir::cleanPath(d.absoluteFilePath());
+        if (g_seamLinkedDir && trash::redirected() && g_seamLinkedDir(p)) return false;
+        if (mounts.contains(p)) return false;
+#ifndef Q_OS_WIN
+        struct stat st {};
+        if (::lstat(QFile::encodeName(p).constData(), &st) != 0 || quint64(st.st_dev) != device) return false;
+#endif
+        return true;
+    }
+};
+
 // files of a selection item, for the uploads that are known by name and size only
 QList<QPair<QString, qint64>> filesOf(const QString &path)
 {
@@ -108,6 +145,7 @@ Plan plan(const QList<Item> &items, const Context &ctx)
 {
     Plan p;
     QStringList paths;
+    QStringList shownFiles;
     for (const Item &it : items) {
         if (it.path.isEmpty() || !exists(it.path))
             continue;   // gone already: nothing to do for it
@@ -169,6 +207,8 @@ Plan plan(const QList<Item> &items, const Context &ctx)
             return p;
         }
         paths << n;
+        if (QFileInfo(n).isDir() && !QFileInfo(n).isSymLink())
+            for (const QString &f : it.shown) shownFiles << norm(f);   // [del-611]
         if (it.folder)
             for (const QString &r : ctx.roots)
                 if (same(n, norm(r)) && !p.roots.contains(norm(r)))
@@ -183,24 +223,84 @@ Plan plan(const QList<Item> &items, const Context &ctx)
         if (!inside)
             p.paths << x;
     }
+    // [del-611] what goes: a chosen file, or the files the list shows in a chosen folder, each as it is now; a folder
+    // goes only when it is empty afterwards (never a link in it, never through one)
+    QSet<QString> shownKeys;
+    for (const QString &f : std::as_const(shownFiles)) shownKeys.insert(kCase == Qt::CaseInsensitive ? f.toCaseFolded() : f);
+    const auto key = [](const QString &x) { return kCase == Qt::CaseInsensitive ? x.toCaseFolded() : x; };
+    QSet<QString> taken;
+    const auto take = [&](const QString &f) {
+        const QFileInfo fi(f);
+        const bool link = fi.isSymLink() || fi.isJunction();
+        if (!link && !fi.isFile()) return;
+        if (taken.contains(key(f))) return;
+        taken.insert(key(f));
+        Target t;
+        t.path = f;
+        t.link = link;
+        if (!link) {
+            t.size = fi.size();
+            t.mtimeMs = fi.lastModified().toMSecsSinceEpoch();
+            t.id = mx::fileIdentityOf(f);   // [del-611]
+        }
+        p.targets << t;
+        p.bytes += trash::allocatedSize(f);
+    };
     for (const QString &x : std::as_const(p.paths)) {
-        int n = 0;
-        p.bytes += trash::sizeOnDisk(x, &n);
-        p.files += n;
+        const QFileInfo fi(x);
+        if (!fi.isDir() || fi.isSymLink() || fi.isJunction()) {
+            take(x);   // chosen by itself: the user's choice (a link: the link goes)
+            continue;
+        }
+        // [del-611] folder by folder, never through a link, a junction or a mount (QDirIterator enters junctions)
+        const Walk walk(x);
+        const QString within = canon(x);
+        const int before = int(p.targets.size());
+        QStringList dirs{x}, todo{x};
+        while (!todo.isEmpty()) {
+            const QString dir = todo.takeLast();
+            const QFileInfoList entries = QDir(dir).entryInfoList(QDir::AllEntries | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot);
+            for (const QFileInfo &f : entries) {
+                const QString fp = norm(f.absoluteFilePath());
+                const bool link = f.isSymLink() || f.isJunction();
+                if (f.isDir() && !link) {
+                    if (walk.enters(f)) {
+                        dirs << fp;
+                        todo << fp;
+                    } else {
+                        ++p.linked;
+                    }
+                    continue;
+                }
+                if (link && f.isDir()) {   // a linked folder (a junction, a link to a folder): stays, not entered
+                    ++p.linked;
+                    continue;
+                }
+                if (shownKeys.contains(key(fp)))
+                    take(fp);
+                else
+                    ++p.others;
+            }
+        }
+        for (int i = before; i < p.targets.size(); ++i) p.targets[i].within = within;
+        std::sort(dirs.begin(), dirs.end(), [](const QString &a, const QString &b) { return a.size() > b.size(); });
+        p.dirs << dirs;
     }
-    p.trash = trash::availableForAll(p.paths);
+    p.files = int(p.targets.size());
     return p;
 }
 
 DeleteTexts texts(const QList<Item> &items, const Plan &p)
 {
     DeleteTexts t;
-    t.forGood = !p.trash;
-    const QString where = coreText(trash::placeName());   // [lang-1]
-    const QString effectTrash = QObject::tr("It leaves OctoMX's shared files and the disk: it is moved to the %1, where you can restore it.").arg(where);
-    const QString effectGood = QObject::tr("It leaves OctoMX's shared files and the disk: it is deleted for good. It is on a drive without "
-                                           "a %1 and cannot be restored.").arg(where);
+    t.forGood = true;   // [del-611] every delete is permanent
+    const QString effectOne = QObject::tr("It leaves OctoMX's shared files and the disk: it is deleted permanently and cannot be brought back.");
+    const QString effectMany = QObject::tr("They leave OctoMX's shared files and the disk: they are deleted permanently and cannot be brought back.");
     const QString amount = QObject::tr("%n file(s), %1", nullptr, p.files).arg(fmt::size(p.bytes));
+    // [del-611] what of the chosen folders stays
+    const QString stays = p.others > 0 ? QObject::tr("%n other file(s) in it that the list does not show (hidden, not read yet or left out "
+                                                     "by the filter) stay on the disk, and so does the folder.", nullptr, p.others)
+                                       : QString();
     if (p.paths.size() == 1) {
         const QString path = p.paths.first();
         const bool folder = QFileInfo(path).isDir() && !QFileInfo(path).isSymLink();
@@ -213,23 +313,27 @@ DeleteTexts texts(const QList<Item> &items, const Plan &p)
             t.button = QObject::tr("Delete File");
         } else if (root) {
             t.title = QObject::tr("Delete Shared Folder");
-            t.question = QObject::tr("Delete the shared folder below, with everything in it, from your disk?");
+            t.question = QObject::tr("Delete the shared folder below and the files of it that the list shows from your disk?");
             t.target = QFileInfo(path).fileName().isEmpty() ? shown(path) : QFileInfo(path).fileName();
             t.boldTarget = true;
-            t.details = QObject::tr("In %1. This is one of your shared folders. Deleting it removes the share AND deletes its content "
+            t.details = QObject::tr("In %1. This is one of your shared folders. Deleting it removes the share AND deletes its files "
                                     "(%2) from the disk.").arg(shown(QFileInfo(path).absolutePath()), amount);
+            if (!stays.isEmpty())
+                t.details += QLatin1Char(' ') + stays;
             t.hint = QObject::tr("To stop sharing it without deleting anything, use Unshare Folder instead.");
             t.button = QObject::tr("Delete Folder");
         } else {
             t.title = QObject::tr("Delete Folder");
-            t.question = QObject::tr("Delete this folder, with everything in it, from your disk?");
+            t.question = QObject::tr("Delete this folder and the files in it that the list shows from your disk?");
             t.target = QFileInfo(path).fileName();
             t.boldTarget = true;
             t.details = QObject::tr("In %1: %2.").arg(shown(QFileInfo(path).absolutePath()), amount);
+            if (!stays.isEmpty())
+                t.details += QLatin1Char(' ') + stays;
             t.hint = QObject::tr("To stop sharing it without deleting anything, use Un-share Folder instead.");
             t.button = QObject::tr("Delete Folder");
         }
-        t.effect = p.trash ? effectTrash : effectGood;
+        t.effect = folder ? effectMany : effectOne;
     } else {
         t.title = QObject::tr("Delete Files");
         t.question = QObject::tr("Delete these %n items from your disk?", nullptr, int(p.paths.size()));
@@ -242,9 +346,10 @@ DeleteTexts texts(const QList<Item> &items, const Plan &p)
             lines << QObject::tr("and %n more", nullptr, int(p.paths.size() - 6));
         t.target = lines.join(QLatin1Char('\n'));
         t.details = QObject::tr("%1 in all.").arg(amount);
-        t.effect = p.trash ? QObject::tr("They leave OctoMX's shared files and the disk: they are moved to the %1, where you can restore them.").arg(where)
-                           : QObject::tr("They leave OctoMX's shared files and the disk: they are deleted for good. Some are on a drive "
-                                         "without a %1 and cannot be restored.").arg(where);
+        if (p.others > 0)   // [del-611]
+            t.details += QLatin1Char(' ') + QObject::tr("%n other file(s) in the chosen folders that the list does not show stay on the disk.",
+                                                        nullptr, p.others);
+        t.effect = effectMany;
         if (!p.roots.isEmpty()) {
             t.boldTarget = true;
             t.warning = p.roots.size() == 1 ? QObject::tr("One of them is a shared folder: its share is removed and its content deleted.")
@@ -253,11 +358,58 @@ DeleteTexts texts(const QList<Item> &items, const Plan &p)
         }
         t.button = QObject::tr("Delete %n Items", nullptr, int(p.paths.size()));
     }
-    if (t.forGood)
-        t.warning = t.warning.isEmpty() ? QObject::tr("Deleted for good: this cannot be undone.")
-                                        : t.warning + QLatin1Char(' ') + QObject::tr("Deleted for good: this cannot be undone.");
     Q_UNUSED(items)
     return t;
+}
+
+Outcome run(const Plan &p)
+{
+    Outcome o;
+    for (const Target &t : p.targets) {
+        // [del-611] found in a chosen folder: its folder must still lie there, links resolved (a folder on the way made a
+        // link or a junction since the question: it stays)
+        if (!t.within.isEmpty() && !under(canon(QFileInfo(t.path).absolutePath()), t.within)) {
+            ++o.changed;
+            continue;
+        }
+        trash::Expect e;
+        e.size = t.size;
+        e.mtimeMs = t.mtimeMs;
+        e.link = t.link;
+        e.id = t.id;   // [del-611]
+        QString err;
+        switch (trash::removeFile(t.path, &e, &err)) {
+        case trash::Outcome::Removed:
+            o.deleted << t.path;
+            break;
+        case trash::Outcome::Gone:
+            break;
+        case trash::Outcome::Changed:
+            ++o.changed;
+            break;
+        case trash::Outcome::Failed: {
+            o.failed << t.path;
+            o.errors << err;   // the file and the system's code (Windows: "Windows error 32: ...")
+            break;
+        }
+        }
+    }
+    // [del-611] only the folders that held a file deleted now (and the folders above it up to the chosen one), when they
+    // are empty after it: an empty folder the user made stays
+    QSet<QString> held;
+    const auto k = [](const QString &x) { return kCase == Qt::CaseInsensitive ? x.toCaseFolded() : x; };
+    QSet<QString> listed;
+    for (const QString &d : p.dirs) listed.insert(k(d));
+    for (const QString &f : std::as_const(o.deleted))
+        for (QString d = norm(QFileInfo(f).absolutePath()); listed.contains(k(d)) && !held.contains(k(d));) {
+            held.insert(k(d));
+            const QString up = norm(QFileInfo(d).absolutePath());
+            if (up == d) break;
+            d = up;
+        }
+    for (const QString &d : p.dirs)
+        if (held.contains(k(d)) && trash::removeEmptyDir(d)) o.removedDirs << d;
+    return o;
 }
 
 } // namespace mx::ui::shdel

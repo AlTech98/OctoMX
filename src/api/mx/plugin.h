@@ -13,6 +13,7 @@
 #include <QtCore/QMap>
 #include <QtCore/QObject>
 #include <QtCore/QPair>
+#include "mx/folder_nets.h"
 #include "mx/diagnostics.h"
 #include "mx/services.h"
 #include "mx/types.h"
@@ -28,6 +29,7 @@ class RateLimiter;
 class UploadSlots;
 class HashGate;
 class I2p;
+class ProfileClock;
 enum class I2pMode : int;
 
 // ---------------------------------------------------------------- what the core gives a plugin
@@ -60,6 +62,22 @@ public:
     // folders, and the incoming folder while completed downloads are shared). A network that names a file by
     // its place below its shared folder (Soulseek, as other Soulseek programs do) needs them. Empty: not known.
     virtual QStringList sharedFolderPaths() const { return {}; }
+    // [net-611] each network gets a view of the library that gives it only what it may offer: the files of folders not
+    // switched off for it (mx/folder_nets.h), every call above included. offHere: the library shares this content,
+    // only not on this network (its folder is switched off here): the words an ended upload gets. The whole library:
+    // false
+    virtual bool offHere(const FileHashes &h) const { Q_UNUSED(h) return false; }
+    // [audit-611] a network may forget what it keeps for files that are not shared any more and that it cannot tell
+    // by a place: the library went over every folder, and none was unreadable then (or the newest such folder is so
+    // for 90 days). false: not known (a network then forgets nothing of the kind)
+    virtual bool scanComplete() const { return false; }
+    // [audit-611] the shared files whose folder is away (offline, mx/offline_files.h), and the files missing below a
+    // shared folder that is there (it may hold a drive that is not mounted now), with their hashes: a network keeps
+    // what it has for them up to 90 days
+    virtual QList<SharedFile> awayFiles() const { return {}; }
+    // [net-611] G4 the networks switched off per folder (mx/folder_nets.h), for a network that judges paths the library
+    // does not list (BitTorrent: every file of a torrent, shared or not). Empty: none, or not known
+    virtual FolderNets folderNets() const { return {}; }
 };
 
 struct PluginContext {
@@ -81,6 +99,9 @@ struct PluginContext {
     UploadSlots   *uploadSlots = nullptr;
     // [i2p-1] the I2P router (mx/i2p.h). null (tests, old cores): no I2P
     I2p           *i2p = nullptr;
+    // [audit-611] the clock of the profile (mx/profile_clock.h): times that end something after a while (a file away
+    // for 90 days, a record not written for 30 days) are counted on it. null (tests, old cores): the wall clock
+    const ProfileClock *profileClock = nullptr;
 };
 
 // ---------------------------------------------------------------- diagnostics [added by diag-1]
@@ -444,18 +465,23 @@ signals:
 struct TorrentFile { QString path; qint64 size = 0; qint64 offset = 0; int priority = 4; qint64 done = 0; };
 // [after2] what libtorrent holds of a file that is to be dropped, for the check of the file on the disk before it is
 // deleted: every byte of the file outside `parts` must be zero; each part (a piece the torrent has) must be on the disk
-// as the torrent verified it: sha1 = the v1 hash of a piece wholly inside the file, bytes = the file's slice of a piece
-// across its edge (read by libtorrent and checked against the piece's hash). known false: something could not be said
+// as the torrent verified it: sha1 = the SHA-1 of the part's bytes (the v1 hash of a piece wholly inside the file; [frag-611]
+// for the file's slice of a piece across its edge, the SHA-1 of that slice), bytes = the file's slice of a piece across
+// its edge (read by libtorrent and checked against the piece's hash). known false: something could not be said
 // (a v2-only torrent, a piece that could not be read): the file stays
 struct TorrentContentPart {
     qint64     offset = 0, length = 0;   // in the file
     QByteArray sha1;                     // 20 bytes, or empty
     QByteArray bytes;                    // the expected bytes, or empty
+    bool       written = false;          // [frag-611] blocks libtorrent wrote of a piece it does not have yet: not checked
 };
 struct TorrentFileContent {
     int  index = -1;
     bool known = false;
     QList<TorrentContentPart> parts;
+    QVariantMap origin;   // [frag-611] the identity the worker noted when libtorrent had made the file (FileIdentity)
+    QString at;           // [frag-611] where the file is when not under its name: set aside by a drop while it runs, and
+                          // its name was taken meanwhile (another file there), so it could not be put back. Empty: its name
 };
 
 struct TorrentSnapshot {
@@ -511,8 +537,36 @@ struct TorrentSnapshot {
     // (its rules, its disposer) and then calls dropFilesDone(); empty otherwise
     QList<int> dropReleased;
     QList<TorrentFileContent> dropContent;   // [after2] with dropReleased: what libtorrent holds of each of them
+    bool dropRunning = false;   // [frag-611] a drop of files runs (until the shared pieces are written again)
+    // [frag-611] a new value with every answer to dropFiles() (dropReleased, or empty: nothing goes now) and with a drop
+    // a crash cut that the next start takes up (dropReleased without an ask): the engine handles each value once
+    qint64 dropSerial = 0;
     QMap<int, QString> origPaths;
     bool      renaming = false;
+    // [seed-611] noRow: it stays in the session without its row in Transfers (TorrentBackend::keepWithoutRow), seeded
+    // for as long as its files are shared. isPrivate: the torrent's private flag. unsharedFile: a file of it that was
+    // shared and left the list, which keeps the whole torrent from seeding (empty: none)
+    bool      noRow = false;
+    bool      isPrivate = false;
+    QString   unsharedFile;
+    // [net-611] a move of its files (moveStorage) that a stop cut, as the backend settled it at its start, until the
+    // engine has taken it up (cutMoveSettled, or the move it asks for again). cutMoveTo: where the move went. With
+    // nothing else: the backend moves it there again now (torrentStorageMoved follows). cutCopies: copies the move made
+    // there of files that are still in the folder it left (each proven the move's own: absent before it began, made after
+    // it by the system's birth time, of the torrent's size, no link), with their identities (mx::FileIdentity::toVariant,
+    // same order): the engine deletes them by its rules and then asks for the move again. cutWithheld: files there that
+    // may be the move's cut copies and cannot be proven its own: it stays where it is (cutWhy says why); the engine never
+    // lets them be offered. A torrent that the backend took in the new folder is checked in full there before it counts
+    // as finished. cutCopyFrom: for each copy the file in the folder it left (the engine deletes a copy only when its
+    // content proves it: every block equal to that file's or zeros). cutWaiting: the drive of the folder it left is not
+    // there: nothing is decided, it stays (paused) where it was until a later start, cutWithheld are never offered
+    QString   cutMoveTo;
+    QStringList cutCopies;
+    QList<QVariantMap> cutCopyIds;
+    QStringList cutCopyFrom;
+    bool      cutWaiting = false;
+    QStringList cutWithheld;
+    QString   cutWhy;
 };
 
 // [diag-1] per-torrent connection counters for "why is this download slow" (cheap, cached).
@@ -576,6 +630,26 @@ public:
     // Changes the mode of a torrent that is there (its data stays). false = unsupported.
     virtual bool setTorrentI2pMode(const QString &id, I2pMode mode) { Q_UNUSED(id) Q_UNUSED(mode) return false; }
     virtual void removeTorrent(const QString &id, bool deleteFiles) = 0;
+    // [seed-611] the user removed the finished row of this torrent with its files kept: it stays in the session without a
+    // row and seeds for as long as its files are shared (unsharing them stops it; a file gone or changed ends it). Kept
+    // over a restart (TorrentSnapshot::noRow). takeRowBack: a row has it again (the sidecar goes, it is the row's
+    // torrent as before). false = unsupported or not known
+    virtual bool keepWithoutRow(const QString &id) { Q_UNUSED(id) return false; }
+    virtual bool takeRowBack(const QString &id) { Q_UNUSED(id) return false; }
+#define MX_BT_ROWLESS 1   // [seed-611] the two calls above exist (tests built against 6.10 too)
+    // [seed-611] of the files `indexes` of torrent `id`: the ones on the disk under its save path that this torrent did not
+    // make (frag-611's origin: none noted, or the file there now is another one). A row that takes up a torrent that went
+    // on without its row never writes into such a file (Download::startTorrent). Unknown torrent: all that are there.
+    // Asks the session's thread and waits for it: only for files that are there
+    virtual QList<int> foreignFiles(const QString &id, const QList<int> &indexes) { Q_UNUSED(id) Q_UNUSED(indexes) return {}; }
+    // [seed-611] THE question for what is kept per torrent (upload totals, audit-611): the torrent is in the session,
+    // held out of it (one without its row whose files are not shared, one waiting for its folder), or still to come
+    // at the start. false: nothing of it is left here
+    virtual bool holdsTorrent(const QString &id) const { return torrents().contains(id); }
+    // [seed-611] for the clean-up after an update (audit-611): the part files (.<info hash>.parts) of torrents that are
+    // gone, in these folders. The caller knows they are gone (no row, no kept download, no delete waiting for them);
+    // one of a torrent this backend holds or has a record of stays. Works in the background
+    virtual void removeLeftPartFiles(const QStringList &folders, const QStringList &infoHashes) { Q_UNUSED(folders) Q_UNUSED(infoHashes) }
     virtual void pauseTorrent(const QString &id) = 0;
     virtual void resumeTorrent(const QString &id) = 0;
     // [iss-5] The seeding of a finished torrent, paused by the user (no uploads, no announces, its peers let
@@ -596,7 +670,9 @@ public:
     // then the snapshot names them in dropReleased. The backend deletes nothing: the engine does, then dropFilesDone();
     // after it a check makes libtorrent forget what it had of them and the kept pieces are written again (their part of
     // a gone file into the torrent's part file), so the wanted files stay complete and seeded. A piece that cannot be
-    // read: nothing is released
+    // read: nothing is released. [frag-611] Also while it downloads: then only files libtorrent made (an origin) of a
+    // public torrent with v1 hashes go, and instead of the check the torrent leaves the session and comes back at once
+    // with resume data that no longer claims their pieces (bt_drop.cpp); the answer is a new dropSerial either way
     virtual void dropFiles(const QString &id, const QList<int> &files) { Q_UNUSED(id) Q_UNUSED(files) }
     // [after-files] the engine is done with the released files: `removed` some went (the check and the kept pieces
     // follow), false: none went (libtorrent goes on with them as they are)
@@ -621,6 +697,9 @@ public:
     // TorrentEvents::torrentStorageMoved. Fails (no overwrite) when a file of the same name exists
     // at the target. Returns false at once if unsupported or the torrent is unknown.
     virtual bool moveStorage(const QString &id, const QString &newSaveDir) { Q_UNUSED(id) Q_UNUSED(newSaveDir) return false; }
+    // [net-611] the engine took up a cut move the snapshot told of (TorrentSnapshot::cutMoveTo) and leaves the torrent
+    // where it is: the backend forgets the move
+    virtual void cutMoveSettled(const QString &id) { Q_UNUSED(id) }
     // [diag-1] connection counters of one torrent (valid = false when unsupported / unknown)
     virtual TorrentDiag torrentDiagnostics(const QString &id) const { Q_UNUSED(id) return {}; }
     // [dl-1] download order of one torrent: sequential = libtorrent's sequential_download flag

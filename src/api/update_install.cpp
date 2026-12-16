@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // OctoMX [upd-1]: signature, manifest, unpacking and the journalled file swap (see
 // mx/update_install.h).
+#include "mx/log_text.h"
 #include "mx/ui_text.h"
 #include "mx/update_install.h"
 #include "mx/child_process.h"
+#include "mx/trash.h"   // [del-611] the safe walk
 
 #include <QtCore/QCoreApplication>
 #include <QtCore/QCryptographicHash>
@@ -95,7 +97,7 @@ bool testHooksCompiled()
 #ifdef MX_UPDATE_TEST_HOOKS
 void addTestTrustedKey(const QByteArray &raw32)
 {
-    qWarning("octomx: TEST HOOK: trusting an extra update key %s", qPrintable(keyIdOf(raw32)));
+    qWarning("octomx: TEST HOOK: trusting an extra update key %s", qUtf8Printable(keyIdOf(raw32)));
     testKeys() << PublicKey{keyIdOf(raw32), raw32};
 }
 
@@ -952,6 +954,117 @@ bool checkStagedTree(const QString &stageDir, const QString &version, const QStr
     return true;
 }
 
+// ======================================================================================== [del-611] the update's folders
+namespace {
+constexpr const char *kMadeName = ".update-made";   // the folders the update made in the program folder, one a line
+
+QStringList madeDirs(const QString &prog)
+{
+    QFile f(QDir(prog).filePath(QString::fromLatin1(kMadeName)));
+    if (!f.open(QIODevice::ReadOnly) || f.size() > 64 * 1024) return {};
+    QStringList out;
+    for (const QByteArray &l : f.readAll().split('\n'))
+        if (!l.trimmed().isEmpty()) out << QString::fromUtf8(l.trimmed());
+    return out;
+}
+
+void writeMade(const QString &prog, QStringList dirs)
+{
+    dirs.removeDuplicates();
+    const QString path = QDir(prog).filePath(QString::fromLatin1(kMadeName));
+    if (dirs.isEmpty()) {
+        QFile::remove(path);
+        return;
+    }
+    QSaveFile f(path);
+    if (f.open(QIODevice::WriteOnly)) {
+        f.write(dirs.join(QLatin1Char('\n')).toUtf8() + '\n');
+        f.commit();
+    }
+}
+
+// .new-<version> or .old-<version>, a version as OctoMX writes it
+bool updateDirName(const QString &name)
+{
+    static const QRegularExpression re(QStringLiteral("^\\.(new|old)-[0-9]+(\\.[0-9]+){0,3}([.+-][0-9A-Za-z.+-]{1,40})?$"));
+    return re.match(name).hasMatch();
+}
+} // namespace
+
+void noteUpdateDir(const QString &programDir, const QString &dir)
+{
+    const QString name = dir.section(QLatin1Char('/'), 0, 0);
+    if (!updateDirName(name)) return;
+    QStringList dirs = madeDirs(programDir);
+    if (dirs.contains(name)) return;
+    writeMade(programDir, dirs << name);
+}
+
+// [del-611] a folder of the update's in the program folder, deleted by the safe walk (mx/trash.h): a link, a junction or a
+// mount in it is never followed (QDir::removeRecursively() empties what a junction leads to on Windows) and stays, and
+// so does the folder then (named in the log). true: it is gone
+bool removeUpdateDir(const QString &programDir, const QString &dir)
+{
+    const QString name = dir.section(QLatin1Char('/'), 0, 0);
+    if (!updateDirName(name)) {   // (a damaged journal: an empty name would be the program folder itself)
+        qWarning("octomx: update: %s is no folder of the update's: not deleted", qUtf8Printable(mx::userText(dir)));
+        return false;
+    }
+    const QString path = QDir(programDir).filePath(name);
+    const QFileInfo fi(path);
+    if (!fi.exists() && !fi.isSymLink()) {
+        QStringList dirs = madeDirs(programDir);
+        if (dirs.removeAll(name)) writeMade(programDir, dirs);
+        return true;
+    }
+    const trash::TreeOutcome o = trash::removeTree(path, {}, true, true);
+    if (o.topRemoved || (!QFileInfo::exists(path) && !QFileInfo(path).isSymLink())) {
+        QStringList dirs = madeDirs(programDir);
+        if (dirs.removeAll(name)) writeMade(programDir, dirs);
+        return true;
+    }
+    qWarning("octomx: update: %s stays: %d entries in it were not deleted (a link, a junction, a mount or a file in use)%s%s",
+             qUtf8Printable(mx::userText(QDir::toNativeSeparators(path))), o.kept, o.errors.isEmpty() ? "" : ": ",
+             qUtf8Printable(mx::userText(o.errors.join(QStringLiteral("; ")))));
+    return false;
+}
+
+// [del-611] a folder named like the update's that the update provably made: noted in .update-made when it was made, or
+// (6.10 noted none) holding only what a manifest in it lists (.new-<version>: the one package folder with its manifest;
+// .old-<version>: the old files with the old manifest), with no link, junction or mount in it
+bool provablyUpdates(const QString &programDir, const QString &name, QString *why)
+{
+    const auto no = [why](const char *text) {
+        if (why) *why = QString::fromLatin1(text);
+        return false;
+    };
+    if (!updateDirName(name)) return no("its name is not one the update gives its folders");
+    const QString dir = QDir(programDir).filePath(name);
+    const QFileInfo fi(dir);
+    if (fi.isSymLink() || fi.isJunction() || !fi.isDir()) return no("it is a link or a junction, not a folder of the update's");
+    if (madeDirs(programDir).contains(name)) return true;
+    const trash::TreeListing l = trash::listTree(dir);
+    if (!l.ok) return no("it cannot be read as a folder of its own");
+    QString prefix;
+    if (name.startsWith(QLatin1String(".new-"))) {
+        QStringList firsts;
+        for (const trash::TreeEntry &e : l.entries)
+            if (!e.rel.contains(QLatin1Char('/'))) firsts << e.rel;
+        if (firsts.size() != 1) return no("it holds more than the one package folder of an update");
+        prefix = firsts.first() + QLatin1Char('/');
+    }
+    Manifest m;
+    if (!readManifest(prefix.isEmpty() ? dir : QDir(dir).filePath(prefix), &m)) return no("it has no manifest of OctoMX's");
+    QSet<QString> listed{QString::fromLatin1(kManifestName)};
+    for (const ManifestEntry &e : std::as_const(m.files)) listed.insert(e.path);
+    for (const trash::TreeEntry &e : l.entries) {
+        if (e.link || e.foreign || e.special) return no("it holds a link, a junction or a mount");
+        if (e.dir) continue;
+        if (!e.rel.startsWith(prefix) || !listed.contains(e.rel.mid(prefix.size()))) return no("it holds a file its manifest does not list");
+    }
+    return true;
+}
+
 // ======================================================================================== swap
 
 namespace {
@@ -1241,10 +1354,9 @@ Swapper makeSwapper(const QString &prog, const Journal &j, int crashAfter)
 
 void cleanupAfter(const QString &prog, const Journal &j)
 {
-    QDir(QDir(prog).filePath(j.old)).removeRecursively();
+    removeUpdateDir(prog, j.old);
     // the staging folder (.new-<version>), not only the package folder inside it
-    const QString stageRoot = QDir(prog).filePath(j.stage.section(QLatin1Char('/'), 0, 0));
-    QDir(stageRoot).removeRecursively();
+    removeUpdateDir(prog, j.stage.section(QLatin1Char('/'), 0, 0));
 }
 
 } // namespace
@@ -1308,8 +1420,9 @@ bool swapInstall(const SwapPlan &plan, QString *error, int crashAfterOps)
     if (exists(QDir(prog).filePath(QString::fromLatin1(kJournalName))))
         return fail(MX_TR("an earlier update of this folder is not finished"));
     const QString oldDir = QDir(prog).filePath(j.old);
-    if (exists(oldDir) && !QDir(oldDir).removeRecursively())
+    if (exists(oldDir) && !removeUpdateDir(prog, j.old))   // [del-611] the safe walk
         return fail(MX_TR("cannot remove the old files of an earlier update (%1)").arg(QDir::toNativeSeparators(oldDir)));
+    noteUpdateDir(prog, j.old);   // [del-611] the update's own folder from now on
     QString why;
     if (!keptEntries.isEmpty()) {
         // the new MANIFEST.txt (still staged) goes on listing the kept starter files: "what the installed
@@ -1335,7 +1448,7 @@ bool swapInstall(const SwapPlan &plan, QString *error, int crashAfterOps)
         QSaveFile out(stagedManifest);
         if (!out.open(QIODevice::WriteOnly) || out.write(t) != t.size() || !out.commit())
             return fail(MX_TR("cannot write the new %1 (%2)").arg(outsideText(QString::fromLatin1(kManifestName)), out.errorString()));
-        qInfo("octomx: update: kept in place (starter files under the legacy program names): %s", qPrintable(names.join(QLatin1Char(' '))));
+        qInfo("octomx: update: kept in place (starter files under the legacy program names): %s", qUtf8Printable(names.join(QLatin1Char(' '))));
     }
     if (!writeJournal(prog, j, &why))
         return fail(why);
@@ -1348,7 +1461,7 @@ bool swapInstall(const SwapPlan &plan, QString *error, int crashAfterOps)
         s.crashAfter = -1;
         if (s.backward()) {
             QFile::remove(QDir(prog).filePath(QString::fromLatin1(kJournalName)));
-            QDir(oldDir).removeRecursively();
+            removeUpdateDir(prog, j.old);
             return fail(MX_TR("%1; the update was undone, the installed version is unchanged").arg(programText(first)));
         }
         return fail(MX_TR("%1; undoing it failed too (%2): OctoMX finishes or undoes it at the next start").arg(programText(first), programText(s.error)));
@@ -1382,15 +1495,22 @@ Recovery recoverInstall(const QString &programDir, int crashAfterOps)
     const QString journalPath = QDir(prog).filePath(QString::fromLatin1(kJournalName));
     const bool haveJournal = exists(journalPath);
     if (!haveJournal) {
-        // a staging folder without a journal: prepared, never swapped (or cleaned up halfway)
+        // a staging folder without a journal: prepared, never swapped (or cleaned up halfway). [del-611] A portable
+        // OctoMX sits in any folder: only a folder that is provably the update's goes (noted when it was made, or one of
+        // 6.10 that holds only what its manifest lists), by the safe walk; any other stays, named in the log
         bool any = false;
         for (const QString &d : QDir(prog).entryList({QStringLiteral(".new-*"), QStringLiteral(".old-*")}, QDir::Dirs | QDir::Hidden | QDir::NoDotAndDotDot)) {
+            QString why;
+            if (!provablyUpdates(prog, d, &why)) {
+                qInfo("octomx: update: %s stays: %s", qUtf8Printable(mx::userText(QDir::toNativeSeparators(QDir(prog).filePath(d)))), qUtf8Printable(why));
+                continue;
+            }
             QLockFile lock(QDir(prog).filePath(QString::fromLatin1(kLockName)));
             if (!lock.tryLock(0)) {
                 r.what = Recovery::Busy;
                 return r;
             }
-            QDir(QDir(prog).filePath(d)).removeRecursively();
+            removeUpdateDir(prog, d);
             any = true;
         }
         r.what = any ? Recovery::Cleaned : Recovery::Nothing;
@@ -1436,9 +1556,9 @@ Recovery recoverInstall(const QString &programDir, int crashAfterOps)
     s.error.clear();
     if (s.backward()) {
         r.moved = s.ops;
-        QDir(QDir(prog).filePath(j.old)).removeRecursively();
+        removeUpdateDir(prog, j.old);
         QFile::remove(journalPath);
-        QDir(QDir(prog).filePath(j.stage.section(QLatin1Char('/'), 0, 0))).removeRecursively();
+        removeUpdateDir(prog, j.stage.section(QLatin1Char('/'), 0, 0));
         r.what = Recovery::RolledBack;
         r.error = why;
         return r;

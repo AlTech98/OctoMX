@@ -4,11 +4,16 @@
 #pragma once
 
 #include <QtCore/QCoreApplication>
+#include <QtCore/QDateTime>
 #include <QtCore/QDir>
 #include <QtCore/QFile>
+#include <QtSql/QSqlDatabase>
+#include <QtSql/QSqlQuery>
 #include <QtTest/QSignalSpy>
 #include <QtTest/QTest>
 
+#include <cstdlib>
+#include <functional>
 #include <memory>
 
 #include "core/database.h"
@@ -23,13 +28,35 @@
 
 namespace mx::etest {
 
+// [small-611] The folder of this run: <MX_ENGINE_TEST_DIR, else engine-test-data beside the test>/run-<pid>-<ms>, so that
+// two runs of the same tests at once (two ctest runs of one build, copies under load) never share or delete each
+// other's files. A child process of the test gets its parent's folder (MX_ENGINE_TEST_RUN, inherited). The run that
+// made the folder removes it when it ends (MX_ENGINE_TEST_KEEP=1 keeps it to look at), and a folder of an earlier run
+// that is older than 3 hours (a run that was killed) goes at the start of the next one.
 inline QString testRoot()
 {
-    QString d = qEnvironmentVariable("MX_ENGINE_TEST_DIR");
-    if (d.isEmpty()) d = QCoreApplication::applicationDirPath() + QStringLiteral("/engine-test-data");
-    d = QDir::cleanPath(QDir::fromNativeSeparators(d));
-    QDir().mkpath(d);
-    return d;
+    static const QString root = [] {
+        QString base = qEnvironmentVariable("MX_ENGINE_TEST_DIR");
+        if (base.isEmpty()) base = QCoreApplication::applicationDirPath() + QStringLiteral("/engine-test-data");
+        base = QDir::cleanPath(QDir::fromNativeSeparators(base));
+        QString run = qEnvironmentVariable("MX_ENGINE_TEST_RUN");
+        if (run.isEmpty()) {
+            run = QStringLiteral("run-%1-%2").arg(QCoreApplication::applicationPid()).arg(QDateTime::currentMSecsSinceEpoch());
+            qputenv("MX_ENGINE_TEST_RUN", run.toUtf8());
+            const QDateTime old = QDateTime::currentDateTimeUtc().addSecs(-3 * 3600);
+            for (const QFileInfo &fi : QDir(base).entryInfoList({QStringLiteral("run-*")}, QDir::Dirs | QDir::NoDotAndDotDot))
+                if (fi.lastModified().toUTC() < old) QDir(fi.absoluteFilePath()).removeRecursively();
+            static QString mine;
+            mine = base + QLatin1Char('/') + run;
+            if (!qEnvironmentVariableIsSet("MX_ENGINE_TEST_KEEP"))
+                std::atexit([] { QDir(mine).removeRecursively(); });
+        }
+        const QString d = base + QLatin1Char('/') + run;
+        QDir().mkpath(d);
+        return d;
+    }();
+    QDir().mkpath(root);
+    return root;
 }
 
 inline QByteArray readFile(const QString &path)
@@ -53,6 +80,25 @@ inline engine::Tuning fastTuning()
     return t;
 }
 
+// [audit-611] a new profile's clock counts what is older than its first start from that start (mx/profile_clock.h): its
+// kept entry made as a profile's that has had its clock for long
+inline void asRunningProfile(const QString &dbPath)
+{
+    const QString conn = QStringLiteral("asRunningProfile");
+    {
+        QSqlDatabase d = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), conn);
+        d.setDatabaseName(dbPath);
+        QVERIFY(d.open());
+        const QByteArray w = QByteArray::number(ProfileClock::wallMs());
+        QSqlQuery q(d);
+        q.prepare(QStringLiteral("UPDATE kv SET value=? WHERE ns='profileClock' AND key='clock'"));
+        q.addBindValue(w + ' ' + w + ' ' + w + " 0");
+        QVERIFY(q.exec() && q.numRowsAffected() == 1);
+        d.close();
+    }
+    QSqlDatabase::removeDatabase(conn);
+}
+
 class Env {
 public:
     // keep: the folder of an earlier run stays ([iss-12] a child process left it there)
@@ -67,6 +113,12 @@ public:
         db = std::make_unique<Database>();
         QString err;
         QVERIFY2(db->open(root + QStringLiteral("/octomx.db"), &err), qPrintable(err));
+        if (!keep) {   // [audit-611] a profile whose clock has run for a while: a stamp a test writes counts from its time
+            db->close();
+            asRunningProfile(root + QStringLiteral("/octomx.db"));
+            db = std::make_unique<Database>();
+            QVERIFY2(db->open(root + QStringLiteral("/octomx.db"), &err), qPrintable(err));
+        }
         uploads = std::make_unique<UploadTracker>(&settings);
         if (withLibrary) library = std::make_unique<Library>(&settings, db.get());
     }
@@ -105,7 +157,12 @@ public:
         usePlugin(torrentPlugin, this, [this] { engineDown(true); });   // [eng-1] see plugin_users.h
         engine->setTuning(tuning);
         completed = std::make_unique<QSignalSpy>(engine.get(), &TransferService::downloadCompleted);
-        if (library && !libraryStarted) { library->start(); libraryStarted = true; }
+        if (library && !libraryStarted) {
+            engine->holdForLibrary();   // [net-611] as RealCore does
+            library->start();
+            libraryStarted = true;
+            if (afterLibraryStart) afterLibraryStart();   // [net-611] a slow start: the library works before the engine
+        }
         engine->start();
     }
     // clean = shutdown() first; otherwise a kill-style teardown (only what was persisted survives)
@@ -129,6 +186,7 @@ public:
     QString root;
     bool withLibrary = false;
     bool libraryStarted = false;
+    std::function<void()> afterLibraryStart;   // [net-611] between the library's start and the engine's
     SimpleSettings settings;
     std::unique_ptr<Database> db;
     std::unique_ptr<UploadTracker> uploads;

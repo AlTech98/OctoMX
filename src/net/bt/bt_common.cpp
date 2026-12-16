@@ -9,11 +9,14 @@
 #include <QtCore/QFile>
 #include <QtCore/QFileInfo>
 #include <QtCore/QJsonDocument>
+#include <QtCore/QMutex>
 #include <QtCore/QRandomGenerator>
 #include <QtCore/QSaveFile>
 #include <QtNetwork/QHostAddress>
 #include <QtNetwork/QTcpServer>
 #include <QtNetwork/QUdpSocket>
+
+#include <atomic>
 
 #include <libtorrent/add_torrent_params.hpp>
 #include <libtorrent/alert.hpp>
@@ -158,6 +161,19 @@ QVariantMap Record::toVariant() const
         m.insert(QStringLiteral("namesFrom"), namesMap(namesFrom));
     if (heldRun)
         m.insert(QStringLiteral("heldRun"), heldRun);
+    if (!movingTo.isEmpty())   // [del-611]
+        m.insert(QStringLiteral("movingTo"), movingTo);
+    if (!movingTo.isEmpty() && movingSince > 0) {   // [net-611]
+        m.insert(QStringLiteral("movingSince"), movingSince);
+        QVariantMap own;
+        for (auto it = movingOwn.cbegin(); it != movingOwn.cend(); ++it)
+            own.insert(QString::number(it.key()), it.value());
+        m.insert(QStringLiteral("movingOwn"), own);
+        if (!movingFromRoot.isEmpty())
+            m.insert(QStringLiteral("movingFromRoot"), movingFromRoot);
+    }
+    if (fullCheck)
+        m.insert(QStringLiteral("fullCheck"), true);
     if (afterRename)
         m.insert(QStringLiteral("afterRename"), afterRename);
     m.insert(QStringLiteral("namesDecided"), namesDecided);
@@ -187,6 +203,19 @@ QVariantMap Record::toVariant() const
         for (int i : wantFiles)
             w << i;
         m.insert(QStringLiteral("wantFiles"), w);
+    }
+    if (!drop.isEmpty())   // [frag-611]
+        m.insert(QStringLiteral("drop"), drop);
+    if (!absent.isEmpty()) {   // [frag-611]
+        QVariantList a;
+        for (int i : absent)
+            a << i;
+        m.insert(QStringLiteral("absent"), a);
+        QVariantMap o;
+        for (auto it = origins.cbegin(); it != origins.cend(); ++it)
+            o.insert(QString::number(it.key()), it.value());
+        if (!o.isEmpty())
+            m.insert(QStringLiteral("origins"), o);
     }
     return m;
 }
@@ -243,6 +272,19 @@ Record Record::fromVariant(const QVariantMap &m)
     r.namesTo = namesOf(m.value(QStringLiteral("namesTo")).toMap());
     r.namesFrom = namesOf(m.value(QStringLiteral("namesFrom")).toMap());
     r.heldRun = qBound(0, m.value(QStringLiteral("heldRun")).toInt(), 3);
+    r.movingTo = m.value(QStringLiteral("movingTo")).toString();   // [del-611]
+    if (!r.movingTo.isEmpty()) {   // [net-611]
+        r.movingSince = m.value(QStringLiteral("movingSince")).toLongLong();
+        r.movingFromRoot = m.value(QStringLiteral("movingFromRoot")).toString();
+        const QVariantMap own = m.value(QStringLiteral("movingOwn")).toMap();
+        for (auto it = own.cbegin(); it != own.cend(); ++it) {
+            bool ok = false;
+            const int i = it.key().toInt(&ok);
+            if (ok && i >= 0)
+                r.movingOwn.insert(i, it.value().toMap());
+        }
+    }
+    r.fullCheck = m.value(QStringLiteral("fullCheck")).toBool();
     r.afterRename = m.value(QStringLiteral("afterRename")).toInt() & 15;
     r.namesDecided = m.value(QStringLiteral("namesDecided"), true).toBool();   // a record of an earlier version: decided
     r.namesRun = qBound(0, m.value(QStringLiteral("namesRun")).toInt(), 3);
@@ -251,6 +293,17 @@ Record Record::fromVariant(const QVariantMap &m)
     for (const QVariant &v : m.value(QStringLiteral("wantFiles")).toList())
         if (v.toInt() >= -1)
             r.wantFiles << v.toInt();
+    r.drop = m.value(QStringLiteral("drop")).toMap();   // [frag-611]
+    for (const QVariant &v : m.value(QStringLiteral("absent")).toList())   // [frag-611]
+        if (v.toInt() >= 0)
+            r.absent.insert(v.toInt());
+    const QVariantMap o = m.value(QStringLiteral("origins")).toMap();
+    for (auto it = o.cbegin(); it != o.cend(); ++it) {
+        bool ok = false;
+        const int i = it.key().toInt(&ok);
+        if (ok && r.absent.contains(i))
+            r.origins.insert(i, it.value().toMap());
+    }
     return r;
 }
 
@@ -536,8 +589,30 @@ QString setupCaBundle()
 #endif
 }
 
+namespace {
+std::atomic<int> s_failWrites{0};   // [small-611] failWritesForTest()
+QMutex s_failMutex;
+QString s_failSuffix;
+} // namespace
+
+void failWritesForTest(const QString &suffix, int n)
+{
+    QMutexLocker l(&s_failMutex);
+    s_failSuffix = suffix;
+    s_failWrites = qMax(0, n);
+}
+
 bool writeFileAtomic(const QString &path, const QByteArray &data, QString *error, bool synced)
 {
+    if (Q_UNLIKELY(s_failWrites.load() > 0)) {
+        QMutexLocker l(&s_failMutex);
+        if (s_failWrites > 0 && path.endsWith(s_failSuffix)) {
+            --s_failWrites;
+            if (error)
+                *error = QStringLiteral("Access denied. (failWritesForTest)");
+            return false;
+        }
+    }
     QDir().mkpath(QFileInfo(path).absolutePath());
     if (!synced) {   // QSaveFile syncs the file itself in commit()
         QFile f(path);

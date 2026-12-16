@@ -1310,7 +1310,7 @@ bool OsIntegration::openSystemPage(Assoc a)
     const QString url = systemPageUrl(a);
     if (url.isEmpty())
         return false;
-    qInfo("octomx: OS integration: opening %s", qPrintable(url));
+    qInfo("octomx: OS integration: opening %s", qUtf8Printable(url));
     return g_openUrlHook ? g_openUrlHook(url) : QDesktopServices::openUrl(QUrl(url));
 }
 
@@ -1345,10 +1345,10 @@ void OsIntegration::attach(mx::Settings *s)
     // [ren-1] legacy registrations (pre-5.0) for this copy of the program move to the current names first
     const QStringList moved = migrateLegacy();
     for (const QString &m : moved)
-        qInfo("octomx: OS integration: %s (moved from a copy installed before 5.0)", qPrintable(m));
+        qInfo("octomx: OS integration: %s (moved from a copy installed before 5.0)", qUtf8Printable(m));
     // [theme-1] OctoMX's own file type, always
     if (!registerThemeFiles())
-        qInfo("octomx: OS integration: the theme file type could not be registered: %s", qPrintable(mx::userText(lastError())));
+        qInfo("octomx: OS integration: the theme file type could not be registered: %s", qUtf8Printable(mx::userText(lastError())));
     // start-up check: the autostart entry follows the setting both ways; associations are only
     // (re)claimed: never removed at start (another program may own them on purpose)
     if (s->b(misc::StartWithOs) != isAutostart())
@@ -1361,8 +1361,8 @@ void OsIntegration::attach(mx::Settings *s)
     // [iss-7] what the system really does with each type, once in the log (problem reports)
     for (Assoc a : kAllAssoc) {
         const HandlerState st = handlerState(a);
-        qInfo("octomx: OS integration: %s opens with %s%s", qPrintable(assocName(a)),
-              st.ours ? "OctoMX" : st.holder.isEmpty() ? "no program" : qPrintable(userText(st.holder)),
+        qInfo("octomx: OS integration: %s opens with %s%s", qUtf8Printable(assocName(a)),
+              st.ours ? "OctoMX" : st.holder.isEmpty() ? "no program" : qUtf8Printable(userText(st.holder)),
               st.userOnly ? " (a choice of the user in the system settings: only the user can change it)" : "");
     }
 }

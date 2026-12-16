@@ -128,6 +128,19 @@ private:
     }
 
 private slots:
+    // [small-611] the pseudo-language check takes a path for data, also one with spaces in its names; a word of ours
+    // outside the [brackets] of a translation is still found
+    void untranslatedPathRule()
+    {
+        for (const char *p : {"/home/quorvan/My Shared Files/Sample Show", "C:\\Users\\Quorvan\\My Music\\Incoming",
+                              "\\\\zorblat-box\\Public Files\\Sample Set", "~/Shared Files", "Music\\Incoming Sample/Season",
+                              "[Saved in:] /srv/Sample Files/Old Ones", "\"/home/quorvan/Sample Files\" [is shared]",
+                              "[Folder] (D:\\Sample Files\\Old Ones)", "https://example.org/Sample/Files"})
+            QVERIFY2(!fit::looksUntranslated(QString::fromUtf8(p)), p);
+        for (const char *p : {"Shared Files", "[Saved in:] /srv/Sample Files\nClick here", "Open D:\\Files \"Sample\" now",
+                              "Speed limit for uploads"})
+            QVERIFY2(fit::looksUntranslated(QString::fromUtf8(p)), p);
+    }
     void initTestCase()
     {
         m_probe = qEnvironmentVariableIsSet("MX_LANG2_PROBE_OUT");

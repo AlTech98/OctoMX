@@ -102,10 +102,11 @@ bool linkBetween(const QString &base, const QString &abs, QHash<QString, bool> &
 }
 
 // [del2] claims are compared without case on every system (macOS, FAT and SMB under Linux): a claim too many only
-// keeps a file
+// keeps a file. [del-611] and in one normal form (macOS takes a name written decomposed, NFD, and composed, NFC, for one
+// file; a torrent's names come in either)
 QString claimKey(const QString &path)
 {
-    return QDir::cleanPath(QDir::fromNativeSeparators(path)).toCaseFolded();
+    return QDir::cleanPath(QDir::fromNativeSeparators(path)).normalized(QString::NormalizationForm_C).toCaseFolded();
 }
 
 struct Claims {
@@ -141,23 +142,6 @@ struct Claims {
     }
 };
 
-// every file below `dir` is one of `own` and every folder one of `ownDirs` (a link or junction to a folder is not ours;
-// [del2] nor an empty folder that is not one of the torrent's)
-bool holdsOnly(const QString &dir, const QSet<QString> &own, const QSet<QString> &ownDirs)
-{
-    QDirIterator it(dir, QDir::AllEntries | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot, QDirIterator::Subdirectories);
-    while (it.hasNext()) {
-        const QFileInfo f = it.nextFileInfo();
-        const QString p = QDir::cleanPath(f.absoluteFilePath());
-        if (f.isDir() && !isLink(f)) {
-            if (!ownDirs.contains(p)) return false;
-            continue;
-        }
-        if (!own.contains(p)) return false;
-    }
-    return true;
-}
-
 bool rootLike(const QString &abs)
 {
     const QString c = QDir::cleanPath(abs);
@@ -189,6 +173,8 @@ QString pathKey(const QString &path)
     const QString c = QDir::cleanPath(QDir::fromNativeSeparators(path));
 #ifdef Q_OS_WIN
     return c.toCaseFolded();
+#elif defined(Q_OS_MACOS)
+    return c.normalized(QString::NormalizationForm_C).toCaseFolded();   // [del-611] as APFS and HFS+ compare names
 #else
     return c;
 #endif
@@ -205,6 +191,54 @@ bool safeRelative(const QString &rel)
     for (const QString &part : parts.split(QLatin1Char('/')))
         if (part.isEmpty() || part == QLatin1String(".") || part == QLatin1String("..")) return false;
     return true;
+}
+
+mx::FileFate fateWithoutNote(const QString &path, const QString &home, bool restricts)   // [del-611]
+{
+    using mx::FileFate;
+    const QFileInfo fi(path);
+    if (fi.exists()) return FileFate::Same;
+    const auto dangling = [](const QString &p) {
+        const QFileInfo l(p);
+        return l.isSymLink() && !l.exists();
+    };
+    const auto lookable = [](const QFileInfo &d) {
+#ifdef Q_OS_WIN
+        return d.isReadable();
+#else
+        return d.isReadable() && d.isExecutable();
+#endif
+    };
+    if (dangling(fi.absoluteFilePath())) return FileFate::Away;
+    QString dir = QDir::cleanPath(fi.absolutePath());
+    const bool folderThere = QFileInfo::exists(dir);
+    if (folderThere && !lookable(QFileInfo(dir))) return FileFate::Away;
+    if (folderThere && !restricts) return FileFate::Deleted;
+    while (!QFileInfo::exists(dir)) {
+        if (dangling(dir)) return FileFate::Away;
+        const QString up = QDir::cleanPath(QFileInfo(dir).absolutePath());
+        if (up == dir) return FileFate::Away;   // nothing of it is there: a drive letter or a share that is not there
+        dir = up;
+    }
+    const QFileInfo d(dir);
+    if (!lookable(d) || (!folderThere && QDir(dir).isEmpty(QDir::AllEntries | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot)))
+        return FileFate::Away;   // an empty folder above it may be where a drive is mounted when it is there
+    // the nearest folder that is there is where drives are mounted (/media, /media/<user>, /mnt, /run/media/<user>,
+    // /Volumes): the drive below it may be away
+    const QString above = QDir::cleanPath(QFileInfo(dir).absolutePath());
+    for (const char *m : {"/media", "/mnt", "/run/media", "/Volumes"})
+        // also when that folder itself is not there (no drive mounted yet; /media on a Mac): then the nearest one lies above it
+        if (dir == QLatin1String(m)
+            || (path.startsWith(QLatin1String(m) + QLatin1Char('/')) && (dir == QLatin1String("/") || QLatin1String(m).startsWith(dir + QLatin1Char('/')))))
+            return FileFate::Away;
+    for (const char *m : {"/media", "/run/media"})
+        if (above == QLatin1String(m)) return FileFate::Away;
+    const QString homeRoot = home.isEmpty() ? QString() : mx::storageRootOf(home + QStringLiteral("/."));
+    const QString here = mx::storageRootOf(dir + QStringLiteral("/."));
+    if (homeRoot.isEmpty() || here.isEmpty() || mx::normalizedRoot(here) != mx::normalizedRoot(homeRoot)
+        || mx::volumeIdentityOf(here) != mx::volumeIdentityOf(homeRoot))
+        return FileFate::Away;
+    return FileFate::Deleted;
 }
 
 QString planProblem(const DiskPlan &plan)
@@ -250,6 +284,8 @@ FileStamp stampOf(const QString &path)
     if (!fi.exists()) return st;
     st.size = fi.isDir() ? -2 : fi.size();
     st.mtimeMs = fi.lastModified().toMSecsSinceEpoch();
+    if (!fi.isDir()) st.id = mx::fileIdentityOf(path);   // [del-611]
+    st.fresh = true;
     return st;
 }
 
@@ -257,7 +293,7 @@ QVariantMap stampsToVariant(const Stamps &s)
 {
     QVariantMap m;
     for (auto it = s.cbegin(); it != s.cend(); ++it)
-        m.insert(it.key(), QVariantList{it->size, it->mtimeMs, it->link, it->target});
+        m.insert(it.key(), QVariantList{it->size, it->mtimeMs, it->link, it->target, it->id.toVariant()});   // [del-611] its identity
     return m;
 }
 
@@ -266,8 +302,14 @@ Stamps stampsFromVariant(const QVariantMap &m)
     Stamps s;
     for (auto it = m.cbegin(); it != m.cend(); ++it) {
         const QVariantList l = it->toList();
-        if (l.size() != 4) continue;
-        s.insert(it.key(), FileStamp{l.at(0).toLongLong(), l.at(1).toLongLong(), l.at(2).toBool(), l.at(3).toString()});
+        if (l.size() != 4 && l.size() != 5) continue;   // [del-611] 6.10 wrote 4 (no identity: such a file is never deleted)
+        FileStamp st;
+        st.size = l.at(0).toLongLong();
+        st.mtimeMs = l.at(1).toLongLong();
+        st.link = l.at(2).toBool();
+        st.target = l.at(3).toString();
+        if (l.size() == 5) st.id = mx::FileIdentity::fromVariant(l.at(4).toMap());
+        s.insert(it.key(), st);
     }
     return s;
 }
@@ -346,9 +388,7 @@ DownloadDiskInfo listDisk(const DiskPlan &plan, QStringList *pruneDirs, ListMode
         const QSet<QString> pre(plan.preexisting.cbegin(), plan.preexisting.cend());
         QHash<QString, bool> linkCache;
         QString top;
-        QSet<QString> ownSet;
         QSet<QString> dirs;
-        bool allTaken = true;   // every file of the download on the disk is one the delete takes
         for (int i = 0; i < plan.files.size(); ++i) {
             const QString &rel = plan.files.at(i);
             const QString p = QDir::cleanPath(dir.absoluteFilePath(rel));
@@ -369,17 +409,12 @@ DownloadDiskInfo listDisk(const DiskPlan &plan, QStringList *pruneDirs, ListMode
             // [del2] below a link or junction (the file is elsewhere), a folder at a file's path, a junction there
             if (stays || linkBetween(save, p, linkCache) || (fi.isDir() && !fi.isSymLink()) || fi.isJunction()) {
                 kept << p;
-                allTaken = false;
                 continue;
             }
-            if (!mayTake(fi)) {   // [del2] another download's, or changed later: stays, not shown as kept
-                allTaken = false;
-                continue;
-            }
+            if (!mayTake(fi)) continue;   // [del2] another download's, or changed later: stays, not shown as kept
             own << p;
-            ownSet.insert(p);
             if (stamps) stamps->insert(p, stampOf(p));
-            di.bytes += plan.finished ? fi.size() : qMax<qint64>(0, plan.done.value(i));
+            di.bytes += trash::allocatedSize(p);   // [del-611] what its delete frees (a sparse file: what was written)
         }
         if (keptOnly) break;
         if (!plan.parts.isEmpty() && onDisk(plan.parts)) {
@@ -387,31 +422,17 @@ DownloadDiskInfo listDisk(const DiskPlan &plan, QStringList *pruneDirs, ListMode
             if (pf.isFile() && !isLink(pf) && mayTake(pf)) {
                 own << plan.parts;
                 if (stamps) stamps->insert(plan.parts, stampOf(plan.parts));
+                di.bytes += trash::allocatedSize(plan.parts);   // [del-611] freed too (not counted as a file of the question)
             }
         }
-        if (!top.isEmpty() && plan.ownKnown && !plan.topExisted) {
-            const QString topPath = QDir::cleanPath(dir.absoluteFilePath(top));
-            const QFileInfo tf(topPath);
-            if (kept.isEmpty() && allTaken && tf.isDir() && !isLink(tf) && !linkBetween(save, topPath, linkCache)
-                && !claims.covers(topPath) && !claims.inside(topPath) && holdsOnly(topPath, ownSet, dirs)) {
-                // the folder this download created, holding nothing but its files: it goes as one
-                QStringList rest;
-                for (const QString &p : std::as_const(own))
-                    if (!p.startsWith(topPath + QLatin1Char('/'))) rest << p;
-                own = QStringList{topPath} + rest;
-                if (pruneDirs) {   // [del2] the torrent's own folders: what a later try may remove when it is empty
-                    QStringList ds = dirs.values();
-                    std::sort(ds.begin(), ds.end(), [](const QString &a, const QString &b) { return a.size() > b.size(); });
-                    *pruneDirs = ds;
-                }
-            } else if (pruneDirs) {
-                // something else is in it: the files go one by one, then the folders they leave empty
-                QStringList ds;
-                for (const QString &d : std::as_const(dirs))
-                    if (!linkBetween(save, d + QStringLiteral("/x"), linkCache)) ds << d;
-                std::sort(ds.begin(), ds.end(), [](const QString &a, const QString &b) { return a.size() > b.size(); });
-                *pruneDirs = ds;
-            }
+        if (!top.isEmpty() && plan.ownKnown && !plan.topExisted && pruneDirs) {
+            // [del-611] never a folder as one (a delete is for good): the files go one by one, then the torrent's own
+            // folders that are empty then, deepest first; whatever else is in them stays, and so do they
+            QStringList ds;
+            for (const QString &d : std::as_const(dirs))
+                if (!linkBetween(save, d + QStringLiteral("/x"), linkCache) && !isLink(QFileInfo(d))) ds << d;
+            std::sort(ds.begin(), ds.end(), [](const QString &a, const QString &b) { return a.size() > b.size(); });
+            *pruneDirs = ds;
         }
         break;
     }
@@ -428,7 +449,7 @@ DownloadDiskInfo listDisk(const DiskPlan &plan, QStringList *pruneDirs, ListMode
                 if (!mayTake(fi)) break;
                 own << p;
                 if (stamps) stamps->insert(p, stampOf(p));
-                di.bytes = fi.size();
+                di.bytes = trash::allocatedSize(p);   // [del-611] what its delete frees
             } else {
                 kept << p;
             }
@@ -446,7 +467,7 @@ DownloadDiskInfo listDisk(const DiskPlan &plan, QStringList *pruneDirs, ListMode
             } else if (keptOnly || mayTake(fi)) {
                 own << p;
                 if (stamps) stamps->insert(p, stampOf(p));
-                di.bytes = qMin(fi.size(), qMax(plan.recDone, plan.held));
+                di.bytes = trash::allocatedSize(p);   // [del-611] what its delete frees
                 if (!plan.ownPart) di.inPlaceFile = p;   // [slsk-1]
             }
         }
@@ -456,7 +477,6 @@ DownloadDiskInfo listDisk(const DiskPlan &plan, QStringList *pruneDirs, ListMode
     }
     di.paths = own;
     di.kept = kept;
-    di.trash = mode == ListMode::Full ? trash::availableForAll(own) : true;
     return di;
 }
 
@@ -507,11 +527,9 @@ QStringList stillTheSame(const DisposeJob &job, QStringList *prune, int *skipped
             if (fileOk(fp) && !linkBetween(p, fp, linkCache)) files << fp;
             else whole = false;
         }
-        if (whole) {
-            out << p;
-            continue;
-        }
-        ++*skipped;
+        // [del-611] never as one (6.10 wrote a torrent's top folder into its delete): its files that are still what they
+        // were, then its own folders when they are empty
+        if (!whole) ++*skipped;
         out << files;
         std::sort(dirs.begin(), dirs.end(), [](const QString &a, const QString &b) { return a.size() > b.size(); });
         if (prune) {
@@ -564,9 +582,18 @@ bool contentFits(const std::function<bool(qint64, char *, qint64)> &read, qint64
     };
     qint64 pos = 0;
     for (const ContentPart &p : std::as_const(ps)) {
-        if (p.offset < pos || p.length <= 0 || (p.sha1.isEmpty() && p.bytes.isEmpty())) return no("its ranges are not known");
+        if (p.offset < pos || p.length <= 0 || (!p.written && p.sha1.isEmpty() && p.bytes.isEmpty())) return no("its ranges are not known");
+        if (p.written && !r.origin.proves()) return no("its ranges are not known");   // [frag-611] blocks: only with an origin that proves
+        if (p.written && r.changeSince == 3) return no("its file system keeps no change time");   // [frag-611]
+        if (p.written && r.changeSince == 2) return no("written to after libtorrent's last write");   // [frag-611]
+        if (p.written && r.changeSince != 1) return no("libtorrent's last write is not known");
         if (p.offset + p.length > size) return no("shorter than what the torrent has of it");
         if (!zero(pos, p.offset)) return no("data where the torrent has none");
+        if (p.written) {   // libtorrent's own writes (the caller compared the origin): not read
+            verified = true;
+            pos = p.offset + p.length;
+            continue;
+        }
         QCryptographicHash h(QCryptographicHash::Sha1);
         for (qint64 done = 0; done < p.length;) {
             const qint64 n = qMin<qint64>(buf.size(), p.length - done);
@@ -733,6 +760,13 @@ ContentVerdict deleteByContent(const QString &saveIn, const QString &pathIn, con
     if (::fstat(f.fd, &a) != 0 || !S_ISREG(a.st_mode)) return kept("not a plain file");
     if (a.st_nlink != 1) return kept("more than one hard link");
     if (!sameFile(a, r)) return kept("not the file libtorrent closed");
+    // [frag-611] the file libtorrent made: the same device, inode and birth time as when it was first seen
+    const mx::FileIdentity now = mx::fileIdentityOfFd(f.fd);
+    if (r.origin.known && !r.origin.sameFile(now)) return kept("not the file libtorrent made");
+    // [frag-611] on this descriptor: nobody changed it after libtorrent's last write that the worker noted (the change
+    // time; the modification time can be set back by any copy program)
+    ContentRule rch = r;
+    rch.changeSince = !now.ctimeTrusted ? 3 : r.origin.changed == 0 || now.changed == 0 ? 0 : now.changed == r.origin.changed ? 1 : 2;
     {   // extended attributes (a resource fork on the Mac, user.* on Linux): data the content check does not see.
         // libtorrent writes none; the labels the system adds by itself are no data (security.*, a folder's default access
         // list, the Mac's quarantine, provenance (on every file a program makes there) and last use)
@@ -760,9 +794,18 @@ ContentVerdict deleteByContent(const QString &saveIn, const QString &pathIn, con
         bool firstRead = true, verified = false;
         qint64 pos = 0;
         for (const ContentPart &p : std::as_const(ps)) {
-            if (p.offset < pos || p.length <= 0 || (p.sha1.isEmpty() && p.bytes.isEmpty())) return kept("its ranges are not known");
+            if (p.offset < pos || p.length <= 0 || (!p.written && p.sha1.isEmpty() && p.bytes.isEmpty())) return kept("its ranges are not known");
+            if (p.written && !r.origin.proves()) return kept("its ranges are not known");   // [frag-611] blocks: only with an origin that proves
+            if (p.written && rch.changeSince == 3) return kept("its file system keeps no change time");   // [frag-611]
+            if (p.written && rch.changeSince == 2) return kept("written to after libtorrent's last write");   // [frag-611]
+            if (p.written && rch.changeSince != 1) return kept("libtorrent's last write is not known");
             if (p.offset + p.length > size) return kept("shorter than what the torrent has of it");
             if (!zeroRange(f.fd, pos, p.offset, stop, &firstRead, path)) return kept("data where the torrent has none");
+            if (p.written) {   // libtorrent's own writes (the origin is compared above): not read
+                verified = true;
+                pos = p.offset + p.length;
+                continue;
+            }
             if (!partFits(f.fd, p, stop, &firstRead, path)) return kept("other data where the torrent has a piece");
             verified = true;
             pos = p.offset + p.length;
@@ -811,18 +854,89 @@ ContentVerdict deleteByContent(const QString &saveIn, const QString &pathIn, con
     const qint64 wait = r.takenMs + 2000 - QDateTime::currentMSecsSinceEpoch();
     if (wait > 0) QThread::msleep(quint64(qMin<qint64>(wait, 2000)));
     QString whyCheck;
+    qint64 changed = 0;
     const ProvenRemoveResult res = removeIfProven(save, path, [&](const ProvenReader &read, qint64 size) {
         if (size != r.size) {
             whyCheck = QStringLiteral("not the file libtorrent closed");
             return false;
         }
-        return contentFits(read, size, r, stop, &whyCheck);
-    });
+        // [frag-611] the change time on the handle against libtorrent's last write that the worker noted
+        ContentRule rc = r;
+        rc.changeSince = changed < 0 ? 3 : r.origin.changed == 0 || changed == 0 ? 0 : changed == r.origin.changed ? 1 : 2;
+        return contentFits(read, size, rc, stop, &whyCheck);
+    }, r.origin.known ? &r.origin : nullptr, &changed);   // [frag-611] compared on the handle before the check
     if (res.removed) return ContentVerdict::Deleted;
     if (why) *why = whyCheck.isEmpty() ? res.why : whyCheck;
     return ContentVerdict::Kept;
 }
 #endif
+
+namespace {
+// [del-611] each path for good, a stamped one only when it is still exactly that (trash::removeFile checks it through the
+// handle that deletes it on Windows); a path not what it was stays and counts as skipped
+trash::Result removeStamped(const QStringList &paths, const Stamps &stamps, const std::atomic<bool> *stop, int *skipped)
+{
+    trash::Result r;
+    for (const QString &p : paths) {
+        if (stop && stop->load()) break;
+        trash::Expect e;
+        const auto it = stamps.constFind(p);
+        if (it != stamps.constEnd()) {
+            e.size = it->size;
+            e.mtimeMs = it->mtimeMs;
+            e.link = it->link;
+            e.id = it->id;   // [del-611] the same file, compared on the handle (Windows) or right before unlink
+        }
+        QString err;
+        bool later = false;
+        switch (trash::removeFile(p, it != stamps.constEnd() ? &e : nullptr, &err, &later)) {
+        case trash::Outcome::Removed:
+            r.deleted << p;
+            break;
+        case trash::Outcome::Gone:
+            break;
+        case trash::Outcome::Changed:
+            ++r.changed;
+            ++*skipped;
+            break;
+        case trash::Outcome::Failed: {
+            r.failed << p;
+            r.errors << err;   // [del-611] names the file and the system's code ("Windows error 32: ...")
+            if (later) r.again << p;
+            break;
+        }
+        }
+    }
+    return r;
+}
+
+// [del-611] the folders that are empty now, deepest first (never a link); a folder that is not empty only because what
+// this delete just removed still has its name (Windows without POSIX deletes: the name goes when another program's
+// handle closes) is in *wait: a later try removes it
+void pruneEmpty(const QStringList &dirs, const QStringList &deleted, const std::atomic<bool> *stop, QStringList *pruned, QStringList *wait)
+{
+    QSet<QString> gone;
+    for (const QString &p : deleted) gone.insert(pathKey(p));
+    QStringList sorted = dirs;
+    std::sort(sorted.begin(), sorted.end(), [](const QString &a, const QString &b) { return a.size() > b.size(); });
+    for (const QString &dir : std::as_const(sorted)) {
+        if (stop && stop->load()) break;
+        bool notEmpty = false;
+        if (trash::removeEmptyDir(dir, &notEmpty)) {
+            *pruned << dir;
+            continue;
+        }
+        if (!notEmpty || !wait) continue;
+        bool onlyOurs = true;
+        QDirIterator it(dir, QDir::AllEntries | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot);
+        while (it.hasNext() && onlyOurs) onlyOurs = gone.contains(pathKey(it.next()));
+        if (onlyOurs) {
+            *wait << dir;
+            gone.insert(pathKey(dir));
+        }
+    }
+}
+} // namespace
 
 DisposeDone runDispose(const DisposeJob &job, const std::atomic<bool> *stop)
 {
@@ -830,6 +944,32 @@ DisposeDone runDispose(const DisposeJob &job, const std::atomic<bool> *stop)
     QElapsedTimer t;
     t.start();
     QStringList paths = job.paths, prune = job.pruneDirs;
+    // [del-611] the folder of the data and its drive: not there (deleted, or on a drive that is away, #47), or on another
+    // drive than when the delete was asked for (a copy of the folder on another stick at the same letter or place):
+    // nothing is looked at or deleted, the caller decides. Also before every later try
+    {
+        QString folder = job.planned ? (job.plan.kind == DiskPlan::Kind::Torrent ? job.plan.save : QFileInfo(job.plan.path).absolutePath())
+                                     : job.save;
+        if (folder.isEmpty() && !job.paths.isEmpty()) folder = QFileInfo(job.paths.first()).absolutePath();
+        folder = QDir::cleanPath(folder);
+        if (!folder.isEmpty() && !QFileInfo::exists(folder)) {
+            out.folder = folder;
+            out.folderGone = !job.drive.isEmpty() && mx::fileFate(folder, -1, 0, job.drive) == mx::FileFate::Deleted;
+            out.away = !out.folderGone;
+            return out;
+        }
+        if (!folder.isEmpty()) {
+            out.drive = mx::storageRootOf(folder + QStringLiteral("/."));
+            if (!job.drive.isEmpty()
+                && (out.drive.isEmpty() || mx::normalizedRoot(out.drive) != mx::normalizedRoot(job.drive)
+                    || mx::volumeIdentityOf(out.drive) != mx::volumeIdentityOf(job.drive))) {
+                out.folder = folder;
+                out.away = true;
+                out.otherDrive = true;
+                return out;
+            }
+        }
+    }
     if (job.planned) {
         out.refused = planProblem(job.plan);
         if (!out.refused.isEmpty()) return out;
@@ -837,6 +977,13 @@ DisposeDone runDispose(const DisposeJob &job, const std::atomic<bool> *stop)
         const DownloadDiskInfo di = listDisk(job.plan, &prune, ListMode::Dispose, job.limits, &out.stamps);
         paths = di.paths;
         out.folder = di.folder;
+        // [del-611] a delete of an earlier session looked at now: its files are told from others only by their drive
+        if (job.resumed && (job.drive.isEmpty() || mx::volumeIdentityOf(job.drive).isEmpty())) {
+            out.unproven = paths;
+            out.listed = int(paths.size());
+            out.listMs = t.elapsed();
+            return out;
+        }
         if (job.listOnly) {
             out.paths = paths;
             out.pruneDirs = prune;
@@ -862,26 +1009,33 @@ DisposeDone runDispose(const DisposeJob &job, const std::atomic<bool> *stop)
             out.kept << p;
             out.keptWhy << why;
         }
-        for (const QString &dir : std::as_const(prune)) {
-            if (stop && stop->load()) break;
-            if (QFileInfo(dir).isDir() && !isLink(QFileInfo(dir)) && QDir().rmdir(dir)) out.pruned << dir;
-        }
+        pruneEmpty(prune, out.result.deleted, stop, &out.pruned, nullptr);   // [del-611]
         out.disposeMs = t.elapsed();
         out.stopped = stop && stop->load();
         return out;
     } else if (!job.stamps.isEmpty()) {
-        paths = stillTheSame(job, &prune, &out.skipped);
+        // [del-611] a stamp of an earlier session that does not tell which file it was: not deleted, not compared
+        DisposeJob j = job;
+        for (int i = int(j.paths.size()) - 1; i >= 0; --i) {
+            const auto it = j.stamps.constFind(QDir::cleanPath(QDir::fromNativeSeparators(j.paths.at(i))));
+            if (it != j.stamps.constEnd() && !it->fresh && !it->link && it->size != -2 && !it->proves()) out.unproven.prepend(j.paths.takeAt(i));
+        }
+        paths = stillTheSame(j, &prune, &out.skipped);
         out.folder = job.save;
     } else if (!paths.isEmpty()) {
         out.folder = QFileInfo(paths.first()).absolutePath();
     }
     out.listed = int(paths.size());
     out.listMs = t.restart();
-    out.result = job.direct ? trash::removeAllForGood(paths, stop) : trash::dispose(paths, job.forGood, stop);
-    for (const QString &dir : std::as_const(prune)) {
-        if (stop && stop->load()) break;
-        if (QFileInfo(dir).isDir() && !isLink(QFileInfo(dir)) && QDir().rmdir(dir)) out.pruned << dir;   // only when empty
+    // [del-611] for good, file by file (a folder in paths is refused), each only as it was looked at; a stamp of an
+    // earlier session only when it tells which file it was
+    const Stamps &stamps = job.planned ? out.stamps : job.stamps;
+    for (int i = int(paths.size()) - 1; i >= 0; --i) {
+        const auto it = stamps.constFind(paths.at(i));
+        if (it != stamps.constEnd() && !it->fresh && !it->link && !it->proves()) out.unproven.prepend(paths.takeAt(i));
     }
+    out.result = removeStamped(paths, stamps, stop, &out.skipped);
+    pruneEmpty(prune, out.result.deleted, stop, &out.pruned, &out.waitDirs);
     out.disposeMs = t.elapsed();
     out.stopped = stop && stop->load();
     return out;

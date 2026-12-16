@@ -318,6 +318,11 @@ private:
 
     QList<SlskSource *> m_sources;
     QList<mx::SharedFile> m_shared;                // as the core gave it
+    QSet<QString> m_goneNow;                       // [net-611] paths that left with the last list (until it is built)
+public:
+    bool goneNow(const QString &path) const { return m_goneNow.contains(path); }
+    bool sharesReady() const { return m_sharesReady; }   // (tests) the list in use answers searches and browses
+private:
     QStringList m_sharedRoots;                     // [share-gnut] the shared folders, when it gave them
     std::shared_ptr<const ShareIndex> m_shares = std::make_shared<ShareIndex>();   // never null, never changed
     bool m_sharesReady = false, m_sharesDirty = true, m_sharesBuilding = false;

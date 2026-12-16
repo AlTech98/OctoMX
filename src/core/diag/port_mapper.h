@@ -135,6 +135,10 @@ public:
     // Description / control URL per gateway address remembered between starts (a shortcut only:
     // the random path may change after a router reboot). Saved by the owner (settings).
     void setCache(const QVariantMap &c) { m_cache = c; }
+    // [audit-611] each router's entry holds when it was last found ("seen", ms); one not found for 90 days goes, at
+    // most kMaxCachedRouters (the ones found last) stay; an entry without "seen" (6.10) counts from now
+    static QVariantMap prunedCache(const QVariantMap &cache, qint64 nowMs);
+    static constexpr int kMaxCachedRouters = 8;
     QVariantMap cache() const { return m_cache; }
 
 signals:

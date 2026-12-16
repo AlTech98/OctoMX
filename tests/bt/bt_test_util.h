@@ -21,6 +21,7 @@
 
 #include "../core/torrent_files.h"   // [iss-12] the files in one order on every system
 #include "bt_plugin.h"
+#include "mx/profile_clock.h"
 #include "mx/settings_keys.h"
 #include "mx/simple_settings.h"
 
@@ -106,6 +107,7 @@ public:
     explicit Node(const QString &profile, bool limitLan = false) : profile(profile), m_limitLan(limitLan) {}
     mx::RateLimiter *limiter = nullptr;   // [bw-1] set before create()
     mx::LibraryAccess *library = nullptr;
+    const mx::ProfileClock *clock = nullptr;   // [audit-611] set before create(); null: the wall clock
     ~Node() { destroy(); }
 
     void create(mx::I2p *i2p = nullptr)
@@ -138,6 +140,7 @@ public:
         ctx.settings = &settings;
         ctx.profileDir = profile;
         ctx.dataDir = profile + QStringLiteral("/bt");
+        ctx.profileClock = clock;   // [audit-611]
         ctx.clientName = QStringLiteral("OctoMX");
         ctx.clientVersion = QStringLiteral(MX_VERSION_STRING);
         ctx.library = library;

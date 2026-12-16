@@ -8,6 +8,7 @@
 #include "mx/file_names.h"
 #include "mx/ui_text.h"
 #include "mx/log_text.h"
+#include "mx/trash.h"
 
 #include <QtCore/QDir>
 #include <QtCore/QFileInfo>
@@ -256,10 +257,11 @@ void pruneEmptyDirs(const QString &save, const QStringList &oldRelPaths)
         const int da = int(a.count(QLatin1Char('/'))), db = int(b.count(QLatin1Char('/')));
         return da != db ? da > db : a < b;
     });
+    // [del-611] through the delete helper: never a link or what it leads to; the system refuses a folder that is not empty
     for (const QString &dir : std::as_const(deepFirst)) {
         QDir d(dir);
         if (d.exists() && d.isEmpty(QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden | QDir::System))
-            QDir(root).rmdir(dir);
+            trash::removeEmptyDir(dir);
     }
 }
 
@@ -387,6 +389,8 @@ void Worker::renameFiles(const QString &id, const QMap<int, QString> &paths, boo
     };
     if (!t || t->removing)
         return fail(MX_TR("the torrent is not there any more"));
+    if (swapDefer(t, [this, id, paths, quiet] { renameFiles(id, paths, quiet); }))   // [frag-611] D4: after the drop
+        return;
     if (defer(t, [this, id, paths, quiet] { renameFiles(id, paths, quiet); }))
         return;   // added a moment ago: as soon as libtorrent has it
     if (deferNames(t, [this, id, paths, quiet] { renameFiles(id, paths, quiet); }))
@@ -473,6 +477,9 @@ void Worker::renameFiles(const QString &id, const QMap<int, QString> &paths, boo
     for (const auto &x : r->todo)
         if (!t->rec.namesFrom.contains(x.first))
             t->rec.namesFrom.insert(x.first, cleanRel(filePathOf(fs, t->rec.names, x.first)));
+    for (int i : t->rec.origins.keys())   // [frag-611] before OctoMX renames them (the rename changes them too)
+        lookOrigin(*t, i, Look::Rule);
+    t->notesDirty = false;
     writeRecordSynced(m_dataDir, t->id, t->rec);
     if (Q_UNLIKELY(qEnvironmentVariableIsSet("MX_TEST_RENAME_CRASH_AFTER"))) {   // test seam: a crash after N files
         r->crashAfter = qEnvironmentVariableIntValue("MX_TEST_RENAME_CRASH_AFTER");
@@ -648,6 +655,9 @@ void Worker::finishRename(Torrent &t)
         t.rec.heldRun = 0;
         t.rec.afterRename = 0;   // done below (r->after)
     }
+    for (int i : t.rec.origins.keys())   // [frag-611] OctoMX renamed them: their change times again
+        lookOrigin(t, i, Look::Ours);
+    t.notesDirty = false;
     writeRecordSynced(m_dataDir, t.id, t.rec);
     if (!r->cut)
         crashAtEndSeam();
@@ -993,6 +1003,12 @@ void Worker::namesApplied(Torrent &t)
     const QString text = std::exchange(t.namingText, QString());
     t.namesHeld = false;
     const std::vector<lt::download_priority_t> want = wantedPriorities(t);
+    if (t.ti && t.ti->is_valid() && t.rec.seededPath.isEmpty() && !t.streamOn) {   // [frag-611] before libtorrent can write
+        const std::string now = t.h.status(lt::torrent_handle::query_save_path).save_path;
+        const std::string save = now.empty() ? t.rec.savePath.toStdString() : now;
+        if (noteAbsent(t, t.ti->layout(), want, save))
+            persistRecord(t);
+    }
     t.h.prioritize_files(want);
     t.prioGiven = true;
     metadataPriorities(t, &want);   // libtorrent's own list has them only after a disk job

@@ -10,6 +10,7 @@
 #include "test_support.h"
 #include "up_stub.h"
 
+#include <QtCore/QScopeGuard>
 #include <QtCore/QTemporaryDir>
 #include <QtTest/QtTest>
 
@@ -212,13 +213,24 @@ bool TstGnutellaShare::servedByGoodPush(bool tls, QString *why)
 {
     Pusher good("GET /uri-res/N2R?urn:sha1:" + mx::hash::toBase32(m_file.hashes.sha1).toLatin1() +
                 " HTTP/1.1\r\nRange: bytes=0-999\r\nConnection: close\r\n\r\n", tls ? m_tls : nullptr);
-    const int received = m_b->stat("pushesReceived");
+    // [small-611] the good push has the program's own time (20 s): the 300 ms the rows set are for connect-backs
+    // that never connect. A TLS connect-back is a TCP connect and a handshake of both ends, here on one thread:
+    // 45 ms beside a load of 16 busy processes, and with 300 ms a slower one was given up (no GIV, nothing in
+    // flight: what the full runs saw; a pusher that answers its handshake 400 ms late fails it every time)
+    m_b->plugin->setPushTimeoutMs(20000);
+    const auto back = qScopeGuard([this] { m_b->plugin->setPushTimeoutMs(300); });
+    const int received = m_b->stat("pushesReceived"), timedOut = m_b->stat("pushTimedOut"), failed = m_b->stat("pushConnectFailed");
+    QElapsedTimer clock;
+    clock.start();
     sendPush(m_b->plugin->indexOf(m_file), good.port(), tls);
     if (!QTest::qWaitFor([&] { return m_b->stat("pushesReceived") > received; }, 10000)) { *why = QStringLiteral("the PUSH never arrived"); return false; }
     if (!QTest::qWaitFor([&] { return good.giv.contains("\n\n"); }, 10000)) {
-        *why = QStringLiteral("no GIV: %1 connect-backs still counted as in flight").arg(m_b->plugin->pushesInFlight());
+        *why = QStringLiteral("no GIV in %1 ms: %2 connect-backs still counted as in flight, %3 timed out, %4 failed")
+                   .arg(QString::number(clock.elapsed()), QString::number(m_b->plugin->pushesInFlight()),
+                        QString::number(m_b->stat("pushTimedOut") - timedOut), QString::number(m_b->stat("pushConnectFailed") - failed));
         return false;
     }
+    qInfo("the good push%s: GIV after %lld ms", tls ? " (TLS)" : "", clock.elapsed());
     if (!good.giv.startsWith("GIV ")) { *why = QStringLiteral("not a GIV: %1").arg(QString::fromLatin1(good.giv.left(40))); return false; }
     if (!QTest::qWaitFor([&] { return good.reply.contains("\r\n\r\n") && good.reply.size() >= good.reply.indexOf("\r\n\r\n") + 4 + 1000; }, 10000)) {
         *why = QStringLiteral("the file was not served: %1").arg(QString::fromLatin1(good.reply.left(60)));

@@ -231,10 +231,28 @@ int childHeld(const QString &when, const QString &endpoint)
     if (!QTest::qWaitFor([&] { return !e->be->snapshot(tid).id.isEmpty(); }, 10000)) return 5;
     e->ctl->addPeer(tid, endpoint);
     if (!QTest::qWaitFor([&] { return !e->be->snapshot(tid).errorText.isEmpty(); }, 30000)) return 6;   // held: it waits
-    e->be->pauseTorrent(tid);
     const QString rec = root + QStringLiteral("/nodeE/bt/torrents/") + tid + QStringLiteral(".json");
     auto namesRun = [&] { return QJsonDocument::fromJson(readFile(rec)).object().value(QStringLiteral("namesRun")).toInt(); };
-    if (!QTest::qWaitFor([&] { return e->be->snapshot(tid).paused && namesRun() == 3; }, 10000)) return 7;
+    // [small-611] the record is read only after it has changed (its size and time, which do not open it): on Windows a
+    // reader that holds the file makes the program's replace of it fail ("Access denied", and the pause is not written;
+    // seen under wine with a read every 10 ms)
+    auto stamp = [&] {
+        const QFileInfo fi(rec);
+        return QPair<qint64, QDateTime>(fi.size(), fi.lastModified());
+    };
+    QPair<qint64, QDateTime> seen = stamp();
+    int run = 0;
+    e->be->pauseTorrent(tid);
+    const bool held = QTest::qWaitFor([&] {
+        const QPair<qint64, QDateTime> now = stamp();
+        if (now != seen) {
+            seen = now;
+            QTest::qWait(50);   // the program's write is over (a replace, then the folder is synced)
+            run = namesRun();
+        }
+        return e->be->snapshot(tid).paused && run == 3;
+    }, 10000);
+    if (!held) return 7;
     const TorrentSnapshot s = e->be->snapshot(tid);
     qInfo("child: held, paused %d, metadata %d, done %lld, error '%s'; stops now (%s)", int(s.paused), int(s.hasMetadata), s.totalDone,
           qPrintable(s.errorText), qPrintable(when));

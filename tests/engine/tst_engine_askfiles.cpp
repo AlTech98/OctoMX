@@ -19,10 +19,14 @@
 //   waitingHoldsNoSlot       with one download at a time, a waiting row does not keep another one queued
 //   widenAsks                the whole torrent asked for while one file of it is here: the user is asked, nothing added
 //   oldRecordContinues       a running download of 6.02 (no "askFiles" in its state) after the update: goes on
+//   padFilesNotListed        [small-611] a torrent with pad files of other names (BitComet's, and ".____padding_file/1"
+//                            with the attribute "p"): the row lists its three real files with the torrent's indexes
+//                            0, 2 and 4; the files chosen by those indexes are downloaded, nothing of a pad file
 #include <QtTest/QTest>
 
 #include <functional>
 
+#include <QtCore/QCryptographicHash>
 #include <QtCore/QDirIterator>
 #include <QtCore/QElapsedTimer>
 #include <QtCore/QProcess>
@@ -141,6 +145,60 @@ bool waitEvent(const QString &what, const std::function<bool()> &cond, int ms = 
     }
     qInfo("[wait] %s: %s after %lld ms", qPrintable(what), ok ? "event" : "LIMIT", t.elapsed());
     return ok;
+}
+
+// [small-611] a torrent of three files with a pad file after the first and the second, as other programs make them:
+// BitComet's name (libtorrent knows it by the name) and an older creator's ".____padding_file/1" with the attribute "p".
+// Indexes: the files 0, 2, 4, the pads 1 and 3. The data of the three files is written under root/seed/<name>
+struct PadTorrent {
+    QByteArray tor;
+    QString tid;
+    QList<QByteArray> data;
+};
+const QString kPadName = QStringLiteral("Sample Padded Set");
+const QStringList kPadFiles = {QStringLiteral("Sample Padded One.bin"), QStringLiteral("Sample Padded Two.bin"), QStringLiteral("Sample Padded Three.bin")};
+PadTorrent makePadTorrent(const QString &root)
+{
+    PadTorrent t;
+    const QList<qint64> sizes = {40000 + 7, 30000 + 3, 20000 + 1};
+    QByteArray stream;
+    lt::entry::list_type files;
+    for (int i = 0; i < kPadFiles.size(); ++i) {
+        t.data << randomBytes(sizes.at(i), quint32(9300 + i));
+        writeFile(root + QStringLiteral("/seed/") + kPadName + QLatin1Char('/') + kPadFiles.at(i), t.data.last());
+        stream += t.data.last();
+        lt::entry f(lt::entry::dictionary_t);
+        f["length"] = sizes.at(i);
+        f["path"] = lt::entry::list_type{lt::entry(kPadFiles.at(i).toStdString())};
+        files.push_back(f);
+        if (i == kPadFiles.size() - 1) break;
+        const qint64 pad = kPiece - stream.size() % kPiece;
+        stream += QByteArray(int(pad), '\0');
+        lt::entry p(lt::entry::dictionary_t);
+        p["length"] = pad;
+        if (i == 0) {
+            p["path"] = lt::entry::list_type{lt::entry("_____padding_file_0_if you see this file, please update to BitComet 0.85 or above____")};
+        } else {
+            p["path"] = lt::entry::list_type{lt::entry(".____padding_file"), lt::entry("1")};
+            p["attr"] = "p";
+        }
+        files.push_back(p);
+    }
+    std::string pieces;
+    for (qsizetype at = 0; at < stream.size(); at += kPiece)
+        pieces += QCryptographicHash::hash(stream.mid(at, kPiece), QCryptographicHash::Sha1).toStdString();
+    lt::entry info(lt::entry::dictionary_t);
+    info["name"] = kPadName.toStdString();
+    info["piece length"] = kPiece;
+    info["pieces"] = pieces;
+    info["files"] = files;
+    lt::entry top(lt::entry::dictionary_t);
+    top["info"] = info;
+    std::vector<char> out;
+    lt::bencode(std::back_inserter(out), top);
+    t.tor = QByteArray(out.data(), int(out.size()));
+    t.tid = idOf(t.tor);
+    return t;
 }
 
 void verifyNothing(BtNode &a, BtNode &b, const Fixture &f, const QString &root, int ms, bool disk = true);
@@ -545,6 +603,42 @@ private slots:
         QVERIFY(!QFileInfo::exists(root + QStringLiteral("/incoming/") + kTorrentName + QLatin1Char('/') + kFiles.at(0)));
         QVERIFY(!QFileInfo::exists(root + QStringLiteral("/incoming/") + kTorrentName + QLatin1Char('/') + kFiles.at(1)));
 #endif
+    }
+
+    void padFilesNotListed()
+    {
+        Rig r(QStringLiteral("ask_pads"));
+        QVERIFY(r.up());
+        const PadTorrent pt = makePadTorrent(r.env.root);
+        QVERIFY(!pt.tid.isEmpty());
+        QString err;
+        r.a.be->addTorrent(QString(), pt.tor, r.env.root + QStringLiteral("/seed"), false, {}, &err);
+        QVERIFY2(waitEvent(QStringLiteral("A seeds the padded torrent"), [&] { return r.a.be->snapshot(pt.tid).finished; }), qPrintable(err));
+        const QString path = r.env.root + QStringLiteral("/Sample Padded Set.torrent");
+        writeFile(path, pt.tor);
+        DownloadRequest q;
+        q.uri = path;
+        q.askFiles = true;
+        const QString id = r.env.engine->download(q);
+        QVERIFY(!id.isEmpty());
+        QVERIFY(r.peer(pt.tid));
+        QVERIFY2(r.waitWaiting(id), qPrintable(r.row(id)));
+        const TransferInfo t = r.env.engine->transfer(id);
+        QStringList listed;
+        for (const BundleFile &f : t.files) listed << QStringLiteral("%1 %2 %3").arg(f.index).arg(f.path).arg(f.size);
+        QCOMPARE(listed, QStringList({QStringLiteral("0 %1/%2 40007").arg(kPadName, kPadFiles.at(0)),
+                                      QStringLiteral("2 %1/%2 30003").arg(kPadName, kPadFiles.at(1)),
+                                      QStringLiteral("4 %1/%2 20001").arg(kPadName, kPadFiles.at(2))}));
+        QVERIFY(t.isBundle);
+        r.env.engine->setWantedFiles(id, {0, 4});
+        QVERIFY2(waitEvent(QStringLiteral("download complete"), [&] { return r.env.engine->transfer(id).state == TransferState::Completed; }, 120000),
+                 qPrintable(r.row(id)));
+        const QString dir = r.inc + QLatin1Char('/') + kPadName + QLatin1Char('/');
+        QCOMPARE(readFile(dir + kPadFiles.at(0)), pt.data.at(0));
+        QCOMPARE(readFile(dir + kPadFiles.at(2)), pt.data.at(2));
+        QVERIFY(!QFileInfo::exists(dir + kPadFiles.at(1)));
+        for (const QString &e : entriesUnder(r.inc)) QVERIFY2(!e.contains(QLatin1String("padding")), qPrintable(e));
+        QCOMPARE(r.env.engine->transfer(id).size, qint64(40007 + 20001));
     }
 
 private:

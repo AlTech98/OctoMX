@@ -177,3 +177,11 @@ src/ui/update_ui.cpp|QLocale().toString(9216)
 src/ui/update_ui.cpp|QLocale().toString(done / 1024)
 src/ui/update_ui.cpp|pid
 src/ui/update_ui.cpp|t.elapsed()
+src/api/trash.cpp|code
+src/api/trash.cpp|held
+src/api/trash.cpp|looked
+src/core/library.cpp|quint64(st.st_dev)
+src/core/profile_sweep.cpp|c.links
+src/core/profile_sweep.cpp|c.packages
+src/core/profile_sweep.cpp|c.sources
+src/core/profile_sweep.cpp|c.uploads

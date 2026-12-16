@@ -1109,12 +1109,11 @@ public:
         const QString p = dataPathOf(*t);
         if (!p.isEmpty() && (di.finished || t->done > 0 || QFileInfo::exists(p))) {
             di.paths << p;
-            di.bytes = di.finished ? t->size : qMax<qint64>(t->done, QFileInfo(p).size());
+            di.bytes = trash::allocatedSize(p);   // [del-611] what deleting it frees
             di.folder = QFileInfo(p).absolutePath();
         }
         if (!di.finished && m_resumedFrom.contains(id))
             di.inPlaceFile = m_resumedFrom.value(id);
-        di.trash = trash::availableForAll(di.paths);
         return di;
     }
     void removeDownload(const QString &id, FileRemoval mode) override
@@ -1131,18 +1130,18 @@ public:
                 emit transferRemoved(id, false);
                 break;
             }
-        if (mode == FileRemoval::Keep || !di.known)
+        if (mode != FileRemoval::Delete || !di.known)   // [del-611] the trash modes of 6.10 keep the files
             return;
         QStringList mine, outside;
         for (const QString &p : di.paths)
             (insideProfile(p) ? mine : outside) << p;
-        trash::Result r = trash::dispose(mine, mode == FileRemoval::TrashOrDelete);
+        trash::Result r = trash::removeAll(mine);   // [del-611] for good (a demo path is a file)
         for (const QString &p : std::as_const(outside))
             if (QFileInfo::exists(p)) {
                 r.failed << p;
                 r.errors << MX_TR("the demo core does not touch files outside its profile");
             }
-        QTimer::singleShot(0, this, [this, id, name, r] { emit downloadFilesDeleted(id, name, r.trashed, r.deleted, r.failed, r.errors); });
+        QTimer::singleShot(0, this, [this, id, name, r] { emit downloadFilesDeleted(id, name, {}, r.deleted, r.failed, r.errors); });
     }
     // ---- [ver-1] Verify File / Restart Download: the demo checks for a moment and finds every demo
     // file intact; a restart disposes of the demo data inside the profile and starts from zero
@@ -1205,7 +1204,7 @@ public:
         for (const QString &p : di.paths)
             if (insideProfile(p))
                 mine << p;
-        const trash::Result r = trash::dispose(mine, true);
+        const trash::Result r = trash::removeAll(mine);   // [del-611]
         TransferInfo *t = find(id);
         t->done = 0;
         t->completed = QDateTime();
@@ -1215,9 +1214,7 @@ public:
         m_resumedFrom.remove(id);
         emit transferChanged(*t);
         QString text = QStringLiteral("'%1' starts again from zero").arg(t->name);
-        if (!r.trashed.isEmpty())
-            text += QStringLiteral(": its old data went to the %1").arg(trash::placeName());
-        else if (!r.deleted.isEmpty())
+        if (!r.deleted.isEmpty())
             text += QStringLiteral(": its old data was deleted for good");
         emit downloadNotice(id, text + QLatin1Char('.'));
         return true;
@@ -1672,10 +1669,16 @@ public:
         setProperty("mockDropAsked", id);
         setProperty("mockDropShown", int(shown.size()));
     }
+    // the unwanted files on the disk: those with data, but not those of mockPartsOnly (their pieces are in the hidden
+    // .parts file of the torrent, no file on the disk)
     QHash<int, QPair<qint64, qint64>> unwantedFileStamps(const QString &id) const override
     {
-        Q_UNUSED(id)
-        return {{0, {1, 2}}};
+        QHash<int, QPair<qint64, qint64>> out;
+        const QVariantList partsOnly = property("mockPartsOnly").toList();
+        if (const TransferInfo *t = find(id))
+            for (const BundleFile &f : t->files)
+                if (!f.wanted && f.done > 0 && !partsOnly.contains(f.index)) out.insert(f.index, {f.done, 2});
+        return out;
     }
     TorrentOrigin torrentOfPath(const QString &path) const override
     {
@@ -1952,6 +1955,8 @@ public:
         for (int i = 0; i < m_folders.size(); ++i)
             if (QDir::cleanPath(QDir::fromNativeSeparators(m_folders[i].path)) == p) {
                 const SharedFolder f = m_folders.takeAt(i);
+                if (!m_nets.removeAt(p).isEmpty())   // [net-611] its choices go with it
+                    emit folderNetsChanged();
                 QList<SharedFile> keep;
                 for (const SharedFile &x : std::as_const(m_files))
                     if (!under(x.path, f) || coveredByOther(x.path))
@@ -2069,7 +2074,38 @@ public:
                 << make(Net::Ed3k, PublishState::NotPossible, PublishReason::Ed3kNotReachable);
         }
         }
+        for (PublishInfo &i : out)   // [net-611] a network switched off for the file's folder, as PublishView says it
+            if (m_nets.offAt(f.path) & FolderNets::bit(i.net)) {
+                PublishInfo o = PublishInfo::make(i.net, PublishState::Off, PublishReason::FolderNetOff);
+                o.args << m_nets.setAt(f.path, i.net);
+                for (const SharedFile &x : l)
+                    if (x.path != f.path && x.hashed && x.hashes.matches(f.hashes) && !(m_nets.offAt(x.path) & FolderNets::bit(i.net))) {
+                        o.args << x.path;
+                        break;
+                    }
+                i = o;
+            }
         return out;
+    }
+    // [net-611] networks switched off for folders, kept for the demo's run
+    FolderNets folderNets() const override { return m_nets; }
+    void setFolderNet(const QStringList &folders, Net n, bool on) override
+    {
+        bool changed = false;
+        for (const QString &f : folders)
+            changed = m_nets.set(QDir::cleanPath(QDir::fromNativeSeparators(f)), n, on) || changed;
+        if (changed)
+            emit folderNetsChanged();
+    }
+    bool forgetsWithFolder(const QString &folder) const override
+    {
+        const QString p = QDir::cleanPath(QDir::fromNativeSeparators(folder));
+        auto below = [&p](const QString &x) { return x == p || x.startsWith(p + QLatin1Char('/')); };
+        for (const QString &c : m_nets.folders())
+            if (below(c)) return true;
+        for (const QString &x : m_excluded + m_excludedFolders)
+            if (below(QDir::cleanPath(QDir::fromNativeSeparators(x)))) return true;
+        return false;
     }
     QList<PublishTotals> folderPublishInfo(const QString &folder) const override
     {
@@ -2222,6 +2258,8 @@ private:
             const QFileInfoList entries = QDir(dir).entryInfoList(QDir::Files | QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name);
             for (const QFileInfo &fi : entries) {
                 --budget;
+                // [small-611] dot-files are hidden on every platform, as in the real library (Windows lists them)
+                if (fi.fileName().startsWith(QLatin1Char('.'))) continue;
                 if (fi.isDir()) {
                     if (p.root.recursive && !fi.isSymLink())
                         p.dirs << fi.absoluteFilePath();
@@ -2281,6 +2319,7 @@ private:
     QList<SharedFile> m_files;
     QStringList m_excluded;
     QStringList m_excludedFolders;
+    FolderNets m_nets;   // [net-611]
     QList<Pending> m_pending;
     QTimer m_scanTimer;
     QTimer m_hashTimer;

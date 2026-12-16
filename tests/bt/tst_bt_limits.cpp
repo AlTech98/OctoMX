@@ -183,7 +183,11 @@ void TstBtLimits::seederObeysSharedUploadLimit()
     limiter.setLimits(0, 0);
     const double r3 = rate(3000);
     qInfo("BitTorrent upload unlimited: %.0f B/s", r3);
-    QVERIFY2(r3 > 8 * limit || b.snap(id).finished, qPrintable(QString::number(r3)));
+    // [small-611] the 48 MB can arrive within the window: all of it here counts as done, also while the snapshot does
+    // not say "finished" yet (libtorrent says it a moment after the last piece)
+    const mx::TorrentSnapshot end = b.snap(id);
+    QVERIFY2(r3 > 8 * limit || end.finished || (end.totalSize > 0 && end.totalDone == end.totalSize),
+             qPrintable(QStringLiteral("%1 B/s, %2 of %3 bytes").arg(r3).arg(end.totalDone).arg(end.totalSize)));
 }
 
 // [bw-2] A leecher with the core's limiter downloads a torrent from a local seeder while the real

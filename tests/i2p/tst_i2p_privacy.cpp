@@ -7,6 +7,7 @@
 #include <QtCore/QElapsedTimer>
 #include <QtCore/QProcess>
 #include <QtCore/QSemaphore>
+#include <QtCore/QUrlQuery>
 #include <QtNetwork/QTcpServer>
 
 #include "engine_env.h"
@@ -1289,6 +1290,10 @@ private slots:
             const QString rec = w.env.root + QStringLiteral("/bt/torrents/") + QString(40, QLatin1Char('c')) + QStringLiteral(".json");
             QJsonObject o = QJsonDocument::fromJson(readFile(rec)).object();
             o.insert(QStringLiteral("notRun"), true);
+            // a resume asked for while its names were not decided is noted in the record and runs it at the next start,
+            // whatever the resume data says (then it did run openly): not here
+            if (o.contains(QStringLiteral("namesRun"))) qInfo("the record had a run state: %d", o.value(QStringLiteral("namesRun")).toInt());
+            o.remove(QStringLiteral("namesRun"));
             writeFile(rec, QJsonDocument(o).toJson());
             // [flaky-1] and paused, as one added paused: running, it announces on the normal network, and the worker
             // notes at its first look that it ran openly (rightly). On a busy machine that look came before the
@@ -1403,6 +1408,88 @@ private slots:
             r.closeWriteChannel();
             QVERIFY(r.waitForFinished(15000));
         }
+    }
+
+    // [seed-611] step 2 (with net-611: the I2P session has the shared list): the row of a torrent "only over I2P" is
+    // removed with its file kept and shared: the torrent goes on inside I2P only, without a row; unshared it stops (its
+    // tracker inside I2P hears "stopped"); a restart changes nothing of that, and nothing but the router is talked to.
+    // Its row is made at a start from the session (a torrent with no row and no note: its row comes back, "only" as its
+    // torrent)
+    void onlyRowGoesTorrentStaysInside()
+    {
+        FakeSam sam;
+        World w(QStringLiteral("p-rowless"), sam.address());
+        const QString file = w.env.root + QStringLiteral("/seed/o.bin");
+        writeFile(file, randomBytes(200000, 21));
+        const auto shared = [&file](bool on) {
+            QList<SharedFile> l;
+            if (on) {
+                SharedFile f;
+                f.path = QFileInfo(file).absoluteFilePath();
+                f.name = QFileInfo(file).fileName();
+                f.size = QFileInfo(file).size();
+                l << f;
+            }
+            return l;
+        };
+        const auto stopped = [&sam] {
+            for (const QUrl &u : sam.announces())
+                if (QUrlQuery(u).queryItemValue(QStringLiteral("event")) == QLatin1String("stopped"))
+                    return true;
+            return false;
+        };
+        QString tid, err;
+        const QByteArray t = torrentOf(file, sam.tracker(), &tid);
+        w.up(false);
+        QTRY_VERIFY_WITH_TIMEOUT(w.i2p->ready(), 30000);
+        QCOMPARE(w.be->addTorrentI2p(QString(), t, w.env.root + QStringLiteral("/seed"), false, {}, I2pMode::Only, &err), tid);
+        QTRY_VERIFY_WITH_TIMEOUT(w.be->snapshot(tid).finished && w.be->snapshot(tid).hasMetadata, 30000);
+        w.down();
+
+        w.up();
+        QCOMPARE(w.env.engine->downloads().size(), 1);   // no row, no note: its row comes back
+        const QString id = w.env.engine->downloads().first().id;
+        QCOMPARE(w.env.info(id).i2pMode, int(I2pMode::Only));
+        QTRY_VERIFY_WITH_TIMEOUT(w.i2p->ready(), 30000);
+        QTRY_VERIFY_WITH_TIMEOUT(w.env.info(id).state == TransferState::Completed, 30000);
+        w.bt->setSharedFiles(shared(true));
+        netrecord::clear();
+        w.env.engine->removeDownload(id, FileRemoval::Keep);
+        QVERIFY(w.env.engine->downloads().isEmpty());
+        QVERIFY(w.be->torrents().contains(tid));
+        QVERIFY(w.be->snapshot(tid).noRow);
+        QCOMPARE(w.be->torrentI2pMode(tid), I2pMode::Only);
+        QTest::qWait(2000);
+        QVERIFY(w.be->torrents().contains(tid));
+        QVERIFY(!w.be->snapshot(tid).paused);
+        const int before = int(sam.announces().size());
+        w.be->reannounce(tid);   // it seeds inside I2P: its tracker there hears it
+        QTRY_VERIFY_WITH_TIMEOUT(sam.announces().size() > before, 30000);
+
+        w.bt->setSharedFiles(shared(false));   // unshared: it stops
+        QTRY_VERIFY_WITH_TIMEOUT(w.be->snapshot(tid).paused, 15000);
+        QTRY_VERIFY_WITH_TIMEOUT(stopped(), 20000);
+        QVERIFY(w.be->snapshot(tid).noRow);
+
+        w.down();   // the same after a restart
+        w.up();
+        QVERIFY(w.env.engine->downloads().isEmpty());
+        QVERIFY(w.be->torrents().contains(tid));
+        QVERIFY(w.be->snapshot(tid).noRow);
+        QCOMPARE(w.be->torrentI2pMode(tid), I2pMode::Only);
+        QTRY_VERIFY_WITH_TIMEOUT(w.i2p->ready(), 30000);
+        w.bt->setSharedFiles(shared(false));
+        QTest::qWait(3000);
+        QVERIFY(w.be->snapshot(tid).paused);
+        w.bt->setSharedFiles(shared(true));   // shared again: it seeds, still inside I2P only, still without a row
+        QTRY_VERIFY_WITH_TIMEOUT(!w.be->snapshot(tid).paused, 15000);
+        QVERIFY(w.env.engine->downloads().isEmpty());
+        QCOMPARE(w.be->torrentI2pMode(tid), I2pMode::Only);
+#ifdef MX_NET_RECORD
+        QStringList other = netrecord::except({sam.port()});
+        other.removeAll(QStringLiteral("8.8.8.8:53"));   // a UDP socket "connected" to learn the local address: it sends nothing
+        QVERIFY2(other.isEmpty(), qPrintable(QStringLiteral("also talked to: ") + other.join(QStringLiteral(", "))));
+#endif
     }
 };
 

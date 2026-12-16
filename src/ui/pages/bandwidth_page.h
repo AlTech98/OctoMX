@@ -43,8 +43,16 @@ struct Point {
     int v[SeriesCount] = {0, 0, 0, 0, 0, 0, 0, 0};
     int total() const;
 };
-// One second of traffic split into the series. `incoming` selects the down or up direction.
-Point split(mx::Core *core, const mx::BandwidthSample &s, bool incoming);
+// [freeze-611] The core's list of downloads, asked for at most once for the two directions of a second (with
+// 5,000 downloads one list held the main thread about 75 ms).
+struct DownloadsOnce {
+    const QList<mx::TransferInfo> &get(mx::Core *core);
+    bool asked = false;
+    QList<mx::TransferInfo> list;
+};
+// One second of traffic split into the series. `incoming` selects the down or up direction. The downloads are
+// asked for only where file data was moved in that second.
+Point split(mx::Core *core, const mx::BandwidthSample &s, bool incoming, DownloadsOnce *once = nullptr);
 bool isDetailed(const mx::BandwidthSample &s);   // carries payload / per-network numbers
 // Scale the proportions of `shape` to the total of `s` (used for the history that predates the
 // page, for which only totals are known).

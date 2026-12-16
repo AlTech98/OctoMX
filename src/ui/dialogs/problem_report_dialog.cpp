@@ -157,7 +157,7 @@ void ProblemReportDialog::openGitHub()
     if (s_openUrlHook) {
         s_openUrlHook(url.toString(QUrl::FullyEncoded));
     } else if (qEnvironmentVariableIsSet("MX_LAUNCH_LOG") || qEnvironmentVariableIsSet("MX_OS_ROOT")) {   // scripted runs
-        qInfo("octomx: would open %s", qPrintable(url.toString(QUrl::FullyEncoded)));
+        qInfo("octomx: would open %s", qUtf8Printable(url.toString(QUrl::FullyEncoded)));
     } else if (!QDesktopServices::openUrl(url)) {
         m_note->setText(tr("The browser could not be opened."));
         return;

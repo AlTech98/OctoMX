@@ -41,6 +41,7 @@ public:
 
     void shareFolder();                 // "Share Folder": Browse for Folder dialog
     void showUnshareMenu();             // "Unshare Folder": menu of the shared folders
+    void wireFolderNets();              // [net-611] shared_nets.h
     void showFileTypes();
     void scanForMedia();
     void showContextMenu(const QModelIndex &viewIndex, const QPoint &globalPos);

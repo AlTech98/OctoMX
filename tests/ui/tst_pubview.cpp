@@ -219,7 +219,7 @@ private slots:
     void everyReasonHasWords()
     {
         const QList<PublishReason> reasons = allReasons();
-        QCOMPARE(reasons.size(), 40);
+        QCOMPARE(reasons.size(), 45);   // [seed-611] bt.keptTorrent, bt.otherFileUnshared, bt.endedWithRow; [net-611] folderNetworkOff, bt.otherFileFolderOff
         QHash<QString, QString> textOf;
         for (PublishReason r : reasons)
             for (PublishState s : {PublishState::Waiting, PublishState::Off, PublishState::NotPossible}) {
@@ -237,6 +237,7 @@ private slots:
         QSet<QString> distinct;
         for (auto it = textOf.cbegin(); it != textOf.cend(); ++it)
             if (it.key() != QLatin1String("bt.librarySeed") && it.key() != QLatin1String("bt.ownTorrent")
+                && it.key() != QLatin1String("bt.keptTorrent")
                 && it.key() != QLatin1String("kad.viaBuddy") && it.key() != QLatin1String("ed3k.storeQueue")
                 && it.key() != QLatin1String("kad.publishQueue")) {
                 QVERIFY2(!distinct.contains(it.value()), qPrintable(it.key() + QStringLiteral(": ") + it.value()));
@@ -276,6 +277,26 @@ private slots:
         bc.outOf = 3;
         bc.args << 0;
         QCOMPARE(PublishTexts::line(bc), QStringLiteral("BitTorrent: seeding, announced to 2 of 3 trackers"));
+        // [seed-611] seeded with the torrent it came from, its row removed; another file of its torrent unshared
+        PublishInfo kc = info(Net::BitTorrent, PublishState::Confirmed, PublishReason::BtKeptTorrent);
+        kc.confirmedBy = 1;
+        kc.outOf = 2;
+        kc.args << 3;
+        QCOMPARE(PublishTexts::line(kc), QStringLiteral("BitTorrent: seeding with the torrent it came from (its row was removed from "
+                                                        "Transfers), announced to 1 of 2 trackers; 3 peers connected"));
+        PublishInfo ks = info(Net::BitTorrent, PublishState::Sent, PublishReason::BtKeptTorrent);
+        ks.args << 0;
+        QCOMPARE(PublishTexts::line(ks), QStringLiteral("BitTorrent: seeding with the torrent it came from (its row was removed from "
+                                                        "Transfers), announced to the DHT"));
+        PublishInfo ki = info(Net::BitTorrent, PublishState::InOurList, PublishReason::BtKeptTorrent);
+        ki.args << 0;
+        QCOMPARE(PublishTexts::line(ki), QStringLiteral("BitTorrent: seeding with the torrent it came from (its row was removed from "
+                                                        "Transfers), no announce answered yet"));
+        PublishInfo ko = info(Net::BitTorrent, PublishState::NotPossible, PublishReason::BtOtherFileUnshared);
+        ko.args << QStringLiteral("part-two.bin");
+        QCOMPARE(PublishTexts::line(ko), QStringLiteral("BitTorrent: not seeding: its torrent also holds \"part-two.bin\", which is no "
+                                                        "longer shared, and a torrent is seeded with all of its shared files or not at "
+                                                        "all. Share \"part-two.bin\" again and this file is seeded too."));
         QCOMPARE(PublishTexts::line(info(Net::Soulseek, PublishState::InOurList)), QStringLiteral("Soulseek: in your share list"));
         // the Gnutella worker: firewalled without a push proxy is still in the list (a PUSH along a hit's path reaches us)
         const QString push = PublishTexts::line(info(Net::Gnutella, PublishState::InOurList, PublishReason::GnutNoPushProxy));

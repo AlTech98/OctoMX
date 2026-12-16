@@ -85,6 +85,7 @@ include(${CMAKE_CURRENT_SOURCE_DIR}/bw1_tests.cmake OPTIONAL)
 
 # [safe-1] closing safely: the closing window, signals, slow disks, Close now
 include(${CMAKE_CURRENT_SOURCE_DIR}/safe1_tests.cmake OPTIONAL)
+include(${CMAKE_CURRENT_SOURCE_DIR}/freeze611_tests.cmake OPTIONAL)   # [freeze-611]
 
 # [dl-1] download order flags and Preview
 include(${CMAKE_CURRENT_SOURCE_DIR}/dl1_tests.cmake OPTIONAL)

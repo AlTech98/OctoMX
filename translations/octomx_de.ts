@@ -188,16 +188,8 @@
         <translation>%1 kann nicht geprüft werden: Für diese Datei ist keine Prüfsumme bekannt.</translation>
     </message>
     <message>
-        <source>%1 cannot go to the %2 and was not deleted</source>
-        <translation>%1 konnte nicht in den %2 verschoben werden und wurde nicht gelöscht</translation>
-    </message>
-    <message>
         <source>%1 copy</source>
         <translation>%1-Kopie</translation>
-    </message>
-    <message>
-        <source>%1 does not exist</source>
-        <translation>%1 existiert nicht</translation>
     </message>
     <message>
         <source>%1 h %2 min</source>
@@ -540,10 +532,6 @@
         <translation>„%1“ beginnt wieder bei null: Die alten Daten wurden endgültig gelöscht.</translation>
     </message>
     <message>
-        <source>&apos;%1&apos; starts again from zero: its old data went to the %2.</source>
-        <translation>„%1“ beginnt wieder bei null: Die alten Daten liegen jetzt im %2.</translation>
-    </message>
-    <message>
         <source>, all slow</source>
         <translation>, alle langsam</translation>
     </message>
@@ -786,6 +774,10 @@
     <message>
         <source>Cannot prepare the preview: %1</source>
         <translation>Vorschau kann nicht vorbereitet werden: %1</translation>
+    </message>
+    <message>
+        <source>The preview cannot be made: %1 is in the way</source>
+        <translation>Die Vorschau kann nicht erstellt werden: %1 ist im Weg</translation>
     </message>
     <message>
         <source>Cannot push (no route)</source>
@@ -2018,10 +2010,6 @@
         <translation>Empfangen</translation>
     </message>
     <message>
-        <source>Recycle Bin</source>
-        <translation>Papierkorb</translation>
-    </message>
-    <message>
         <source>Remote busy, retry in %1 s</source>
         <translation>Gegenstelle ausgelastet, neuer Versuch in %1 s</translation>
     </message>
@@ -3103,10 +3091,6 @@
     <message>
         <source>Transferring</source>
         <translation>Überträgt</translation>
-    </message>
-    <message>
-        <source>Trash</source>
-        <translation>Papierkorb</translation>
     </message>
     <message>
         <source>UDP port %1</source>
@@ -4270,24 +4254,12 @@
         <translation>der Ordner von %1 kann nicht erstellt werden</translation>
     </message>
     <message>
-        <source>cannot create the trash folder %1</source>
-        <translation>der Papierkorb-Ordner %1 kann nicht erstellt werden</translation>
-    </message>
-    <message>
         <source>cannot delete %1</source>
         <translation>%1 kann nicht gelöscht werden</translation>
     </message>
     <message>
         <source>cannot move %1 to %2 (%3)</source>
         <translation>%1 kann nicht nach %2 verschoben werden (%3)</translation>
-    </message>
-    <message>
-        <source>cannot move %1 to the %2</source>
-        <translation>%1 kann nicht in den %2 verschoben werden</translation>
-    </message>
-    <message>
-        <source>cannot move %1 to the trash</source>
-        <translation>%1 kann nicht in den Papierkorb verschoben werden</translation>
     </message>
     <message>
         <source>cannot open a UDP socket: %1</source>
@@ -4624,10 +4596,6 @@
     <message>
         <source>no files</source>
         <translation>keine Dateien</translation>
-    </message>
-    <message>
-        <source>no free name in the trash</source>
-        <translation>kein freier Name im Papierkorb</translation>
     </message>
     <message>
         <source>no incoming peer connection in 15 min while downloading</source>
@@ -8207,10 +8175,6 @@
         <source>at %1</source>
         <translation>unter %1</translation>
     </message>
-    <message>
-        <source>trash</source>
-        <translation>Papierkorb</translation>
-    </message>
     <message numerus="yes">
         <source>%n incoming uTP connection(s)</source>
         <translation>
@@ -8243,6 +8207,80 @@
     <message>
         <source>rats-search peers</source>
         <translation>rats-search-Peers</translation>
+    </message>
+    <message>
+        <source>%1 is a folder and was not deleted</source>
+        <translation>%1 ist ein Ordner und wurde nicht gelöscht</translation>
+    </message>
+    <message>
+        <source>%1 is read-only and was not deleted</source>
+        <translation>%1 ist schreibgeschützt und wurde nicht gelöscht</translation>
+    </message>
+    <message>
+        <source>%1 was not deleted: its drive is not connected, or another drive is in its place</source>
+        <translation>%1 wurde nicht gelöscht: Das Laufwerk ist nicht verbunden, oder ein anderes Laufwerk steht an seiner Stelle</translation>
+    </message>
+    <message>
+        <source>An earlier version was to move them to the Recycle Bin or trash, which OctoMX no longer uses. Delete them yourself if you do not need them.</source>
+        <translation>Eine frühere Version sollte sie in den Papierkorb verschieben, den OctoMX nicht mehr verwendet. Löschen Sie sie selbst, wenn Sie sie nicht brauchen.</translation>
+    </message>
+    <message>
+        <source>An earlier version was to move them to the Recycle Bin or trash, which OctoMX no longer uses. OctoMX does not share them. Delete them yourself if you do not need them.</source>
+        <translation>Eine frühere Version sollte sie in den Papierkorb verschieben, den OctoMX nicht mehr verwendet. OctoMX gibt sie nicht frei. Löschen Sie sie selbst, wenn Sie sie nicht brauchen.</translation>
+    </message>
+    <message>
+        <source>OctoMX tries again at its next start and does not share them until then. Or close the program that has them open and delete them yourself.</source>
+        <translation>OctoMX versucht es beim nächsten Start erneut und gibt sie bis dahin nicht frei. Oder schließen Sie das Programm, das sie geöffnet hat, und löschen Sie sie selbst.</translation>
+    </message>
+    <message>
+        <source>Stopped: its folder is switched off for this network</source>
+        <extracomment>Uploads: why an upload ended; the user switched this network off for the folder of the file in Shared Files</extracomment>
+        <translation>Gestoppt: Der Ordner der Datei ist für dieses Netzwerk ausgeschaltet</translation>
+    </message>
+    <message>
+        <source>Stopped: the file is offered with the torrent it came from</source>
+        <translation>Gestoppt: Die Datei wird mit dem Torrent angeboten, aus dem sie stammt</translation>
+    </message>
+    <message>
+        <source>They were to be deleted after OctoMX was closed, but it is not certain any more that they are the same files. Delete them yourself if you do not need them.</source>
+        <translation>Sie sollten nach dem Schließen von OctoMX gelöscht werden, aber es ist nicht mehr sicher, dass es dieselben Dateien sind. Löschen Sie sie selbst, wenn Sie sie nicht brauchen.</translation>
+    </message>
+    <message>
+        <source>They were to be deleted after OctoMX was closed, but it is not certain any more that they are the same files. OctoMX does not share them. Delete them yourself if you do not need them.</source>
+        <translation>Sie sollten nach dem Schließen von OctoMX gelöscht werden, aber es ist nicht mehr sicher, dass es dieselben Dateien sind. OctoMX gibt sie nicht frei. Löschen Sie sie selbst, wenn Sie sie nicht brauchen.</translation>
+    </message>
+    <message>
+        <source>its folder is switched off for BitTorrent in Shared Files</source>
+        <extracomment>Transfers and Published, BitTorrent: why a finished torrent does not seed (after &quot;not seeding: &quot;): a file of it lies in a folder of Shared Files whose BitTorrent is switched off (right click on the folder, Networks)</extracomment>
+        <translation>sein Ordner ist in den Freigaben für BitTorrent ausgeschaltet</translation>
+    </message>
+    <message>
+        <source>offered with the torrent it came from</source>
+        <extracomment>why a shared file is not seeded as a torrent of its own: it is offered with the torrent it was downloaded with</extracomment>
+        <translation>mit dem Torrent angeboten, aus dem sie stammt</translation>
+    </message>
+    <message>
+        <source>&quot;%1&quot; was already here and seeding, so the download goes on in its folder, %2, not in %3.</source>
+        <translation>„%1“ war bereits hier und wird geseedet, deshalb geht der Download in seinem Ordner weiter: %2, nicht %3.</translation>
+    </message>
+    <message>
+        <source>%1 of &quot;%2&quot; is not downloaded: a file that this torrent did not make has its name in %3, and it stays as it is.</source>
+        <translation>%1 aus „%2“ wird nicht heruntergeladen: Eine Datei, die nicht von diesem Torrent stammt, trägt in %3 diesen Namen und bleibt, wie sie ist.</translation>
+    </message>
+    <message>
+        <source>OctoMX was closed while its files were being moved to %1, and some files there cannot be told to be the move&apos;s own: it stays in %2, and the files the move may have made there are not shared</source>
+        <extracomment>Transfers: why a Change Destination did not end (a stop cut the move, at the next start). %1 the folder it went to, %2 the folder it stays in</extracomment>
+        <translation>OctoMX wurde beendet, während die Dateien nach %1 verschoben wurden, und bei einigen Dateien dort ist nicht sicher, dass sie vom Verschieben stammen: Der Download bleibt in %2, und die Dateien, die dort beim Verschieben entstanden sein können, werden nicht freigegeben</translation>
+    </message>
+    <message>
+        <source>OctoMX was closed while its files were being moved to %1, and the copies it made there could not all be deleted: it stays where it is, and those copies are not shared</source>
+        <extracomment>Transfers: why a Change Destination did not end (a stop cut the move; at the next start the copies it made could not all be deleted). %1 the folder it went to</extracomment>
+        <translation>OctoMX wurde beendet, während die Dateien nach %1 verschoben wurden, und die dort entstandenen Kopien ließen sich nicht alle löschen: Der Download bleibt, wo er ist, und diese Kopien werden nicht freigegeben</translation>
+    </message>
+    <message>
+        <source>OctoMX was closed while its files were being moved, and the drive of %1 is not connected. Connect it and start OctoMX again: the move goes on then. Until then the files in %2 are not shared.</source>
+        <extracomment>Transfers: why a download waits (a stop cut a Change Destination, and the drive of the folder it was moved from is not there now). %1 the folder it was moved from, %2 the folder it was moved to</extracomment>
+        <translation>OctoMX wurde beendet, während die Dateien verschoben wurden, und das Laufwerk von %1 ist nicht angeschlossen. Schließen Sie es an und starten Sie OctoMX neu: Dann wird das Verschieben fortgesetzt. Bis dahin werden die Dateien in %2 nicht freigegeben.</translation>
     </message>
 </context>
 <context>
@@ -8779,36 +8817,12 @@
         <translation>Von diesem Download ist noch nichts auf der Festplatte, also gibt es keine Datei zu behalten oder zu löschen.</translation>
     </message>
     <message>
-        <source>The download is finished. The file (%1) is in %2.</source>
-        <translation>Der Download ist fertig. Die Datei (%1) liegt in %2.</translation>
-    </message>
-    <message>
         <source>Keep the file: only the row goes, the file stays where it is.</source>
         <translation>Datei behalten: Nur die Zeile verschwindet, die Datei bleibt, wo sie ist.</translation>
     </message>
     <message>
-        <source>Delete the file: the file is moved to the %1, where you can restore it.</source>
-        <translation>Datei löschen: Die Datei wird in den %1 verschoben, aus dem Sie sie wiederherstellen können.</translation>
-    </message>
-    <message>
-        <source>Delete the file: the file is deleted for good. It is on a drive without a %1 and cannot be restored.</source>
-        <translation>Datei löschen: Die Datei wird endgültig gelöscht. Die Datei liegt auf einem Laufwerk ohne %1 und kann nicht wiederhergestellt werden.</translation>
-    </message>
-    <message>
-        <source>The download is not finished: %1 are on the disk, in %2.</source>
-        <translation>Der Download ist nicht fertig: %1 sind auf der Festplatte, in %2.</translation>
-    </message>
-    <message>
         <source>Keep the file: the partial file stays on the disk. Load Incomplete, or downloading the same file again, continues it.</source>
         <translation>Datei behalten: Die unvollständige Datei bleibt auf der Festplatte. „Unvollständige laden“ oder ein erneuter Download derselben Datei setzt sie fort.</translation>
-    </message>
-    <message>
-        <source>Delete the file: the partial file (%1) is moved to the %2, and OctoMX forgets the download.</source>
-        <translation>Datei löschen: Die unvollständige Datei (%1) wird in den %2 verschoben, und OctoMX vergisst den Download.</translation>
-    </message>
-    <message>
-        <source>Delete the file: the partial file (%1) is deleted for good. It is on a drive without a %2 and cannot be restored.</source>
-        <translation>Datei löschen: Die unvollständige Datei (%1) wird endgültig gelöscht. Die Datei liegt auf einem Laufwerk ohne %2 und kann nicht wiederhergestellt werden.</translation>
     </message>
     <message>
         <source>This download was resumed from a file you chose and writes into it: deleting deletes &quot;%1&quot; (in %2).</source>
@@ -8855,14 +8869,6 @@
     <message>
         <source>Keep the files: only the rows go. Finished files stay where they are; partial downloads can be continued later with Load Incomplete or by downloading them again.</source>
         <translation>Dateien behalten: Nur die Zeilen verschwinden. Fertige Dateien bleiben, wo sie sind; unvollständige Downloads lassen sich später mit „Unvollständige laden“ oder durch erneutes Herunterladen fortsetzen.</translation>
-    </message>
-    <message>
-        <source>Delete the files: all of it (%1) goes. Some of it is on a drive without a %2: that part is deleted for good and cannot be restored; the rest is moved to the %2.</source>
-        <translation>Dateien löschen: Alles (%1) verschwindet. Ein Teil davon liegt auf einem Laufwerk ohne %2: Dieser Teil wird endgültig gelöscht und kann nicht wiederhergestellt werden; der Rest wird in den %2 verschoben.</translation>
-    </message>
-    <message>
-        <source>Delete the files: all of it (%1) is moved to the %2, where you can restore it.</source>
-        <translation>Dateien löschen: Alles (%1) wird in den %2 verschoben, aus dem Sie es wiederherstellen können.</translation>
     </message>
     <message>
         <source>One of them was resumed from a file you chose and writes into it: deleting deletes that file too.</source>
@@ -12337,10 +12343,6 @@ OctoMX ersetzt hier nie seine eigenen Dateien.</translation>
         <translation>Auch auf den Adressen dieses Computers in Ihrem Heimnetz lauschen (10.x, 172.16 bis 31.x, 192.168.x), damit ein Fernseher oder ein anderer PC einen Stream-Link abspielen kann. Jedes Gerät in diesem Netzwerk, das das Token kennt, kann dann suchen, streamen, herunterladen und Downloads entfernen. Nie auf einer öffentlichen Adresse.</translation>
     </message>
     <message>
-        <source>Let a program that uses the API delete the files of a download it removes (to the trash or for good). Off: a program can still take a download off the list, and its files stay. Applies at once.</source>
-        <translation>Einem Programm, das die API nutzt, erlauben, die Dateien eines Downloads zu löschen, den es entfernt (in den Papierkorb oder endgültig). Aus: Ein Programm kann einen Download trotzdem aus der Liste nehmen, und seine Dateien bleiben. Gilt sofort.</translation>
-    </message>
-    <message>
         <source>The access token: every call to the API must send it, and every stream link carries a key made from it. Give it only to programs you trust. New Token makes the old token and all old links stop working.</source>
         <translation>Das Zugriffstoken: Jeder Aufruf der API muss es senden, und jeder Stream-Link trägt einen daraus abgeleiteten Schlüssel. Geben Sie es nur Programmen, denen Sie vertrauen. „Neu“ macht das alte Token und alle alten Links ungültig.</translation>
     </message>
@@ -12683,10 +12685,6 @@ OctoMX ersetzt hier nie seine eigenen Dateien.</translation>
     <message>
         <source>Ask before a download is cancelled and its partial file deleted.</source>
         <translation>Fragen, bevor ein Download abgebrochen und seine Teildatei gelöscht wird.</translation>
-    </message>
-    <message>
-        <source>What happens to the file when you remove a download from the Transfers list (Cancel, Clear, Del). Ask: a question each time. Keep the file: a finished file stays, a partial one can be continued later. Delete the file too: it goes to the trash or Recycle Bin; where there is none you are still asked. Default: Ask.</source>
-        <translation>Was mit der Datei geschieht, wenn Sie einen Download aus der Liste „Übertragungen“ entfernen (Abbrechen, Entfernen, Entf). Fragen: jedes Mal eine Rückfrage. Datei behalten: Eine fertige Datei bleibt, eine unvollständige kann später fortgesetzt werden. Datei auch löschen: Sie kommt in den Papierkorb; wo es keinen gibt, werden Sie trotzdem gefragt. Standard: Fragen.</translation>
     </message>
     <message>
         <source>Share finished downloads (the Incoming Files Folder) with other users, under the same rules as your shared folders. Finished torrents keep seeding as set on the Torrent Seeding page; one that was shared here stops seeding when its file stops being shared.</source>
@@ -13658,14 +13656,6 @@ Trotzdem öffnen?
         <translation>%1 enthält die Daten des Downloads „%2“, der noch auf der Seite „Übertragungen“ steht. Entfernen Sie zuerst dort diesen Download: Dabei kann auch seine Datei gelöscht werden.</translation>
     </message>
     <message>
-        <source>It leaves OctoMX&apos;s shared files and the disk: it is moved to the %1, where you can restore it.</source>
-        <translation>Es verschwindet aus den freigegebenen Dateien von OctoMX und vom Datenträger: Es wird in den %1 verschoben, wo Sie es wiederherstellen können.</translation>
-    </message>
-    <message>
-        <source>It leaves OctoMX&apos;s shared files and the disk: it is deleted for good. It is on a drive without a %1 and cannot be restored.</source>
-        <translation>Es verschwindet aus den freigegebenen Dateien von OctoMX und vom Datenträger: Es wird endgültig gelöscht. Es liegt auf einem Laufwerk ohne %1 und kann nicht wiederhergestellt werden.</translation>
-    </message>
-    <message>
         <source>Delete File</source>
         <translation>Datei löschen</translation>
     </message>
@@ -13678,24 +13668,12 @@ Trotzdem öffnen?
         <translation>Freigegebenen Ordner löschen</translation>
     </message>
     <message>
-        <source>Delete the shared folder below, with everything in it, from your disk?</source>
-        <translation>Den freigegebenen Ordner unten mit seinem gesamten Inhalt vom Datenträger löschen?</translation>
-    </message>
-    <message>
-        <source>In %1. This is one of your shared folders. Deleting it removes the share AND deletes its content (%2) from the disk.</source>
-        <translation>In %1. Dies ist einer Ihrer freigegebenen Ordner. Wenn Sie ihn löschen, wird die Freigabe entfernt UND sein Inhalt (%2) vom Datenträger gelöscht.</translation>
-    </message>
-    <message>
         <source>To stop sharing it without deleting anything, use Unshare Folder instead.</source>
         <translation>Um die Freigabe zu beenden, ohne etwas zu löschen, verwenden Sie stattdessen „Freigabe aufheben“.</translation>
     </message>
     <message>
         <source>Delete Folder</source>
         <translation>Ordner löschen</translation>
-    </message>
-    <message>
-        <source>Delete this folder, with everything in it, from your disk?</source>
-        <translation>Diesen Ordner mit seinem gesamten Inhalt vom Datenträger löschen?</translation>
     </message>
     <message>
         <source>In %1: %2.</source>
@@ -13725,24 +13703,12 @@ Trotzdem öffnen?
         <translation>%1 insgesamt.</translation>
     </message>
     <message>
-        <source>They leave OctoMX&apos;s shared files and the disk: they are moved to the %1, where you can restore them.</source>
-        <translation>Sie verschwinden aus den freigegebenen Dateien von OctoMX und vom Datenträger: Sie werden in den %1 verschoben, wo Sie sie wiederherstellen können.</translation>
-    </message>
-    <message>
-        <source>They leave OctoMX&apos;s shared files and the disk: they are deleted for good. Some are on a drive without a %1 and cannot be restored.</source>
-        <translation>Sie verschwinden aus den freigegebenen Dateien von OctoMX und vom Datenträger: Sie werden endgültig gelöscht. Einige liegen auf einem Laufwerk ohne %1 und können nicht wiederhergestellt werden.</translation>
-    </message>
-    <message>
         <source>One of them is a shared folder: its share is removed and its content deleted.</source>
         <translation>Eines davon ist ein freigegebener Ordner: Seine Freigabe wird entfernt und sein Inhalt gelöscht.</translation>
     </message>
     <message>
         <source>To stop sharing a folder without deleting anything, use Unshare Folder instead.</source>
         <translation>Um die Freigabe eines Ordners zu beenden, ohne etwas zu löschen, verwenden Sie stattdessen „Freigabe aufheben“.</translation>
-    </message>
-    <message>
-        <source>Deleted for good: this cannot be undone.</source>
-        <translation>Endgültig gelöscht: Dies kann nicht rückgängig gemacht werden.</translation>
     </message>
     <message>
         <source>Unlimited</source>
@@ -14195,6 +14161,95 @@ Schließen Sie es und starten Sie es erneut, um die neue Sprache zu sehen.</tran
     <message>
         <source>Cable</source>
         <translation>Kabel</translation>
+    </message>
+    <message>
+        <source>Counting the files and their size...</source>
+        <translation>Zähle die Dateien und ihre Größe...</translation>
+    </message>
+    <message numerus="yes">
+        <source>The download is finished: %n file(s) taking %1 on the disk, in %2.</source>
+        <translation>
+            <numerusform>Der Download ist fertig: %n Datei mit %1 auf dem Datenträger, in %2.</numerusform>
+            <numerusform>Der Download ist fertig: %n Dateien mit %1 auf dem Datenträger, in %2.</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>Delete the file: its %n file(s) (%1) are deleted permanently and cannot be brought back.</source>
+        <translation>
+            <numerusform>Datei löschen: Die %n Datei des Downloads (%1) wird endgültig gelöscht und kann nicht wiederhergestellt werden.</numerusform>
+            <numerusform>Datei löschen: Die %n Dateien des Downloads (%1) werden endgültig gelöscht und können nicht wiederhergestellt werden.</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>The download is not finished: %n file(s) taking %1 on the disk, in %2.</source>
+        <translation>
+            <numerusform>Der Download ist nicht fertig: %n Datei mit %1 auf dem Datenträger, in %2.</numerusform>
+            <numerusform>Der Download ist nicht fertig: %n Dateien mit %1 auf dem Datenträger, in %2.</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>Delete the file: its %n partial file(s) (%1) are deleted permanently and cannot be brought back, and OctoMX forgets the download.</source>
+        <translation>
+            <numerusform>Datei löschen: Die %n unvollständige Datei des Downloads (%1) wird endgültig gelöscht und kann nicht wiederhergestellt werden, und OctoMX vergisst den Download.</numerusform>
+            <numerusform>Datei löschen: Die %n unvollständigen Dateien des Downloads (%1) werden endgültig gelöscht und können nicht wiederhergestellt werden, und OctoMX vergisst den Download.</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>Delete the files: %n file(s) taking %1 are deleted permanently and cannot be brought back.</source>
+        <translation>
+            <numerusform>Dateien löschen: %n Datei mit %1 wird endgültig gelöscht und kann nicht wiederhergestellt werden.</numerusform>
+            <numerusform>Dateien löschen: %n Dateien mit %1 werden endgültig gelöscht und können nicht wiederhergestellt werden.</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Let a program that uses the API delete the files of a download it removes (permanently). Off: a program can still take a download off the list, and its files stay. Applies at once.</source>
+        <translation>Einem Programm, das die API nutzt, erlauben, die Dateien eines Downloads, den es entfernt, endgültig zu löschen. Aus: Ein Programm kann einen Download trotzdem aus der Liste nehmen, und seine Dateien bleiben. Gilt sofort.</translation>
+    </message>
+    <message>
+        <source>What happens to the file when you remove a download from the Transfers list (Cancel, Clear, Del). Ask: a question each time. Keep the file: a finished file stays, a partial one can be continued later. Delete the file too: you are still asked each time, because the file is deleted permanently. Default: Ask.</source>
+        <translation>Was mit der Datei geschieht, wenn Sie einen Download aus der Liste „Übertragungen“ entfernen (Abbrechen, Entfernen, Entf). Fragen: jedes Mal eine Rückfrage. Datei behalten: Eine fertige Datei bleibt, eine unvollständige kann später fortgesetzt werden. Datei ebenfalls löschen: Sie werden trotzdem jedes Mal gefragt, weil die Datei endgültig gelöscht wird. Standard: Fragen.</translation>
+    </message>
+    <message>
+        <source>It leaves OctoMX&apos;s shared files and the disk: it is deleted permanently and cannot be brought back.</source>
+        <translation>Es verschwindet aus den freigegebenen Dateien von OctoMX und vom Datenträger: Es wird endgültig gelöscht und kann nicht wiederhergestellt werden.</translation>
+    </message>
+    <message>
+        <source>They leave OctoMX&apos;s shared files and the disk: they are deleted permanently and cannot be brought back.</source>
+        <translation>Sie verschwinden aus den freigegebenen Dateien von OctoMX und vom Datenträger: Sie werden endgültig gelöscht und können nicht wiederhergestellt werden.</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n other file(s) in it that the list does not show (hidden, not read yet or left out by the filter) stay on the disk, and so does the folder.</source>
+        <translation>
+            <numerusform>%n weitere Datei darin, die die Liste nicht zeigt (versteckt, noch nicht gelesen oder vom Filter ausgelassen), bleibt auf dem Datenträger, ebenso der Ordner.</numerusform>
+            <numerusform>%n weitere Dateien darin, die die Liste nicht zeigt (versteckt, noch nicht gelesen oder vom Filter ausgelassen), bleiben auf dem Datenträger, ebenso der Ordner.</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Delete the shared folder below and the files of it that the list shows from your disk?</source>
+        <translation>Den freigegebenen Ordner unten und die Dateien darin, die die Liste zeigt, vom Datenträger löschen?</translation>
+    </message>
+    <message>
+        <source>In %1. This is one of your shared folders. Deleting it removes the share AND deletes its files (%2) from the disk.</source>
+        <translation>In %1. Dies ist einer Ihrer freigegebenen Ordner. Wenn Sie ihn löschen, wird die Freigabe entfernt UND seine Dateien (%2) werden vom Datenträger gelöscht.</translation>
+    </message>
+    <message>
+        <source>Delete this folder and the files in it that the list shows from your disk?</source>
+        <translation>Diesen Ordner und die Dateien darin, die die Liste zeigt, vom Datenträger löschen?</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n other file(s) in the chosen folders that the list does not show stay on the disk.</source>
+        <translation>
+            <numerusform>%n weitere Datei in den gewählten Ordnern, die die Liste nicht zeigt, bleibt auf dem Datenträger.</numerusform>
+            <numerusform>%n weitere Dateien in den gewählten Ordnern, die die Liste nicht zeigt, bleiben auf dem Datenträger.</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>It keeps seeding while its files are shared.</source>
+        <translation>Er wird weiter geseedet, solange seine Dateien freigegeben sind.</translation>
+    </message>
+    <message>
+        <source>Finished torrents keep seeding while their files are shared.</source>
+        <translation>Fertige Torrents werden weiter geseedet, solange ihre Dateien freigegeben sind.</translation>
     </message>
 </context>
 <context>
@@ -18055,10 +18110,6 @@ Wählen Sie eine Zeile, um zu sehen, was sie bedeutet und was zu tun ist.</trans
         <translation>Endgültig vom Datenträger löschen und die Freigabe beenden.</translation>
     </message>
     <message>
-        <source>Move it to the %1 and stop sharing it.</source>
-        <translation>In den %1 verschieben und die Freigabe beenden.</translation>
-    </message>
-    <message>
         <source>Cancel</source>
         <translation>Abbrechen</translation>
     </message>
@@ -20385,16 +20436,56 @@ a folder&apos;s tool tip, one line per network: %1 the network (&quot;Kad&quot;)
         <extracomment>Shared Files, the tool tip of the Published column&apos;s header. A network&apos;s short name alone means other users can find the file there; a mark follows it only where something is still to happen or not possible; a grey name without a mark: the file&apos;s hashes are still being made. Keep the marks and the short names (Gnut, MX, Slsk) as they are.</extracomment>
         <translation>Je Netzwerk, ob andere Benutzer die Datei dort finden können: ein Name allein, sie können es; %1 wartet; %2 fehlt; ? unbekannt; %3 ein Ordner teilweise; ein grauer Name, wird gehasht (Gnut: Gnutella, MX: OctoMX-Netzwerk, Slsk: Soulseek). Für die Wörter auf eine Zeile zeigen.</translation>
     </message>
+    <message>
+        <source>seeding with the torrent it came from (its row was removed from Transfers), announced to %1 of %2 trackers</source>
+        <extracomment>Published tool tip, BitTorrent: the file goes on being seeded with the torrent it was downloaded with, after the user removed that torrent&apos;s row from Transfers; %1 trackers of %2 answered its announce</extracomment>
+        <translation>wird mit dem Torrent geseedet, aus dem sie stammt (seine Zeile wurde aus „Übertragungen“ entfernt), an %1 von %2 Trackern gemeldet</translation>
+    </message>
+    <message>
+        <source>seeding with the torrent it came from (its row was removed from Transfers), announced to the DHT</source>
+        <extracomment>Published tool tip, BitTorrent: seeded with the torrent it was downloaded with, whose row the user removed from Transfers; announced to the DHT (the replies are not counted)</extracomment>
+        <translation>wird mit dem Torrent geseedet, aus dem sie stammt (seine Zeile wurde aus „Übertragungen“ entfernt), an die DHT gemeldet</translation>
+    </message>
+    <message>
+        <source>seeding with the torrent it came from (its row was removed from Transfers), no announce answered yet</source>
+        <extracomment>Published tool tip, BitTorrent: seeded with the torrent it was downloaded with, whose row the user removed from Transfers; no announce answered yet that the program counts</extracomment>
+        <translation>wird mit dem Torrent geseedet, aus dem sie stammt (seine Zeile wurde aus „Übertragungen“ entfernt), noch kein Announce beantwortet</translation>
+    </message>
+    <message>
+        <source>not offered from here (switched off for the folder %1); the same file is offered from %2</source>
+        <extracomment>Published tool tip: this copy&apos;s folder is switched off for the network, another copy of the same file lies in a folder that is on and is offered (%1: the folder that was switched off, %2: the other copy&apos;s path)</extracomment>
+        <translation>von hier nicht angeboten (für den Ordner %1 ausgeschaltet); dieselbe Datei wird aus %2 angeboten</translation>
+    </message>
+    <message>
+        <source>not offered: switched off for the folder %1</source>
+        <translation>nicht angeboten: für den Ordner %1 ausgeschaltet</translation>
+    </message>
+    <message>
+        <source>not seeding: its torrent also holds &quot;%1&quot;, which is no longer shared, and a torrent is seeded with all of its shared files or not at all. Share &quot;%1&quot; again and this file is seeded too.</source>
+        <extracomment>Published tool tip, BitTorrent: this file is shared, but another file of the same torrent (%1, its name) left the shared files (unshared, a folder or type rule, or its folder is not there now), and a torrent is seeded with all of its shared files or not at all</extracomment>
+        <translation>seedet nicht: Der Torrent enthält auch „%1“. Diese Datei ist nicht mehr freigegeben, und ein Torrent wird mit allen seinen freigegebenen Dateien geseedet oder gar nicht. Geben Sie „%1“ wieder frei, dann wird auch diese Datei geseedet.</translation>
+    </message>
+    <message>
+        <source>not seeding: its torrent also holds &quot;%1&quot;, which is in a folder switched off for BitTorrent, and a torrent is seeded with all of its files or not at all.</source>
+        <extracomment>Published tool tip, BitTorrent: this file is shared, but another file of the same torrent (%1, its name) lies in a folder whose BitTorrent is switched off in Shared Files, and a torrent is seeded with all of its files or not at all</extracomment>
+        <translation>seedet nicht: Der Torrent enthält auch „%1“ in einem Ordner, der für BitTorrent ausgeschaltet ist, und ein Torrent wird mit allen seinen Dateien geseedet oder gar nicht.</translation>
+    </message>
+    <message>
+        <source>not seeding: its torrent ended when its row was removed from Transfers, because it also holds &quot;%1&quot;, which is in a folder switched off for BitTorrent. A torrent goes on without its row only while all of its files are shared.</source>
+        <extracomment>Published tool tip, BitTorrent: the user removed the row of this file&apos;s torrent from Transfers; the torrent did not go on seeding without its row because another file of it (%1, its name) lies in a folder whose BitTorrent is switched off in Shared Files</extracomment>
+        <translation>seedet nicht: Der Torrent endete, als seine Zeile aus „Übertragungen“ entfernt wurde, denn er enthält auch „%1“ in einem Ordner, der für BitTorrent ausgeschaltet ist. Ein Torrent läuft ohne seine Zeile nur weiter, solange alle seine Dateien freigegeben sind.</translation>
+    </message>
+    <message>
+        <source>not seeding: its torrent ended when its row was removed from Transfers, because it also holds &quot;%1&quot;, which is not shared. A torrent goes on without its row only while all of its files are shared.</source>
+        <extracomment>Published tool tip, BitTorrent: the user removed the row of this file&apos;s torrent from Transfers; the torrent did not go on seeding without its row because another file of it (%1, its name) is not shared (another folder, a type or name that is not shared)</extracomment>
+        <translation>seedet nicht: Der Torrent endete, als seine Zeile aus „Übertragungen“ entfernt wurde, denn er enthält auch „%1“, und diese Datei ist nicht freigegeben. Ein Torrent läuft ohne seine Zeile nur weiter, solange alle seine Dateien freigegeben sind.</translation>
+    </message>
 </context>
 <context>
     <name>mx::ui::RemoveDownloadDialog</name>
     <message>
         <source>Do not ask again</source>
         <translation>Nicht mehr fragen</translation>
-    </message>
-    <message>
-        <source>Use the button you click now every time a download leaves the list, without this question. Settings, File Transfers, &quot;Removing a download&quot; changes it back. Where a file would be deleted for good you are still asked.</source>
-        <translation>Die Schaltfläche, die Sie jetzt anklicken, jedes Mal ohne diese Frage verwenden, wenn ein Download die Liste verlässt. Unter Einstellungen, Dateiübertragung, „Beim Entfernen eines Downloads“ lässt sich das zurückstellen. Wo eine Datei endgültig gelöscht würde, werden Sie trotzdem gefragt.</translation>
     </message>
     <message>
         <source>The row leaves the Transfers list; the file, finished or partial, stays on the disk.</source>
@@ -20405,20 +20496,20 @@ a folder&apos;s tool tip, one line per network: %1 the network (&quot;Kad&quot;)
         <translation>Die Zeilen verlassen die Liste der Übertragungen; die Dateien, fertig oder unvollständig, bleiben auf der Festplatte.</translation>
     </message>
     <message>
-        <source>The rows leave the list and their files are deleted; what cannot go to the %1 is deleted for good.</source>
-        <translation>Die Zeilen verlassen die Liste und ihre Dateien werden gelöscht; was nicht in den %1 kann, wird endgültig gelöscht.</translation>
-    </message>
-    <message>
-        <source>The rows leave the list and their files are moved to the %1.</source>
-        <translation>Die Zeilen verlassen die Liste und ihre Dateien werden in den %1 verschoben.</translation>
-    </message>
-    <message>
         <source>Cancel</source>
         <translation>Abbrechen</translation>
     </message>
     <message>
         <source>Leave everything as it is: the downloads stay in the list, nothing is deleted.</source>
         <translation>Alles so lassen, wie es ist: Die Downloads bleiben in der Liste, nichts wird gelöscht.</translation>
+    </message>
+    <message>
+        <source>Use the button you click now every time a download leaves the list, without this question. Settings, File Transfers, &quot;Removing a download&quot; changes it back. Where files would be deleted, you are still asked.</source>
+        <translation>Die Schaltfläche, die Sie jetzt anklicken, jedes Mal ohne diese Frage verwenden, wenn ein Download die Liste verlässt. Unter Einstellungen, Dateiübertragung, „Beim Entfernen eines Downloads“ lässt sich das zurückstellen. Wo Dateien gelöscht würden, werden Sie trotzdem gefragt.</translation>
+    </message>
+    <message>
+        <source>The rows leave the list and their files are deleted permanently: they cannot be brought back.</source>
+        <translation>Die Zeilen verlassen die Liste und ihre Dateien werden endgültig gelöscht: Sie können nicht wiederhergestellt werden.</translation>
     </message>
 </context>
 <context>
@@ -21836,6 +21927,130 @@ Eingehende Dateien:  %6</translation>
     </message>
 </context>
 <context>
+    <name>mx::ui::SharedNets</name>
+    <message>
+        <source>eD2k and Kad</source>
+        <extracomment>Shared Files, a folder&apos;s Networks menu: one switch for both networks (they send files the same way)</extracomment>
+        <translation>eD2k und Kad</translation>
+    </message>
+    <message>
+        <source>ed3k (preview)</source>
+        <extracomment>Shared Files, a folder&apos;s Networks menu: the network as it is named everywhere else</extracomment>
+        <translation>ed3k (Vorabversion)</translation>
+    </message>
+    <message>
+        <source>Networks</source>
+        <extracomment>Shared Files, context menu of a folder: the sub menu with one check box per network</extracomment>
+        <translation>Netzwerke</translation>
+    </message>
+    <message>
+        <source>Choose the networks the files of this folder are offered on. Sub folders follow it unless you set them on their own.</source>
+        <extracomment>Shared Files, the tool tip of the Networks sub menu of a folder</extracomment>
+        <translation>Die Netzwerke wählen, in denen die Dateien dieses Ordners angeboten werden. Unterordner folgen ihm, sofern Sie sie nicht eigens einstellen.</translation>
+    </message>
+    <message>
+        <source>(no network is on)</source>
+        <extracomment>Shared Files, a folder&apos;s Networks menu when no network that offers files is on in Settings</extracomment>
+        <translation>(kein Netzwerk eingeschaltet)</translation>
+    </message>
+    <message>
+        <source>The files of this folder are offered on %1. Untick it to stop that at once. Others may still see the files for a while, but cannot get them.</source>
+        <extracomment>Shared Files, a folder&apos;s Networks menu, a ticked network (%1: its name)</extracomment>
+        <translation>Die Dateien dieses Ordners werden in %1 angeboten. Haken entfernen, um das sofort zu beenden. Andere sehen die Dateien vielleicht noch eine Weile, können sie aber nicht mehr bekommen.</translation>
+    </message>
+    <message>
+        <source>The files of this folder are not offered on %1. Tick it to offer them there again.</source>
+        <extracomment>Shared Files, a folder&apos;s Networks menu, an unticked network (%1: its name)</extracomment>
+        <translation>Die Dateien dieses Ordners werden in %1 nicht angeboten. Anhaken, um sie dort wieder anzubieten.</translation>
+    </message>
+    <message>
+        <source>eD2k and Kad are one switch: they send files the same way.</source>
+        <extracomment>Shared Files, a folder&apos;s Networks menu: added to the tip of &quot;eD2k and Kad&quot;</extracomment>
+        <translation>eD2k und Kad haben einen gemeinsamen Schalter: Sie senden Dateien auf dieselbe Weise.</translation>
+    </message>
+    <message>
+        <source>%1 is off for &quot;%2&quot; now. Others may still see its files for a while, but cannot get them.</source>
+        <extracomment>Shared Files, the status bar after a network was switched off for a folder (%1 the network, %2 the folder)</extracomment>
+        <translation>%1 ist für „%2“ jetzt aus. Andere sehen die Dateien darin vielleicht noch eine Weile, können sie aber nicht mehr bekommen.</translation>
+    </message>
+    <message>
+        <source>%1 is on for &quot;%2&quot; again: its files are offered there.</source>
+        <translation>%1 ist für „%2“ wieder an: Die Dateien darin werden dort angeboten.</translation>
+    </message>
+    <message numerus="yes">
+        <source>%1 is off for %n folder(s) now. Others may still see their files for a while, but cannot get them.</source>
+        <extracomment>Shared Files, the status bar after a network was switched off for several folders (%1 the network, %n how many)</extracomment>
+        <translation>
+            <numerusform>%1 ist jetzt für %n Ordner aus. Andere sehen die Dateien darin vielleicht noch eine Weile, können sie aber nicht mehr bekommen.</numerusform>
+            <numerusform>%1 ist jetzt für %n Ordner aus. Andere sehen die Dateien darin vielleicht noch eine Weile, können sie aber nicht mehr bekommen.</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%1 is on for %n folder(s) again: their files are offered there.</source>
+        <translation>
+            <numerusform>%1 ist für %n Ordner wieder an: Die Dateien darin werden dort angeboten.</numerusform>
+            <numerusform>%1 ist für %n Ordner wieder an: Die Dateien darin werden dort angeboten.</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>%1 (not on any network)</source>
+        <extracomment>Shared Files, Path column of a folder that every network is switched off for (%1: the folder)</extracomment>
+        <translation>%1 (in keinem Netzwerk)</translation>
+    </message>
+    <message>
+        <source>%1 (not on %2)</source>
+        <extracomment>Shared Files, Path column of a folder with networks switched off (%1: the folder, %2: &quot;Soulseek, BitTorrent&quot;)</extracomment>
+        <translation>%1 (nicht in %2)</translation>
+    </message>
+    <message>
+        <source>Not offered on %1 (set for this folder).</source>
+        <extracomment>Shared Files, tool tip of a folder row (%1: &quot;Soulseek, BitTorrent&quot;)</extracomment>
+        <translation>Nicht angeboten in %1 (für diesen Ordner eingestellt).</translation>
+    </message>
+    <message>
+        <source>Not offered on %1 (set for %2).</source>
+        <translation>Nicht angeboten in %1 (eingestellt für %2).</translation>
+    </message>
+    <message>
+        <source>Un-share &quot;%1&quot;?
+
+The networks you switched off for it and the files you un-shared in it are forgotten.</source>
+        <extracomment>Shared Files, the question before a shared folder leaves Shared Files (%1: the folder); the second sentence says what is lost: its network choices and the files unshared in it are not remembered</extracomment>
+        <translation>Freigabe von „%1“ aufheben?
+
+Die Netzwerke, die Sie dafür ausgeschaltet haben, und die Dateien, deren Freigabe Sie darin aufgehoben haben, werden vergessen.</translation>
+    </message>
+    <message numerus="yes">
+        <source>Un-share %n folder(s)?
+
+The networks you switched off for them and the files you un-shared in them are forgotten.</source>
+        <extracomment>Shared Files, the same question for several shared folders (%n how many)</extracomment>
+        <translation>
+            <numerusform>Freigabe von %n Ordner aufheben?
+
+Die Netzwerke, die Sie dafür ausgeschaltet haben, und die Dateien, deren Freigabe Sie darin aufgehoben haben, werden vergessen.</numerusform>
+            <numerusform>Freigabe von %n Ordnern aufheben?
+
+Die Netzwerke, die Sie dafür ausgeschaltet haben, und die Dateien, deren Freigabe Sie darin aufgehoben haben, werden vergessen.</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Un-share Folder</source>
+        <extracomment>Shared Files, the title of the question before a shared folder leaves Shared Files</extracomment>
+        <translation>Ordnerfreigabe aufheben</translation>
+    </message>
+    <message>
+        <source>The folder &quot;%1&quot; is gone, and so are the networks chosen for it. If you moved it, choose them again at its new place.</source>
+        <extracomment>Shared Files, status bar: a folder with networks switched off was deleted outside OctoMX (%1: the folder)</extracomment>
+        <translation>Der Ordner „%1“ ist weg, und mit ihm die für ihn gewählten Netzwerke. Wenn Sie ihn verschoben haben, wählen Sie sie am neuen Ort erneut.</translation>
+    </message>
+    <message>
+        <source>A finished torrent with a file in this folder stops seeding, with all its files. A download goes on, and does not seed when it is complete.</source>
+        <extracomment>Shared Files, a folder&apos;s Networks menu: added to the tip of BitTorrent. Switched off, a finished torrent (in Transfers or kept without its row) with a file in this folder stops seeding, all of its files; a torrent that is still downloading goes on, and does not seed once it is complete</extracomment>
+        <translation>Ein fertiger Torrent mit einer Datei in diesem Ordner seedet dann nicht mehr, mit allen seinen Dateien. Ein Download läuft weiter und wird nicht geseedet, wenn er fertig ist.</translation>
+    </message>
+</context>
+<context>
     <name>mx::ui::SharedPage</name>
     <message>
         <source>Shared Files</source>
@@ -21961,10 +22176,6 @@ Eingehende Dateien:  %6</translation>
         </translation>
     </message>
     <message>
-        <source>Delete this folder and everything in it from the disk (to the trash or Recycle Bin where there is one); it also leaves the share. You are asked first.</source>
-        <translation>Diesen Ordner und seinen gesamten Inhalt von der Festplatte löschen (in den Papierkorb, wo es einen gibt); er ist damit auch nicht mehr freigegeben. Sie werden vorher gefragt.</translation>
-    </message>
-    <message>
         <source>Open File</source>
         <translation>Datei öffnen</translation>
     </message>
@@ -22007,10 +22218,6 @@ Eingehende Dateien:  %6</translation>
         <translation>Datei löschen...</translation>
     </message>
     <message>
-        <source>Delete the file from the disk (to the trash or Recycle Bin where there is one); it also leaves the share. You are asked first.</source>
-        <translation>Die Datei von der Festplatte löschen (in den Papierkorb, wo es einen gibt); sie ist damit auch nicht mehr freigegeben. Sie werden vorher gefragt.</translation>
-    </message>
-    <message>
         <source>Cannot Delete</source>
         <translation>Löschen nicht möglich</translation>
     </message>
@@ -22029,10 +22236,6 @@ Eingehende Dateien:  %6</translation>
 %1
 
 %2</translation>
-    </message>
-    <message>
-        <source>Moved %1 to the %2.</source>
-        <translation>In den %2 verschoben: %1.</translation>
     </message>
     <message>
         <source>Deleted %1 for good.</source>
@@ -22071,13 +22274,6 @@ Eingehende Dateien:  %6</translation>
             <numerusform>Freigabe aufheben (%n Dateien)</numerusform>
         </translation>
     </message>
-    <message numerus="yes">
-        <source>%n items</source>
-        <translation>
-            <numerusform>%n Element</numerusform>
-            <numerusform>%n Elemente</numerusform>
-        </translation>
-    </message>
     <message>
         <source>Other Files Of This Torrent...</source>
         <translation>Andere Dateien dieses Torrents...</translation>
@@ -22086,6 +22282,39 @@ Eingehende Dateien:  %6</translation>
         <source>Show the files of the torrent this came from: the ones that are here are ticked and marked; tick more to download them into the same folder</source>
         <extracomment>Shared Files, context menu of a file or folder that came from a torrent of several files</extracomment>
         <translation>Die Dateien des Torrents zeigen, aus dem dies stammt: Vorhandene sind angehakt und markiert; weitere anhaken, um sie in denselben Ordner herunterzuladen</translation>
+    </message>
+    <message>
+        <source>Delete the files of this folder that the list shows from the disk, permanently, and the folder when it is empty then; it also leaves the share. You are asked first.</source>
+        <translation>Die Dateien dieses Ordners, die die Liste zeigt, endgültig vom Datenträger löschen, danach den Ordner, wenn er leer ist; er ist damit auch nicht mehr freigegeben. Sie werden vorher gefragt.</translation>
+    </message>
+    <message>
+        <source>Delete the file from the disk, permanently; it also leaves the share. You are asked first.</source>
+        <translation>Die Datei endgültig vom Datenträger löschen; sie ist damit auch nicht mehr freigegeben. Sie werden vorher gefragt.</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n files</source>
+        <translation>
+            <numerusform>%n Datei</numerusform>
+            <numerusform>%n Dateien</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Nothing was deleted.</source>
+        <translation>Nichts wurde gelöscht.</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n file(s) changed after the question and were not deleted.</source>
+        <translation>
+            <numerusform>%n Datei hat sich nach der Frage geändert und wurde nicht gelöscht.</numerusform>
+            <numerusform>%n Dateien haben sich nach der Frage geändert und wurden nicht gelöscht.</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n other file(s) that the list did not show stay on the disk.</source>
+        <translation>
+            <numerusform>%n weitere Datei, die die Liste nicht zeigte, bleibt auf dem Datenträger.</numerusform>
+            <numerusform>%n weitere Dateien, die die Liste nicht zeigte, bleiben auf dem Datenträger.</numerusform>
+        </translation>
     </message>
 </context>
 <context>
@@ -22651,10 +22880,6 @@ Eingehende Dateien:  %6</translation>
         <translation>„%1“ aus der Liste entfernt; die Datei bleibt auf der Festplatte.</translation>
     </message>
     <message>
-        <source>Moved &quot;%1&quot; to the %2.</source>
-        <translation>„%1“ in den %2 verschoben.</translation>
-    </message>
-    <message>
         <source>Deleted &quot;%1&quot; for good.</source>
         <translation>„%1“ endgültig gelöscht.</translation>
     </message>
@@ -22739,10 +22964,6 @@ Die Datei ist größer als der Download, kann nicht gelesen werden oder wird sch
         <translation>Kann jetzt nicht neu gestartet werden: %1</translation>
     </message>
     <message>
-        <source>Throw away what was received (a finished file goes to the %1) and download the whole file again from the beginning; you are asked first</source>
-        <translation>Das Empfangene verwerfen (eine fertige Datei kommt in den %1) und die ganze Datei von vorn herunterladen; Sie werden vorher gefragt</translation>
-    </message>
-    <message>
         <source>Edit Trackers...</source>
         <translation>Tracker bearbeiten...</translation>
     </message>
@@ -22761,22 +22982,6 @@ Die Datei ist größer als der Download, kann nicht gelesen werden oder wird sch
     <message>
         <source>nothing was received yet</source>
         <translation>noch nichts empfangen</translation>
-    </message>
-    <message>
-        <source>the finished file goes to the %1</source>
-        <translation>die fertige Datei kommt in den %1</translation>
-    </message>
-    <message>
-        <source>the finished file is deleted for good (there is no %1 for it)</source>
-        <translation>die fertige Datei wird endgültig gelöscht (es gibt keinen %1 dafür)</translation>
-    </message>
-    <message>
-        <source>the %1 received so far go to the %2</source>
-        <translation>die bisher empfangenen %1 kommen in den %2</translation>
-    </message>
-    <message>
-        <source>the %1 received so far are deleted for good (there is no %2 for them)</source>
-        <translation>die bisher empfangenen %1 werden endgültig gelöscht (es gibt keinen %2 dafür)</translation>
     </message>
     <message>
         <source>&quot;%1&quot;: %2</source>
@@ -22822,13 +23027,6 @@ Alles wird dann von null an neu heruntergeladen, mit denselben Quellen, demselbe
         <translation>
             <numerusform>%1 von %n Download angezeigt</numerusform>
             <numerusform>%1 von %n Downloads angezeigt</numerusform>
-        </translation>
-    </message>
-    <message numerus="yes">
-        <source>Moved the files of %n downloads to the %1.</source>
-        <translation>
-            <numerusform>Die Dateien von %n Download in den %1 verschoben.</numerusform>
-            <numerusform>Die Dateien von %n Downloads in den %1 verschoben.</numerusform>
         </translation>
     </message>
     <message numerus="yes">
@@ -23189,6 +23387,30 @@ Alles wird dann von null an neu heruntergeladen, mit denselben Quellen, demselbe
             <numerusform>%n fertige Datei ohne Haken (%1): vom Datenträger löschen</numerusform>
             <numerusform>%n fertige Dateien ohne Haken (%1): vom Datenträger löschen</numerusform>
         </translation>
+    </message>
+    <message>
+        <source>OctoMX did not delete these files:
+
+%1
+
+%2</source>
+        <translation>OctoMX hat diese Dateien nicht gelöscht:
+
+%1
+
+%2</translation>
+    </message>
+    <message>
+        <source>Delete what was received (also a finished file, permanently) and download the whole file again from the beginning; you are asked first</source>
+        <translation>Das Empfangene löschen (auch eine fertige Datei, endgültig) und die ganze Datei von vorn neu herunterladen; Sie werden vorher gefragt</translation>
+    </message>
+    <message>
+        <source>the finished file (%1) is deleted permanently</source>
+        <translation>die fertige Datei (%1) wird endgültig gelöscht</translation>
+    </message>
+    <message>
+        <source>what was received so far (%1 on the disk) is deleted permanently</source>
+        <translation>was bisher empfangen wurde (%1 auf dem Datenträger), wird endgültig gelöscht</translation>
     </message>
 </context>
 <context>

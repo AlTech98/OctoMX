@@ -9,10 +9,12 @@
 // The flags are priorities: a source without anything in the preferred region gives what it has.
 #include "core/engine/download.h"
 
+#include "core/engine/own_note.h"   // [del-611]
 #include "core/log.h"
 #include "mx/download_order.h"
 #include "mx/log_text.h"
 #include "mx/settings_keys.h"
+#include "mx/trash.h"   // [del-611]
 #include "mx/ui_text.h"
 
 #include <QtCore/QDir>
@@ -55,7 +57,8 @@ bool copyForPreview(const QString &from, const QString &to, qint64 size, qint64 
 {
     QFile in(from), out(to);
     if (!in.open(QIODevice::ReadOnly)) { *err = in.errorString(); return false; }
-    if (!out.open(QIODevice::WriteOnly | QIODevice::Truncate)) { *err = out.errorString(); return false; }
+    // [del-611] only a new file: never one that is there (it is not removed then either)
+    if (!out.open(QIODevice::WriteOnly | QIODevice::NewOnly)) { *err = out.errorString(); return false; }
     auto copy = [&](qint64 off, qint64 len) {
         if (!in.seek(off) || !out.seek(off)) return false;
         while (len > 0) {
@@ -77,11 +80,65 @@ bool copyForPreview(const QString &from, const QString &to, qint64 size, qint64 
     return ok;
 }
 
+// [del-611] a file noted in a preview's note without its identity (OctoMX stopped after the note and before it noted
+// the file): only a hard link to the part file, or a file not larger than the part file and not older than the note
+bool unnotedMade(const QString &file, const QString &partFile, const QString &noteFile)
+{
+    const mx::FileIdentity part = mx::fileIdentityOf(partFile);
+    if (part.known && part.sameFile(mx::fileIdentityOf(file))) return true;
+    const QFileInfo f(file), p(partFile), n(noteFile);
+    return p.isFile() && n.isFile() && !f.isSymLink() && f.isFile() && f.size() <= p.size()
+           && f.lastModified().toMSecsSinceEpoch() >= n.lastModified().toMSecsSinceEpoch() - 2000;   // (2 s: FAT's times)
+}
+
 } // namespace
 
 QString Download::previewDirOf(const QString &incompleteDir)
 {
     return QDir(incompleteDir).filePath(QStringLiteral("Preview"));
+}
+
+// [del-611] the previews of earlier sessions (one still open in a player stays). The incomplete folder can be any folder,
+// and a "Preview" in it the user's: only a folder named with a download id goes, and of it only the files its note names
+// (each the same file as when it was made), or, in a folder of 6.10 (no note), a hard link to that download's part file;
+// then the note and the folder when nothing else is in it, then Preview when it is empty. Everything else stays and is
+// named in the log
+void Download::cleanPreviews(const QString &incompleteDir)
+{
+    const QString root = previewDirOf(incompleteDir);
+    const QFileInfo rootInfo(root);
+    if (!rootInfo.exists() || rootInfo.isSymLink() || rootInfo.isJunction() || !rootInfo.isDir()) return;
+    int stays = 0;
+    for (const QFileInfo &fi : QDir(root).entryInfoList(QDir::AllEntries | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot)) {
+        const QString name = fi.fileName();
+        if (fi.isSymLink() || fi.isJunction() || !fi.isDir() || !ownnote::isDownloadId(name)) {
+            qCInfo(lcEngine).noquote() << "previews: stays, not a preview of OctoMX:" << userText(fi.absoluteFilePath());
+            ++stays;
+            continue;
+        }
+        const QString dir = fi.absoluteFilePath();
+        const ownnote::Note note = ownnote::read(dir);
+        const bool noted = note.ok && note.kind == ownnote::kindPreview() && note.id == name;
+        const mx::FileIdentity part = mx::fileIdentityOf(QDir(incompleteDir).filePath(name + QStringLiteral(".part")));
+        const trash::TreeOutcome o = ownnote::removeOwn(dir, [&](const trash::TreeEntry &e) {
+            if (e.dir || e.link || e.foreign || e.special || e.rel.contains(QLatin1Char('/'))) return false;
+            const mx::FileIdentity now = mx::fileIdentityOf(QDir(dir).filePath(e.rel));
+            if (noted && note.files.contains(e.rel)) {
+                const mx::FileIdentity made = note.files.value(e.rel);
+                if (!made.known)
+                    return unnotedMade(QDir(dir).filePath(e.rel), QDir(incompleteDir).filePath(name + QStringLiteral(".part")),
+                                       QDir(dir).filePath(ownnote::fileName()));
+                return made.sameFile(now) || (part.known && part.sameFile(now));
+            }
+            return part.known && part.sameFile(now);   // a hard link to the part file (6.10, or made before its note)
+        });
+        if (!o.topRemoved) {
+            qCInfo(lcEngine).noquote() << "previews: stays, it holds" << o.kept << "files OctoMX did not make or cannot delete now:" << userText(dir)
+                                       << (o.errors.isEmpty() ? QString() : userText(o.errors.join(QStringLiteral("; "))));
+            ++stays;
+        }
+    }
+    if (!stays) trash::removeEmptyDir(root);
 }
 
 // ---------------------------------------------------------------------------------------- order
@@ -297,14 +354,39 @@ QString Download::preparePreview(int fileIndex, QString *error)
     // <incomplete>/Preview/<id>/, so the player sees the file grow; else a copy of what is there
     const QString dir = QDir(previewDirOf(m_host->incompleteDir())).filePath(m_rec.id);
     QDir().mkpath(dir);
-    const QString target = QDir(dir).filePath(previewName(QFileInfo(pf.name).fileName()));
-    if (QFileInfo::exists(target) && !QFile::remove(target)) {
-        // still open in a player (Windows): it is the same file, use it again
-        m_previewPath = target;
-        return target;
+    const QString base = previewName(QFileInfo(pf.name).fileName());
+    const QString target = QDir(dir).filePath(base);
+    // [del-611] what is made here is noted in the folder before it is made (the clean-up at the start takes only that);
+    // a file at the place that OctoMX did not make stays, and the preview is made beside it
+    ownnote::Note note = ownnote::read(dir);
+    if (!note.ok || note.kind != ownnote::kindPreview() || note.id != m_rec.id) note = ownnote::Note{true, ownnote::kindPreview(), m_rec.id, {}, {}};
+    const QFileInfo at(target);
+    if (at.exists() || at.isSymLink()) {
+        const mx::FileIdentity made = note.files.value(base);
+        const mx::FileIdentity now = mx::fileIdentityOf(target);
+        if (!note.files.contains(base) || (made.known && !made.sameFile(now) && !mx::fileIdentityOf(path).sameFile(now))
+            || (!made.known && !unnotedMade(target, path, QDir(dir).filePath(ownnote::fileName()))))
+            return fail(MX_TR("The preview cannot be made: %1 is in the way").arg(maybeProgramText(QDir::toNativeSeparators(target))));
+        trash::Expect x;
+        x.link = at.isSymLink() || at.isJunction();
+        x.size = at.size();
+        x.mtimeMs = at.lastModified().toMSecsSinceEpoch();
+        x.id = now;
+        if (trash::removeFile(target, &x) != trash::Outcome::Removed && QFileInfo::exists(target)) {
+            // still open in a player (Windows): it is the same file, use it again
+            m_previewPath = target;
+            return target;
+        }
     }
+    note.files.insert(base, mx::FileIdentity{});
+    if (!ownnote::write(dir, note)) return fail(MX_TR("Cannot prepare the preview: %1").arg(maybeProgramText(QDir::toNativeSeparators(dir))));
+    const auto noteMade = [&] {
+        note.files.insert(base, mx::fileIdentityOf(target));
+        ownnote::write(dir, note);
+    };
     if (makeHardLink(path, target)) {
         m_previewPath = target;
+        noteMade();
         qCInfo(lcEngine) << m_rec.id << "preview: hard link" << userText(target);
         return target;
     }
@@ -312,6 +394,7 @@ QString Download::preparePreview(int fileIndex, QString *error)
     if (!copyForPreview(path, target, pf.size, pf.headBytes, qMin<qint64>(pf.tailBytes, 256LL << 20), &err))
         return fail(MX_TR("Cannot prepare the preview: %1").arg(maybeProgramText(err)));
     m_previewPath = target;
+    noteMade();
     qCInfo(lcEngine) << m_rec.id << "preview: temporary copy (no hard link possible)" << userText(target);
     return target;
 }
@@ -319,8 +402,11 @@ QString Download::preparePreview(int fileIndex, QString *error)
 void Download::dropPreview()
 {
     if (m_previewPath.isEmpty()) return;
-    if (!QFileInfo::exists(m_previewPath) || QFile::remove(m_previewPath)) {
-        QDir().rmdir(QFileInfo(m_previewPath).absolutePath());
+    // [del-611] the file made for it, then the note and its folder when nothing else is in them
+    const QString dir = QFileInfo(m_previewPath).absolutePath(), base = QFileInfo(m_previewPath).fileName();
+    const trash::TreeOutcome o = ownnote::removeOwn(dir, [&](const trash::TreeEntry &e) { return !e.dir && e.rel == base; });
+    if (!QFileInfo::exists(m_previewPath) && !QFileInfo(m_previewPath).isSymLink()) {
+        Q_UNUSED(o)
         m_previewPath.clear();
     }
 }

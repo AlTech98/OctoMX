@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "core/real_core.h"
+#include "mx/disk_writer.h"
+#include "core/profile_sweep.h"
 #include "mx/net_policy.h"
 #include "core/memory_watch.h"
 #include "core/bandwidth.h"
@@ -144,6 +146,7 @@ RealCore::RealCore(const QString &profileDir, const QList<NetworkPlugin *> &plug
         }
     }
     m_engine = new DownloadEngine(ctx, this);
+    m_sweep = new ProfileSweep(m_db, m_library, m_engine, ctx.torrents, m_profile, this);   // [audit-611]
     // [diag-1] Connection Test + the shared port mapper
     m_diag = new DiagnosticsManager(m_settings, m_network, m_engine, m_limiter, m_profile, this);
     m_diag->setTorrentBackend(ctx.torrents);
@@ -168,8 +171,14 @@ RealCore::RealCore(const QString &profileDir, const QList<NetworkPlugin *> &plug
     // [iss-47] round 3: the shared files seeded as torrents now, to the networks that name the torrent in their answers
     connect(m_engine, &DownloadEngine::librarySeedsChanged, this, [this](const QHash<QString, QByteArray> &seeds) {
         for (NetworkPlugin *p : m_network->plugins())
-            if (auto *s = dynamic_cast<LibrarySeedsSink *>(p))
-                s->setLibrarySeeds(seeds);
+            if (auto *s = dynamic_cast<LibrarySeedsSink *>(p)) {
+                // [net-611] G5: a network does not name the torrent of a file whose folder is switched off for it
+                QHash<QString, QByteArray> mine = seeds;
+                if (!m_library->folderNets().isEmpty())
+                    for (auto it = mine.begin(); it != mine.end();)
+                        it = (m_library->netsOffAt(it.key()) & FolderNets::bit(p->net())) ? mine.erase(it) : std::next(it);
+                s->setLibrarySeeds(mine);
+            }
     });
     m_network->setSourceCounter([this] { return m_engine->knownSourceCount(); });
     m_network->setSecondaryCounter([this] {   // [engine-4] S=: sources in contact + uploads
@@ -202,6 +211,7 @@ RealCore::RealCore(const QString &profileDir, const QList<NetworkPlugin *> &plug
 
 RealCore::~RealCore()
 {
+    if (m_sweep) m_sweep->stop();   // [audit-611] before the database closes and the library goes
     if (m_started && !m_shutDown) {
         // emergency path (no shutdown() called): still persist what we can; [safe-1] the downloads
         // first (sources stop, every part file synced), as in shutdown()
@@ -212,6 +222,7 @@ RealCore::~RealCore()
         m_library->stop(2000);
         m_bandwidth->shutdown();
         m_settings->sync();
+        diskwriter::flush();   // [freeze-611] every whole-file save asked for (the state record)
         m_db->close();
         m_saved = true;
     }
@@ -259,14 +270,17 @@ void RealCore::start()
     // [iss-11] G-2 a test setting in the environment of the real program: said at once
     if (const QString lo = mx::netpolicy::loopbackOnlyNotice(); !lo.isEmpty()) qCWarning(lcCore).noquote() << lo;
     if (!m_db->isOpen()) m_db->open(m_dbFile);
+    m_network->setProfileClock(&m_db->clock());   // [audit-611]
     m_network->initPlugins(m_profile, m_library, m_limiter);
     m_users->start();
     m_chat->start();
+    m_engine->holdForLibrary();   // [net-611] the withheld files, before the library's first scan
     m_library->start();
     m_bandwidth->start();
     m_uploads->setDatabase(m_db);   // [iss-47] the upload totals per network, with the other totals
     m_network->startNetworks();
     m_engine->start();
+    m_sweep->start();   // [audit-611] after the first complete scan, a while after the start
     m_streams->start();   // [str-1] after the engine: old stream caches go, the API listens if switched on
     m_diag->start();
     startMemoryWatch();   // [iss-11]
@@ -310,6 +324,11 @@ void RealCore::closeNow()
 bool RealCore::lastStopWasUnclean() const { return m_engine->uncleanStart() || m_engine->endedWhileClosing(); }
 bool RealCore::lastStopLostNothing() const { return m_engine->endedWhileClosing(); }
 
+void RealCore::setWritesWaitWhile(std::function<bool()> busy)
+{
+    if (m_db) m_db->setWaitWhile(std::move(busy));
+}
+
 void RealCore::sessionOver()
 {
     if (!m_saved) return;   // not started, or not everything is saved yet
@@ -333,6 +352,7 @@ void RealCore::shutdown()
         m_memory->writeRecord(QStringLiteral("closing"));
     }
     if (m_started) {
+        m_sweep->stop();   // [audit-611] ends after its slice; goes on at the next start
         m_streams->shutdown();   // [str-1]
         m_engine->shutdown();
         m_diag->shutdown(2000);   // [diag-1] remove the router mappings while the sockets still exist
@@ -341,6 +361,7 @@ void RealCore::shutdown()
         m_bandwidth->shutdown();
     }
     m_settings->sync();
+    diskwriter::flush();   // [freeze-611] every whole-file save asked for (the state record "closing")
     m_db->close();
     if (m_started) {
         m_engine->sessionSaved();   // [ui-k] the mark goes when the program ends (sessionOver)

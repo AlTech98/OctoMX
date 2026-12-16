@@ -13,6 +13,7 @@
 #include <QtCore/QJsonObject>
 #include <QtCore/QProcess>
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #ifndef Q_OS_WIN
@@ -165,18 +166,35 @@ void TstBtRename::renameWhileDownloadingAndSeeding()
         b.ctl->addPeer(id, a.endpoint());
         QVERIFY(QTest::qWaitFor([&] { return b.done[id].size() >= pieces / 4; }, 60000));
         QVERIFY(!b.snap(id).finished);
-        // while downloading: the top folder gets another name
+        // while downloading: the top folder gets another name. [seed-611] libtorrent makes a file at its first write:
+        // a quarter of the pieces need not touch sub/beta.bin (the last file of the torrent; the picker takes pieces
+        // near each other, piece_extent_affinity), and then there is no sub folder yet to move (it was asserted here,
+        // and failed in about one run of five). What was there moves; what was not is made under the new name later
         const mx::TorrentSnapshot before = b.snap(id);
+        const QStringList rel{QStringLiteral("alpha.bin"), QStringLiteral("sub/beta.bin"), QStringLiteral("gamma.bin")};
+        QStringList wereThere;
+        for (const QString &f : rel)
+            if (QFileInfo::exists(dl + QStringLiteral("/Pack/") + f))
+                wereThere << f;
+        QList<int> piecesIn = b.done.value(id);
+        std::sort(piecesIn.begin(), piecesIn.end());
+        QStringList pieceList;
+        for (int p : std::as_const(piecesIn))
+            pieceList << QString::number(p);
         QVERIFY(b.be->renameTorrentFiles(id, topRename(before, QStringLiteral("Holiday Clips 2026")), &err));
         const Renamed r = waitRenamed(b, id);
         QVERIFY2(r.got && r.ok, qPrintable(r.error));
+        const bool subNow = QFileInfo(dl + QStringLiteral("/Holiday Clips 2026/sub")).isDir();
+        qInfo("rename while downloading: pieces in %s of %d; files there before: %s; sub folder after: %s",
+              qPrintable(pieceList.join(QLatin1Char(','))), pieces, qPrintable(wereThere.join(QLatin1Char(' '))), subNow ? "yes" : "no");
+        for (const QString &f : std::as_const(wereThere))
+            QVERIFY2(QFileInfo::exists(dl + QStringLiteral("/Holiday Clips 2026/") + f), qPrintable(f + QStringLiteral(" did not move")));
         const mx::TorrentSnapshot after = b.snap(id);
         QCOMPARE(after.id, id);   // the info-hash
         QCOMPARE(after.name, QStringLiteral("Holiday Clips 2026"));
         QCOMPARE(after.origName, QStringLiteral("Pack"));
         QCOMPARE(after.origPaths.size(), before.files.size());
         QVERIFY(!QFileInfo::exists(dl + QStringLiteral("/Pack")));   // the old folder went with its last file
-        QVERIFY(QFileInfo(dl + QStringLiteral("/Holiday Clips 2026/sub")).isDir());
         b.ctl->setRateLimits(0, 0);
         QVERIFY(QTest::qWaitFor([&] { return b.snap(id).finished; }, 60000));
         b.destroy();   // everything written

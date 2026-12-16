@@ -543,10 +543,24 @@ void SoulseekPlugin::sendPrivateMessage(const mx::UserRef &to, const QString &te
 // ---------------------------------------------------------------- uploads
 void SoulseekPlugin::setSharedFiles(const QList<mx::SharedFile> &files)
 {
+    // [net-611] files that left (unshared, or their folder switched off for Soulseek): until the new list is built, the
+    // old one is not used. Searches are not answered, a browse and the requests of others wait as at login (onPeerMessage
+    // holds them while the list is not ready), and their running uploads end now
+    QSet<QString> now;
+    now.reserve(files.size());
+    for (const mx::SharedFile &f : files) now.insert(f.path);
+    m_goneNow.clear();
+    for (const mx::SharedFile &f : std::as_const(m_shared))
+        if (!now.contains(f.path)) m_goneNow.insert(f.path);
+    if (!m_goneNow.isEmpty()) {
+        m_sharesReady = false;
+        m_sharesMessage.clear();
+    }
     m_shared = files;
     m_sharedRoots = m_ctx.library ? m_ctx.library->sharedFolderPaths() : QStringList();   // [share-gnut]
     m_sharesDirty = true;
     if (m_login == LoggedIn || m_login == LoggingIn || m_login == Connecting) buildShares();   // else the next login does it
+    if (!m_goneNow.isEmpty() && m_uploads) m_uploads->dropRefused();
 }
 
 void SoulseekPlugin::cancelUpload(const QString &id) { m_uploads->cancel(id); }

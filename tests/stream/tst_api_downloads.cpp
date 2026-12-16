@@ -4,7 +4,7 @@
 // calls, paging and the state filter; a document from a local source to completion with the status
 // moving sensibly; pause stops the bytes at the source and resume does not fetch twice; ed2k and http
 // links (a local HTTP server); removing: off the list keeps the data (and the same file continues),
-// with files (partial, finished, paused, to the trash, for good), a file the download did not create
+// with files (partial, finished, paused, [del-611] for good; files=trash refused), a file the download did not create
 // untouched, the switch off = 403 and nothing touched; downloads of the window ("origin": "user") and
 // changes made there; streams and downloads together in both orders; the search's types and networks.
 #include <QtCore/QCryptographicHash>
@@ -654,20 +654,26 @@ void TstApiDownloads::deleteWithFiles()
     QCOMPARE(rb.status, 200);
     QCOMPARE(rb.json().value(QStringLiteral("deleted")).toArray(), QJsonArray{QDir::toNativeSeparators(bFile)});
     QVERIFY(!QFileInfo::exists(bFile));
-    // ---- a finished file to the trash (the test seam under MX_OS_ROOT)
+    // ---- [del-611] files=trash: OctoMX no longer moves files to the trash; refused, nothing changed (the row stays, its
+    //      file too, nothing in the test trash); files=delete then deletes it for good, "trashed" stays and is empty
     const QString c = start(QStringLiteral("Big Buck Bunny trash.mkv"));
     QVERIFY(waitState(env, c, QStringLiteral("completed"), 30000));
     const QString cFile = pathOf(getDl(env, c));
     QVERIFY(trash::redirected());
     const QStringList trashBefore = filesBelow(trash::seamDir());
     const Reply rc = env.api("DELETE", "/api/v1/downloads/" + c.toLatin1() + "?files=trash");
-    QCOMPARE(rc.status, 200);
-    QCOMPARE(rc.json().value(QStringLiteral("trashed")).toArray(), QJsonArray{QDir::toNativeSeparators(cFile)});
+    QCOMPARE(rc.status, 400);
+    QCOMPARE(err(rc), QStringLiteral("trash_gone"));
+    QTest::qWait(300);
+    QCOMPARE(readFile(cFile), third);
+    QCOMPARE(getDl(env, c).value(QStringLiteral("state")).toString(), QStringLiteral("completed"));
+    const Reply rc2 = env.api("DELETE", "/api/v1/downloads/" + c.toLatin1() + "?files=delete");
+    QCOMPARE(rc2.status, 200);
+    QVERIFY(rc2.json().contains(QStringLiteral("trashed")));
+    QVERIFY(rc2.json().value(QStringLiteral("trashed")).toArray().isEmpty());
+    QCOMPARE(rc2.json().value(QStringLiteral("deleted")).toArray(), QJsonArray{QDir::toNativeSeparators(cFile)});
     QVERIFY(!QFileInfo::exists(cFile));
-    bool inTrash = false;
-    for (const QString &f : filesBelow(trash::seamDir()))
-        if (!trashBefore.contains(f) && f.contains(QStringLiteral("/files/")) && readFile(f) == third) inTrash = true;
-    QVERIFY(inTrash);
+    QCOMPARE(filesBelow(trash::seamDir()), trashBefore);
     // ---- a paused download
     const QString d = start(QStringLiteral("Big Buck Bunny paused.mkv"));
     // (one eD2k part: nothing is verified before the end, so the bytes are counted at the source)
@@ -730,10 +736,14 @@ void TstApiDownloads::deleteSwitch()
     QVERIFY(waitState(env, id, QStringLiteral("completed"), 30000));
     const QString file = pathOf(getDl(env, id));
     // off: 403, nothing touched, still in the list
-    for (const QByteArray &mode : {QByteArray("delete"), QByteArray("trash")}) {
-        const Reply r = env.api("DELETE", "/api/v1/downloads/" + id.toLatin1() + "?files=" + mode);
+    {
+        const Reply r = env.api("DELETE", "/api/v1/downloads/" + id.toLatin1() + "?files=delete");
         QCOMPARE(r.status, 403);
         QCOMPARE(err(r), QStringLiteral("delete_not_allowed"));
+        // [del-611] files=trash is refused before anything else: nothing is changed either way
+        const Reply t = env.api("DELETE", "/api/v1/downloads/" + id.toLatin1() + "?files=trash");
+        QCOMPARE(t.status, 400);
+        QCOMPARE(err(t), QStringLiteral("trash_gone"));
     }
     QCOMPARE(readFile(file), data);
     QCOMPARE(getDl(env, id).value(QStringLiteral("state")).toString(), QStringLiteral("completed"));
@@ -747,7 +757,7 @@ void TstApiDownloads::deleteSwitch()
     QVERIFY(!QFileInfo::exists(file));
 }
 
-// ---------------------------------------------------------------- the outcome later (202), a volume without a trash
+// ---------------------------------------------------------------- the outcome later (202); a file that cannot go
 void TstApiDownloads::deleteLaterAndNoTrash()
 {
     StreamEnv env(QStringLiteral("dl-later"));
@@ -758,6 +768,7 @@ void TstApiDownloads::deleteLaterAndNoTrash()
     ed->cannedHits << hitOf(QStringLiteral("Big Buck Bunny notrash.mkv"), b, hashesOf(b, 3),
                             {ed->addSource(QStringLiteral("test-ed2k://notrash"), ed2kConfig(b, 0), QStringLiteral("198.51.100.78:4662"))});
     env.configure = [](Settings *s) { s->setValue(keys::api::AllowDelete, true); };
+    env.tuning.deleteRetryMs = {100, 100};   // [del-611] a delete that cannot go gives up within a second
     env.up();
     QHash<QString, QString> keys;
     const int sid = searchFor(env, QJsonObject{{QStringLiteral("text"), QStringLiteral("bunny")}},
@@ -786,13 +797,16 @@ void TstApiDownloads::deleteLaterAndNoTrash()
     QVERIFY(!QFileInfo::exists(xf));
     t.deleteWaitMs = 15000;
     env.core->streamService()->setTuning(t);
-    // files=trash where there is no trash: the file stays and the answer says so
+    // [del-611] a file that cannot be deleted (in use: the test hook stands for it) once the delete gave up: the file
+    // stays and the answer says so (the tries are short here)
     const QString y = start(QStringLiteral("Big Buck Bunny notrash.mkv"));
     QVERIFY(!y.isEmpty());
     const QString yf = pathOf(getDl(env, y));
-    qputenv("MX_TRASH", "none");
-    const Reply n = env.api("DELETE", "/api/v1/downloads/" + y.toLatin1() + "?files=trash");
-    qunsetenv("MX_TRASH");
+    trash::g_seamHeld = [yf](const QString &p) {
+        return QDir::cleanPath(p) == QDir::cleanPath(yf) ? QStringLiteral("held by the test") : QString();
+    };
+    const Reply n = env.api("DELETE", "/api/v1/downloads/" + y.toLatin1() + "?files=delete");
+    trash::g_seamHeld = nullptr;
     QCOMPARE(n.status, 200);
     QCOMPARE(n.json().value(QStringLiteral("failed")).toArray(), QJsonArray{QDir::toNativeSeparators(yf)});
     QVERIFY(n.json().value(QStringLiteral("trashed")).toArray().isEmpty());

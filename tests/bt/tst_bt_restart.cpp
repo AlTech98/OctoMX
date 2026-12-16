@@ -286,8 +286,26 @@ void TstBtRestart::crashLosesAtMostOneSaveInterval()
     QVERIFY(restored >= haveAt26);           // the periodic save (every 30 s) made it to disk
     QVERIFY(restored <= haveAtKill);
     QVERIFY((haveAtKill - restored) * double(kPiece) / (600 * 1024) <= 60.0);
-    // and it completes from there, after the recheck-free restore
+    // and it completes from there, after the recheck-free restore. No snapshot on the way shows less than what was
+    // restored (libtorrent names no piece until it has looked at the resume data: shown as 0 % for a moment)
+    int least = restored;
+    QString when;
+    const auto look = [&] {
+        const mx::TorrentSnapshot sn = r.snap(id);
+        if (const int n = int(sn.have.count(true)); n < least) {
+            least = n;
+            when = QStringLiteral("%1 pieces in all, %2").arg(sn.numPieces).arg(sn.statusText);
+        }
+    };
     QVERIFY(r.start());
+    QElapsedTimer first;
+    first.start();
+    while (first.elapsed() < 3000) {
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 1);
+        look();
+        QThread::msleep(1);
+    }
+    QVERIFY2(least >= restored, qPrintable(QStringLiteral("%1 pieces restored, %2 shown for a moment (%3)").arg(QString::number(restored), QString::number(least), when)));
     r.ctl->addPeer(id, a.endpoint());
     QVERIFY(QTest::qWaitFor([&] { return r.finished.contains(id); }, 60000));
     QCOMPARE(sha1File(dl + QStringLiteral("/crash.bin")), sha1File(src));

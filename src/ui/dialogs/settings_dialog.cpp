@@ -338,7 +338,7 @@ void SettingsDialog::finish()
         m_binder->clearRestartPending();
         SettingsBinder::message(this, tr("OctoMX"), msg);
     }
-    m_core->settings()->sync();
+    m_core->settings()->save();   // [freeze-611] nothing waits on the disk for it
     m_finishing = false;
 }
 

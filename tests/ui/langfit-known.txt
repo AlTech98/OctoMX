@@ -17,6 +17,7 @@ dlg-delete-files	CUT	deleteTarget
 # the names of the languages, the log levels, a search tab with the user's words, the titles of the
 # File Launching entries as stored (the menus show them translated), a connection type name
 dlg-remove-downloads	UNTRANSLATED	removeList
+dlg-remove-downloads-torrent	UNTRANSLATED	removeList
 dlg-shared-file-types	UNTRANSLATED	QCheckBox type_
 main-search	UNTRANSLATED	tool tip "[
 main-search-results	UNTRANSLATED	searchTabs/searchTab
@@ -31,5 +32,6 @@ settings-search	UNTRANSLATED	set_search_typeButton
 settings-appearance-channel	UNTRANSLATED	color_channel_21 text "DSL"
 # Qt's own wizard and message box buttons: translated by Qt's qtbase_<lang>.qm, which the pseudo-language does not have
 box-ed3k-node-lists	UNTRANSLATED	qt_msgbox_buttonbox/QPushButton text "Cancel"
+dlg-shared-leave	UNTRANSLATED	qt_msgbox_buttonbox/QPushButton text "Yes"
 wizard-welcome	UNTRANSLATED	QWidget/wiz
 wizard-wizScreenName	UNTRANSLATED	QWidget/wizBack

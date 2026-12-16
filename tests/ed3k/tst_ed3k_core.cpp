@@ -624,6 +624,8 @@ private slots:
             QVERIFY(switched());
             QVERIFY(env.engine->restartDownload(id));
             QTRY_COMPARE_WITH_TIMEOUT(env.info(id).size, X, 5000);
+            // [del-611] the restart says what went once its old data went (through the disposer, a moment later)
+            QVERIFY(QTest::qWaitFor([&] { return notices->size() == 2 && notices->at(1).at(1).toString().contains(QStringLiteral("starts again from zero")); }, 5000));
             notices->clear();
             vote(p, {Y, Y});                             // the other size was not tried in this start
             QVERIFY(switched());
@@ -659,6 +661,8 @@ private slots:
             QCOMPARE(env.info(id).size, Y);                  // still on trial
             QVERIFY(QTest::qWaitFor([&] { return env.info(id).size == X; }, int(qMax<qint64>(0, 10500 - since.elapsed()))));
             QVERIFY(since.elapsed() >= 7500);
+            // [del-611] said once the part file of the other size went (through the disposer, a moment after the switch)
+            QVERIFY(QTest::qWaitFor([&] { return !notices->isEmpty(); }, 5000));
             QVERIFY(notices->size() == 1 && notices->first().at(1).toString().contains(QStringLiteral("nothing proved %1 bytes").arg(Y)));
         } else if (row == "repair in place") {
             SourceConfig sc;                             // the file from a source, then damaged in the library

@@ -77,6 +77,16 @@ PublishInfo PublishView::infoFor(const Gate &g, const SharedFile &f) const
     const Net n = g.plugin->net();   // callers skip a gate whose plugin is gone
     if (g.state != PublishState::NotKnown)
         return PublishInfo::make(n, g.state, g.reason);
+    if (f.netsOff & FolderNets::bit(n)) {   // [net-611] before anything the network could say: it is never asked
+        PublishInfo i = PublishInfo::make(n, PublishState::Off, PublishReason::FolderNetOff);
+        if (m_library) {   // the folder whose choice it is; D4: a copy of the same file that is offered there, if any
+            i.args << m_library->netSetAt(f.path, n);
+            SharedFile other;
+            if (f.hashed && m_library->findByHashFor(f.hashes, &other, FolderNets::bit(n)) && other.path != f.path)
+                i.args << other.path;
+        }
+        return i;
+    }
     if (!f.hashed)
         return PublishInfo::make(n, PublishState::Waiting, PublishReason::NotHashed);
     if (f.size <= 0 || f.name.isEmpty())

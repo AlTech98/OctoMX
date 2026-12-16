@@ -23,6 +23,9 @@
 #include "mx/torrent_announce.h"
 #include "mx/torrent_walk.h"
 #include "mx/trash.h"
+#include "mx/file_fate.h"   // [del-611]
+#include "mx/background.h"   // [net-611]
+#include "core/engine/withheld_samples.h"   // [net-611]
 #include "mx/log_text.h"
 #include "mx/durable_file.h"   // [safe-1]
 #include "mx/file_names.h"   // [iss-12]
@@ -37,6 +40,7 @@
 #include <QtCore/QFile>
 #include <QtCore/QFileInfo>
 #include <QtCore/QJsonDocument>
+#include <QtCore/QJsonObject>
 #include <QtCore/QSaveFile>
 #include <QtCore/QMutex>
 #include <QtCore/QPointer>
@@ -44,9 +48,16 @@
 #include <QtCore/QStorageInfo>
 #include <QtCore/QThreadPool>
 #include <QtCore/QTimer>
+#include <QtCore/QCborValue>
 #include <QtCore/QUrl>
+#include <QtConcurrent/QtConcurrentRun>   // [del-611] the look at the disk for the question
+#include <QtCore/QFutureWatcher>
+
+#include <atomic>
+#include <memory>
 
 #include <algorithm>
+#include <optional>
 
 namespace mx {
 
@@ -195,6 +206,8 @@ struct DownloadEngine::Private : public engine::EngineHost {
         uploadTotals->addTorrent(id, up.total, up.session);
     }
     QThreadPool threadPool;
+    QThreadPool samplePool;   // [net-611] one thread, at a low priority for good: the shared pool also serves uploads
+    const std::shared_ptr<std::atomic_bool> sampleStop = std::make_shared<std::atomic_bool>(false);   // the close does not wait for a batch
     engine::Tuning tune;
     QList<Download *> list;                   // display / queue order
     QHash<QString, Download *> byId;
@@ -284,7 +297,9 @@ struct DownloadEngine::Private : public engine::EngineHost {
         if (all.btih.size() != 20) return;
         if (linksDao) linksDao->upsert(all, f.size, f.name, QStringLiteral("library"));
         for (NetworkPlugin *p : std::as_const(ctx.plugins))
-            if ((p->capabilities() & NetworkPlugin::CanHashLinks) && pluginUsable(p)) p->publishHashLinks(all, f.size, f.name);
+            if ((p->capabilities() & NetworkPlugin::CanHashLinks) && pluginUsable(p)
+                && !(f.netsOff & FolderNets::bit(p->net())))   // [net-611] G5: its folder is switched off there
+                p->publishHashLinks(all, f.size, f.name);
         qCInfo(lcEngine) << "hash link published for seeded file" << userText(f.name) << ": btih" << id.left(8) << "↔ ed2k"
                          << f.hashes.ed2k.toHex().left(8) << "sha1" << f.hashes.sha1.toHex().left(8);
     }
@@ -297,6 +312,7 @@ struct DownloadEngine::Private : public engine::EngineHost {
         QList<QPair<qint64, qint64>> have;   // [up-1] verified against trusted hashes
         QList<QByteArray> ed2kParts;          // [up-1] the trusted set (empty: none)
         int btFile = -1;                      // [up-1] a single-file torrent: the index of its file
+        quint32 netsOff = 0;                  // [net-611] switched off for the folder it is downloaded into
         // [up-1] the same file: by any hash; a single-file torrent also by its info-hash with the
         // file's index or without one (the whole torrent is that file)
         bool same(const FileHashes &h) const
@@ -307,6 +323,7 @@ struct DownloadEngine::Private : public engine::EngineHost {
         }
     };
     QSet<QString> lastBusy;                    // [up-1] what the library was told last
+    QSet<QString> lastDeleting;                // [del-611] the part of it a delete is to take
     std::shared_ptr<QMutex> partialMutex = std::make_shared<QMutex>();
     std::shared_ptr<QList<PartialEntry>> partials = std::make_shared<QList<PartialEntry>>();
 
@@ -404,6 +421,31 @@ struct DownloadEngine::Private : public engine::EngineHost {
         }
     }
 
+    // [net-611] the copies a cut move may have made: withheld as they are, owned by the row; no torrent noted (a download
+    // of the torrent does not take them over: they are not where it writes)
+    void withholdFiles(Download *d, const QStringList &paths) override
+    {
+        if (paths.isEmpty()) return;
+        withhold(d->id(), QString(), paths, true, true);
+        updatePartials();   // hidden from the library now
+    }
+    void releaseWithheld(Download *d, const QString &dir) override   // [net-611]
+    {
+        const QString below = engine::pathKey(QDir::cleanPath(dir)) + QLatin1Char('/');
+        int n = 0;
+        for (auto it = withheld.begin(); it != withheld.end();) {
+            if (it->owner == d->id() && it->torrent.isEmpty() && engine::pathKey(it.key()).startsWith(below)) {
+                it = withheld.erase(it);
+                ++n;
+            } else {
+                ++it;
+            }
+        }
+        if (n == 0) return;
+        withheldChanged();
+        qCInfo(lcEngine) << d->id() << n << "files withheld for a move that waited are its torrent's again (or withheld anew)";
+        updatePartials();
+    }
     void notice(Download *d, const QString &text) override   // [ver-1]
     {
         if (!started || stopped) return;
@@ -525,7 +567,7 @@ struct DownloadEngine::Private : public engine::EngineHost {
     // ---- [ver-1] Restart Download: the old data goes (by the rules of removeDownload with delete),
     // the download starts again from zero under the same id, in the same place of the list
     struct Disposal {
-        QStringList trashed, deleted, failed, errors;
+        QStringList deleted, failed, errors;   // [del-611] nothing goes to the trash
     };
     // [ed3k-1] another size (Download::noteSize), every condition asked again now. Only the download's own part
     // file goes, for good; another size than the link's keeps the root only (the other hashes named a file of
@@ -584,28 +626,30 @@ struct DownloadEngine::Private : public engine::EngineHost {
             prune.clear();
         }
         qCInfo(lcEngine) << "restart" << id << userText(r.name) << ": disposing of" << userText(di.paths) << (inBackend ? "(once the torrent left the session)" : "");
-        const bool forGood = !di.trash || newSize > 0;   // the question said "deleted for good" where there is no trash
+        // [del-611] the old files go the one way every delete goes (the disposer: the look with the other downloads'
+        // claims, stamps with the identity of each file, the drive), then the download starts; also when its torrent is
+        // not in the session (before: every path the look found, for good, without claims: a file another torrent in the
+        // same folder shares went too)
+        // [del-611] what the size switch says, said when its old part file went: kept with the restart's mark, so that a stop
+        // before that (the next start carries the restart out again from the mark) does not lose it
+        if (newSize > 0) n->setRestartNote(text.shown(), text.logged());
+        n->setRestartPending(true);
+        PendingDelete pd = restartDelete(id, r.name, tid, di.paths, prune);
+        if (newSize <= 0) {
+            pd.planned = true;
+            pd.plan = plan;
+            pd.at = nowMs();
+            pd.drive = driveOf(plan);
+        } else {   // [ed3k-1] its own part file only, as it is now
+            for (const QString &p : std::as_const(di.paths)) pd.stamps.insert(p, engine::stampOf(p));
+            pd.sizeSwitch = true;
+        }
         if (inBackend) {
-            n->setRestartPending(true);
-            PendingDelete pd = restartDelete(id, r.name, tid, di.paths, prune, forGood);
-            if (newSize <= 0) {
-                pd.planned = true;
-                pd.plan = plan;
-            }
             pendingDeletes << pd;
             QTimer::singleShot(tune.removeFallbackMs, q, [this, id] { flushPendingDelete(id, QString()); });
         } else {
             n->persist(true);
-            const trash::Result res = trash::dispose(di.paths, forGood);
-            for (const QString &dir : prune)
-                if (QFileInfo(dir).isDir() && !QFileInfo(dir).isSymLink()) QDir().rmdir(dir);
-            if (ctx.library && (!res.trashed.isEmpty() || !res.deleted.isEmpty())) ctx.library->forgetPaths(res.trashed + res.deleted);
-            if (newSize > 0) {
-                qCInfo(lcEngine).noquote() << id << text.logged();
-                notice(n, text.shown());
-            } else {
-                restartNotice(n, Disposal{res.trashed, res.deleted, res.failed, res.errors});
-            }
+            runDelete(pd);
         }
         emitNow(n, true);
         updatePartials();
@@ -616,9 +660,8 @@ struct DownloadEngine::Private : public engine::EngineHost {
         // [iss-10] shown as it is, logged with the name and the path marked; [lang-1] one MX_TR template each, so
         // the window can translate it (mx/log_text.h: Sentence(MX_TR(...)))
         const QString name = n->record().name;
-        Sentence text = !r.trashed.isEmpty() ? Sentence(MX_TR("'%1' starts again from zero: its old data went to the %2.")).user(name).arg(trash::placeName())
-                        : !r.deleted.isEmpty() ? Sentence(MX_TR("'%1' starts again from zero: its old data was deleted for good.")).user(name)
-                                               : Sentence(MX_TR("'%1' starts again from zero.")).user(name);
+        Sentence text = !r.deleted.isEmpty() ? Sentence(MX_TR("'%1' starts again from zero: its old data was deleted for good.")).user(name)
+                                             : Sentence(MX_TR("'%1' starts again from zero.")).user(name);
         if (!r.failed.isEmpty()) {
             const QString failed = QDir::toNativeSeparators(r.failed.first());
             text = Sentence(MX_TR("%1 Could not be removed and stays on the disk: %2 (%3)."))
@@ -850,22 +893,31 @@ struct DownloadEngine::Private : public engine::EngineHost {
         QStringList paths;                    // where its data is
         qint64 held = 0;
         QDateTime keptAt;
+        // [del-611] the drive its data is on (noted by sweepRecords() while it is there) and since when its folder and
+        // that drive are not there (0: they are): it only lets the download continue, so it ends after 90 days away
+        QString root;
+        qint64 awaySince = 0;
     };
     QList<KeptDownload> kept;
     struct PendingDelete {
         QString id, name, torrentId;
         QStringList paths, pruneDirs;
-        bool forGood = false;
         bool restart = false;                 // [ver-1] Restart Download: the same download takes the torrent up again
-        bool direct = false;                  // [api-2] FileRemoval::Delete: for good, never to the trash
+        // [api-2] FileRemoval::Delete: for good. [del-611] every delete of 6.11; false only in an entry 6.10 wrote that
+        // promised the trash (resumeDeletes() does not carry that one out)
+        bool direct = true;
         // [del-1] the files are looked at by this plan when they are free (paths and pruneDirs are not used)
         bool planned = false;
         engine::DiskPlan plan;
         bool quiet = false;                   // nobody waits for its outcome: logged only (a second look, a delete of
                                               // the last session)
         bool again = false;                   // a second look
-        bool retried = false;                 // what could not go was tried once more (a handle still open on Windows)
-        QStringList trashedBefore, deletedBefore;   // what the first try removed
+        // [del-611] what could not go (a file in use) is tried again after growing pauses (Tuning::deleteRetryMs), then at
+        // the next start
+        int tries = 0;                        // tries of this session that failed
+        bool dirsOnly = false;                // only the download's folders that were not empty yet (nothing failed)
+        QStringList deletedBefore;            // what the tries before removed
+        QStringList failedBefore, errorsBefore;     // what they could not remove and no later try takes (refused)
         // [del2] when in doubt, the file stays
         qint64 at = 0;                        // ms since the epoch: the last moment the download may have written its files
         qint64 notAfter = 0;                  // > 0: the look takes only files not modified after this
@@ -874,9 +926,30 @@ struct DownloadEngine::Private : public engine::EngineHost {
         QString canon;                        // [del2] where the download's folder really was (links resolved)
         bool whileWritten = false;            // the fallback came first: libtorrent may still write, so the look and the
                                               // removal are one step (no stamps); the second look follows
+        // [del-611] the drive its folder was on when it was asked for (mx::storageRootOf): another drive there, or none,
+        // and nothing of it is deleted (it waits)
+        QString drive;
+        bool resumed = false;                 // [del-611] read back from pending-deletes.json at this start
+        bool sizeSwitch = false;              // [del-611] a restart for another size: its own part file only
     };
+    // [del-611] the drive of a plan's folder now (empty when it cannot be told)
+    static QString driveOf(const engine::DiskPlan &pl)
+    {
+        const QString dir = pl.kind == engine::DiskPlan::Kind::Torrent ? pl.save : QFileInfo(pl.path).absolutePath();
+        return dir.isEmpty() || !QFileInfo::exists(dir) ? QString() : storageRootOf(dir + QStringLiteral("/."));
+    }
+    // [del-611] the same torrent taken again into the same place (its folder): only then are the files of an earlier
+    // delete or of withheld entries that download's. Into another folder both go on
+    bool takenAgain(const QString &id, const QString &torrentId, const QString &save) const
+    {
+        if (byId.contains(id)) return true;
+        if (torrentId.isEmpty()) return false;
+        for (Download *d : list)
+            if (d->torrentId() == torrentId && engine::pathKey(d->diskPlan().save) == engine::pathKey(save)) return true;
+        return false;
+    }
     static PendingDelete restartDelete(const QString &id, const QString &name, const QString &tid, const QStringList &paths,
-                                       const QStringList &prune, bool forGood)
+                                       const QStringList &prune)
     {
         PendingDelete p;
         p.id = id;
@@ -884,19 +957,79 @@ struct DownloadEngine::Private : public engine::EngineHost {
         p.torrentId = tid;
         p.paths = paths;
         p.pruneDirs = prune;
-        p.forGood = forGood;
         p.restart = true;
         return p;
     }
     QList<PendingDelete> pendingDeletes;      // torrents: their files go once libtorrent let them go
     QSet<QString> removingTorrents;           // torrents removed with their download, until the backend confirms
+    // [seed-611] finished torrents removed with their files kept that leave the session: id -> save folder. Their part
+    // file (.<hash>.parts: the edges of files not wanted) goes once the torrent has left (removeLeftPartFiles)
+    QHash<QString, QString> leftParts;
+    QSet<QString> lastDeletes;   // [seed-611] the torrents of the unfinished deletes of the last session (resumeDeletes)
     qint64 lastKeptCheck = 0;
+    qint64 lastRecordSweep = 0;   // [del-611] sweepRecords()
+    bool sweepingRecords = false;
+    bool deletesOfNewer = false;  // [del-611] pending-deletes.json is of a newer OctoMX: never written, nothing carried out
     // [hot-603b] files of torrents that were not complete when their row left the list with its files kept: never hashed,
     // listed or offered while they stay as they were (same size and time); a download that writes one of them again
     // takes it over, and a file that changed or went is forgotten. Stored in the profile
-    struct Withheld { qint64 size = -1; qint64 mtimeMs = 0; };
+    // [del-611] also the incomplete files of a torrent whose row went with a delete, until the delete took them (a file
+    // the delete could not take stays withheld, also when the delete is given up). size -1: no stamp yet; the stamp is
+    // taken when the torrent has left the session (libtorrent's last writes come before), and until then the file is
+    // withheld as it is. owner: the download it was (its own delete may take it); torrent: a download that takes that
+    // torrent again owns the files, and the entries go
+    struct Withheld {
+        qint64 size = -1;
+        qint64 mtimeMs = 0;
+        QString owner, torrent;
+        QString root;   // [del-611] the drive it is on (noted by sweepRecords() while it is there): a folder that is gone
+                        // from a drive that is there was deleted; one whose drive is not there is away and stays withheld
+        // [del-611] which file it is (noted with its stamp, or the first time it is seen with none): the entry ends when
+        // another file (another identity AND another size) is at its place; the library leaves this file alone also
+        // under another name (a folder renamed or moved on the same drive)
+        mx::FileIdentity id;
+        qint64 goneSince = 0;   // [del-611] first seen deleted (its drive there): the entry ends 30 days later; 0: not gone
+        // [net-611] what it holds (withheld_samples.h): the places the torrent did not have and had when it was withheld
+        // (until its samples are taken), then samples of them; an entry without gaps (6.10, a delete of an earlier
+        // session, a cut move's copy) takes spread samples at first sight. Looked at again only when its size, time or
+        // identity changed, off the main thread (looking: a look runs)
+        engine::FileGaps gaps;
+        engine::ContentSamples samples;
+        bool sampled = false;
+        bool looking = false;
+        // [net-611] its samples say "filled" since then (ctx.db->clock()), with the stamp it has now: taken as complete
+        // only after tune.withheldFilledSettleMs without a change and a read of all its missing places; 0: not
+        qint64 filledSince = 0;
+        bool stamped() const { return size >= 0; }
+    };
     QHash<QString, Withheld> withheld;
+    // [net-611] where the files of a running move go (Download::movePlace: also a move a stop cut, until the backend told
+    // how it ended), kept in withheld-files.json: at the next start the library leaves them alone from its first scan
+    // (holdForLibrary), before the downloads are restored
+    QStringList movePlaces;
     qint64 lastWithheldCheck = 0;
+    QSet<QString> withheldTorrents;           // [del-611] the torrents of the entries
+    bool withheldUnstamped = false;           // [del-611] an entry waits for its stamp
+    void withheldChanged()
+    {
+        withheldTorrents.clear();
+        withheldUnstamped = false;
+        for (auto it = withheld.cbegin(); it != withheld.cend(); ++it) {
+            if (!it->torrent.isEmpty()) withheldTorrents.insert(it->torrent);
+            if (!it->stamped()) withheldUnstamped = true;
+        }
+        saveWithheld();
+        heldIdentitiesToLibrary();
+    }
+    // [del-611] the library leaves a withheld file alone also under another name: by its identity
+    void heldIdentitiesToLibrary()
+    {
+        if (!ctx.library) return;
+        QList<mx::FileIdentity> ids;
+        for (auto it = withheld.cbegin(); it != withheld.cend(); ++it)
+            if (it->id.known) ids << it->id;
+        ctx.library->setHeldFiles(ids);
+    }
     // [after-files] torrents of several files whose rows completed or left the list: their folder, files and link, so that
     // a file of one in Shared Files finds its torrent after the row was cleared. Stored in the profile, newest first
     struct Origin { QByteArray btih; QString name, saveDir, link; QList<BundleFile> files; };
@@ -987,68 +1120,590 @@ struct DownloadEngine::Private : public engine::EngineHost {
     {
         return ctx.profileDir.isEmpty() ? QString() : QDir(ctx.profileDir).filePath(QStringLiteral("withheld-files.json"));
     }
+    // [net-611] withheld-files.json and its copy of the save before (.old). A list that cannot be read (cut, damaged, not
+    // a list) is never written over: it is kept aside under a name of its own and the copy before is read instead; a
+    // list of a later version is read for what is known and kept aside before the first save of this version
+    enum class ListRead { Ok, Missing, Damaged };
+    static ListRead readWithheldList(const QString &path, QVariantMap *root)
+    {
+        QFile f(path);
+        if (!f.exists()) return ListRead::Missing;
+        if (!f.open(QIODevice::ReadOnly)) return ListRead::Damaged;   // there and not read: never written over
+        QJsonParseError err;
+        const QJsonDocument doc = QJsonDocument::fromJson(f.readAll(), &err);
+        if (err.error != QJsonParseError::NoError || !doc.isObject()) return ListRead::Damaged;
+        *root = doc.object().toVariantMap();
+        if (!root->value(QStringLiteral("files")).canConvert<QVariantList>() || root->value(QStringLiteral("v")).toInt() < 1)
+            return ListRead::Damaged;
+        return ListRead::Ok;
+    }
+    QString keepAside(const QString &path, const char *why)
+    {
+        const QString aside = QStringLiteral("%1.%2-%3").arg(path, QLatin1String(why)).arg(QDateTime::currentMSecsSinceEpoch());
+        if (!QFile::rename(path, aside)) {
+            qCWarning(lcEngine) << "cannot keep" << userText(path) << "aside: the withheld files are not written until it can";
+            return QString();
+        }
+        return aside;
+    }
+    bool withheldMainGood = false;      // the list file is one this version wrote or read as good: it may become .old
     void loadWithheld()
     {
         withheld.clear();
-        QFile f(withheldFile());
-        if (withheldFile().isEmpty() || !f.open(QIODevice::ReadOnly)) return;
-        const QVariantMap root = QJsonDocument::fromJson(f.readAll()).toVariant().toMap();
+        withheldMainGood = false;
+        if (withheldFile().isEmpty()) return;
+        const QString main = withheldFile(), old = main + QStringLiteral(".old");
+        QVariantMap root;
+        ListRead r = readWithheldList(main, &root);
+        if (r == ListRead::Damaged) {
+            const QString aside = keepAside(main, "damaged");
+            qCWarning(lcEngine) << "the list of withheld files cannot be read: kept aside as" << userText(aside) << ", the one before is read";
+            root.clear();
+            r = readWithheldList(old, &root);
+            if (r == ListRead::Damaged) {
+                const QString aside2 = keepAside(old, "damaged");
+                qCWarning(lcEngine) << "the list of withheld files before cannot be read either: kept aside as" << userText(aside2)
+                                    << "; files withheld before are not known now";
+                root.clear();
+            }
+        } else if (r == ListRead::Missing) {   // a stop between the copy and the new list: the one before
+            if (readWithheldList(old, &root) == ListRead::Ok)
+                qCWarning(lcEngine) << "the list of withheld files is not there, the one before is read";
+            else
+                root.clear();
+        } else {
+            withheldMainGood = true;
+        }
+        if (const int v = root.value(QStringLiteral("v")).toInt(); v > 1) {
+            qCWarning(lcEngine) << "the list of withheld files is of a later version (" << v << "): what is known of it is read,"
+                                << "and it is kept aside before it is written";
+            withheldMainGood = false;   // never becomes .old: kept aside at the first save
+        }
         for (const QVariant &v : root.value(QStringLiteral("files")).toList()) {
             const QVariantMap m = v.toMap();
             const QString path = m.value(QStringLiteral("path")).toString();
-            if (!path.isEmpty())
-                withheld.insert(path, Withheld{m.value(QStringLiteral("size")).toLongLong(), m.value(QStringLiteral("mtime")).toLongLong()});
+            if (path.isEmpty()) continue;
+            Withheld w;
+            w.size = m.value(QStringLiteral("size")).toLongLong();
+            w.mtimeMs = m.value(QStringLiteral("mtime")).toLongLong();
+            w.owner = m.value(QStringLiteral("owner")).toString();
+            w.torrent = m.value(QStringLiteral("torrent")).toString();
+            w.root = m.value(QStringLiteral("root")).toString();
+            // [net-611] also one without a birth time (a weak identity: it only holds the file back, never allows a delete)
+            w.id = mx::FileIdentity::restrictingFromVariant(m.value(QStringLiteral("id")).toMap());   // [del-611]
+            w.goneSince = m.value(QStringLiteral("gone")).toLongLong();
+            w.gaps = engine::FileGaps::fromVariant(m.value(QStringLiteral("gaps")).toMap());   // [net-611]
+            w.sampled = m.contains(QStringLiteral("samples"));
+            w.filledSince = m.value(QStringLiteral("filled")).toLongLong();
+            w.samples = engine::samplesFromVariant(m.value(QStringLiteral("samples")).toList());
+            withheld.insert(path, w);
         }
+        movePlaces = root.value(QStringLiteral("moving")).toStringList();   // [net-611]
+        withheldTorrents.clear();   // [del-611]
+        withheldUnstamped = false;
+        for (auto it = withheld.cbegin(); it != withheld.cend(); ++it) {
+            if (!it->torrent.isEmpty()) withheldTorrents.insert(it->torrent);
+            if (!it->stamped()) withheldUnstamped = true;
+        }
+        heldIdentitiesToLibrary();
     }
     void saveWithheld()
     {
         if (withheldFile().isEmpty()) return;
-        if (withheld.isEmpty()) {
-            QFile::remove(withheldFile());
-            return;
+        // [net-611] the list as it was becomes .old (one this version did not read as good is kept aside instead), then
+        // the new one is put there; an empty list is written too (a missing list means "read the one before")
+        const QString main = withheldFile(), old = main + QStringLiteral(".old");
+        if (QFile::exists(main)) {
+            if (withheldMainGood) {
+                QFile::remove(old);
+                if (!QFile::rename(main, old)) qCWarning(lcEngine) << "cannot keep the list of withheld files as" << userText(old);
+            } else {
+                QVariantMap probe;
+                const bool known = readWithheldList(main, &probe) == ListRead::Ok && probe.value(QStringLiteral("v")).toInt() <= 1;
+                if (known) {   // e.g. written by 6.10: a good list, it becomes .old
+                    QFile::remove(old);
+                    QFile::rename(main, old);
+                } else if (keepAside(main, probe.value(QStringLiteral("v")).toInt() > 1 ? "later" : "damaged").isEmpty()) {
+                    return;   // never written over
+                }
+            }
         }
         QVariantList l;
-        for (auto it = withheld.cbegin(); it != withheld.cend(); ++it)
-            l << QVariantMap{{QStringLiteral("path"), it.key()}, {QStringLiteral("size"), it->size}, {QStringLiteral("mtime"), it->mtimeMs}};
+        for (auto it = withheld.cbegin(); it != withheld.cend(); ++it) {
+            QVariantMap m{{QStringLiteral("path"), it.key()}, {QStringLiteral("size"), it->size}, {QStringLiteral("mtime"), it->mtimeMs}};
+            if (!it->owner.isEmpty()) m.insert(QStringLiteral("owner"), it->owner);   // [del-611]
+            if (!it->torrent.isEmpty()) m.insert(QStringLiteral("torrent"), it->torrent);
+            if (!it->root.isEmpty()) m.insert(QStringLiteral("root"), it->root);   // [del-611]
+            if (it->id.known) m.insert(QStringLiteral("id"), it->id.toVariant());
+            if (it->goneSince > 0) m.insert(QStringLiteral("gone"), it->goneSince);
+            if (it->sampled) m.insert(QStringLiteral("samples"), engine::samplesToVariant(it->samples));   // [net-611]
+            if (it->gaps.known) m.insert(QStringLiteral("gaps"), it->gaps.toVariant());   // also sampled: for "filled"
+            if (it->filledSince > 0) m.insert(QStringLiteral("filled"), it->filledSince);
+            l << m;
+        }
         QSaveFile f(withheldFile());
         if (f.open(QIODevice::WriteOnly)) {
-            f.write(QJsonDocument::fromVariant(QVariantMap{{QStringLiteral("v"), 1}, {QStringLiteral("files"), l}}).toJson(QJsonDocument::Compact));
+            QVariantMap root{{QStringLiteral("v"), 1}, {QStringLiteral("files"), l}};
+            if (!movePlaces.isEmpty()) root.insert(QStringLiteral("moving"), movePlaces);   // [net-611]
+            f.write(QJsonDocument::fromVariant(root).toJson(QJsonDocument::Compact));
             if (!f.commit()) qCWarning(lcEngine) << "cannot write" << userText(withheldFile());
+            else withheldMainGood = true;
         }
     }
-    void withhold(const QString &id, const QStringList &paths)
+    // [del-611] stampNow false: the torrent is still in the session (libtorrent may still write the files): the entries
+    // get their stamps when it has left (stampWithheld), withheld as they are until then; also a file not made yet
+    // [net-611] gaps: what the torrent had of each file (its path as in paths), for the samples of its content
+    void withhold(const QString &id, const QString &torrentId, const QStringList &paths, bool stampNow, bool keep,
+                  const QHash<QString, engine::FileGaps> &gaps = {})
     {
         int n = 0;
         for (const QString &p : paths) {
             const QFileInfo fi(p);
-            if (!fi.isFile() || fi.isSymLink()) continue;
-            withheld.insert(QDir::cleanPath(fi.absoluteFilePath()), Withheld{fi.size(), fi.lastModified().toMSecsSinceEpoch()});
+            Withheld w;
+            w.owner = id;
+            w.torrent = torrentId;
+            w.gaps = gaps.value(p);
+            if (stampNow) {
+                if (!fi.isFile() || fi.isSymLink()) continue;
+                w.size = fi.size();
+                w.mtimeMs = fi.lastModified().toMSecsSinceEpoch();
+                w.id = mx::fileIdentityOf(p);   // [del-611]
+            } else if (fi.exists() && (!fi.isFile() || fi.isSymLink())) {
+                continue;   // a folder or a link there: not a file of the torrent
+            }
+            withheld.insert(QDir::cleanPath(fi.absoluteFilePath()), w);
             ++n;
         }
         if (n == 0) return;
-        saveWithheld();
-        qCInfo(lcEngine) << id << "left the list with" << n << "incomplete files of its torrent: they stay on the disk, not shared";
+        withheldChanged();
+        if (keep)
+            qCInfo(lcEngine) << id << "left the list with" << n << "incomplete files of its torrent: they stay on the disk, not shared";
+        else
+            qCInfo(lcEngine) << id << "is deleted with" << n << "incomplete files of its torrent: not shared from now on, also if one stays";
     }
-    // a withheld file that changed or went is forgotten (also one a download took over and finished)
-    void checkWithheld(const QSet<QString> &busyNow)
+    // [del-611] the torrent has left the session: libtorrent writes none of its files any more. The entries that waited
+    // get their stamps now (a file that is not there or not a plain file: forgotten)
+    void stampWithheld(const QString &torrentId)
     {
-        bool changedAny = false;
+        if (!withheldUnstamped || torrentId.isEmpty() || !withheldTorrents.contains(torrentId)) return;
+        int stamped = 0, gone = 0;
         for (auto it = withheld.begin(); it != withheld.end();) {
-            const QFileInfo fi(it.key());
-            const bool same = !busyNow.contains(it.key()) && fi.isFile() && fi.size() == it->size
-                              && fi.lastModified().toMSecsSinceEpoch() == it->mtimeMs;
-            // its folder is not there: a drive that is away for a moment, the file comes back as it was
-            if (same || (!fi.exists() && !QFileInfo::exists(fi.absolutePath()))) {
+            if (it->torrent != torrentId || it->stamped()) {
                 ++it;
                 continue;
             }
-            if (!fi.exists()) qCInfo(lcEngine) << "a withheld incomplete file is gone:" << userText(it.key());
-            else if (busyNow.contains(it.key())) qCInfo(lcEngine) << "a withheld incomplete file is written by a download again:" << userText(it.key());
-            else qCInfo(lcEngine) << "a withheld incomplete file changed, it is shared as any file:" << userText(it.key());
-            it = withheld.erase(it);
-            changedAny = true;
+            const QFileInfo fi(it.key());
+            if (!fi.isFile() || fi.isSymLink()) {
+                it = withheld.erase(it);
+                ++gone;
+                continue;
+            }
+            it->size = fi.size();
+            it->mtimeMs = fi.lastModified().toMSecsSinceEpoch();
+            it->id = mx::fileIdentityOf(it.key());   // [del-611]
+            ++stamped;
+            ++it;
         }
-        if (changedAny) saveWithheld();
+        if (stamped + gone == 0) return;
+        withheldChanged();
+        qCInfo(lcEngine) << "the withheld incomplete files of torrent" << torrentId.left(8) << "as it left the session:" << stamped
+                         << "stamped," << gone << "not there";
+    }
+    // [del-611] entries whose torrent a download took again: its files are that download's (busy while it writes them,
+    // shared when it completes them); entries without a stamp whose torrent is not in the session any more (a start after
+    // a quit before it had left, a removal the engine did not hear of): stamped
+    void settleWithheld()
+    {
+        if (withheldTorrents.isEmpty()) return;
+        // [del-611] the torrent and the folder it saves in: a withheld file below another folder stays withheld
+        QHash<QString, QStringList> taken;
+        for (Download *d : std::as_const(list)) {
+            const QString t = d->torrentId();
+            if (!t.isEmpty() && withheldTorrents.contains(t)) taken[t] << engine::pathKey(d->diskPlan().save) + QLatin1Char('/');
+        }
+        if (!taken.isEmpty()) {
+            int n = 0;
+            const auto below = [&taken](const QString &path, const QString &torrent) {
+                const QString k = engine::pathKey(path);
+                for (const QString &save : taken.value(torrent))
+                    if (k.startsWith(save)) return true;
+                return false;
+            };
+            for (auto it = withheld.begin(); it != withheld.end();) {
+                if (below(it.key(), it->torrent)) {
+                    it = withheld.erase(it);
+                    ++n;
+                } else {
+                    ++it;
+                }
+            }
+            withheldChanged();
+            qCInfo(lcEngine) << n << "withheld incomplete files belong to a download of their torrent again";
+        }
+    }
+    void stampLeftTorrents()
+    {
+        if (!withheldUnstamped) return;
+        TorrentBackend *be = ctx.torrents;
+        QSet<QString> waitingFor;
+        for (auto it = withheld.cbegin(); it != withheld.cend(); ++it)
+            if (!it->stamped()) waitingFor.insert(it->torrent);
+        const QStringList inSession = be ? be->torrents() : QStringList();
+        for (const QString &t : std::as_const(waitingFor))
+            if (!t.isEmpty() && !removingTorrents.contains(t) && !inSession.contains(t) && !findByTorrent(t)) stampWithheld(t);
+    }
+    // [del-611] a delete given up for now whose torrent (or id) a download took again: that download's files now, the
+    // delete ends and takes nothing
+    void endTakenWaiting()
+    {
+        bool any = false;
+        for (QList<PendingDelete> *l : {&waiting})
+            for (int i = int(l->size()) - 1; i >= 0; --i) {
+                const PendingDelete &w = l->at(i);
+                if (!takenAgain(w.id, w.torrentId, w.plan.save)) continue;   // [del-611] into another folder: both go on
+                qCInfo(lcEngine) << "not deleting the rest of the data of" << w.id << ": the torrent is downloading again";
+                l->removeAt(i);
+                any = true;
+            }
+        if (any) saveDeletes();
+    }
+    // [del-611] the entries of a download's delete whose files went (also a folder that went as one)
+    void forgetDeletedWithheld(const QString &id)
+    {
+        bool any = false;
+        for (auto it = withheld.begin(); it != withheld.end();) {
+            // (a file not made yet of a torrent still in the session stays: libtorrent may make it, the second look takes it)
+            if (it->owner == id && !QFileInfo(it.key()).isFile() && (it->stamped() || !removingTorrents.contains(it->torrent))) {
+                it = withheld.erase(it);
+                any = true;
+            } else {
+                ++it;
+            }
+        }
+        if (any) withheldChanged();
+    }
+    // a withheld file that changed or went is forgotten (also one a download took over and finished)
+    // [net-611] whether it is another file now is told by its content (withheld_samples.h): looked at off the main thread,
+    // and only when its size, time or identity changed since it was last seen
+    void checkWithheld(const QSet<QString> &busyNow)
+    {
+        bool changedAny = false;
+        QStringList takeAsks, compareAsks, confirmAsks;
+        for (auto it = withheld.begin(); it != withheld.end();) {
+            if (!it->stamped()) {   // [del-611] its torrent has not left the session: withheld as it is
+                ++it;
+                continue;
+            }
+            const QFileInfo fi(it.key());
+            if (busyNow.contains(it.key())) {
+                qCInfo(lcEngine) << "a withheld incomplete file is written by a download again:" << userText(it.key());
+                it = withheld.erase(it);
+                changedAny = true;
+                continue;
+            }
+            // [del-611] not there: it stays withheld (a folder renamed away and back, a drive that is away); sweepRecords()
+            // notes when it was first seen deleted and ends the entry 30 days later
+            if (!fi.exists() && !fi.isSymLink()) {
+                ++it;
+                continue;
+            }
+            if (!fi.isFile() || fi.isSymLink()) {   // a folder or a link at its place: no file of the torrent
+                qCInfo(lcEngine) << "a withheld incomplete file's place holds a folder or a link now, its record ends:" << userText(it.key());
+                it = withheld.erase(it);
+                changedAny = true;
+                continue;
+            }
+            if (it->goneSince != 0) {
+                it->goneSince = 0;   // there again
+                changedAny = true;
+            }
+            if (it->looking) {   // [net-611] a look at its content runs
+                ++it;
+                continue;
+            }
+            const mx::FileIdentity now = mx::fileIdentityOf(it.key());
+            if (!it->sampled) {
+                // [del-611] not looked into yet (or it could not be read so far): another identity AND another size is
+                // another file at its place (the same size with another time, or the same file written to, stays withheld)
+                if (it->id.known && now.known && !it->id.restricts(now) && fi.size() != it->size) {
+                    qCInfo(lcEngine) << "another file is at the place of a withheld incomplete file, it is shared as any file:" << userText(it.key());
+                    it = withheld.erase(it);
+                    changedAny = true;
+                    continue;
+                }
+                takeAsks << it.key();   // [net-611] its samples, at first sight
+                ++it;
+                continue;
+            }
+            // [net-611] its size, time or identity (also its change time: a write with its time set back) changed
+            const bool sameId = it->id.known && now.known && it->id.volume == now.volume && it->id.id == now.id
+                                && (it->id.weak || it->id.birth == now.birth) && (it->id.changed == 0 || it->id.changed == now.changed);
+            if (fi.size() != it->size || fi.lastModified().toMSecsSinceEpoch() != it->mtimeMs || !sameId) compareAsks << it.key();
+            else if (it->filledSince > 0 && clockNow() - it->filledSince >= tune.withheldFilledSettleMs) confirmAsks << it.key();
+            ++it;
+        }
+        if (changedAny) withheldChanged();
+        lookIntoWithheld(takeAsks, compareAsks, confirmAsks);
+    }
+    qint64 clockNow() const { return ctx.db ? ctx.db->clock().now() : nowMs(); }
+    // [net-611] the samples of withheld files (first sight) and the comparisons with them (a file that changed), on a
+    // thread of the pool at a low priority, one batch at a time; the answers are taken only for the entries as they were
+    // asked for (a look that is not taken is asked again at the next check)
+    struct SampleAsk {
+        QString path;
+        bool take = false;
+        engine::FileGaps gaps;
+        engine::ContentSamples samples;
+        bool confirm = false;   // a read of all its missing places (gaps), the file as `stamp`
+        engine::SampleStamp stamp = {};
+    };
+    struct SampleAnswer {
+        QString path;
+        bool take = false;
+        bool confirm = false;
+        bool filled = false;   // confirm: no block of zeros left in its missing places
+        bool ok = false;
+        engine::ContentSamples samples;
+        engine::SampleVerdict verdict = engine::SampleVerdict::NotRead;
+        engine::SampleStamp stamp;
+    };
+    bool samplingWithheld = false;
+    void lookIntoWithheld(const QStringList &takeAsks, const QStringList &compareAsks, const QStringList &confirmAsks)
+    {
+        if (samplingWithheld || stopped || (takeAsks.isEmpty() && compareAsks.isEmpty() && confirmAsks.isEmpty())) return;
+        QList<SampleAsk> asks;
+        for (const QString &p : takeAsks) {
+            Withheld &w = withheld[p];
+            w.looking = true;
+            asks << SampleAsk{p, true, w.gaps, {}};
+        }
+        for (const QString &p : compareAsks) {
+            Withheld &w = withheld[p];
+            w.looking = true;
+            asks << SampleAsk{p, false, {}, w.samples};
+        }
+        for (const QString &p : confirmAsks) {
+            Withheld &w = withheld[p];
+            w.looking = true;
+            SampleAsk a{p, false, w.gaps, {}};
+            a.confirm = true;
+            a.stamp.size = w.size;
+            a.stamp.mtimeMs = w.mtimeMs;
+            a.stamp.id = w.id;
+            asks << a;
+        }
+        samplingWithheld = true;
+        auto *watch = new QFutureWatcher<QList<SampleAnswer>>(q);
+        QObject::connect(watch, &QFutureWatcherBase::finished, q, [this, watch] {
+            const QList<SampleAnswer> r = watch->result();
+            watch->deleteLater();
+            samplingWithheld = false;
+            if (!stopped) takeSampleAnswers(r);
+        });
+        samplePool.setMaxThreadCount(1);
+        watch->setFuture(QtConcurrent::run(&samplePool, [asks, stop = sampleStop] {
+            background::lowerThread(background::Level::Low);
+            QList<SampleAnswer> out;
+            for (const SampleAsk &a : asks) {
+                if (*stop) break;
+                SampleAnswer x;
+                x.path = a.path;
+                x.take = a.take;
+                x.confirm = a.confirm;
+                if (a.confirm) {
+                    x.filled = engine::missingPlacesFilled(a.path, a.gaps, a.stamp, stop.get());
+                    x.ok = true;
+                } else if (a.take) {
+                    x.ok = engine::takeSamples(a.path, a.gaps, &x.samples, &x.stamp);
+                } else {
+                    x.verdict = engine::compareSamples(a.path, a.samples, &x.stamp);
+                    x.ok = x.verdict != engine::SampleVerdict::NotRead;
+                }
+                out << x;
+            }
+            return out;
+        }));
+    }
+    void takeSampleAnswers(const QList<SampleAnswer> &answers)
+    {
+        int taken = 0, same = 0, ended = 0;
+        for (const SampleAnswer &a : answers) {
+            auto it = withheld.find(a.path);
+            if (it == withheld.end()) continue;
+            it->looking = false;
+            if (!a.ok) continue;   // not read now: asked again at the next check
+            if (a.confirm) {
+                if (a.filled) {
+                    qCInfo(lcEngine) << "a withheld incomplete file has all its missing places filled and did not change for"
+                                     << tune.withheldFilledSettleMs / 60000 << "minutes, it is shared as any file:" << userText(a.path);
+                    withheld.erase(it);
+                    ++ended;
+                } else {
+                    // a block of zeros left, or it changed meanwhile: withheld, looked at again when it changes
+                    qCInfo(lcEngine) << "a withheld incomplete file still has places that were not written:" << userText(a.path);
+                    it->filledSince = 0;
+                    ++same;
+                }
+                continue;
+            }
+            it->filledSince = 0;   // a look at the file as it is now: any earlier "filled" was of another state of it
+            if (a.take) {
+                // what it holds now is this entry's file from now on (also one of 6.10 whose stamp is older)
+                it->samples = a.samples;
+                it->sampled = true;
+                ++taken;
+            } else if (a.verdict == engine::SampleVerdict::Same) {
+                ++same;   // the fragment as it was (also put back under another identity): withheld, its stamp follows it
+            } else if (a.verdict == engine::SampleVerdict::Filled) {
+                // [net-611] every sampled missing place holds data: taken only when it stays so and a read of all of them
+                // finds none left unwritten (another program may still be filling it, rarest first)
+                it->filledSince = clockNow();
+                ++same;
+                qCInfo(lcEngine) << "a withheld incomplete file holds data at every sampled missing place: shared if it does not"
+                                 << "change for" << tune.withheldFilledSettleMs / 60000 << "minutes and none of its missing places is empty:"
+                                 << userText(a.path);
+            } else {
+                qCInfo(lcEngine) << "a withheld incomplete file holds" << engine::verdictName(a.verdict)
+                                 << "now, it is shared as any file:" << userText(a.path);
+                withheld.erase(it);
+                ++ended;
+                continue;
+            }
+            it->size = a.stamp.size;
+            it->mtimeMs = a.stamp.mtimeMs;
+            if (a.stamp.id.known) it->id = a.stamp.id;
+        }
+        if (taken + same + ended > 0) {
+            withheldChanged();
+            qCInfo(lcEngine) << "withheld incomplete files looked into:" << taken << "noted," << same << "the same," << ended << "ended";
+        }
+    }
+
+    // [del-611] the records about files that may be gone: withheld files and kept downloads. Off the main thread (a drive
+    // that is away can make a look slow): the drive of each file is noted while it is there (mx::storageRootOf); a file
+    // that mx::fileFate() finds deleted ends its record; one whose drive is away (#47) keeps it: a withheld file stays
+    // withheld without a limit of time, a kept download ends after 90 days away. Records of 6.10 (no drive noted) end
+    // only where that is certain (engine::fateWithoutNote). Never a file on the disk: only OctoMX's own records. At the
+    // start, then every 10 minutes while there are records
+    static constexpr qint64 kAwayMaxMs = 90LL * 24 * 3600 * 1000;
+    static constexpr qint64 kWithheldGoneMs = 30LL * 24 * 3600 * 1000;   // [del-611]
+    struct RecordFate {
+        QString key;          // withheld: the path; kept: the record's id
+        bool there = false;   // the file (a kept download: one of its files) is there
+        FileFate fate = FileFate::Same;
+        QString root;         // its drive, where it could be told
+    };
+    void sweepRecords()
+    {
+        if (sweepingRecords || stopped) return;
+        lastRecordSweep = nowMs();
+        struct Ask {
+            QString key;
+            QStringList paths;
+            QString root;
+            qint64 size = -1, mtimeMs = 0;
+            bool restricts = false;
+        };
+        QList<Ask> withheldAsks, keptAsks;   // [del-611] a withheld entry keeps a file from being offered: Ask::restricts
+        for (auto it = withheld.cbegin(); it != withheld.cend(); ++it)
+            if (it->stamped()) withheldAsks << Ask{it.key(), {it.key()}, it->root, it->size, it->mtimeMs, true};
+        for (const KeptDownload &k : std::as_const(kept)) keptAsks << Ask{k.rec.id, k.paths, k.root};
+        if (withheldAsks.isEmpty() && keptAsks.isEmpty()) return;
+        sweepingRecords = true;
+        const QString home = ctx.profileDir;
+        const auto look = [home](const QList<Ask> &asks) {
+            QList<RecordFate> out;
+            for (const Ask &a : asks) {
+                RecordFate f;
+                f.key = a.key;
+                for (const QString &p : a.paths) {
+                    const QFileInfo fi(p);
+                    if (!fi.exists() && !fi.isSymLink()) continue;
+                    f.there = true;
+                    f.root = storageRootOf(p);
+                    break;
+                }
+                if (!f.there && !a.paths.isEmpty())
+                    f.fate = a.root.isEmpty() ? engine::fateWithoutNote(a.paths.first(), home, a.restricts) : fileFate(a.paths.first(), a.size, a.mtimeMs, a.root);
+                out << f;
+            }
+            return out;
+        };
+        using Both = QPair<QList<RecordFate>, QList<RecordFate>>;
+        auto *w = new QFutureWatcher<Both>(q);
+        QObject::connect(w, &QFutureWatcherBase::finished, q, [this, w] {
+            const Both r = w->result();
+            w->deleteLater();
+            sweepingRecords = false;
+            if (!stopped) applyRecordFates(r.first, r.second);
+        });
+        w->setFuture(QtConcurrent::run([look, withheldAsks, keptAsks] { return Both(look(withheldAsks), look(keptAsks)); }));
+    }
+    void applyRecordFates(const QList<RecordFate> &forWithheld, const QList<RecordFate> &forKept)
+    {
+        // the days are counted on the profile's clock (mx/profile_clock.h): a wrong date of the computer ends nothing early
+        const qint64 now = ctx.db ? ctx.db->clock().now() : nowMs();
+        int gone = 0, noted = 0;
+        for (const RecordFate &f : forWithheld) {
+            auto it = withheld.find(f.key);
+            if (it == withheld.end()) continue;
+            if (f.there) {
+                if (it->root.isEmpty() && !f.root.isEmpty()) {
+                    it->root = f.root;
+                    ++noted;
+                }
+                if (it->goneSince != 0) {
+                    it->goneSince = 0;
+                    ++noted;
+                }
+            } else if (f.fate == FileFate::Deleted && !QFileInfo::exists(f.key)) {
+                // [del-611] it ends only when it has been gone for 30 days: a folder renamed away and back, or moved and moved
+                // back, must not bring a fragment back to be offered
+                if (it->goneSince == 0 || it->goneSince > now + ProfileClock::kFutureSlackMs) {   // (from another clock: anew)
+                    it->goneSince = now;
+                    ++noted;
+                    qCInfo(lcEngine) << "a withheld incomplete file is not there (its drive is), its record ends in 30 days if it stays away:"
+                                     << userText(f.key);
+                } else if (now - qMax(it->goneSince, ctx.db ? ctx.db->clock().floor() : 0) > kWithheldGoneMs) {   // ([audit-611] ageMs())
+                    qCInfo(lcEngine) << "a withheld incomplete file has been gone for 30 days, its record ends:" << userText(f.key);
+                    withheld.erase(it);
+                    ++gone;
+                }
+            }
+        }
+        if (gone + noted > 0) withheldChanged();
+        bool keptChanged = false;
+        for (const RecordFate &f : forKept) {
+            int i = 0;
+            while (i < kept.size() && kept.at(i).rec.id != f.key) ++i;
+            if (i == kept.size()) continue;
+            KeptDownload &k = kept[i];
+            if (f.there) {
+                if ((k.root.isEmpty() && !f.root.isEmpty()) || k.awaySince != 0) {
+                    if (k.root.isEmpty()) k.root = f.root;
+                    k.awaySince = 0;
+                    keptChanged = true;
+                }
+                continue;
+            }
+            if (f.fate == FileFate::Deleted) {
+                qCInfo(lcEngine) << "kept partial download" << k.rec.id << userText(k.rec.name) << "was deleted with its folder";
+                kept.removeAt(i);
+                keptChanged = true;
+            } else if (f.fate == FileFate::Away) {
+                if (k.awaySince == 0 || k.awaySince > now + ProfileClock::kFutureSlackMs) {   // (from another clock: anew)
+                    k.awaySince = now;
+                    keptChanged = true;
+                } else if (now - qMax(k.awaySince, ctx.db ? ctx.db->clock().floor() : 0) > kAwayMaxMs) {   // ([audit-611] ageMs())
+                    qCInfo(lcEngine) << "kept partial download" << k.rec.id << userText(k.rec.name) << "ends: its drive has been away for 90 days";
+                    kept.removeAt(i);
+                    keptChanged = true;
+                }
+            }
+        }
+        if (keptChanged) saveKept();
+        if (gone + noted > 0 || keptChanged)
+            qCInfo(lcEngine) << "records of files looked at:" << gone << "withheld ended," << noted << "drives or times noted";
     }
 
     // [del-1] the files of a delete go on a thread of their own (disposer.h), one delete after the other
@@ -1057,6 +1712,9 @@ struct DownloadEngine::Private : public engine::EngineHost {
     QHash<QString, PendingDelete> lookAgain;  // by torrent: its files went before it had left the session (the
                                               // fallback timer came first): looked at once more when it has
     QList<PendingDelete> soon;                // a moment for the disk thread to close its handles, then runDelete()
+    // [del-611] given up for now (a file in use for minutes): in pending-deletes.json for the next start, what it may still
+    // take hidden from the library until then; ends when a download takes its torrent (or its id) again
+    QList<PendingDelete> waiting;
     static bool sameDelete(const PendingDelete &a, const PendingDelete &b)
     {
         return a.id == b.id && a.again == b.again && a.restart == b.restart;
@@ -1082,6 +1740,7 @@ struct DownloadEngine::Private : public engine::EngineHost {
         for (const PendingDelete &p : soon) add(p);
         for (const PendingDelete &p : disposing) add(p);
         for (const PendingDelete &p : lookAgain) add(p);
+        for (const PendingDelete &p : waiting) add(p);   // [del-611]
     }
 
     // [del2] what every other download claims (its files, its .parts, its part file, what its delete would take, kept and
@@ -1104,7 +1763,8 @@ struct DownloadEngine::Private : public engine::EngineHost {
             }
         }
         for (const KeptDownload &k : kept) c << k.paths;
-        for (auto it = withheld.cbegin(); withWithheld && it != withheld.cend(); ++it) c << it.key();
+        for (auto it = withheld.cbegin(); withWithheld && it != withheld.cend(); ++it)
+            if (it->owner != id) c << it.key();   // [del-611] its own delete (also a later try of it) may take them
         return c;
     }
     static qint64 nowMs() { return QDateTime::currentMSecsSinceEpoch(); }
@@ -1124,6 +1784,7 @@ struct DownloadEngine::Private : public engine::EngineHost {
     void saveDeletes()
     {
         if (deletesFile().isEmpty()) return;
+        if (deletesOfNewer) return;   // [del-611] left as it is (its entries are not ours to drop)
         QVariantList l;
         const qint64 now = nowMs();
         const QString machine = machineId();
@@ -1132,10 +1793,11 @@ struct DownloadEngine::Private : public engine::EngineHost {
         const auto add = [&](const PendingDelete &p, bool stillWritten) {
             if (!p.planned || p.restart) return;   // a restart has its own mark (Download::restartPending)
             QVariantMap m{{QStringLiteral("id"), p.id}, {QStringLiteral("name"), p.name}, {QStringLiteral("torrent"), p.torrentId},
-                          {QStringLiteral("forGood"), p.forGood}, {QStringLiteral("direct"), p.direct},
+                          {QStringLiteral("direct"), p.direct},
                           {QStringLiteral("plan"), p.plan.toVariant()}, {QStringLiteral("at"), stillWritten ? now : p.at},
                           {QStringLiteral("machine"), machine}, {QStringLiteral("notAfter"), p.notAfter},
                           {QStringLiteral("canon"), p.canon.isEmpty() ? canonOf(p.plan) : p.canon}};
+            if (!p.drive.isEmpty()) m.insert(QStringLiteral("drive"), p.drive);   // [del-611]
             if (p.listed) {
                 m.insert(QStringLiteral("listed"), true);
                 m.insert(QStringLiteral("paths"), p.paths);
@@ -1148,6 +1810,7 @@ struct DownloadEngine::Private : public engine::EngineHost {
         for (const PendingDelete &p : std::as_const(disposing)) add(p, false);
         for (const PendingDelete &p : std::as_const(soon)) add(p, false);
         for (const PendingDelete &p : std::as_const(lookAgain)) add(p, true);
+        for (const PendingDelete &p : std::as_const(waiting)) add(p, false);   // [del-611]
         if (l.isEmpty()) {
             QFile::remove(deletesFile());
             return;
@@ -1159,7 +1822,8 @@ struct DownloadEngine::Private : public engine::EngineHost {
         }
     }
     // [del2] why an entry of pending-deletes.json is not finished (empty: it may be)
-    static QString resumeProblem(const QVariantMap &m, const PendingDelete &p, qint64 now, const QString &machine)
+    // [del-611] *folderMissing: every rule before the folder's was met and the folder is not there
+    static QString resumeProblem(const QVariantMap &m, const PendingDelete &p, qint64 now, const QString &machine, bool *folderMissing = nullptr)
     {
         constexpr qint64 kWeekMs = 7LL * 24 * 3600 * 1000;
         if (p.id.isEmpty() || p.plan.kind == engine::DiskPlan::Kind::None) return QStringLiteral("damaged");
@@ -1170,6 +1834,7 @@ struct DownloadEngine::Private : public engine::EngineHost {
         if (!bad.isEmpty()) return bad;
         // [del2] the folder is still the one it was (not a link that points elsewhere now)
         const QString canon = m.value(QStringLiteral("canon")).toString();
+        if (folderMissing && !canon.isEmpty() && canonOf(p.plan).isEmpty()) *folderMissing = true;   // [del-611]
         if (canon.isEmpty() || canonOf(p.plan) != canon) return QStringLiteral("its folder is not the one it was");
         if (!p.listed) return {};
         if (p.stamps.isEmpty() && !p.paths.isEmpty()) return QStringLiteral("damaged (no stamps)");
@@ -1186,14 +1851,188 @@ struct DownloadEngine::Private : public engine::EngineHost {
             if (!inside(it.key())) return QStringLiteral("damaged (a path outside its folder)");
         return {};
     }
+    // [del-611] an unfinished delete of 6.10 that was to move the files to the trash: OctoMX no longer uses it, and the user
+    // was not told "for good", so nothing is deleted. What may be incomplete stays hidden from the library (all of an
+    // unfinished download: which of its files were complete is not written down; a finished one's are complete), and the
+    // user is told where the files are
+    void keepTrashPromise(const PendingDelete &p)
+    {
+        const engine::DiskPlan &pl = p.plan;
+        QStringList files;
+        QString where;
+        if (pl.kind == engine::DiskPlan::Kind::Torrent && engine::planProblem(pl).isEmpty()) {
+            const QDir dir(pl.save);
+            QString top;
+            bool oneTop = true;
+            const QSet<QString> pre(pl.preexisting.cbegin(), pl.preexisting.cend());
+            for (const QString &rel : pl.files) {
+                const QString first = rel.contains(QLatin1Char('/')) ? rel.section(QLatin1Char('/'), 0, 0) : QString();
+                if (top.isEmpty() && files.isEmpty()) top = first;
+                oneTop = oneTop && !first.isEmpty() && first == top;
+                if (!pre.contains(rel)) files << QDir::cleanPath(dir.absoluteFilePath(rel));
+            }
+            where = oneTop && !top.isEmpty() ? QDir::cleanPath(dir.absoluteFilePath(top)) : QDir::cleanPath(pl.save);
+        } else if (pl.kind != engine::DiskPlan::Kind::None && engine::planProblem(pl).isEmpty() && !pl.path.isEmpty()) {
+            files << pl.path;
+            where = pl.path;
+        }
+        TorrentBackend *be = ctx.torrents;
+        const bool inSession = be && !p.torrentId.isEmpty() && be->torrents().contains(p.torrentId) && !findByTorrent(p.torrentId);
+        if (inSession) {   // its row is gone: the torrent leaves the session (libtorrent writes until then: stamped after)
+            removingTorrents.insert(p.torrentId);
+            be->removeTorrent(p.torrentId, false);
+        }
+        const int before = int(withheld.size());
+        if (!pl.finished && !byId.contains(p.id) && (p.torrentId.isEmpty() || !findByTorrent(p.torrentId)))
+            withhold(p.id, p.torrentId, files, !inSession, true);
+        qCWarning(lcEngine) << "not finishing the delete of" << p.id << userText(p.name)
+                            << "of the last session: it was to move the files to the trash, which OctoMX no longer uses; they stay in"
+                            << userText(where) << "," << (int(withheld.size()) - before) << "of its" << files.size()
+                            << "files withheld (not shared)";
+        if (where.isEmpty() || !QFileInfo::exists(where)) return;   // nothing of it there: nothing to tell
+        const QString text = pl.finished
+            ? MX_TR("An earlier version was to move them to the Recycle Bin or trash, which OctoMX no longer uses. Delete them "
+                    "yourself if you do not need them.")
+            : MX_TR("An earlier version was to move them to the Recycle Bin or trash, which OctoMX no longer uses. OctoMX does "
+                    "not share them. Delete them yourself if you do not need them.");
+        const QString id = p.id, name = p.name;
+        QTimer::singleShot(0, q, [this, id, name, where, text] {
+            if (!stopped) emit q->downloadFilesLeft(id, name, {where}, text);
+        });
+    }
     // at the start: the deletes the last session did not finish are done now (quietly: nobody waits for them)
+    // [del-611] deletes of the last session whose folder is not there: they wait (written down, their paths hidden from
+    // the library) while it is told off the main thread whether the folder was deleted (the entry ends, OctoMX deleted
+    // nothing) or its drive is away (it stays for a later start, within its 7 days)
+    void dropWaiting(const PendingDelete &p)
+    {
+        for (int j = int(waiting.size()) - 1; j >= 0; --j)
+            if (sameDelete(waiting.at(j), p)) waiting.removeAt(j);
+    }
+    void keepWaiting(const PendingDelete &p)
+    {
+        bool known = false;
+        for (const PendingDelete &w : std::as_const(waiting)) known = known || sameDelete(w, p);
+        if (!known) {
+            PendingDelete w = p;
+            w.tries = 0;
+            w.quiet = true;
+            waiting << w;
+        }
+        saveDeletes();
+    }
+    // [del-611] files of a delete of an earlier session that cannot be told from other files at their place (their stamp
+    // has no identity that proves it, or their drive has none): never deleted. What may be incomplete stays hidden from
+    // the library, and the user is told where they are, once
+    void keepUnproven(const PendingDelete &p, const QStringList &paths)
+    {
+        if (paths.isEmpty()) return;
+        const int before = int(withheld.size());
+        if (!p.plan.finished && !takenAgain(p.id, p.torrentId, p.plan.save)) withhold(p.id, p.torrentId, paths, true, true);
+        QString where = QDir::cleanPath(QFileInfo(paths.first()).absolutePath());
+        for (const QString &x : paths)
+            while (!where.isEmpty() && engine::pathKey(QFileInfo(x).absolutePath()) != engine::pathKey(where)
+                   && !engine::pathKey(x).startsWith(engine::pathKey(where) + QLatin1Char('/'))) {
+                const QString up = QFileInfo(where).absolutePath();
+                where = up == where ? QString() : up;
+            }
+        qCWarning(lcEngine) << "not deleting" << paths.size() << "files of" << p.id << userText(p.name)
+                            << "of the last session: they cannot be told from other files at their place now; they stay in"
+                            << userText(where) << "," << (int(withheld.size()) - before) << "withheld (not shared)";
+        if (where.isEmpty()) return;
+        const QString text = p.plan.finished
+            ? MX_TR("They were to be deleted after OctoMX was closed, but it is not certain any more that they are the same "
+                    "files. Delete them yourself if you do not need them.")
+            : MX_TR("They were to be deleted after OctoMX was closed, but it is not certain any more that they are the same "
+                    "files. OctoMX does not share them. Delete them yourself if you do not need them.");
+        const QString id = p.id, name = p.name;
+        QTimer::singleShot(0, q, [this, id, name, where, text] {
+            if (!stopped) emit q->downloadFilesLeft(id, name, {where}, text);
+        });
+    }
+    void waitOrEnd(const QList<PendingDelete> &missing)
+    {
+        if (missing.isEmpty()) return;
+        QStringList folders, drives;
+        for (const PendingDelete &p : missing) {
+            keepWaiting(p);
+            folders << (p.plan.kind == engine::DiskPlan::Kind::Torrent ? p.plan.save : QFileInfo(p.plan.path).absolutePath());
+            drives << p.drive;
+        }
+        auto *w = new QFutureWatcher<QList<int>>(q);
+        QObject::connect(w, &QFutureWatcherBase::finished, q, [this, w, missing] {
+            const QList<int> fates = w->result();
+            w->deleteLater();
+            if (stopped) return;
+            bool any = false;
+            for (int i = 0; i < missing.size(); ++i) {
+                const PendingDelete &p = missing.at(i);
+                if (FileFate(fates.value(i)) != FileFate::Deleted) {   // away (or back by now): the next start
+                    qCInfo(lcEngine) << "the delete of" << p.id << userText(p.name) << "of the last session waits: its folder and its drive are not there";
+                    continue;
+                }
+                for (int j = int(waiting.size()) - 1; j >= 0; --j)
+                    if (sameDelete(waiting.at(j), p)) {
+                        waiting.removeAt(j);
+                        any = true;
+                    }
+                qCInfo(lcEngine) << "the delete of" << p.id << userText(p.name) << "of the last session ends: its folder is gone";
+            }
+            if (any) saveDeletes();
+        });
+        const QString home = ctx.profileDir;
+        w->setFuture(QtConcurrent::run([folders, drives, home] {
+            QList<int> out;
+            for (int i = 0; i < folders.size(); ++i) {
+                const QString &f = folders.at(i), &drive = drives.at(i);
+                // [del-611] the drive noted with it decides (a folder at the top of a drive that is away: its mount point
+                // is there, empty); 6.10 noted none: only what is certain (it hides its paths)
+                if (QFileInfo::exists(f)) out << int(FileFate::Same);
+                else out << int(drive.isEmpty() ? engine::fateWithoutNote(f, home, true) : fileFate(f, -1, 0, drive));
+            }
+            return out;
+        }));
+    }
     void resumeDeletes()
     {
         QFile f(deletesFile());
         if (deletesFile().isEmpty() || !f.open(QIODevice::ReadOnly)) return;
-        const QVariantList l = QJsonDocument::fromJson(f.readAll()).toVariant().toMap().value(QStringLiteral("deletes")).toList();
+        const QVariantMap doc = QJsonDocument::fromJson(f.readAll()).toVariant().toMap();
+        const QVariantList l = doc.value(QStringLiteral("deletes")).toList();
         f.close();
-        QList<PendingDelete> todo;
+        for (const QVariant &v : l)   // [seed-611] their torrents leave (reconcileTorrents), also where a delete is not carried out
+            lastDeletes.insert(v.toMap().value(QStringLiteral("torrent")).toString());
+        lastDeletes.remove(QString());
+        // [del-611] written by a newer OctoMX (rules this one does not know): nothing is carried out and the file stays as it
+        // is; what its entries name that may be incomplete is not shared
+        if (doc.value(QStringLiteral("v")).toInt() > 2) {
+            deletesOfNewer = true;
+            int n = 0;
+            for (const QVariant &v : l) {
+                const QVariantMap m = v.toMap();
+                const engine::DiskPlan pl = engine::DiskPlan::fromVariant(m.value(QStringLiteral("plan")).toMap());
+                if (pl.finished || !engine::planProblem(pl).isEmpty()) continue;
+                QStringList files = m.value(QStringLiteral("paths")).toStringList();
+                if (pl.kind == engine::DiskPlan::Kind::Torrent) {
+                    const QDir dir(pl.save);
+                    const QSet<QString> pre(pl.preexisting.cbegin(), pl.preexisting.cend());
+                    for (const QString &rel : pl.files)
+                        if (!pre.contains(rel)) files << QDir::cleanPath(dir.absoluteFilePath(rel));
+                } else if (!pl.path.isEmpty()) {
+                    files << pl.path;
+                }
+                files.removeDuplicates();
+                const QString id = m.value(QStringLiteral("id")).toString();
+                if (id.isEmpty() || files.isEmpty()) continue;
+                withhold(id, m.value(QStringLiteral("torrent")).toString(), files, true, true);
+                ++n;
+            }
+            qCWarning(lcEngine) << "the unfinished deletes of the last session were written by a newer OctoMX (version"
+                                << doc.value(QStringLiteral("v")).toInt() << "): none is carried out, the file stays as it is;"
+                                << n << "of" << l.size() << "entries have files that are not shared";
+            return;
+        }
+        QList<PendingDelete> todo, folderMissing;
         const qint64 now = nowMs();
         const QString machine = machineId();
         for (const QVariant &v : l) {
@@ -1202,23 +2041,36 @@ struct DownloadEngine::Private : public engine::EngineHost {
             p.id = m.value(QStringLiteral("id")).toString();
             p.name = m.value(QStringLiteral("name")).toString();
             p.torrentId = m.value(QStringLiteral("torrent")).toString();
-            p.forGood = m.value(QStringLiteral("forGood")).toBool();
-            p.direct = m.value(QStringLiteral("direct")).toBool();
+            p.direct = m.value(QStringLiteral("direct")).toBool();   // [del-611] false: 6.10, the trash was promised
             p.planned = true;
             p.plan = engine::DiskPlan::fromVariant(m.value(QStringLiteral("plan")).toMap());
             p.quiet = true;
             // [del2] only on this computer, within 7 days, every path below its folder; files only as they were then
             p.at = m.value(QStringLiteral("at")).toLongLong();
             p.canon = m.value(QStringLiteral("canon")).toString();
+            p.drive = m.value(QStringLiteral("drive")).toString();   // [del-611] (6.10 noted none)
+            p.resumed = true;
             p.listed = m.value(QStringLiteral("listed")).toBool();
             if (p.listed) {
                 p.paths = m.value(QStringLiteral("paths")).toStringList();
                 p.pruneDirs = m.value(QStringLiteral("prune")).toStringList();
                 p.stamps = engine::stampsFromVariant(m.value(QStringLiteral("stamps")).toMap());
             }
-            const QString bad = resumeProblem(m, p, now, machine);
+            bool missing = false;
+            const QString bad = resumeProblem(m, p, now, machine, &missing);
+            // [del-611] its folder is not there (the canon cannot match): deleted, or on a drive that is away (#47). Told
+            // apart off the main thread; it waits meanwhile and stays written down
+            if (missing) {
+                p.notAfter = p.at + engine::kWriteAllowanceMs;
+                folderMissing << p;
+                continue;
+            }
             if (!bad.isEmpty()) {
                 qCWarning(lcEngine) << "dropped the unfinished delete of" << p.id << userText(p.name) << "of the last session, nothing deleted:" << userText(bad);
+                continue;
+            }
+            if (!p.direct) {   // [del-611] 6.10 promised the trash: not carried out
+                keepTrashPromise(p);
                 continue;
             }
             const qint64 stored = m.value(QStringLiteral("notAfter")).toLongLong();
@@ -1228,9 +2080,10 @@ struct DownloadEngine::Private : public engine::EngineHost {
             for (const PendingDelete &t : std::as_const(todo)) twice = twice || t.id == p.id;
             if (!twice) todo << p;
         }
+        waitOrEnd(folderMissing);   // [del-611]
         TorrentBackend *be = ctx.torrents;
         for (const PendingDelete &p : std::as_const(todo)) {
-            if (byId.contains(p.id) || (!p.torrentId.isEmpty() && findByTorrent(p.torrentId))) {
+            if (takenAgain(p.id, p.torrentId, p.plan.save)) {   // [del-611] into the same folder only
                 qCInfo(lcEngine) << "not finishing the delete of" << p.id << "of the last session: it is downloading again";
                 continue;
             }
@@ -1264,6 +2117,8 @@ struct DownloadEngine::Private : public engine::EngineHost {
             k.paths = m.value(QStringLiteral("paths")).toStringList();
             k.held = m.value(QStringLiteral("held")).toLongLong();
             k.keptAt = QDateTime::fromString(m.value(QStringLiteral("keptAt")).toString(), Qt::ISODate);
+            k.root = m.value(QStringLiteral("root")).toString();   // [del-611]
+            k.awaySince = m.value(QStringLiteral("awaySince")).toLongLong();
             if (!k.rec.id.isEmpty() && !k.paths.isEmpty()) kept << k;
         }
         pruneKept();
@@ -1276,23 +2131,32 @@ struct DownloadEngine::Private : public engine::EngineHost {
             return;
         }
         QVariantList l;
-        for (const KeptDownload &k : std::as_const(kept))
-            l << QVariantMap{{QStringLiteral("record"), recordToVariant(k.rec)}, {QStringLiteral("paths"), k.paths},
-                             {QStringLiteral("held"), k.held}, {QStringLiteral("keptAt"), k.keptAt.toString(Qt::ISODate)}};
+        for (const KeptDownload &k : std::as_const(kept)) {
+            QVariantMap m{{QStringLiteral("record"), recordToVariant(k.rec)}, {QStringLiteral("paths"), k.paths},
+                          {QStringLiteral("held"), k.held}, {QStringLiteral("keptAt"), k.keptAt.toString(Qt::ISODate)}};
+            if (!k.root.isEmpty()) m.insert(QStringLiteral("root"), k.root);   // [del-611]
+            if (k.awaySince > 0) m.insert(QStringLiteral("awaySince"), k.awaySince);
+            l << m;
+        }
         QSaveFile f(keptFile());
         if (f.open(QIODevice::WriteOnly)) {
             f.write(QJsonDocument::fromVariant(QVariantMap{{QStringLiteral("v"), 1}, {QStringLiteral("kept"), l}}).toJson(QJsonDocument::Indented));
             if (!f.commit()) qCWarning(lcEngine) << "cannot write" << userText(keptFile());
         }
     }
-    // kept data that is gone from the disk (deleted by the user, resumed elsewhere) is forgotten
+    // kept data that is gone from the disk (deleted by the user, resumed elsewhere) is forgotten. [del-611] Only where that
+    // is certain here (its folder is there without it); data whose folder is not there either may be on a drive that is
+    // away (#47): sweepRecords() tells the two apart off the main thread
     void pruneKept()
     {
         bool changedAny = false;
         for (int i = int(kept.size()) - 1; i >= 0; --i) {
-            bool any = false;
-            for (const QString &p : std::as_const(kept.at(i).paths)) any = any || pathOnDisk(p);
-            if (!any) {
+            bool any = false, folderThere = false;
+            for (const QString &p : std::as_const(kept.at(i).paths)) {
+                any = any || pathOnDisk(p);
+                folderThere = folderThere || QFileInfo::exists(QFileInfo(p).absolutePath());
+            }
+            if (!any && folderThere) {
                 qCInfo(lcEngine) << "kept partial download" << kept.at(i).rec.id << userText(kept.at(i).rec.name) << "is gone from the disk";
                 kept.removeAt(i);
                 changedAny = true;
@@ -1444,6 +2308,21 @@ struct DownloadEngine::Private : public engine::EngineHost {
             d->noteRemovalAfterRename(mode, keepIfFinished);   // written down: a quit before the rename ends does not lose it
             return;
         }
+        // [net-611] a move of its torrent's files runs (or a cut one waits to be taken up): removed when it has ended, with
+        // its files where they are then (a delete takes them there, a kept row notes them there, its incomplete files are
+        // withheld there). Written down: a stop before the end removes it at the next start, once the move is settled
+        d->takeCutMove();
+        if (d->torrentMoveRunning()) {
+            if (!d->removalWaitsForMove()) {
+                qCInfo(lcEngine) << d->id() << "removed while its files are being moved: removed when the move has ended";
+                QPointer<Download> guard(d);
+                d->afterTorrentMove([this, guard, mode, keepIfFinished] {
+                    if (guard && byId.value(guard->id()) == guard.data()) removeDownload(guard, mode, keepIfFinished);
+                });
+                d->noteRemovalAfterRename(mode, keepIfFinished);
+            }
+            return;
+        }
         // [api-2] a download that is finishing: one of two clean outcomes (see DownloadEngine::removeDownload)
         switch (d->finishing()) {
         case Download::Finishing::FinalCheck:
@@ -1469,6 +2348,14 @@ struct DownloadEngine::Private : public engine::EngineHost {
     }
     void removeNow(Download *d, FileRemoval mode)
     {
+        // [del-611] the trash is gone: a removal 6.10 left waiting for a move (the record's removeMode) that promised it
+        // keeps the files (what is incomplete stays withheld); nothing goes for good that the user was told would go to
+        // the trash
+        if (mode == FileRemoval::Trash || mode == FileRemoval::TrashOrDelete) {
+            qCWarning(lcEngine) << d->id() << userText(d->record().name)
+                                << ": its removal asked for the trash, which OctoMX no longer uses: removed with its files kept";
+            mode = FileRemoval::Keep;
+        }
         d->clearPendingRemoval();   // [api-2] done now: a kept record must not carry it into a later session
         const QString id = d->id();
         const QString name = d->record().name;
@@ -1478,19 +2365,45 @@ struct DownloadEngine::Private : public engine::EngineHost {
         const engine::DiskPlan plan = d->diskPlan();
         const DownloadDiskInfo di = engine::listDisk(plan, nullptr, keep ? engine::ListMode::Dispose : engine::ListMode::KeptOnly);
         const QString torrentId = d->torrentId();
-        if (keep) withhold(id, d->incompleteTorrentFiles());   // [hot-603b] before its torrent leaves the backend
-        if (keep) noteOrigin(d);   // [after-files] Other Files Of This Torrent... in Shared Files after this
         TorrentBackend *be = ctx.torrents;
         const bool inBackend = be && !torrentId.isEmpty() && be->torrents().contains(torrentId);
+        // [hot-603b] before its torrent leaves the backend. [del-611] also with a delete (what it cannot take stays
+        // withheld), and stamped only when the torrent has left the session (its last writes change the files);
+        // withheld once the row is out of the list (a download of the torrent in the list owns its files)
+        const QStringList incomplete = d->incompleteTorrentFiles();
+        const QHash<QString, engine::FileGaps> gaps = d->incompleteTorrentGaps();   // [net-611] for the samples of their content
+        if (keep) noteOrigin(d);   // [after-files] Other Files Of This Torrent... in Shared Files after this
+        // [seed-611] "Remove from the list" of a finished torrent whose files are shared on BitTorrent (every complete
+        // file of it, until step 4): the torrent goes on without its row, seeding its original torrent; the backend
+        // decides (no: it leaves with its row, as before). A delete, an unfinished torrent (D3): as before
+        // never below the stream cache (<incomplete>/Streams, which its clean-up empties): the plugin does not know that
+        // folder, the engine says no before it asks (a second fence beside del-611's)
+        const bool inStreams = [&] {
+            if (!inBackend) return false;
+            const QString sp = be->snapshot(torrentId).savePath;
+            const QString streams = QDir::cleanPath(q->streamCacheRoot());
+            return !sp.isEmpty() && !streams.isEmpty() && (QDir::cleanPath(sp) + QLatin1Char('/')).startsWith(streams + QLatin1Char('/'));
+        }();
+        const bool rowless = keep && finished && inBackend && !inStreams && be->keepWithoutRow(torrentId);
         const bool waitTorrent = !keep && inBackend;
-        if (inBackend) removingTorrents.insert(torrentId);
-        d->stopForRemoval(keep);
+        if (inBackend && !rowless) removingTorrents.insert(torrentId);
+        if (keep && finished && inBackend && !rowless) leftParts.insert(torrentId, be->snapshot(torrentId).savePath);   // [seed-611]
+        d->stopForRemoval(keep, rowless);
+        if (rowless)
+            qCInfo(lcEngine) << "removed" << id << userText(name) << "from the list: its torrent" << torrentId.left(8)
+                             << "goes on seeding without its row";
         if (keep && !finished && !di.paths.isEmpty()) {
             KeptDownload k;
             k.rec = d->record();
             k.rec.engineState = d->saveState();
             k.paths = di.paths;
-            k.held = di.bytes;
+            // [del-611] what it received (di.bytes is what the files take on the disk)
+            qint64 held = 0;
+            if (plan.kind == engine::DiskPlan::Kind::Torrent)
+                for (qint64 b : plan.done) held += qMax<qint64>(0, b);
+            else
+                held = qMin(QFileInfo(plan.path).size(), qMax(plan.recDone, plan.held));
+            k.held = held;
             k.keptAt = QDateTime::currentDateTime();
             for (int i = int(kept.size()) - 1; i >= 0; --i)
                 if (kept.at(i).rec.id == k.rec.id) kept.removeAt(i);
@@ -1500,6 +2413,7 @@ struct DownloadEngine::Private : public engine::EngineHost {
         }
         list.removeAll(d);
         byId.remove(id);
+        withhold(id, torrentId, incomplete, !inBackend || rowless, keep, gaps);   // [del-611] [seed-611] a finished torrent writes none of them
         dirty.remove(id);
         lastEmit.remove(id);
         lastSig.remove(id);
@@ -1517,12 +2431,12 @@ struct DownloadEngine::Private : public engine::EngineHost {
             p.id = id;
             p.name = name;
             p.torrentId = torrentId;
-            p.forGood = mode == FileRemoval::TrashOrDelete;
-            p.direct = mode == FileRemoval::Delete;   // [api-2]
+            p.direct = true;   // [api-2] [del-611] for good
             p.planned = true;
             p.plan = plan;
             p.at = nowMs();   // [del2]
             p.canon = canonOf(plan);
+            p.drive = driveOf(plan);   // [del-611]
             if (waitTorrent) {
                 // libtorrent closes the files when the torrent has left the session (torrentRemoved)
                 pendingDeletes << p;
@@ -1563,6 +2477,9 @@ struct DownloadEngine::Private : public engine::EngineHost {
         // [ui-j] a torrent we removed with its download: its files may go now; a download
         // that took the same torrent again meanwhile adds it anew
         if (removingTorrents.remove(id)) {
+            if (const QString save = leftParts.take(id); !save.isEmpty() && ctx.torrents && !findByTorrent(id) && !findByPromote(id))
+                ctx.torrents->removeLeftPartFiles({save}, {id});   // [seed-611]
+            stampWithheld(id);   // [del-611] before its delete looks at the files
             flushPendingDelete(QString(), id);
             if (lookAgain.contains(id)) {   // [del-1] the fallback came first: once more
                 // [del2] only what was not modified after the torrent left the session (and the allowance)
@@ -1576,6 +2493,127 @@ struct DownloadEngine::Private : public engine::EngineHost {
         }
         if (Download *d = findByTorrent(id); d && !d->isFinished()) d->onTorrentRemoved();
     }
+    // [seed-611] step 2. At the start, once the rows, the kept downloads, the withheld files and the deletes of the last
+    // session are known (after resumeDeletes()): every torrent of the backend is
+    // - a row's torrent (claimed by a row): it has no note; one that has (a crash between the note and the row's removal
+    //   from the database, or a row put back) loses it, the row wins (takeRowBack);
+    // - a library seed, or a stream's (the stream service ends those): not ours here;
+    // - one a removal or a delete of the last session was taking out (removingTorrents, a delete of the deletes file,
+    //   carried out or not, a kept download's or a withheld file's): it leaves, its files stay (a delete runs as before);
+    // - one that goes on without its row (TorrentSnapshot::noRow: its note in the backend): left as it is;
+    // - none of these: a torrent that lost its row (a crash between the database and the note, a notes file that is
+    //   gone, cut, damaged, unreadable or of a later version): its row comes back. Nothing runs that nobody sees
+    void reconcileTorrents()
+    {
+        TorrentBackend *be = ctx.torrents;
+        if (!be) return;
+        const QString streams = QDir::cleanPath(q->streamCacheRoot()) + QLatin1Char('/');
+        QSet<QString> leaving;
+        for (const KeptDownload &k : std::as_const(kept)) {
+            if (k.rec.hashes.btih.size() == 20) leaving.insert(QString::fromLatin1(k.rec.hashes.btih.toHex()));
+            const QString t = QCborValue::fromCbor(k.rec.engineState).toVariant().toMap().value(QStringLiteral("torrentId")).toString();
+            if (!t.isEmpty()) leaving.insert(t);
+        }
+        for (const PendingDelete &p : std::as_const(pendingDeletes)) leaving.insert(p.torrentId);
+        leaving += lastDeletes;
+        leaving += withheldTorrents;
+        leaving.remove(QString());
+        QSet<QString> claimedIds;   // once: a start with thousands of rows and torrents
+        for (const Download *x : std::as_const(list))
+            for (const QString &t : x->claimedTorrents()) claimedIds.insert(t);
+        int back = 0, taken = 0, left = 0;
+        for (const QString &id : be->torrents()) {
+            if (removingTorrents.contains(id) || lookAgain.contains(id)) continue;
+            const TorrentSnapshot sn = be->snapshot(id);
+            if (sn.id.isEmpty() || !sn.seededPath.isEmpty()) continue;
+            if (!sn.savePath.isEmpty() && (QDir::cleanPath(sn.savePath) + QLatin1Char('/')).startsWith(streams)) continue;
+            if (claimedIds.contains(id)) {
+                if (sn.noRow && be->takeRowBack(id)) {
+                    ++taken;
+                    qCInfo(lcEngine) << "torrent" << id.left(8) << "has a row and a note that it has none: the row wins";
+                }
+                continue;
+            }
+            if (sn.noRow) continue;   // without its row on purpose (its withheld files are those of its removed row)
+            if (leaving.contains(id)) {
+                ++left;
+                qCInfo(lcEngine) << "torrent" << id.left(8) << "was leaving with its row when OctoMX stopped: it leaves now, its files stay";
+                removingTorrents.insert(id);
+                be->removeTorrent(id, false);
+                continue;
+            }
+            // a torrent of v2 only too: the plugin names every torrent by 40 hex digits (libtorrent's get_best(), for v2
+            // only the hash cut to 20 bytes), as the row of such a torrent knows it (tst_engine_rowless v2OnlyTorrent)
+            rowBack(sn);
+            ++back;
+        }
+        if (back + taken + left > 0)
+            qCInfo(lcEngine) << "torrents and rows:" << back << "rows came back," << taken << "notes gave way to their rows," << left << "torrents left";
+    }
+    // [seed-611] the row of a torrent that lost it, as a finished row of an earlier session is (or a queued one)
+    void rowBack(const TorrentSnapshot &sn)
+    {
+        DownloadRecord r;
+        r.id = newDownloadId();
+        r.name = sn.name.isEmpty() ? sn.id : sn.name;
+        r.hashes.btih = QByteArray::fromHex(sn.id.toLatin1());
+        r.saveDir = QDir::cleanPath(sn.savePath);
+        r.uri = QStringLiteral("magnet:?xt=urn:btih:%1&dn=%2").arg(sn.id, QString::fromLatin1(QUrl::toPercentEncoding(r.name)));
+        QList<BundleFile> files;
+        qint64 wantedBytes = 0, doneBytes = 0;
+        for (int i = 0; i < sn.files.size(); ++i) {
+            const TorrentFile &f = sn.files.at(i);
+            const QString path = QDir::fromNativeSeparators(f.path);
+            if (path.startsWith(QLatin1String(".pad/")) || path.contains(QLatin1String("/.pad/"))) continue;
+            BundleFile b;
+            b.index = i;
+            b.path = path;
+            b.size = f.size;
+            b.wanted = f.priority > 0;
+            files << b;
+            if (b.wanted) {
+                r.wantedFiles << i;
+                wantedBytes += f.size;
+                doneBytes += qMin(f.size, f.done);
+            }
+        }
+        r.isBundle = files.size() > 1;
+        if (r.isBundle) r.files = files;
+        r.size = r.isBundle ? sn.totalSize : files.isEmpty() ? sn.totalSize : files.first().size;
+        if (sn.hasMetadata)
+            r.savePath = QDir(r.saveDir).filePath(files.size() == 1 ? files.first().path : sn.name);
+        r.added = sn.added.isValid() ? sn.added : QDateTime::currentDateTime();
+        r.sortOrder = list.isEmpty() ? 0 : list.last()->record().sortOrder + 1;
+        if (sn.finished && sn.hasMetadata) {
+            r.state = int(TransferState::Completed);
+            r.done = wantedBytes;
+            r.completed = QDateTime::currentDateTime();
+        } else {
+            r.state = int(sn.paused ? TransferState::Paused : TransferState::Queued);
+            r.done = doneBytes;
+        }
+        r.statusText = transferStateTyped(TransferState(r.state));
+        // its torrent, and a torrent "only over I2P" stays one (the row sees it through the I2P side, Download::followSession).
+        // Whether its files were on the disk before its row went with the row: as there before ("own"), a delete leaves
+        // them (it never removes what it cannot show was its own), and an "only" one is not stopped as one that found
+        // files of elsewhere (it has run inside I2P with them already)
+        QVariantMap st{{QStringLiteral("v"), 1}, {QStringLiteral("torrentId"), sn.id}};
+        if (sn.i2pMode != 0) st.insert(QStringLiteral("i2p"), sn.i2pMode);
+        if (sn.hasMetadata) {
+            QStringList pre;
+            for (const BundleFile &b : std::as_const(files)) pre << sn.files.at(b.index).path;
+            const QString top = files.size() > 1 || (files.size() == 1 && files.first().path.contains(QLatin1Char('/')))
+                                    ? files.first().path.section(QLatin1Char('/'), 0, 0) : QString();
+            st.insert(QStringLiteral("own"), QVariantMap{{QStringLiteral("pre"), pre},
+                                                         {QStringLiteral("topExisted"), !top.isEmpty() && QFileInfo::exists(QDir(r.saveDir).filePath(top))}});
+        }
+        r.engineState = QCborValue::fromVariant(st).toCbor();
+        Download *x = adopt(r);
+        x->restoreState(r.engineState);
+        x->persist(true);
+        qCWarning(lcEngine) << "torrent" << sn.id.left(8) << userText(r.name)
+                            << "had no row (OctoMX stopped while its row was removed, or its note was lost): its row is back";
+    }
     void runDelete(const PendingDelete &p)
     {
         if (stopped) return;   // [del-1] in pending-deletes.json for the next start
@@ -1585,8 +2623,9 @@ struct DownloadEngine::Private : public engine::EngineHost {
             submitDelete(p);   // [del-1]
             return;
         }
-        // the same torrent was taken up again by a download meanwhile: its files are that download's now
-        if (!p.torrentId.isEmpty() && findByTorrent(p.torrentId)) {
+        // the same torrent was taken up again by a download meanwhile: its files are that download's now. [del-611] into the
+        // same folder only
+        if (!p.torrentId.isEmpty() && takenAgain(QString(), p.torrentId, p.plan.kind == engine::DiskPlan::Kind::None ? QString() : p.plan.save)) {
             qCWarning(lcEngine) << "not deleting the data of" << p.id << ": the torrent is downloading again";
             lookAgain.remove(p.torrentId);
             saveDeletes();
@@ -1618,8 +2657,8 @@ struct DownloadEngine::Private : public engine::EngineHost {
         engine::DisposeJob job;
         job.id = p.id;
         job.name = p.name;
-        job.forGood = p.forGood;
-        job.direct = p.direct;
+        job.drive = p.drive;       // [del-611] another drive at the place: nothing is deleted
+        job.resumed = p.resumed;
         if (p.planned && !p.listed && p.whileWritten) {   // look and remove at once, the second look follows
             job.planned = true;
             job.plan = p.plan;
@@ -1644,6 +2683,10 @@ struct DownloadEngine::Private : public engine::EngineHost {
             job.limits.claims = claimsBesides(p.id);
             job.save = p.plan.kind == engine::DiskPlan::Kind::Torrent ? p.plan.save : QString();
             if (p.stamps.isEmpty()) job.paths.clear();   // nothing was looked at: nothing goes
+        } else {   // [del-611] a restart's own part file: only as it was, never another download's
+            job.stamps = p.stamps;
+            job.limits.claims = claimsBesides(p.id);
+            if (p.stamps.isEmpty()) job.paths.clear();
         }
         disposer.submit(job, q, [this, p](const engine::DisposeJob &, const engine::DisposeDone &done) { deleteDone(p, done); });
     }
@@ -1653,13 +2696,20 @@ struct DownloadEngine::Private : public engine::EngineHost {
         int i = 0;
         while (i < disposing.size() && !sameDelete(disposing.at(i), p)) ++i;
         if (i == disposing.size()) return;
-        if (!done.refused.isEmpty() || done.stopped) {
+        if (!done.refused.isEmpty() || done.stopped || done.away || done.folderGone) {
             deleteDone(p, done);
             return;
         }
         disposing.removeAt(i);
+        if (!done.unproven.isEmpty()) {   // [del-611] of an earlier session, on a drive that does not tell itself from others
+            keepUnproven(p, done.unproven);
+            saveDeletes();
+            updatePartials();
+            return;
+        }
         PendingDelete x = p;
         x.listed = true;
+        if (x.drive.isEmpty()) x.drive = done.drive;   // [del-611]
         x.paths = done.paths;
         x.pruneDirs = done.pruneDirs;
         x.stamps = done.stamps;
@@ -1673,46 +2723,151 @@ struct DownloadEngine::Private : public engine::EngineHost {
                 disposing.removeAt(i);
                 break;
             }
+        // [del-611] the folder is not there, or on another drive than when the delete was asked for: nothing was looked at.
+        // A delete of an earlier session (or given up for now) waits for a later start while the drive is away or another
+        // one is in its place, and ends when the folder was deleted (#47)
+        if ((done.away || done.folderGone) && (p.quiet || p.resumed)) {
+            if (done.folderGone) {
+                dropWaiting(p);
+                qCInfo(lcEngine) << "the delete of" << p.id << userText(p.name) << "of the last session ends: its folder is gone";
+                saveDeletes();
+                updatePartials();
+                return;
+            }
+            if (p.drive.isEmpty() && !done.otherDrive) {   // no drive noted: told apart by what is there
+                waitOrEnd({p});
+                return;
+            }
+            keepWaiting(p);
+            qCInfo(lcEngine) << "the delete of" << p.id << userText(p.name) << "of the last session waits:"
+                             << (done.otherDrive ? "another drive is at the place of its folder" : "its folder and its drive are not there");
+            return;
+        }
         if (!done.refused.isEmpty())   // [del2]
             qCWarning(lcEngine) << "not deleting the data of" << p.id << userText(p.name) << ": refused," << userText(done.refused);
         if (done.skipped > 0)
             qCInfo(lcEngine) << p.id << done.skipped << "paths not deleted: changed since they were looked at, or another download's";
         trash::Result r = done.result;
-        if (ctx.library && (!r.trashed.isEmpty() || !r.deleted.isEmpty())) ctx.library->forgetPaths(r.trashed + r.deleted);
-        r.trashed = p.trashedBefore + r.trashed;
+        if (ctx.library && !r.deleted.isEmpty()) ctx.library->forgetPaths(r.deleted);
         r.deleted = p.deletedBefore + r.deleted;
-        if (!r.failed.isEmpty() && p.planned && p.listed && !p.retried && !done.stopped) {   // [del2] whileWritten: the second look
-            // on Windows a file a moment still open (libtorrent's last handle, a virus scanner) cannot move: once more
-            qCInfo(lcEngine) << p.id << "files that could not go now, tried again in 2 s:" << r.failed.size();
-            PendingDelete again = p;
-            again.retried = true;
-            if (again.listed) again.paths = r.failed;   // [del2] only what failed, still as it was looked at
-            again.trashedBefore = r.trashed;
-            again.deletedBefore = r.deleted;
-            runSoon(again, 2000);
-            saveDeletes();
-            return;
+        // [del-611] a later try of this session found the drive gone or another one in its place: nothing deleted, tried
+        // again (then given up for now and at the next start, as a file in use)
+        if (done.away && p.planned && p.listed) {
+            for (const QString &x : p.paths) {
+                r.failed << x;
+                r.again << x;
+                r.errors << MX_TR("%1 was not deleted: its drive is not connected, or another drive is in its place")
+                                .arg(QDir::toNativeSeparators(x));
+            }
+        }
+        if (!done.unproven.isEmpty()) keepUnproven(p, done.unproven);   // [del-611]
+        // [del-611] what could not go and a later try may take (a file in use: libtorrent's last handle, a virus scanner,
+        // a program that reads it) is tried again after growing pauses, then at the next start; refused paths are not.
+        // A folder of the download that stays only because a name it held goes when another program's handle closes
+        // (Windows) is tried again quietly. [del2] whileWritten: the second look takes it (listed only)
+        const bool tries = p.planned && p.listed && !done.stopped;
+        if (!r.failed.isEmpty() && tries) {
+            QStringList again, againErrors, failedNow = p.failedBefore, errorsNow = p.errorsBefore;
+            for (int i = 0; i < r.failed.size(); ++i) {
+                const bool later = r.again.contains(r.failed.at(i));
+                (later ? again : failedNow) << r.failed.at(i);
+                (later ? againErrors : errorsNow) << r.errors.value(i);
+            }
+            if (!again.isEmpty()) {
+                PendingDelete next = p;
+                next.paths = again;   // [del2] only what failed, still as it was looked at
+                next.deletedBefore = r.deleted;
+                next.failedBefore = failedNow;
+                next.errorsBefore = errorsNow;
+                const int failedTries = p.tries + 1;
+                if (p.tries < tune.deleteRetryMs.size()) {
+                    const int pause = qMax(0, tune.deleteRetryMs.at(p.tries));
+                    next.tries = failedTries;
+                    qCWarning(lcEngine).noquote() << p.id << "try" << failedTries << "of its delete:" << again.size()
+                                                  << "paths could not go, tried again in" << QString::number(pause / 1000.0) << "s; first"
+                                                  << userText(again.first()) << ":" << userText(againErrors.first());
+                    runSoon(next, pause);
+                    saveDeletes();
+                    return;
+                }
+                // given up for now: tried again at the next start; hidden until then
+                next.tries = 0;
+                next.deletedBefore.clear();
+                next.failedBefore.clear();
+                next.errorsBefore.clear();
+                next.quiet = true;   // the user is told now; the next start ends it without a word
+                waiting << next;
+                qCWarning(lcEngine).noquote() << p.id << userText(p.name) << ":" << again.size() << "paths could not go in"
+                                              << failedTries << "tries, they stay hidden and are tried again at the next start; first"
+                                              << userText(again.first()) << ":" << userText(againErrors.first());
+                const QString more = MX_TR("OctoMX tries again at its next start and does not share them until then. Or close the "
+                                           "program that has them open and delete them yourself.");
+                for (QString &e : againErrors) e = e.isEmpty() ? more : e + QStringLiteral("\n\n") + more;
+                r.failed = failedNow + again;
+                r.errors = errorsNow + againErrors;
+            } else {
+                r.failed = failedNow;
+                r.errors = errorsNow;
+            }
+        } else if (p.planned && p.listed) {
+            r.failed = p.failedBefore + r.failed;
+            r.errors = p.errorsBefore + r.errors;
+        }
+        // [del-611] only folders left, held by names that go when another program closes its handle: quietly again
+        if (r.failed.isEmpty() && tries && !done.waitDirs.isEmpty()) {
+            if (p.tries < tune.deleteRetryMs.size()) {
+                PendingDelete next = p;
+                next.paths.clear();
+                next.pruneDirs = done.waitDirs;
+                next.deletedBefore = r.deleted;
+                next.tries = p.tries + 1;
+                next.dirsOnly = true;
+                next.quiet = true;   // nothing failed: the user is told now
+                qCInfo(lcEngine) << p.id << done.waitDirs.size() << "of its folders still hold names of what was deleted, removed later; first"
+                                 << userText(done.waitDirs.first());
+                runSoon(next, qMax(0, tune.deleteRetryMs.at(p.tries)));
+            } else {
+                qCInfo(lcEngine) << p.id << done.waitDirs.size() << "empty folders of it stay (names held by another program); first"
+                                 << userText(done.waitDirs.first());
+            }
         }
         saveDeletes();
-        updatePartials();   // what it removed is no longer hidden from the library (what stays is shared again)
+        forgetDeletedWithheld(p.id);   // [del-611] what went is not withheld any more; what stays is
+        updatePartials();   // what it removed is no longer hidden from the library (an incomplete file that stays: withheld)
         if (p.restart) {
             Download *n = byId.value(p.id);
             if (!n || !n->restartPending()) return;
+            const QStringList note = n->restartNote();
             n->setRestartPending(false);
-            restartNotice(n, Disposal{r.trashed, r.deleted, r.failed, r.errors});
+            if (note.size() == 2) {   // [ed3k-1] [del-611] what the size switch says
+                qCInfo(lcEngine).noquote() << p.id << note.at(1);
+                notice(n, note.at(0));
+            } else {
+                restartNotice(n, Disposal{r.deleted, r.failed, r.errors});
+            }
+            emitNow(n, true);
             requestRebalance();
             return;
         }
         // the log: counts, the folder and the first few paths (a torrent of a thousand files is one line, not a page)
-        const QStringList first = (r.trashed + r.deleted).mid(0, 3);
+        const QStringList first = r.deleted.mid(0, 3);
         const QStringList failedFirst = r.failed.mid(0, 3);
         const QStringList errorsFirst = r.errors.mid(0, 3);
-        qCInfo(lcEngine) << (p.again ? "looked again at the data of" : "deleted the data of") << p.id << userText(p.name) << "in"
-                         << userText(done.folder) << ":" << r.trashed.size() << "to the trash," << r.deleted.size() << "for good,"
-                         << done.pruned.size() << "empty folders removed," << r.failed.size() << "failed; first" << userText(first)
-                         << "failed" << userText(failedFirst) << errorsFirst << "(looked at in" << done.listMs << "ms, removed in"
-                         << done.disposeMs << "ms)";
-        if (!p.quiet) emit q->downloadFilesDeleted(p.id, p.name, r.trashed, r.deleted, r.failed, r.errors);
+        qCInfo(lcEngine) << (p.dirsOnly ? "removed the folders of" : p.again ? "looked again at the data of" : "deleted the data of") << p.id
+                         << userText(p.name) << "in" << userText(done.folder) << ":" << r.deleted.size() << "deleted," << done.skipped
+                         << "not taken (changed or another download's)," << done.pruned.size() << "empty folders removed," << r.failed.size()
+                         << "failed; first" << userText(first) << "failed" << userText(failedFirst) << userText(errorsFirst) << "(looked at in"
+                         << done.listMs << "ms, removed in" << done.disposeMs << "ms)";
+        // [del-611] the fallback came first and libtorrent may still hold what failed: the second look tells the outcome
+        // (it takes what this one could not), not this one
+        if (!p.quiet && p.whileWritten && !r.failed.isEmpty() && lookAgain.contains(p.torrentId)) {
+            PendingDelete &later = lookAgain[p.torrentId];
+            later.quiet = false;
+            later.deletedBefore = r.deleted;
+            qCInfo(lcEngine) << p.id << "the outcome is told after the second look";
+            return;
+        }
+        if (!p.quiet) emit q->downloadFilesDeleted(p.id, p.name, {}, r.deleted, r.failed, r.errors);   // [del-611] nothing to the trash
     }
     Download *findByTorrent(const QString &id) const
     {
@@ -1740,6 +2895,7 @@ struct DownloadEngine::Private : public engine::EngineHost {
                 lastKeptCheck = now;
                 pruneKept();
             }
+            if (now - lastRecordSweep > tune.recordSweepMs) sweepRecords();   // [del-611]
             if (now - lastDiskCheck > 10000) {
                 lastDiskCheck = now;
                 checkDiskSpace();
@@ -1854,9 +3010,11 @@ struct DownloadEngine::Private : public engine::EngineHost {
         QSet<QString> busy;
         const bool on = !ctx.settings || ctx.settings->b(keys::library::ShareIncomplete);
         HashGate::Load load = HashGate::Load::None;   // [hash-1] hashing the shares gives way
+        QStringList places;   // [net-611]
         for (Download *d : std::as_const(list)) {
             // [up-1] files a running download writes are never hashed or shared as complete files
             for (const QString &p : d->busyPaths()) busy.insert(p);
+            if (const QString mp = d->movePlace(); !mp.isEmpty()) places << mp;
             if (d->checksDisk()) load = HashGate::Load::Check;
             else if (load == HashGate::Load::None && d->receivesData()) load = HashGate::Load::Downloads;
             if (!on) continue;
@@ -1872,6 +3030,7 @@ struct DownloadEngine::Private : public engine::EngineHost {
             for (const engine::Range &r : v.verified.ranges()) e.have << qMakePair(r.first, r.second);
             e.ed2kParts = v.ed2kParts;
             e.btFile = v.btFile;
+            e.netsOff = d->folderNetsOff();   // [net-611] the folder it is downloaded into decides, not its part file's
             if (e.btFile >= 0) e.hashes.btFileIndex = -1;   // the torrent is this one file
             l << e;
         }
@@ -1880,19 +3039,29 @@ struct DownloadEngine::Private : public engine::EngineHost {
             *partials = l;
         }
         if (ctx.library) ctx.library->setEngineLoad(load);
+        if (started && !stopped && places != movePlaces) {   // [net-611] for the next start (not as the list goes at the end)
+            movePlaces = places;
+            saveWithheld();
+        }
         // [hot-603b] incomplete files of torrents whose row went (looked at again every minute: changed or gone, forgotten)
         if (!withheld.isEmpty()) {
+            settleWithheld();   // [del-611] a download took a torrent again: at once, not at the next look
             const qint64 now = QDateTime::currentMSecsSinceEpoch();
-            if (now - lastWithheldCheck >= 60000) {
+            if (now - lastWithheldCheck >= tune.withheldCheckMs) {
                 lastWithheldCheck = now;
+                stampLeftTorrents();   // [del-611]
                 checkWithheld(busy);
             }
             for (auto it = withheld.cbegin(); it != withheld.cend(); ++it) busy.insert(it.key());
         }
-        deleteBusy(busy);   // [del-1]
-        if (ctx.library && busy != lastBusy) {
+        endTakenWaiting();   // [del-611]
+        QSet<QString> deleting;   // [del-611] what a delete is to take: a read of it stops (a download's file is read to its end)
+        deleteBusy(deleting);   // [del-1]
+        busy.unite(deleting);
+        if (ctx.library && (busy != lastBusy || deleting != lastDeleting)) {
             lastBusy = busy;
-            ctx.library->setBusyPaths(busy);
+            lastDeleting = deleting;
+            ctx.library->setBusyPaths(busy, deleting);
         }
     }
     void installPartialProvider()
@@ -1912,6 +3081,7 @@ struct DownloadEngine::Private : public engine::EngineHost {
                         out->hashes = e.hashes;
                         out->hashed = true;
                         out->type = mediaTypeForFileName(e.name);
+                        out->netsOff = e.netsOff;   // [net-611]
                     }
                     return true;
                 }
@@ -1949,6 +3119,7 @@ struct DownloadEngine::Private : public engine::EngineHost {
                     f.hashes = e.hashes;
                     f.hashed = true;
                     f.type = mediaTypeForFileName(e.name);
+                    f.netsOff = e.netsOff;   // [net-611]
                     out << f;
                 }
                 return out;
@@ -2063,6 +3234,10 @@ struct DownloadEngine::Private : public engine::EngineHost {
                 for (Download *d : std::as_const(list)) if (d->awaitsHashOf(p)) d->onFileHashed(f);
                 if (pendingSeeds.contains(p)) linkSeed(p);
             });
+            // [net-611] a network switched off for a folder: what downloads into it is no longer served there, at once
+            QObject::connect(ctx.library, &LibraryService::folderNetsChanged, q, [this] {
+                if (!stopped) updatePartials();
+            });
         }
     }
 };
@@ -2111,7 +3286,23 @@ DownloadEngine::~DownloadEngine()
     d->list.clear();
     // removed downloads still waiting for deleteLater: destroy them while the pool exists
     qDeleteAll(findChildren<Download *>(Qt::FindDirectChildrenOnly));
+    *d->sampleStop = true;
     d->threadPool.waitForDone(2000);
+}
+
+// [net-611] before Library::start(): the paths (as busy paths, the library leaves them alone) and the identities (under
+// another name) of the withheld files. The engine's first look at the list (updatePartials) gives them again with the
+// spellings of the shared folders, which the library knows only once it has started
+void DownloadEngine::holdForLibrary()
+{
+    if (d->started || !d->ctx.library) return;
+    d->loadWithheld();
+    QSet<QString> paths;
+    for (auto it = d->withheld.cbegin(); it != d->withheld.cend(); ++it) paths.insert(it.key());
+    for (const QString &p : std::as_const(d->movePlaces)) paths.insert(p);   // a move that runs, or that a stop cut
+    if (!paths.isEmpty()) d->ctx.library->setBusyPaths(paths);
+    qCInfo(lcEngine) << "withheld incomplete files given to the library before it starts:" << d->withheld.size() << "files,"
+                     << d->movePlaces.size() << "places of moves";
 }
 
 void DownloadEngine::setTuning(const engine::Tuning &t) { d->tune = t; }
@@ -2124,7 +3315,7 @@ void DownloadEngine::start()
     d->started = true;
     QDir().mkpath(d->incompleteDir());
     // [dl-1] preview links / copies of the last session (one still open in a player stays)
-    QDir(engine::Download::previewDirOf(d->incompleteDir())).removeRecursively();
+    engine::Download::cleanPreviews(d->incompleteDir());   // [del-611] only what OctoMX made there, never by a folder's name
     d->uploadTotals->load();   // [ui-l]
     d->connectPlugins();
     if (d->ctx.torrents) {   // [iss-12] the names of a torrent's files are decided with the rows and the library
@@ -2147,6 +3338,9 @@ void DownloadEngine::start()
     }
     if (d->daoPtr) {
         const QList<DownloadRecord> recs = d->daoPtr->all();
+        // [freeze-611] the sources of every row in one query (one query per row before); a restore below writes only
+        // the sources of its own row, after they were read
+        const QHash<QString, QList<SourceRecord>> sources = d->daoPtr->allSources();
         for (DownloadRecord r : recs) {
             if (r.id.isEmpty()) continue;
             d->joinKept(r);   // [slsk-1]
@@ -2158,11 +3352,26 @@ void DownloadEngine::start()
             // [ask-files] one that waits for the choice of its files has no data: nothing to check
             if (d->uncleanStart && !x->isFinished() && !x->holdsForChoice()) x->setCheckFirst(true);   // one with nothing to check is cleared at once
             QList<SearchSource> srcs;
-            for (const SourceRecord &s : d->daoPtr->sources(r.id)) srcs << s.source;
+            for (const SourceRecord &s : sources.value(r.id)) srcs << s.source;
             x->addSources(srcs, nullptr, true);
         }
     }
-    for (Download *x : std::as_const(d->list)) x->removeStaleParts();   // [slsk-1] when every one knows its file
+    {   // [slsk-1] when every one knows its file. [freeze-611] The folder is listed once (one listing per download took
+        // 2.5 s of the start with 5,000 rows): the files that end in .part, by the id they would belong to (<id>.part,
+        // <id>-<8 hex digits>.part); each download keeps its own rule (Download::ownPartFile) of what goes
+        QHash<QString, QFileInfoList> byId;
+        const QFileInfoList parts = QDir(d->incompleteDir()).entryInfoList({QStringLiteral("*.part")}, QDir::Files);
+        for (const QFileInfo &fi : parts) {
+            const QString n = fi.fileName();
+            if (!n.endsWith(QLatin1String(".part"))) continue;   // (the listing ignores case, the rule does not)
+            byId[n.chopped(5)] << fi;
+            if (n.size() > 14 && n.at(n.size() - 14) == QLatin1Char('-')) byId[n.left(n.size() - 14)] << fi;
+        }
+        for (Download *x : std::as_const(d->list)) {
+            const auto it = byId.constFind(x->id());
+            if (it != byId.constEnd()) x->removeStaleParts(it.value());
+        }
+    }
     // [safe-1] markers of moves to the target folder whose download is gone (finished ones are
     // cleared by resolveInterruptedMove)
     // [iss-12] only a file that is provably one of these markers ("<target>\n<its temporary copy>\n"): the
@@ -2201,7 +3410,18 @@ void DownloadEngine::start()
         QStringList prune;
         const DownloadDiskInfo di = x->diskInfo(&prune);
         const QString tid = x->torrentId();
-        const Private::PendingDelete p = Private::restartDelete(x->id(), x->record().name, tid, di.paths, prune, !di.trash);
+        Private::PendingDelete p = Private::restartDelete(x->id(), x->record().name, tid, di.paths, prune);
+        if (x->restartFrom610()) {   // [del-611] 6.10 promised the trash for its old data: it stays, the download takes it up
+            qCWarning(lcEngine) << x->id() << userText(x->record().name)
+                                << ": a restart of 6.10 that was to move the old data to the trash, which OctoMX no longer uses: the data stays";
+            p.paths.clear();
+            p.pruneDirs.clear();
+        } else {   // [del-611] the one way every delete goes: looked at now with the other downloads' claims, stamped
+            p.planned = true;
+            p.plan = x->diskPlan();
+            p.at = engine::nowMs();
+            p.drive = Private::driveOf(p.plan);
+        }
         if (d->ctx.torrents && !tid.isEmpty() && d->ctx.torrents->torrents().contains(tid)) {
             d->removingTorrents.insert(tid);
             d->ctx.torrents->removeTorrent(tid, false);
@@ -2212,6 +3432,8 @@ void DownloadEngine::start()
         }
     }
     d->resumeDeletes();   // [del-1] deletes the last session did not finish
+    d->reconcileTorrents();   // [seed-611] every torrent of the backend has its row, its note or leaves
+    QTimer::singleShot(0, this, [this] { d->sweepRecords(); });   // [del-611] the records of files that went (6.10's too)
     // [safe-1] torrents to be checked are paused in the backend until their check (nothing of them is
     // sent to peers before it); the check runs a paused torrent and pauses it again
     if (TorrentBackend *be = d->ctx.torrents)
@@ -2293,6 +3515,7 @@ QString DownloadEngine::runningMarkPath(const QString &profileDir)
     return profileDir.isEmpty() ? QString() : QDir(profileDir).filePath(QStringLiteral("octomx.running"));
 }
 
+
 void DownloadEngine::shutdown()
 {
     if (d->stopped) return;
@@ -2356,16 +3579,31 @@ QList<TransferInfo> DownloadEngine::downloadsBrief() const
     return out;
 }
 
-QHash<QString, FileTraffic> DownloadEngine::fileTraffic() const   // [ui-l]
+QList<engine::TrafficRow> DownloadEngine::trafficRows(bool refsOnly) const   // [ui-l] [audit-611]
 {
     QList<engine::TrafficRow> rows;
     rows.reserve(d->list.size());
     for (Download *x : d->list) {
-        engine::TrafficRow r{x->briefInfo(), {}};
+        engine::TrafficRow r;
+        if (refsOnly) {   // the profile sweep: what refers to files (briefInfo of 5,000 rows holds the thread 80 ms)
+            r.info.id = x->record().id;
+            r.info.hashes = x->hashes();
+            r.info.isBundle = x->record().isBundle;
+            r.info.savePath = x->record().savePath;
+        } else {
+            r.info = x->briefInfo();
+        }
         if (!x->torrentId().isEmpty()) r.torrents << x->torrentId();
         rows << r;
     }
-    return engine::fileTraffic(rows, uploads(), d->ctx.torrents, *d->uploadTotals);
+    return rows;
+}
+
+engine::UploadTotals *DownloadEngine::uploadTotals() const { return d->uploadTotals.get(); }   // [audit-611]
+
+QHash<QString, FileTraffic> DownloadEngine::fileTraffic() const   // [ui-l]
+{
+    return engine::fileTraffic(trafficRows(), uploads(), d->ctx.torrents, *d->uploadTotals);
 }
 
 // [iss-3] what the user chose in a menu is reported at once (emitNow, before the call returns): the
@@ -2825,9 +4063,9 @@ void DownloadEngine::resumeAll()
 void DownloadEngine::cancel(const QString &id, bool deleteData)
 {
     // the earlier meaning: deleteData drops the partial data of an unfinished download; a finished
-    // file always stayed. [ui-j] the data goes to the trash where there is one
+    // file always stayed. [del-611] deleted for good (nothing goes to the trash any more)
     if (Download *x = d->byId.value(id))
-        d->removeDownload(x, deleteData && !x->isFinished() ? FileRemoval::TrashOrDelete : FileRemoval::Keep, true);
+        d->removeDownload(x, deleteData && !x->isFinished() ? FileRemoval::Delete : FileRemoval::Keep, true);
 }
 
 // [ui-j]
@@ -2835,6 +4073,58 @@ DownloadDiskInfo DownloadEngine::diskInfo(const QString &id) const
 {
     if (Download *x = d->byId.value(id)) return x->diskInfo();
     return {};
+}
+
+// [del-611] the plans are taken here (from what the downloads know, no look at the disk); the look runs on the global
+// thread pool, the answer comes back through a watcher that is a child of context (gone with it: no call)
+void DownloadEngine::diskInfoLater(const QStringList &ids, QObject *context, std::function<void(const QList<DownloadDiskInfo> &)> done)
+{
+    QList<std::optional<engine::DiskPlan>> plans;
+    for (const QString &id : ids) {
+        if (Download *x = d->byId.value(id)) plans << x->diskPlan();
+        else plans << std::nullopt;
+    }
+    // [del-611] what another download claims stays (its delete would not take it): not counted. One pass for all the
+    // chosen ones (they go together)
+    engine::ListLimits limits;
+    {
+        const QSet<QString> chosen(ids.cbegin(), ids.cend());
+        for (Download *x : std::as_const(d->list)) {
+            if (chosen.contains(x->id())) continue;
+            const engine::DiskPlan pl = x->diskPlan();
+            limits.claims << pl.busy;
+            if (pl.kind == engine::DiskPlan::Kind::Torrent) {
+                const QDir dir(pl.save);
+                for (const QString &rel : pl.files)
+                    if (engine::safeRelative(rel)) limits.claims << QDir::cleanPath(dir.absoluteFilePath(rel));
+                if (!pl.parts.isEmpty()) limits.claims << pl.parts;
+            } else if (!pl.path.isEmpty()) {
+                limits.claims << pl.path;
+            }
+        }
+        for (const Private::KeptDownload &k : std::as_const(d->kept)) limits.claims << k.paths;
+        for (auto it = d->withheld.cbegin(); it != d->withheld.cend(); ++it)
+            if (!chosen.contains(it->owner)) limits.claims << it.key();
+    }
+    auto *w = new QFutureWatcher<QList<DownloadDiskInfo>>(context);
+    QObject::connect(w, &QFutureWatcherBase::finished, w, [w, done = std::move(done)] {
+        const QList<DownloadDiskInfo> out = w->result();
+        w->deleteLater();
+        done(out);
+    });
+    w->setFuture(QtConcurrent::run([plans, limits] {
+        QList<DownloadDiskInfo> out;
+        for (const std::optional<engine::DiskPlan> &pl : plans) {
+            if (!pl) {
+                out << DownloadDiskInfo{};
+                continue;
+            }
+            DownloadDiskInfo di = engine::listDisk(*pl, nullptr, engine::ListMode::Full, limits);
+            if (!di.kept.isEmpty()) di.keptWhy = Download::keptWhy(*pl);
+            out << di;
+        }
+        return out;
+    }));
 }
 
 void DownloadEngine::removeDownload(const QString &id, FileRemoval mode)

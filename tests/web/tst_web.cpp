@@ -1187,6 +1187,18 @@ private slots:
             QVERIFY(!p2.backend(QStringLiteral("rss"))->isEnabled());
             QVERIFY(p2.backend(QStringLiteral("json"))->isEnabled());
         }
+        // [audit-611] the on/off of a provider no definition names any more goes; the others stay
+        {
+            QVariantMap m = settings.value(wkeys::ProviderEnabled).toMap();
+            m.insert(QStringLiteral("gone-provider"), false);
+            settings.setValue(wkeys::ProviderEnabled, m);
+            WebSearchPlugin p3;
+            p3.setBuiltinProviders(defs);
+            p3.init(ctx);
+            const QVariantMap after = settings.value(wkeys::ProviderEnabled).toMap();
+            QVERIFY(!after.contains(QStringLiteral("gone-provider")));
+            QCOMPARE(after.value(QStringLiteral("rss")).toBool(), false);
+        }
         plugin.connectServer(QStringLiteral("rss"));
         QVERIFY(plugin.backend(QStringLiteral("rss"))->isEnabled());
 

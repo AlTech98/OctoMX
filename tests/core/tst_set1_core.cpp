@@ -142,6 +142,9 @@ private slots:
         writeFile(share + QStringLiteral("/skip.part"), QByteArray(4100, 'p'));            // default pattern *.part
         writeFile(share + QStringLiteral("/Thumbs.db"), QByteArray(4200, 't'));            // default pattern
         writeFile(share + QStringLiteral("/.dotfile.mp3"), QByteArray(4300, 'd'));         // hidden
+        // [frag-611] OctoMX's own work files: a file a drop set aside, the copy of a durable write (never shared)
+        writeFile(share + QStringLiteral("/.aside.mp3.octomx-1a2b3c4d"), QByteArray(4350, 'a'));
+        writeFile(share + QStringLiteral("/.setting.mp3.octomx-copy"), QByteArray(4360, 'w'));
         writeFile(share + QStringLiteral("/.hiddendir/inner.mp3"), QByteArray(4400, 'i')); // in a hidden folder
         writeFile(share + QStringLiteral("/private/confid.mp3"), QByteArray(4500, 's'));   // unshared folder
         writeFile(share + QStringLiteral("/prog.exe"), QByteArray(4600, 'e'));             // Software (unticked)
@@ -179,6 +182,14 @@ private slots:
         settings.setValue(keys::library::ShareUnlistedTypes, true);
         QVERIFY(lib->waitIdle(30000));
         QVERIFY(names(lib->sharedFiles()).contains(QStringLiteral("notes.xyz")));
+        // [frag-611] the work files: not with hidden files and every type shared either
+        settings.setValue(keys::library::ShareHidden, true);
+        QVERIFY(lib->waitIdle(30000));
+        QVERIFY(names(lib->sharedFiles()).contains(QStringLiteral(".dotfile.mp3")));
+        QVERIFY2(!names(lib->sharedFiles()).contains(QStringLiteral(".aside.mp3.octomx-1a2b3c4d")), "a file a drop set aside is shared");
+        QVERIFY2(!names(lib->sharedFiles()).contains(QStringLiteral(".setting.mp3.octomx-copy")), "the copy of a durable write is shared");
+        settings.setValue(keys::library::ShareHidden, false);
+        QVERIFY(lib->waitIdle(30000));
         QVERIFY(!names(lib->sharedFiles()).contains(QStringLiteral("prog.exe")));   // Software stays unticked
         settings.setValue(keys::library::ShareUnlistedTypes, false);
         QVERIFY(lib->waitIdle(30000));
@@ -633,6 +644,7 @@ private slots:
         lines("m-info");
         s->setValue(keys::misc::LogLevel, QStringLiteral("debug"));
         lines("m-debug");
+        flushLog();   // [freeze-611] the log's thread writes them
         const QString log = readAll(path);
         QVERIFY(!log.contains(QStringLiteral("m-warn debug")) && !log.contains(QStringLiteral("m-warn info")));
         QVERIFY(log.contains(QStringLiteral("m-warn warning")));
@@ -645,6 +657,7 @@ private slots:
         s->setValue(keys::misc::LogMaxSizeMB, 1);
         const QByteArray filler(1000, 'z');
         for (int i = 0; i < 4500; ++i) qCInfo(lcCore, "fill %d %s", i, filler.constData());
+        flushLog();
         const QString base = profile + QStringLiteral("/logs/octomx");
         QVERIFY(QFileInfo(path).size() <= 1 * MB + 2000);
         QVERIFY(QFile::exists(base + QStringLiteral(".1.log")));

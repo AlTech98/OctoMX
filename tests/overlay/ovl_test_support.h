@@ -40,6 +40,8 @@ inline QString freshDir(const QString &tag)
 class TestLibrary : public mx::LibraryAccess {
 public:
     QList<mx::SharedFile> files;
+    QList<QByteArray> offHereSha1;   // [net-611] content whose every copy lies in a folder switched off for this network
+    bool offHere(const mx::FileHashes &h) const override { return !h.sha1.isEmpty() && offHereSha1.contains(h.sha1); }
     QList<mx::SharedFile> sharedFiles() const override { return files; }
     bool findByHash(const mx::FileHashes &h, mx::SharedFile *out) const override
     {

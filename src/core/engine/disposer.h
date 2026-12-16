@@ -4,10 +4,13 @@
 // A delete is decided on the main thread (Download::diskPlan(): what the download is, without a look at the disk) and
 // done here once its files are free: what is on the disk is looked at then (listDisk(), the rules of
 // Download::diskInfo()), not at the click, so a file libtorrent made after the click (its last writes when the torrent
-// stops) goes too. The trash moves and the folders left empty go on the same thread, one delete after the other in the
-// order they were asked for; the outcome comes back on the main thread.
+// stops) goes too. The deletes and the folders left empty go on the same thread, one delete after the other in the
+// order they were asked for; the outcome comes back on the main thread. [del-611] Every delete is for good, file by file
+// (each only as it was looked at), then the download's own folders that are empty; nothing goes to the trash.
 #pragma once
 
+#include "mx/file_identity.h"
+#include "mx/file_fate.h"   // [del-611]
 #include <QtCore/QHash>
 #include <QtCore/QStringList>
 #include <QtCore/QThreadPool>
@@ -57,7 +60,28 @@ struct FileStamp {
     qint64 mtimeMs = 0;
     bool link = false;     // a symbolic link at the file's path (the link goes, never its target)
     QString target;        // link: where it points
-    bool operator==(const FileStamp &o) const { return size == o.size && mtimeMs == o.mtimeMs && link == o.link && target == o.target; }
+    // [del-611] which file it is (volume, file ID or inode, birth time; a plain file only), compared once more on the
+    // handle or right before the delete (trash::Expect)
+    mx::FileIdentity id;
+    bool fresh = false;    // taken in this session (not read back from pending-deletes.json)
+    // the same size, time and kind; and the same file where its identity was noted (the birth time is compared by
+    // trash::removeFile, not here: wine changes it with every write)
+    bool operator==(const FileStamp &o) const
+    {
+        return size == o.size && mtimeMs == o.mtimeMs && link == o.link && target == o.target
+               && id.known == o.id.known && (!id.known || (id.volume == o.id.volume && id.id == o.id.id));
+    }
+    // [del-611] its identity tells this file from any other one, also over a restart: a birth time on Linux and macOS (an
+    // inode number is used again; ext4, btrfs, XFS, APFS give one), the file ID on Windows. Without it a file is deleted
+    // only on a stamp of this session (the same inode, size and time)
+    bool proves() const
+    {
+#ifdef Q_OS_WIN
+        return id.known;
+#else
+        return id.known && id.birth != 0;
+#endif
+    }
 };
 using Stamps = QHash<QString, FileStamp>;
 FileStamp stampOf(const QString &path);
@@ -78,18 +102,27 @@ constexpr qint64 kWriteAllowanceMs = 5000;
 bool safeRelative(const QString &rel);
 // [del2] empty when every path of the plan is safe; else why the whole plan is refused (nothing is deleted)
 QString planProblem(const DiskPlan &plan);
+// [del-611] what became of a path in a record that has no drive noted (6.10 wrote none; mx::fileFate() answers Away for
+// such a record): Deleted only where it is certain, everything else Away. Deleted: its folder is there (and can be
+// looked into); or the nearest folder above it that is there is not empty, can be looked into, is on the drive of
+// `home` (the profile's folder: the system's drive where the user did not choose another) and is not a place drives
+// are mounted at (/media, /media/<user>, /mnt, /run/media/<user>, /Volumes). A folder link on the way whose target is not
+// there: Away. Same when it is there. Any thread (a drive that is away may make it slow).
+// `restricts`: the record keeps files from being offered (withheld files, a delete that hides its paths): its folder
+// being there counts only on the drive of `home` too (on Windows another stick can get the same letter and hold a
+// folder of the same name: the record would end, and the first stick's incomplete file be offered when it is back)
+mx::FileFate fateWithoutNote(const QString &path, const QString &home, bool restricts);
 // [del2] the same key for the same path (cleaned, '/', case folded on Windows)
 QString pathKey(const QString &path);
 
-// What is on the disk by a plan: the files the download made (paths, its top folder as one when that folder holds
-// nothing else), the files that stay (kept) and, in pruneDirs, the folders of the torrent to remove afterwards when
+// What is on the disk by a plan: the files the download made (paths; [del-611] never a folder), the files that stay (kept) and, in pruneDirs, the folders of the torrent to remove afterwards when
 // they are then empty (longest first). Any thread. [del2] Nothing when planProblem(); never a file below a symbolic link
 // or junction between the save folder and it, never a folder at a file's path, nothing `limits` excludes; stamps (may
 // be null) gets what each path was (every file inside a folder that goes as one).
 enum class ListMode {
-    Full,       // everything, with di.trash (whether every path can go to the trash)
+    Full,       // everything (di.bytes: what the files take on the disk)
     KeptOnly,   // only what stays (kept, keptWhy, inPlaceFile): a look at those files and nothing else
-    Dispose     // paths and pruneDirs for the delete itself (no di.trash)
+    Dispose     // paths and pruneDirs for the delete itself
 };
 DownloadDiskInfo listDisk(const DiskPlan &plan, QStringList *pruneDirs = nullptr, ListMode mode = ListMode::Full,
                           const ListLimits &limits = {}, Stamps *stamps = nullptr);
@@ -105,6 +138,8 @@ struct ContentPart {
     qint64 offset = 0, length = 0;
     QByteArray sha1;               // 20 bytes: the piece's v1 hash
     QByteArray bytes;              // or the expected bytes
+    bool written = false;          // [frag-611] blocks libtorrent wrote of a piece it does not have: not read; they count
+                                   // only for a file whose origin is known and still the same (else: not known, it stays)
 };
 struct ContentRule {
     qint64 maxSize = -1;
@@ -114,6 +149,13 @@ struct ContentRule {
     bool identity = false;
     quint64 dev = 0, ino = 0;
     qint64 size = -1, mtimeNs = 0, ctimeNs = 0, takenMs = 0;
+    // [frag-611] the identity the file had when libtorrent had made it (none: an older row, a file on the disk before);
+    // origin.changed: the change time of libtorrent's last write that the worker noted (0: none noted)
+    mx::FileIdentity origin;
+    // [frag-611] set by deleteByContent on the open file, not by the caller: 1 its change time is
+    // origin.changed (nobody wrote since libtorrent), 2 another one (also an earlier one: a clock that was set back),
+    // 0 not known. Blocks libtorrent wrote count only with 1
+    int changeSince = 0;   // [frag-611] 3: the file system keeps no real change time (mx::FileIdentity::ctimeTrusted)
 };
 bool takeIdentity(const QString &path, ContentRule *rule);
 // what the content check found (tests and the log)
@@ -128,8 +170,6 @@ struct DisposeJob {
     bool planned = false;          // true: the paths come from listDisk(plan) when the job runs
     DiskPlan plan;
     QStringList paths, pruneDirs;  // !planned: these paths, then these folders when empty
-    bool forGood = false;          // where there is no trash: deleted for good (the question said so)
-    bool direct = false;           // FileRemoval::Delete: for good, never to the trash
     // [del2]
     bool listOnly = false;         // planned: only the look (paths, pruneDirs, stamps in the outcome), nothing removed
     ListLimits limits;             // planned: for the look; both: claims are never taken
@@ -137,6 +177,12 @@ struct DisposeJob {
                                    // every file in it), else what still is goes one by one
     QString save;                  // !planned with stamps: every path strictly below this folder (empty: not checked)
     QHash<QString, ContentRule> content;   // [after2] not empty: every path goes only by deleteByContent (needs save)
+    // [del-611] the drive the download's folder was on when the delete was asked for (mx::storageRootOf): another drive
+    // at that place now, or none, and nothing is looked at or deleted (DisposeDone::away)
+    QString drive;
+    // [del-611] a delete of an earlier session that is looked at now: without a drive that tells itself from any other
+    // (no identity: a network share, a file system without one) nothing of it is deleted (DisposeDone::unproven)
+    bool resumed = false;
 };
 
 struct DisposeDone {
@@ -144,8 +190,19 @@ struct DisposeDone {
     QString folder;                // where the download's data was
     int listed = 0;                // paths the job was to remove
     QStringList pruned;            // folders removed because they were empty
+    QStringList waitDirs;          // [del-611] own folders that hold only names of what this job deleted (Windows: a handle
+                                   // elsewhere keeps a name until it closes): a later try removes them
     qint64 listMs = 0, disposeMs = 0;
     bool stopped = false;          // stop() came first: not everything was looked at
+    // [del-611] nothing looked at, nothing removed:
+    bool away = false;             // the folder of the data is not there (a drive taken out, a share not reachable; with
+                                   // no drive noted also deleted: the caller tells), or another drive is at its place
+    bool otherDrive = false;       // away: the folder is there, on another drive than the one noted
+    bool folderGone = false;       // the folder is not there and the noted drive is (mx::fileFate: Deleted)
+    QString drive;                 // [del-611] the drive of the folder now (noted by a look for the entry)
+    QStringList unproven;          // [del-611] not deleted: a stamp of an earlier session that does not tell which file
+                                   // it was (FileStamp::proves), or everything a resumed look found on a drive without
+                                   // an identity
     // [del2]
     QString refused;               // the plan was refused (planProblem): nothing looked at, nothing removed
     QStringList paths, pruneDirs;  // listOnly: what the look found
@@ -155,7 +212,7 @@ struct DisposeDone {
     QStringList keptWhy;
 };
 
-// One delete: the look at the disk (planned jobs), the moves to the trash or the deletes, the empty folders. Any
+// One delete: the look at the disk (planned jobs), the deletes, the empty folders. Any
 // thread; `stop` (may be null) ends it after the path it is at.
 DisposeDone runDispose(const DisposeJob &job, const std::atomic<bool> *stop = nullptr);
 

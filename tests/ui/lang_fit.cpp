@@ -24,6 +24,8 @@
 //            allows (applyUiScale), as in the program. "1280x800 at 150 %" is a laptop the fit run under wine found
 // --taller-boxes <px>  [lang-5] every check box and radio button that many pixels taller: macOS measures their rows
 //            20 px where Linux has 18, so 2 finds on Linux the windows whose height holds only by a few pixels
+// --theme <id>  [net-611] the theme of the run (classic, classic-light, modern-dark, modern-light; default: the
+//            profile's, classic)
 // --outline  [mac-fit] the font drawn as macOS draws it: its outlines without hinting at 100 % too (Linux and
 //            Windows use its 11-px bitmaps there)
 // --markup   [lang-1, iss-13] every translation of the run is replaced by markup ("<img src=...>", "<a href=...>",
@@ -98,6 +100,7 @@
 #include "ui/main_window.h"
 #include "ui/pages/page.h"
 #include "ui/pages/search_page.h"
+#include "ui/pages/shared_nets.h"
 #include "ui/pages/shared_page.h"
 #include "ui/models/roles.h"
 #include "ui/models/shared_model.h"
@@ -626,6 +629,37 @@ TransferInfo firstDownload(Core *core)
     return l.isEmpty() ? TransferInfo() : l.first();
 }
 
+// [net-611] networks switched off for a folder: the folder's menu with its Networks sub menu (a network ticked and
+// one not), the Path column's mark, and the question before the folder leaves Shared Files
+void inspectFolderNets(Core *core, MainWindow *mw)
+{
+    mw->showPage(QStringLiteral("shared"));
+    settle(60);
+    auto *sp = qobject_cast<SharedPage *>(mw->page(QStringLiteral("shared")));
+    if (!sp)
+        return;
+    MxListView *l = sp->list();
+    if (l->visibleRowCount() == 0)
+        return;
+    const QModelIndex row = l->visibleRow(l->visibleRowCount() > 1 ? 1 : 0);   // (row 0: the downloads folder)
+    const QString key = sp->model()->folderKey(l->mapToSource(row));
+    if (key.isEmpty())
+        return;
+    inspect(mw, QStringLiteral("main-shared-netsoff"));
+    inspectRowMenu(l, row, QStringLiteral("main-shared-netsoff.menu-row"));
+    SharedNets::s_askHook = [](QMessageBox &b) {
+        b.show();
+        settle(80);
+        inspect(&b, QStringLiteral("dlg-shared-leave"));
+        return false;
+    };
+    QStringList roots;
+    for (const SharedFolder &f : core->library()->folders())
+        roots << f.path;
+    SharedNets::confirmLeaving(mw, core->library(), roots);
+    SharedNets::s_askHook = nullptr;
+}
+
 void runAll(Core *core, MainWindow *mw)
 {
     // ---- main window: every page and its sub-tabs, the Hotlist pane, the lists' menus
@@ -674,6 +708,7 @@ void runAll(Core *core, MainWindow *mw)
     inspectInsideMenus(core, mw);   // [bundle-1]
     inspectEd3k(core, mw);          // [lang-4]
     inspectPublished(core, mw);     // [pubview]
+    inspectFolderNets(core, mw);    // [net-611]
     picturesOfTheColumn();          // [pubview] part 3, only with MX_PUBVIEW_PICTURES
 
     // ---- the menus of the window
@@ -850,6 +885,15 @@ void runAll(Core *core, MainWindow *mw)
         dialog(new RemoveDownloadDialog(items, mw), QStringLiteral("dlg-remove-download"));
         items << it;
         dialog(new RemoveDownloadDialog(items, mw), QStringLiteral("dlg-remove-downloads"));
+        // [seed-611] a finished torrent: the keep line says that it keeps seeding
+        it.disk.finished = true;
+        it.disk.torrent = true;
+        it.disk.bytes = it.disk.total;
+        it.disk.paths = {QDir::temp().filePath(QStringLiteral("big_buck_bunny_720p.mkv"))};
+        items = {it};
+        dialog(new RemoveDownloadDialog(items, mw), QStringLiteral("dlg-remove-download-torrent"));
+        items << it;
+        dialog(new RemoveDownloadDialog(items, mw), QStringLiteral("dlg-remove-downloads-torrent"));
     }
     {
         DeleteTexts dt;
@@ -955,7 +999,8 @@ int main(int argc, char **argv)
                                      QStringLiteral("px"), QStringLiteral("0"));
     const QCommandLineOption oWider(QStringLiteral("wider"), QStringLiteral("glyph width in percent"), QStringLiteral("pct"), QStringLiteral("100"));
     const QCommandLineOption oScreen(QStringLiteral("screen"), QStringLiteral("screen size"), QStringLiteral("WxH"), QStringLiteral("2560x1600"));
-    cl.addOptions({oLang, oScale, oShots, oReport, oStrict, oOnly, oStrictU, oKnown, oMarkup, oWider, oOutline, oScreen, oTaller});
+    const QCommandLineOption oTheme(QStringLiteral("theme"), QStringLiteral("theme id"), QStringLiteral("id"));
+    cl.addOptions({oLang, oScale, oShots, oReport, oStrict, oOnly, oStrictU, oKnown, oMarkup, oWider, oOutline, oScreen, oTaller, oTheme});
     cl.parse(rawArgs);
     g.lang = cl.value(oLang);
     g.scale = cl.value(oScale).toInt();
@@ -1010,6 +1055,8 @@ int main(int argc, char **argv)
     MockOptions o;
     o.frozen = true;
     Core *core = createMockCoreWithOptions(profile, o);
+    if (cl.isSet(oTheme))   // [net-611] before the colours are attached
+        core->settings()->setValue(QString(keys::ui::Theme), cl.value(oTheme));
     Colors::instance()->attach(core->settings());
     migrateLegacySettings(core->settings());
     translation::setForcedLanguage(g.lang);
@@ -1027,6 +1074,12 @@ int main(int argc, char **argv)
     fprintf(stderr, "font %s from %s, platform %s\n", qPrintable(uiFontFamily()), qPrintable(uiFontSource()),
             qPrintable(QGuiApplication::platformName()));
     core->start();
+    // [net-611] a folder with networks switched off (its Path column, its menu, the Published column's words)
+    if (!core->library()->folders().isEmpty()) {
+        const QString first = core->library()->folders().first().path;
+        core->library()->setFolderNet({first}, Net::Gnutella, false);
+        core->library()->setFolderNet({first}, Net::ED2K, false);
+    }
     SettingsBinder::setMessageHook([](QWidget *, const QString &, const QString &) {});
     SettingsBinder::setAskHook([](QWidget *, const QString &, const QString &, int, int def) { return def; });
     if (cl.isSet(oShots)) {

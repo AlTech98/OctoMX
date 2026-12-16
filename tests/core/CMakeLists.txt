@@ -23,8 +23,16 @@ function(mx_core_test name)
 endfunction()
 
 mx_core_test(tst_settings)
+mx_core_test(tst_file_fate)       # [seed-611] deleted, changed, or only away
+mx_core_test(tst_safe_tree)       # [del-611] the safe walk: no link, junction, mount or other drive entered
+mx_core_test(tst_profile_clock)   # [audit-611] the clock of a profile: only forward, at most 7 days a start
 mx_core_test(tst_database)
 mx_core_test(tst_library)
+mx_core_test(tst_folder_nets)    # [net-611] networks switched off for a folder: the rule, the views, when a choice goes
+mx_core_test(tst_profile_sweep)   # [audit-611] what no longer means anything goes; a profile of 6.10 cleaned
+if(TEST core_profile_sweep)
+    set_tests_properties(core_profile_sweep PROPERTIES TIMEOUT 600)
+endif()
 mx_core_test(tst_hashing)          # [hash-1] background hashing: pause, limit, giving way, never twice
 mx_core_test(tst_search)
 mx_core_test(tst_parent_files_core)   # [parent-files] the file list of any torrent
@@ -37,6 +45,7 @@ endif()
 mx_core_test(tst_chat)
 mx_core_test(tst_realcore)
 mx_core_test(tst_memory_watch)  # [iss-11] the memory line, the state file, "Last stop" in the problem report
+mx_core_test(tst_disk_writer)   # [freeze-611] the settings and the state record saved without the main thread waiting
 mx_core_test(tst_legacy_names)   # [ren-1] legacy profiles, database, download folder, settings
 mx_core_test(tst_upload_rows)    # [up-1] how an upload row ends: Complete only for the whole file
 mx_core_test(tst_publish_view)   # [pubview] where each shared file is really published

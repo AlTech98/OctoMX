@@ -4,6 +4,7 @@
 #include <QtCore/QDateTime>
 #include <QtCore/QDir>
 #include <QtCore/QFile>
+#include <QtCore/QLoggingCategory>
 #include <QtCore/QSaveFile>
 
 #include "ed3k_tree.h"
@@ -11,6 +12,40 @@
 #include "mxhash/blake3.h"
 
 namespace mx::ed3k {
+
+Q_STATIC_LOGGING_CATEGORY(lcEd3k, "mx.ed3k", QtInfoMsg)   // [small-611]
+
+// [small-611] the blocks [first, first + count) have the values of `node` now: ranges they cover are cut
+void FileValues::noteValues(qint64 first, qint64 count, const QByteArray &node)
+{
+    const qint64 end = first + count;
+    auto it = cvFrom.upperBound(first);
+    if (it != cvFrom.begin()) {                          // a range from before `first` that reaches into it
+        --it;
+        const auto [oldEnd, oldNode] = it.value();
+        if (oldEnd > first) {
+            it.value().first = first;
+            if (oldEnd > end) cvFrom.insert(end, {oldEnd, oldNode});
+        }
+    }
+    for (it = cvFrom.lowerBound(first); it != cvFrom.end() && it.key() < end;) {
+        const auto [oldEnd, oldNode] = it.value();
+        it = cvFrom.erase(it);
+        if (oldEnd > end) {
+            cvFrom.insert(end, {oldEnd, oldNode});
+            break;
+        }
+    }
+    cvFrom.insert(first, {end, node});
+}
+
+QByteArray FileValues::valuesOf(qint64 block) const
+{
+    auto it = cvFrom.upperBound(block);
+    if (it == cvFrom.cbegin()) return {};
+    --it;
+    return block < it.value().first ? it.value().second : QByteArray();
+}
 
 namespace {
 constexpr qint64 kAvoid = 4 * 3600;                  // seconds a source is not used after wrong data (12.3, 12.4)
@@ -726,6 +761,7 @@ bool Ed3kSource::onFrame(int type, const QByteArray &body)
                 || !verifyValues(m_f->root, m_f->size, first, a.cvs, a.proof))
                 return true;
             for (int i = 0; i < count; ++i) m_f->cv.insert(first + i, a.cvs.mid(i * 32, 32));
+            m_f->noteValues(first, count, m_peer.id);
             m_f->valuesFrom.insert(m_peer.id);
             const QPointer<Ed3kSource> self(this);
             valuesCame();
@@ -739,6 +775,7 @@ bool Ed3kSource::onFrame(int type, const QByteArray &body)
                         && verifyValues(m_f->root, m_f->size, m_hashFirst, a.cvs, a.proof);
         if (!ok) { fail(MX_TT("Wrong hash values"), true); return false; }
         for (int i = 0; i < m_hashCount; ++i) m_f->cv.insert(m_hashFirst + i, a.cvs.mid(i * 32, 32));
+        m_f->noteValues(m_hashFirst, m_hashCount, m_peer.id);
         m_f->valuesFrom.insert(m_peer.id);
         if (m_hashCount >= m_hashMax) m_hashMax = qMin<qint64>(32000, 2 * m_hashMax);   // M-1: back up after BUSY
         m_hashFirst = -1;
@@ -1125,10 +1162,12 @@ void Ed3kSource::blockComplete()
         // its values were dropped while it came (a false size, 12.3): checked once there are values again; or held
         // for the size proof (sixth fix round)
         m_unverified.insert(b, d);
+        if (plain) m_unverifiedZ.insert(b);
+        else m_unverifiedZ.remove(b);
         return askMore();
     }
     const bool proven = m_f->sizeProven;
-    if (!takeBlock(b, d)) return;
+    if (!takeBlock(b, d, plain != 0)) return;
     const QPointer<Ed3kSource> self(this);
     deliver();
     if (self && !proven && m_f->sizeProven) emit stateChanged();   // the engine reads the proof (descriptor())
@@ -1136,7 +1175,7 @@ void Ed3kSource::blockComplete()
     if (self) askMore();
 }
 
-bool Ed3kSource::takeBlock(qint64 b, const QByteArray &d)
+bool Ed3kSource::takeBlock(qint64 b, const QByteArray &d, bool compressed)
 {
     diskProof();                                     // a final block on disk proves the size first (fifth fix round)
     if (verifyBlock(m_f->root, m_f->size, b, d, m_f->cv.value(b))) {
@@ -1152,6 +1191,15 @@ bool Ed3kSource::takeBlock(qint64 b, const QByteArray &d)
         if (proof) judgeOthers();
         return true;
     }
+    // [small-611] said in the log (no node ID): how it came, whose values it was checked against, the size
+    const QByteArray by = m_f->valuesOf(b);
+    qCInfo(lcEd3k).noquote() << "a block failed its check: offset" << b * kBlock << "length" << d.size()
+                             << (compressed ? "(came compressed)," : "(came raw),")
+                             << (blockCount(m_f->size) == 1 ? "checked against the root,"
+                                 : by.isEmpty()            ? "values of no known source,"
+                                 : by == m_peer.id         ? "values of this source,"
+                                                           : "values of another source,")
+                             << (m_f->sizeProven ? "size proven" : "size not proven yet");
     if (m_f->sizeProven) {
         BlockMsg bad;
         bad.offset = quint64(b * kBlock);
@@ -1167,6 +1215,7 @@ bool Ed3kSource::takeBlock(qint64 b, const QByteArray &d)
     if (m_hub)
         for (const QByteArray &v : std::as_const(m_f->valuesFrom)) m_hub->avoid(m_f->root, v, kAvoid);
     m_f->cv.clear();
+    m_f->cvFrom.clear();
     m_f->valuesFrom.clear();
     fail(MX_TT("Sent wrong data"), true);
     return false;
@@ -1183,7 +1232,9 @@ void Ed3kSource::verifyHeld()
     for (auto it = held.cbegin(); it != held.cend(); ++it) {
         if (!m_f->cv.contains(it.key()) || (hold && it.key() != last)) continue;
         m_unverified.remove(it.key());
-        if (!takeBlock(it.key(), it.value()) || !self) return;
+        const bool z = m_unverifiedZ.contains(it.key());
+        m_unverifiedZ.remove(it.key());
+        if (!takeBlock(it.key(), it.value(), z) || !self) return;
         any = true;
     }
     if (any) deliver();
@@ -1242,6 +1293,7 @@ void Ed3kSource::endStream()
     // seventh fix round: blocks held unchecked go with the stream. Its ranges went back to the engine, so a good one
     // would not be delivered; a bad one never checked costs nobody anything; and the budget is free at once
     m_unverified.clear();
+    m_unverifiedZ.clear();
     if (m_slot && m_x && m_hub) m_hub->slotChanged(m_peer.id);
     m_watch.stop();
     m_again.stop();
@@ -1305,6 +1357,7 @@ void Ed3kSource::close()
     m_reqs.clear();
     m_blocks.clear();
     m_unverified.clear();
+    m_unverifiedZ.clear();
     m_state = Closed;
 }
 

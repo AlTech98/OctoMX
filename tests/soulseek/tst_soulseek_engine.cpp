@@ -1010,10 +1010,27 @@ private slots:
         e.down();
         const QString dir = e.root + QStringLiteral("/incomplete"), stale = dir + QLatin1Char('/') + id + QStringLiteral("-0badf00d.part");
         QVERIFY(gnuttest::writeFile(stale, "x"));
+        // [freeze-611] the folder is listed once for every download now: the rule of what goes stays the same.
+        // Goes: <id>-<8 characters>.part. Stays: every other name, a folder, the part of another download.
+        const QString staleUpper = dir + QLatin1Char('/') + id + QStringLiteral("-0BADF00E.part");
+        QVERIFY(gnuttest::writeFile(staleUpper, "x"));
+        QStringList stay = {id + QStringLiteral("-0badf00.part"), id + QStringLiteral("x.part"), id + QStringLiteral("-0badf00dd.part"),
+                            id + QStringLiteral(".part.old"), QStringLiteral("a") + id + QStringLiteral("-0badf00d.part"),
+                            QStringLiteral("0123456789abcdef0123456789abcdef-0badf00d.part")};
+#ifdef Q_OS_LINUX   // names that differ only in case: one file on the disks of Windows and macOS
+        stay << id + QStringLiteral("-0badf00f.PART");
+        if (id.toUpper() != id) stay << id.toUpper() + QStringLiteral("-0badf00d.part") << id.toUpper() + QStringLiteral(".part");
+#endif
+        for (const QString &n : std::as_const(stay)) QVERIFY(gnuttest::writeFile(dir + QLatin1Char('/') + n, "x"));
+        const QString aFolder = dir + QLatin1Char('/') + id + QStringLiteral("-0badf0aa.part");
+        QVERIFY(QDir().mkpath(aFolder));
         const QString link = e.root + QStringLiteral("/link");
         if (QFile::link(dir, link) && QFileInfo(link).isDir()) e.settings.setValue(QString(k::transfers::IncompleteDir), link);
         e.up({&slsk});
         QVERIFY(!QFile::exists(stale));
+        QVERIFY(!QFile::exists(staleUpper));
+        for (const QString &n : std::as_const(stay)) QVERIFY2(QFile::exists(dir + QLatin1Char('/') + n), qPrintable(n));
+        QVERIFY(QFileInfo(aFolder).isDir());
         QVERIFY(QFile::exists(dir + QLatin1Char('/') + id + QStringLiteral(".part")));
         QVERIFY(e.engine->transfer(id).done > 1000000);
         QVERIFY(QTest::qWaitFor([&] { return e.engine->transfer(id).state == TransferState::Completed; }, 20000));

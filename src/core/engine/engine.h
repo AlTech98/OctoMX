@@ -30,6 +30,8 @@
 
 namespace mx::engine {
 class Download;
+class UploadTotals;   // [audit-611]
+struct TrafficRow;
 }
 
 namespace mx {
@@ -62,6 +64,9 @@ public:
     ~DownloadEngine() override;
 
     void start();                 // restore the download list from the DB and resume work
+    // [net-611] the files OctoMX withholds (withheld-files.json: their paths and identities) to the library, before the
+    // library starts (its first scan must not read or offer them); start() reads them again
+    void holdForLibrary();
     // [safe-1] the safe quit: beginShutdown() stops every source and starts writing and syncing what
     // was received (returns at once); unsavedBytes() is what is still on its way to the disk;
     // shutdown() waits until it is all synced (as long as it takes; a last resort of
@@ -92,6 +97,10 @@ public:
     QList<MemoryUse> memoryUse() const;
     QString workText() const;
     QHash<QString, FileTraffic> fileTraffic() const override;   // [ui-l]
+    // [audit-611] for the profile sweep (core/profile_sweep.h): every row with its torrent (refsOnly: only its id,
+    // hashes, save path and bundle flag; also StreamService::cleanLeftovers), and the upload totals
+    QList<engine::TrafficRow> trafficRows(bool refsOnly = false) const;
+    engine::UploadTotals *uploadTotals() const;
 
     // ---- TransferService (download half)
     QString download(const DownloadRequest &req) override;
@@ -126,6 +135,7 @@ public:
     QList<PartialFile> partialFiles() const override;
     // [ui-j] removing a download, keeping or deleting its file
     DownloadDiskInfo diskInfo(const QString &id) const override;
+    void diskInfoLater(const QStringList &ids, QObject *context, std::function<void(const QList<DownloadDiskInfo> &)> done) override;   // [del-611]
     QByteArray librarySeedOf(const QString &path) const override;   // [iss-47] round 3
     bool canForceReannounce(const QString &id, QString *why = nullptr) const override;   // [iss-51]
     void forceReannounce(const QString &id) override;
@@ -186,7 +196,7 @@ public:
     void setNextStream(int fileIndex, const QString &cacheDir);
     void clearNextStream();
     // Remove a stream download from the list (its sources closed, its torrent out of the session);
-    // its cache is NOT moved to the trash: the stream service deletes it for good.
+    // its cache is deleted for good by the stream service.
     void dropStream(const QString &id);
     // <incomplete>/Streams: every stream's cache lives below it
     QString streamCacheRoot() const;
@@ -194,7 +204,7 @@ public:
 signals:
     // [api-2] a download left the list (removeDownload, cancel, clearCompleted). finished: it was
     // finished then (one that finished while it was being removed counts as finished); kept: the files
-    // that stay on the disk (Keep: its data and what it did not create; Trash / Delete: what it did not
+    // that stay on the disk (Keep: its data and what it did not create; Delete: what it did not
     // create); inPlaceFile: removed as a partial download that was resumed in place from that file.
     void downloadRemoved(const QString &id, bool finished, const QStringList &kept, const QString &inPlaceFile);
     // [iss-47] round 3: the shared files that are seeded as torrents right now (the torrent runs: not paused, its

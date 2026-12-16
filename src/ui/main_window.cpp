@@ -438,11 +438,11 @@ void MainWindow::showPage(const QString &id)
     m_status->floatTab()->setVisible(!isFloating(id));
     if (!isFloating(id))
         m_pages.value(id)->activated();
-    if (changed) {
-        if (!m_restoring && m_core->settings())
-            m_core->settings()->setValue(keys::ui::LastPage, id);
+    // [freeze-611] the page is stored by saveState() when OctoMX closes, not here: every change of the
+    // setting saved the settings file 500 ms later with two fdatasyncs on this thread, and on a busy
+    // disk the window waited for them after a tab change (0.3 to 0.9 s each, measured)
+    if (changed)
         emit pageChanged(id);
-    }
 }
 
 void MainWindow::updatePageButtons()
@@ -772,7 +772,7 @@ void MainWindow::saveState()
         p->saveState();
     for (FloatWindow *fw : std::as_const(m_floats))
         fw->savePlacement();
-    s->sync();
+    s->save();   // [freeze-611] without waiting for the disk (hiding to the tray, a quit); the core syncs it at its end
 }
 
 void MainWindow::restoreState()
@@ -864,7 +864,7 @@ void MainWindow::startSearch(const QString &text, const QString &text2)
 void MainWindow::notifyDownloadDone(const TransferInfo &t)
 {
     showNotice(tr("Download complete: %1").arg(t.name));
-    qInfo("octomx: download complete, said once: %s", qPrintable(userText(t.name)));   // [ui-k] tst_safe_app counts these
+    qInfo("octomx: download complete, said once: %s", qUtf8Printable(userText(t.name)));   // [ui-k] tst_safe_app counts these
     // [ui-h] Settings > Interface and Logs: "Play a sound when a download completes", "Flash the
     // taskbar button on events"; Appearance > Interface "Notify me ...", "Show notifications in the tray"
     sound::alert(m_core->settings(), sound::Event::DownloadDone);

@@ -416,9 +416,12 @@ void UploadQueue::dropRefused()
     for (const UpPtr &u : ups) {
         // the file on the disk counts, not the name it has for the others: that can change with a new folder
         const ShareIndex::Entry *e = m_p->shares().findFile(u->file.path);
-        if (e && e->file.size == u->file.size && !m_p->isIgnored(u->user)) continue;
+        if (e && e->file.size == u->file.size && !m_p->isIgnored(u->user) && !m_p->goneNow(u->file.path)) continue;
         tellDenied(u, QStringLiteral("File not shared."));
-        end(u, mx::TransferState::Error, MX_TT("Stopped: the file is no longer shared"));
+        // [net-611] still shared, only its folder is switched off for Soulseek
+        mx::LibraryAccess *lib = m_p->ctx().library;
+        end(u, mx::TransferState::Error, lib && lib->offHere(u->file.hashes) ? MX_TT("Stopped: its folder is switched off for this network")
+                                                                             : MX_TT("Stopped: the file is no longer shared"));
     }
 }
 

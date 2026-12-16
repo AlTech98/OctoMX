@@ -7,9 +7,8 @@
 #include <QtCore/QFileInfo>
 #include <QtCore/QJsonDocument>
 #include <QtCore/QJsonObject>
-#include <QtCore/QSaveFile>
 
-#include "mx/durable_file.h"
+#include "mx/disk_writer.h"
 #include "mx/log_text.h"
 
 namespace mx {
@@ -20,7 +19,7 @@ JsonSettings::JsonSettings(const QString &filePath, QObject *parent)
 {
     m_timer.setSingleShot(true);
     m_timer.setInterval(500);
-    connect(&m_timer, &QTimer::timeout, this, &JsonSettings::sync);
+    connect(&m_timer, &QTimer::timeout, this, &JsonSettings::save);   // [freeze-611] without waiting
 }
 
 JsonSettings::~JsonSettings()
@@ -113,7 +112,7 @@ void JsonSettings::scheduleSave()
     m_timer.start();
 }
 
-void JsonSettings::sync()
+void JsonSettings::save()
 {
     m_timer.stop();
     if (!m_dirty) return;
@@ -121,21 +120,24 @@ void JsonSettings::sync()
     const QVariantMap values = storedValues();
     for (auto it = values.constBegin(); it != values.constEnd(); ++it)
         obj.insert(it.key(), QJsonValue::fromVariant(settingToJson(findSetting(it.key()), it.value())));
-    QDir().mkpath(QFileInfo(m_path).absolutePath());
-    QSaveFile f(m_path);
-    if (!f.open(QIODevice::WriteOnly)) {
-        qCWarning(lcCore) << "cannot write" << userText(m_path) << f.errorString();
-        return;
-    }
     const QByteArray data = QJsonDocument(obj).toJson(QJsonDocument::Indented);
     shownText(QString::fromUtf8(data), "settings file");   // [iss-10] no log mark in a file we write
-    f.write(data);
-    durable::syncFile(f);   // [safe-1] on the disk before it replaces the old file (a power cut)
-    if (!f.commit()) {
-        qCWarning(lcCore) << "cannot commit" << userText(m_path) << f.errorString();
-        return;
-    }
     m_dirty = false;
+    // [freeze-611] written, synced ([safe-1] on the disk before it replaces the old file) and put in place by the
+    // writer's thread: this thread does not wait for the disk. A write that fails is told here, and the settings
+    // count as changed again (the next change or sync() tries again), as before.
+    const QString path = m_path;
+    diskwriter::replace(path, data, diskwriter::SyncBeforeReplace, this, [this, path](bool ok, const QString &error) {
+        if (ok) return;
+        qCWarning(lcCore) << "cannot save" << userText(path) << error;
+        m_dirty = true;
+    });
+}
+
+void JsonSettings::sync()
+{
+    save();
+    diskwriter::flush(m_path);   // [freeze-611] the callers of sync() rely on the file being on the disk
 }
 
 } // namespace mx

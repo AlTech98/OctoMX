@@ -61,6 +61,18 @@ bool under(const QString &path, const QString &folder)
 
 void StreamService::setLibrary(Library *library) { m_library = library; }
 
+// [net-611] the networks switched off for a folder, by the names the "network" fields use (eD2k and Kad are one switch:
+// both are named)
+static QJsonArray netsOffJson(quint32 bits)
+{
+    QJsonArray a;
+    for (Net n : FolderNets::netsOf(bits)) {
+        a << netName(n);
+        if (n == Net::ED2K) a << netName(Net::Kad);
+    }
+    return a;
+}
+
 QJsonObject StreamService::publishJson(const PublishInfo &i)
 {
     QJsonObject o;
@@ -146,6 +158,7 @@ void StreamService::sharedCall(const HttpRequest &req, HttpResponse &resp, const
                                     {QStringLiteral("name"), f.name},
                                     {QStringLiteral("size"), f.size},
                                     {QStringLiteral("hashed"), f.hashed},
+                                    {QStringLiteral("networksOff"), netsOffJson(f.netsOff)},   // [net-611]
                                     {QStringLiteral("networks"), nets}});
         return;
     }
@@ -172,6 +185,8 @@ void StreamService::sharedCall(const HttpRequest &req, HttpResponse &resp, const
     json(resp, 200, QJsonObject{{QStringLiteral("folder"), folder.isEmpty() ? QJsonValue(QJsonValue::Null) : QJsonValue(folder)},
                                 {QStringLiteral("ready"), at.isValid()},
                                 {QStringLiteral("countedAt"), timeJson(at)},
+                                // [net-611] switched off for the folder (and so for what is below it, unless chosen there)
+                                {QStringLiteral("networksOff"), netsOffJson(folder.isEmpty() ? 0 : m_library->netsOffAt(folder))},
                                 {QStringLiteral("networks"), nets}});
 }
 

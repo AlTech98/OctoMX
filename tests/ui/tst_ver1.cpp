@@ -175,7 +175,8 @@ private slots:
         action(m, QStringLiteral("actRestartDownload"))->trigger();
         closeMenus();
         QCOMPARE(m_asked.size(), 1);
-        QVERIFY2(m_asked.first().contains(QStringLiteral("the finished file goes to the %1").arg(trash::placeName())), qPrintable(m_asked.first()));
+        QVERIFY2(m_asked.first().contains(QStringLiteral("the finished file (")) && m_asked.first().contains(QStringLiteral(") is deleted permanently")),
+                 qPrintable(m_asked.first()));   // [del-611]
         QVERIFY(m_asked.first().startsWith(QStringLiteral("Restart Download|Restart \"Big Buck Bunny 1080p.mkv\" from the beginning?")));
         const TransferInfo after = info(QStringLiteral("Big Buck Bunny"));
         QCOMPARE(after.state, before.state);
@@ -218,7 +219,7 @@ private slots:
         };
     }
 
-    // Yes: the finished file goes to the (test) trash, the download starts again from zero
+    // Yes: the finished file is deleted for good ([del-611]), the download starts again from zero
     void restartYes()
     {
         QTest::qWait(8200);

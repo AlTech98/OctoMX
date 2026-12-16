@@ -99,7 +99,7 @@ bool isDetailed(const BandwidthSample &s)
 namespace {
 // Which networks carry the file data right now (fraction per network, from the running transfers'
 // networks weighted by their rates). Only used to subtract each network's payload from its total.
-QHash<int, double> payloadShares(mx::Core *core, bool incoming)
+QHash<int, double> payloadShares(mx::Core *core, bool incoming, DownloadsOnce *once)
 {
     QHash<int, double> w;
     double sum = 0;
@@ -114,7 +114,8 @@ QHash<int, double> payloadShares(mx::Core *core, bool incoming)
             sum += double(rate) / nets.size();
         }
     };
-    for (const TransferInfo &t : core->transfers()->downloads())
+    DownloadsOnce own;
+    for (const TransferInfo &t : (once ? once : &own)->get(core))
         account(t, incoming ? t.rateDownBps : t.rateUpBps);
     if (!incoming)
         for (const TransferInfo &t : core->transfers()->uploads())
@@ -126,7 +127,7 @@ QHash<int, double> payloadShares(mx::Core *core, bool incoming)
 }
 } // namespace
 
-Point splitDetailed(mx::Core *core, const BandwidthSample &s, bool incoming)
+Point splitDetailed(mx::Core *core, const BandwidthSample &s, bool incoming, DownloadsOnce *once)
 {
     // The core measured it: total, the file-data part and every network's total (incl. its payload).
     Point p;
@@ -134,7 +135,8 @@ Point splitDetailed(mx::Core *core, const BandwidthSample &s, bool incoming)
     const int total = qMax(0, incoming ? s.downBps : s.upBps);
     const int payload = qBound(0, incoming ? s.payloadDownBps : s.payloadUpBps, total);
     const QHash<Net, int> &nets = incoming ? s.netDownBps : s.netUpBps;
-    const QHash<int, double> share = payloadShares(core, incoming);
+    // [freeze-611] the shares matter only for file data: without it, no list of the downloads
+    const QHash<int, double> share = payload > 0 ? payloadShares(core, incoming, once) : QHash<int, double>();
     qint64 w[SeriesCount] = {0, 0, 0, 0, 0, 0, 0, 0};
     qint64 wsum = 0;
     for (auto it = nets.constBegin(); it != nets.constEnd(); ++it) {
@@ -163,14 +165,27 @@ Point splitDetailed(mx::Core *core, const BandwidthSample &s, bool incoming)
     return p;
 }
 
-Point split(mx::Core *core, const BandwidthSample &s, bool incoming)
+const QList<TransferInfo> &DownloadsOnce::get(mx::Core *core)
+{
+    if (!asked) {
+        asked = true;
+        list = core->transfers()->downloads();
+    }
+    return list;
+}
+
+Point split(mx::Core *core, const BandwidthSample &s, bool incoming, DownloadsOnce *once)
 {
     if (isDetailed(s))
-        return splitDetailed(core, s, incoming);
+        return splitDetailed(core, s, incoming, once);
     // an older core that reports only totals: estimate the split from the transfers and the networks' rates
     Point p;
     p.timeMs = s.timeMs;
     const int total = qMax(0, incoming ? s.downBps : s.upBps);
+    // [freeze-611] nothing to split (every series is 0 below): the real core's quiet second comes here, and listing
+    // 5,000 downloads for it held the main thread about 150 ms every second (measured)
+    if (total <= 0)
+        return p;
     // payload of the file transfers, attributed to the networks that carry it
     QHash<int, qint64> payloadByNet;
     qint64 payload = 0;
@@ -186,7 +201,8 @@ Point split(mx::Core *core, const BandwidthSample &s, bool incoming)
         for (Net n : std::as_const(nets))
             payloadByNet[int(n)] += rate / nets.size();
     };
-    for (const TransferInfo &t : core->transfers()->downloads())
+    DownloadsOnce own;
+    for (const TransferInfo &t : (once ? once : &own)->get(core))
         account(t, incoming ? t.rateDownBps : t.rateUpBps);   // torrents upload while downloading
     if (!incoming)
         for (const TransferInfo &t : core->transfers()->uploads())
@@ -482,8 +498,9 @@ BandwidthPage::BandwidthPage(mx::Core *core, MainWindow *mw, QWidget *parent)
     // that keeps only totals gets today's proportions
     BandwidthService *bws = core->bandwidth();
     const BandwidthSample now = bws->current();
-    const bw::Point shapeIn = bw::split(core, now, true);
-    const bw::Point shapeOut = bw::split(core, now, false);
+    bw::DownloadsOnce once;   // [freeze-611]
+    const bw::Point shapeIn = bw::split(core, now, true, &once);
+    const bw::Point shapeOut = bw::split(core, now, false, &once);
     for (const BandwidthSample &s : bws->history(kMaxPoints)) {
         const bool detailed = bw::isDetailed(s);
         push(m_inPts, m_inRaw, detailed ? bw::split(core, s, true) : bw::reshape(shapeIn, s, true));
@@ -531,8 +548,9 @@ void BandwidthPage::push(QVector<bw::Point> &v, QVector<bw::Point> &raw, const b
 
 void BandwidthPage::onSample(const BandwidthSample &s)
 {
-    push(m_inPts, m_inRaw, bw::split(core(), s, true));
-    push(m_outPts, m_outRaw, bw::split(core(), s, false));
+    bw::DownloadsOnce once;   // [freeze-611]
+    push(m_inPts, m_inRaw, bw::split(core(), s, true, &once));
+    push(m_outPts, m_outRaw, bw::split(core(), s, false, &once));
     m_lastIn = m_inPts.last().total();
     m_lastOut = m_outPts.last().total();
     updateLimits();

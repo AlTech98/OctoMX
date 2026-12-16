@@ -295,8 +295,8 @@ parts back from disk: SHA-1 against the .torrent's piece hashes, or bytes agains
 
 | what | where |
 |---|---|
-| the trash / Recycle Bin and its test seam (`$MX_OS_ROOT/trash`, `MX_TRASH=none` = a drive without one), used by the core and the UI | `src/api/mx/trash.h` (`trash::dispose`, `available`, `moveToTrash`, `removeForGood`, `sizeOnDisk`) |
-| what a download has on disk, removing it with Keep / Trash / TrashOrDelete, the outcome | `TransferService::diskInfo` / `removeDownload` / `downloadFilesDeleted`, `DownloadDiskInfo`, `FileRemoval` (`mx/types.h`); engine: `Download::diskInfo` / `stopForRemoval`, `DownloadEngine::Private::removeDownload` / `runDelete`; mock: profile files only |
+| deleting for good, file by file, each only as it was looked at (no trash or Recycle Bin since 6.11 [del-611]; `MX_OS_ROOT` marks a test run, `trash::g_seamHeld` stands for a file in use) | `src/api/mx/trash.h` (`trash::removeFile`, `removeEmptyDir`, `removeAll`, `heldReason`, `allocatedSize`, `sizeOnDisk`) |
+| what a download has on disk, removing it with Keep / Delete (Trash / TrashOrDelete only in 6.10 records: kept), the outcome | `TransferService::diskInfo` / `removeDownload` / `downloadFilesDeleted` / `downloadFilesLeft` ([del-611] files left alone on purpose), `DownloadDiskInfo`, `FileRemoval` (`mx/types.h`); engine: `Download::diskInfo` / `stopForRemoval`, `DownloadEngine::Private::removeDownload` / `runDelete`; mock: profile files only |
 | kept partial downloads (resumed by Load Incomplete, Search, the same link) | `DownloadEngine::keptDownloads`, `<profile>/kept-downloads.json`, `PartialFile::kept` / `link` / `held` |
 | the Remove Download question, the Delete question | `dialogs/remove_dialogs.*` (`removeTexts`, `RemoveDownloadDialog`, `DeleteFilesDialog`) |
 | every way of removing a download | `TransfersPage::removeDownloads` (Cancel, Clear, Del, menu, `Delete File...`), setting `transfers/removeAction` (Settings ▸ File Transfers) |

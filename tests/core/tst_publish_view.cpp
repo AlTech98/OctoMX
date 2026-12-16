@@ -120,8 +120,9 @@ private slots:
                 else
                     QVERIFY2(!n.contains(QLatin1Char('.')), qPrintable(n));
             }
-        QCOMPARE(seen.size(), 40);   // a new code: its name here and its words in src/ui/publish_texts.cpp
+        QCOMPARE(seen.size(), 45);   // a new code: its name here and its words in src/ui/publish_texts.cpp ([net-611] bt.otherFileFolderOff)
         QCOMPARE(publishReasonName(PublishReason::FolderNotAvailable), QStringLiteral("folderNotAvailable"));
+        QCOMPARE(publishReasonName(PublishReason::FolderNetOff), QStringLiteral("folderNetworkOff"));   // [net-611]
     }
 
     // the plugin base: what fileOffered says, and nothing stronger
@@ -179,6 +180,26 @@ private slots:
         l = r.view->forFile(file(sp(QStringLiteral("c1.bin"))));
         QCOMPARE(int(l.at(0).reason), int(PublishReason::NetworkOff));
         QCOMPARE(r.kad->asked, asked + 0);   // never asked while off
+    }
+
+    // [net-611] a network switched off for the file's folder: Off with its reason, the network never asked; the others
+    // as before. eD2k and Kad: one switch
+    void folderNetOff()
+    {
+        Rig r;
+        r.gnut->offered << sp(QStringLiteral("c1.bin"));
+        SharedFile f = file(sp(QStringLiteral("c1.bin")));
+        f.netsOff = FolderNets::bit(Net::Gnutella);
+        QList<PublishInfo> l = r.view->forFile(f);
+        QCOMPARE(int(l.at(0).state), int(PublishState::Confirmed));
+        QCOMPARE(int(l.at(1).state), int(PublishState::Off));
+        QCOMPARE(int(l.at(1).reason), int(PublishReason::FolderNetOff));
+        const int asked = r.kad->asked;
+        f.netsOff = FolderNets::bit(Net::ED2K);
+        l = r.view->forFile(f);
+        QCOMPARE(int(l.at(0).reason), int(PublishReason::FolderNetOff));
+        QCOMPARE(int(l.at(1).state), int(PublishState::InOurList));
+        QCOMPARE(r.kad->asked, asked);
     }
 
     void pathNotShared()

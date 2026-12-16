@@ -5,6 +5,8 @@
 #pragma once
 
 #include <QtCore/QDateTime>
+#include <QtCore/QElapsedTimer>
+#include <QtCore/QSet>
 #include <QtCore/QHash>
 #include <QtCore/QObject>
 #include <QtCore/QPointer>
@@ -12,6 +14,7 @@
 #include <QtCore/QTimer>
 #include <atomic>
 #include <memory>
+#include "mx/profile_clock.h"
 
 #include "ed3k_kad.h"
 #include "ed3k_node.h"
@@ -29,7 +32,8 @@ struct SharedRoot {
 class ShareIndex : public QObject {
     Q_OBJECT
 public:
-    ShareIndex(LibraryAccess *lib, const QString &dataDir, QObject *parent = nullptr);
+    // clock: the profile's clock (PluginContext::profileClock) on which the times of sweep() count; null: the wall clock
+    ShareIndex(LibraryAccess *lib, const QString &dataDir, const ProfileClock *clock = nullptr, QObject *parent = nullptr);
     ~ShareIndex() override;
     void setFiles(const QList<SharedFile> &files);
     const QHash<QByteArray, SharedRoot> &files() const { return m_files; }
@@ -44,6 +48,16 @@ public:
     QThreadPool *pool() { return &m_pool; }                     // disk reads; done before this object goes
     int hashedFiles() const { return m_hashedNow; }             // files read for their root since the start
     static inline std::atomic<int> s_reads{0};                  // tests: blocks read by the hashing
+    // [audit-611] the trees of files that are not shared any more go (roots.txt, trees/, roots-seen.txt): a root that
+    // was not listed for 24 h of running time after complete scans of the library (LibraryAccess::scanComplete), or,
+    // while its file is away (LibraryAccess::awayFiles), 90 days after it was last listed. Every s_sweepEveryMs.
+    void sweep();
+    int forgottenRoots() const { return m_forgotten; }
+    static inline qint64 s_sweepClockShift = 0;                 // tests: ms added to the clock
+    static inline int s_sweepEveryMs = 10 * 60 * 1000;
+    static inline qint64 s_sweepRunExtraMs = 0;                 // tests: running time added at each sweep()
+    static constexpr qint64 kUnlistedRunMs = 24LL * 3600 * 1000;
+    static constexpr qint64 kAwayMs = 90LL * 24 * 3600 * 1000;
 signals:
     void changed();
 private:
@@ -73,6 +87,20 @@ private:
     SharedFile m_reading;
     std::shared_ptr<std::atomic<quint64>> m_readGen = std::make_shared<std::atomic<quint64>>(0);
     bool stillShared(const SharedFile &f, const QDateTime &mtime) const;
+    // [audit-611]
+    struct Seen { qint64 listedMs = 0; qint64 unlistedRunMs = 0; };
+    QHash<QByteArray, Seen> m_seen;                             // key of a file -> when it was listed (saved)
+    QSet<QByteArray> m_listedKeys;                              // the keys of the last list
+    QTimer m_sweepTimer;
+    QElapsedTimer m_runClock;
+    bool m_rewriteRoots = false;                                // roots.txt has lines twice or damaged ones
+    bool m_orphansDone = false;
+    int m_forgotten = 0;
+    qint64 sweepNow() const;
+    qint64 ageOf(qint64 stamp) const;                           // ProfileClock::ageMs, with s_sweepClockShift
+    const ProfileClock *m_clock = nullptr;
+    void saveSeen() const;
+    void rewriteRoots() const;
 };
 
 // Puts source and keyword records on the network and renews them.
@@ -80,12 +108,24 @@ class Publisher : public QObject {
     Q_OBJECT
 public:
     Publisher(Node *n, ShareIndex *s, QObject *parent = nullptr);
+    ~Publisher() override;
     void start() { m_timer.start(1000); }
     void stop() { m_timer.stop(); }
     void filesChanged();
     void addressChanged();
     int published() const { return m_published; }               // files whose source record is out
-    bool busyForTests() const { return m_busy; }               // [hot-603] a store is on its way
+    bool busyForTests() const { return m_running > 0; }        // [hot-603] a store is on its way
+    // [small-611] <dataDir>/publish.dat: what the storing nodes hold of ours (when each source record was stored and
+    // the address it names, when each keyword part was stored and the `expires` signed), so that a start stores only
+    // what ended or what names another address. Read here (damaged, cut, from the future or of another node: not
+    // there); written at most once a minute while something changed, and at the end
+    void setStateFile(const QString &path);
+    void save();
+    int lookupsForTests() const { return m_lookups; }          // lookups with a store begun by this run
+    int sourceLookupsForTests() const { return m_sourceLookups; }   // of them for source records
+    int runningForTests() const { return m_running; }
+    int mostRunningForTests() const { return m_mostRunning; }
+    static constexpr int kMaxLookups = 3;                      // at a time; a new one at most every second (tick)
     int keywordCount() const { return int(m_words.size()); }    // measurements: keyword records (parts of 256 files)
     int keywordsDue() const                                     // ... not stored yet, or due again within the hour
     {
@@ -94,9 +134,11 @@ public:
         return n;
     }
     static inline qint64 s_clockShift = 0;                      // tests: seconds added to the wall clock
-    // 10.4 "Storing many source records" (spec 334c62b): store times are not kept over a restart, so the files of a
-    // start take first deadlines spread over its first 4 h (ms; the tests' helpers set 0)
+    // 10.4 "Storing many source records" (spec 334c62b): the files of a start whose store time was never kept take
+    // first deadlines spread over its first 4 h (ms; the tests' helpers set 0); [small-611] fewer files over less: 20 s
+    // a file, so 720 files and more take the 4 h
     static inline qint64 s_startSpread = 4 * 3600 * 1000;
+    static inline qint64 s_spreadEach = 20 * 1000;
     static qint64 unixNow();
     qint64 keywordDueIn(const QString &word) const;             // tests: ms until the keyword is stored again, -1: none
     qint64 sourceDueIn(const QByteArray &root) const;           // tests: likewise the file's source record
@@ -109,7 +151,14 @@ public:
 private:
     // a keyword with more than 256 files goes in several Stores of 256 records (10.3): one item per part
     struct Item { QByteArray target; QByteArray root; QString word; qint64 due = 0; int part = 0; bool out = false, spread = false;
-                  qint64 storedAt = 0; };                       // [pubview] Unix seconds of the last store taken
+                  qint64 storedAt = 0;                          // [pubview] Unix seconds of the last store taken
+                  QByteArray addr;                              // [small-611] a source: the address it named (addrKey)
+                  qint64 expires = 0;                           // [small-611] a keyword part: the `expires` signed
+                  int count = 0;                                // [small-611] a keyword part: files under the word then
+                  bool running = false; };                      // [small-611] its lookup is on its way
+    struct Saved { qint64 storedAt = 0, expires = 0; QByteArray addr; int count = 0; };   // [small-611] publish.dat
+    QByteArray addrKey() const;                                 // [small-611] the address our source records name now
+    void load();
     void tick();
     void storeSource(int i);
     void storeKeyword(int i);
@@ -139,11 +188,20 @@ private:
     static QByteArray wordsKey(const SharedRoot &f) { return f.root + f.file.name.toUtf8(); }
     QHash<QString, int> m_levels;                              // word and root -> level at the index node
     QByteArray m_levelsAt;                                     // that index node's ID
+    mutable QHash<QByteArray, qint64> m_lastExpires;           // [small-611] target and root -> `expires` signed last
+    mutable QHash<QByteArray, qint64> m_targetExpires;         // [small-611] target -> the latest `expires` signed there
+    QHash<QByteArray, qint64> m_targetFloor;                   // [small-611] ... by the last run (publish.dat)
+    QHash<QByteArray, Saved> m_savedSources, m_savedWords;      // [small-611] read and not yet taken by an item (target;
+                                                               // target and part)
+    QString m_stateFile;
+    QByteArray m_nodeId, m_addr;                               // [small-611] our node; the address named now
+    bool m_dirty = false;
+    qint64 m_lastSave = 0;
     QTimer m_timer;
     qint64 m_lastRestore = 0, m_restoreWait = 0;
-    qint64 m_addressSince = 0;                                 // [pubview] Unix seconds: our address changed then
     qint64 m_start = 0;
-    bool m_busy = false;
+    int m_running = 0, m_lookups = 0, m_sourceLookups = 0, m_mostRunning = 0;   // [small-611] lookups on their way;
+                                                               // begun in all; of them for sources; most at a time
     int m_published = 0;
 };
 
@@ -195,6 +253,7 @@ private:
         QPointer<Exchange> x;
         QPointer<QuicConn> c;
         QByteArray peer, root;
+        FileHashes hashes;                                      // [net-611] of the file asked for (why it ended)
         QList<QPair<quint64, quint32>> want;
         QByteArray block;                                       // being sent
         quint64 blockOffset = 0;                                // its offset (third audit, L5)
@@ -224,6 +283,8 @@ private:
     void takeSlot(Up *u, const QByteArray &why);
     void pump(const QByteArray &peer);
     void drop(const QByteArray &peer, const TypedText &text, bool keepPlace = false);
+    void sharesChanged();                               // [net-611] files that left the list: their uploads end now
+    TypedText goneText(const Up &u) const;              // [net-611] why: no longer shared, or its folder is off here
     void streamEnded(const QByteArray &peer, bool connectionLost);
     void detach(Up *u);
     void finishBlock(Up &u);                            // the rest of a Block in writing, counted (detach, drop)

@@ -13,11 +13,11 @@ src/ui/dialogs/remove_dialogs.cpp:<< b.add(t.details, false, "deleteDetails") <<
 src/ui/dialogs/settings_pages2.cpp:QCheckBox *c = k.check(QString(), QString::fromLatin1(r.check), 215, ys[i] + 2, 14);	a settings key of the page's own table, not a text
 src/ui/models/server_model.cpp:return e.description.isEmpty() ? QObject::tr("Connection refused") : e.ownDescription ? coreText(e.description) : QString(e.description);	the server's own description (ownDescription false): shown as the server wrote it
 src/ui/models/server_model.cpp:return e.ownDescription ? coreText(e.description) : QString(e.description);   // [lang-1] typed per row	the server's own description (ownDescription false): shown as the server wrote it
-src/ui/update_ui.cpp:qInfo("octomx: update check failed: %s (HTTP %d)", qPrintable(r.error), r.httpStatus);	the log, in English
+src/ui/update_ui.cpp:qInfo("octomx: update check failed: %s (HTTP %d)", qUtf8Printable(r.error), r.httpStatus);	the log, in English
 src/ui/update_ui.cpp:onDownloaded(m_release, res.ok, res.archivePath, res.error, m_quiet);	handed on to failed(), which shows it through coreText()
 src/ui/update_ui.cpp:self->onPrepared(r, res->ok, res->top, res->manifest, res->error, quiet);	handed on to failed(), which shows it through coreText()
-src/ui/update_ui.cpp:qWarning("octomx: update: the interrupted update to %s was undone (%s)", qPrintable(rec.to), qPrintable(userPathsIn(rec.error)));	the log, in English
-src/ui/update_ui.cpp:qWarning("octomx: update: the interrupted update to %s could not be finished: %s", qPrintable(rec.to), qPrintable(userPathsIn(rec.error)));	the log, in English
+src/ui/update_ui.cpp:qWarning("octomx: update: the interrupted update to %s was undone (%s)", qUtf8Printable(rec.to), qUtf8Printable(userPathsIn(rec.error)));	the log, in English
+src/ui/update_ui.cpp:qWarning("octomx: update: the interrupted update to %s could not be finished: %s", qUtf8Printable(rec.to), qUtf8Printable(userPathsIn(rec.error)));	the log, in English
 src/app/main.cpp:: QStringLiteral("SHA256SUMS signature: %1").arg(sc.error));	octomx --verify-update, a release tool's report on the console, in English like its other lines
 src/ui/dialogs/settings_themes.cpp:auto *desc = new QLabel(plainText(t.description), &dlg);	a theme text: the theme file's own (outside, shown as written through themes::plainText) or the built-in themes' (translated by translated()), errors are tr() of theme_file.cpp / theme_manager.cpp, not a lower layer's
 src/ui/dialogs/settings_themes.cpp:QString text = plainText(t->description);	a theme text: the theme file's own (outside, shown as written through themes::plainText) or the built-in themes' (translated by translated()), errors are tr() of theme_file.cpp / theme_manager.cpp, not a lower layer's
@@ -28,3 +28,5 @@ src/ui/kit/theme_manager.cpp:*error = it->error;	a theme text: the theme file's 
 src/ui/kit/theme_manager.cpp:*error = m_full.error;	a theme text: the theme file's own (outside, shown as written through themes::plainText) or the built-in themes' (translated by translated()), errors are tr() of theme_file.cpp / theme_manager.cpp, not a lower layer's
 src/ui/kit/theme_manager.cpp:} else if (ThemePtr t = readCached(builtinPath(id), true, &e.error)) {	a theme text: the theme file's own (outside, shown as written through themes::plainText) or the built-in themes' (translated by translated()), errors are tr() of theme_file.cpp / theme_manager.cpp, not a lower layer's
 src/ui/kit/theme_manager.cpp:e.info = readCached(fi.filePath(), true, &e.error);	a theme text: the theme file's own (outside, shown as written through themes::plainText) or the built-in themes' (translated by translated()), errors are tr() of theme_file.cpp / theme_manager.cpp, not a lower layer's
+src/ui/pages/shared_delete.cpp:t.details += QLatin1Char(' ') + stays;	the dialog's own texts (tr()), not a lower layer's [del-611]
+src/ui/pages/shared_delete.cpp:t.details += QLatin1Char(' ') + QObject::tr("%n other file(s) in the chosen folders that the list does not show stay on the disk.",	the dialog's own texts (tr()), not a lower layer's [del-611]

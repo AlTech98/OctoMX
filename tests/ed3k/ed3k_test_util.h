@@ -43,6 +43,8 @@ public:
     QHash<QByteArray, qint64> sparse;                      // sha1 -> size of a file that is `data` and then zeros
     std::atomic_bool damaged{false};
     std::atomic<qint64> failAt{-1}, hangAt{-1};            // a read there fails / takes 3 s
+    std::atomic_bool offHereToo{false};                    // [net-611] what it no longer offers: its folder is off here
+    bool offHere(const FileHashes &) const override { return offHereToo; }
     SharedFile add(const QString &name, const QByteArray &d)
     {
         SharedFile f;
@@ -88,6 +90,7 @@ struct User {
     FakeLibrary lib;
     std::unique_ptr<Ed3kPlugin> p;
     RateLimiter *limiter = nullptr;
+    Settings *settings = nullptr;                          // [small-611] a fixed port over a restart (publishLoad)
     User() { make(); }
     void make()
     {
@@ -95,6 +98,7 @@ struct User {
         PluginContext c;
         c.library = &lib;
         c.limiter = limiter;
+        c.settings = settings;
         c.profileDir = dir.path();
         c.dataDir = dir.filePath("ed3k");
         c.clientName = "OctoMX";

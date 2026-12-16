@@ -723,7 +723,7 @@ void MxListView::autoFill()
         QStringList l;
         for (int i = 0; i < h->count(); ++i)
             l << QString::number(h->sectionSize(i));
-        qInfo("autoFill %s avail=%d: %s", qPrintable(objectName()), avail, qPrintable(l.join(QLatin1Char(','))));
+        qInfo("autoFill %s avail=%d: %s", qUtf8Printable(objectName()), avail, qUtf8Printable(l.join(QLatin1Char(','))));
     }
 }
 

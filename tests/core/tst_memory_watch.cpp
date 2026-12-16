@@ -6,6 +6,7 @@
 #include <QtTest/QSignalSpy>
 
 #include "core/memory_watch.h"
+#include "mx/disk_writer.h"
 #include "mx/problem_report.h"
 #include "mx/services.h"
 
@@ -14,7 +15,15 @@
 #include <QtNetwork/QTcpServer>
 #include <QtNetwork/QTcpSocket>
 
+#include <condition_variable>
+#include <mutex>
+#include <thread>
 #include <vector>
+
+#if defined(Q_OS_LINUX) && defined(__GLIBC__)
+#include <malloc.h>
+#include <stdio.h>
+#endif
 
 #include "mx/child_process.h"
 #include "mx/net_policy.h"
@@ -40,7 +49,63 @@ class TstMemoryWatch : public QObject {
         delete core;
     }
 
+#if defined(Q_OS_LINUX) && defined(__GLIBC__)
+    static int allocatorArenas()   // the pools malloc_info() lists
+    {
+        char *buf = nullptr;
+        size_t len = 0;
+        FILE *f = open_memstream(&buf, &len);
+        if (!f) return -1;
+        malloc_info(0, f);
+        fclose(f);
+        const int n = int(QByteArray(buf, int(len)).count("<heap nr="));
+        free(buf);
+        return n;
+    }
+#endif
+
 private slots:
+#if defined(Q_OS_LINUX) && defined(__GLIBC__)
+    // [freeze-611] first, before other functions start threads: 16 threads that allocate at the same time
+    // share the pools allowed (one pool per thread would be 16 more, each keeping what is freed in it)
+    void allocatorArenasLimited()
+    {
+        if (qEnvironmentVariableIsSet("MALLOC_ARENA_MAX") || qgetenv("GLIBC_TUNABLES").contains("arena_max"))
+            QSKIP("the environment sets the pools");
+        const int before = allocatorArenas();
+        QVERIFY(before >= 1);
+        QCOMPARE(ProcessMemory::limitAllocatorArenas(), ProcessMemory::kMallocArenas);
+        constexpr int kThreads = 16;
+        std::mutex m;
+        std::condition_variable cv;
+        int holding = 0;
+        bool release = false;
+        std::vector<std::thread> threads;
+        for (int i = 0; i < kThreads; ++i)
+            threads.emplace_back([&] {
+                std::vector<void *> blocks;
+                for (int k = 0; k < 64; ++k) blocks.push_back(malloc(16 * 1024));
+                std::unique_lock<std::mutex> l(m);
+                ++holding;
+                cv.notify_all();
+                cv.wait(l, [&] { return release; });
+                l.unlock();
+                for (void *b : blocks) free(b);
+            });
+        int during = -1;
+        {
+            std::unique_lock<std::mutex> l(m);
+            cv.wait(l, [&] { return holding == kThreads; });
+            during = allocatorArenas();
+            release = true;
+        }
+        cv.notify_all();
+        for (std::thread &t : threads) t.join();
+        QVERIFY2(during <= qMax(before, int(ProcessMemory::kMallocArenas)),
+                 qPrintable(QStringLiteral("%1 pools with %2 threads (before: %3)").arg(during).arg(kThreads).arg(before)));
+    }
+#endif
+
     void processNumbers()
     {
         const ProcessMemory m = ProcessMemory::now();
@@ -146,6 +211,9 @@ private slots:
         while (int(fds.size()) < 58) fds.push_back(::open("/dev/null", O_RDONLY | O_CLOEXEC));
         QTest::ignoreMessage(QtWarningMsg, QRegularExpression(QStringLiteral("^open files: \\d+ of the limit \\d+; at the limit")));
         QVERIFY(w.line().contains(QStringLiteral(" open files (limit %1)").arg(inUse + 64)));
+        // [freeze-611] the record that line() asked for is written by the writer's thread: written before the last
+        // descriptors are taken, or it takes the one the client needs
+        QVERIFY(diskwriter::flush(QString(), 10000));
         // every descriptor taken
         for (int fd; (fd = ::open("/dev/null", O_RDONLY | O_CLOEXEC)) >= 0;) fds.push_back(fd);
         ::close(fds.back());
@@ -266,6 +334,7 @@ private slots:
         const QString profile = dir.filePath(QStringLiteral("p"));
         Core *c1 = createRealCore(profile, {});
         c1->start();
+        QVERIFY(diskwriter::flush(MemoryWatch::recordPath(profile), 10000));   // [freeze-611] written by the writer's thread
         QVERIFY(QFile::exists(MemoryWatch::recordPath(profile)));
         QVERIFY(MemoryWatch::readRecord(profile).contains(QStringLiteral("log: ")));
         // what the system ending it leaves: the running mark (the destructor closes properly, so the

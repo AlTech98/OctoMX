@@ -120,6 +120,7 @@ void BtPlugin::init(const PluginContext &ctx)
     m_thread = new QThread;
     m_thread->setObjectName(QStringLiteral("mx.bt.session"));
     m_worker = new Worker(this, this, m_dataDir);
+    m_worker->setProfileClock(ctx.profileClock);   // [audit-611]
     m_worker->moveToThread(m_thread);
     m_thread->start();
     Worker *w = m_worker;
@@ -181,6 +182,7 @@ void BtPlugin::stop()
         m_hidden->stop();
     if (!m_started)
         return;
+    flushPrivateOrigins();   // [seed-611] the notes and the removals that wait for them, before the session stops
     failAllProbes(MX_TR("BitTorrent was stopped."));   // [parent-files]
     m_started = false;
     Worker *w = m_worker;
@@ -491,26 +493,23 @@ PublishInfo BtPlugin::torrentInfo(const BtPlugin *side, const QString &id, Publi
 // shared folder) or by its own library seed (bt/seedLibrary): the torrent's state; else why not
 PublishInfo BtPlugin::publishInfo(const SharedFile &f) const
 {
-    if (!m_ownBuilt.isValid() || m_ownBuilt.elapsed() >= m_ownMaxAgeMs) {
-        m_ownFiles.clear();
-        for (const BtPlugin *side : {static_cast<const BtPlugin *>(this), static_cast<const BtPlugin *>(m_hidden)}) {
-            if (!side) continue;
-            for (auto it = side->m_snap.cbegin(); it != side->m_snap.cend(); ++it) {
-                const TorrentSnapshot &sn = it.value();
-                if (!sn.seededPath.isEmpty() || !sn.hasMetadata) continue;   // library seeds: m_seeds
-                const QDir dir(sn.savePath);
-                for (const TorrentFile &tf : sn.files)
-                    if (tf.priority > 0)
-                        m_ownFiles.insert(QDir::cleanPath(dir.filePath(QDir::fromNativeSeparators(tf.path))), it.key());
-            }
-        }
-        m_ownBuilt.start();
-    }
+    buildOwnFiles();   // [seed-611] bt_norow.cpp
     const QString c = m_canon.value(f.path);
     QString own = m_ownFiles.value(QDir::cleanPath(f.path));
     if (own.isEmpty() && !c.isEmpty()) own = m_ownFiles.value(c);
-    if (!own.isEmpty())
-        return torrentInfo(m_hidden && hiddenSide(own) ? m_hidden : this, own, PublishReason::BtOwnTorrent);
+    if (!own.isEmpty()) {
+        const BtPlugin *side = m_hidden && hiddenSide(own) ? m_hidden : this;
+        const TorrentSnapshot sn = side->m_snap.value(own);
+        // [seed-611] another file of its torrent left the list: the torrent seeds with all of its shared files or not
+        if (!sn.unsharedFile.isEmpty() && sn.unsharedFile != c && sn.unsharedFile != QDir::cleanPath(f.path)) {
+            // [net-611] G4 that file lies in a folder switched off for BitTorrent
+            PublishInfo i = PublishInfo::make(Net::BitTorrent, PublishState::NotPossible,
+                                              offByFolder(sn.unsharedFile) ? PublishReason::BtOtherFileFolderOff : PublishReason::BtOtherFileUnshared);
+            i.args << QFileInfo(sn.unsharedFile).fileName();
+            return i;
+        }
+        return torrentInfo(side, own, sn.noRow ? PublishReason::BtKeptTorrent : PublishReason::BtOwnTorrent);
+    }
     if (c.isEmpty())   // not in the last list the library gave
         return PublishInfo::make(Net::BitTorrent, PublishState::NotKnown);
     if (m_seeds.hasPath(c))
@@ -519,6 +518,11 @@ PublishInfo BtPlugin::publishInfo(const SharedFile &f) const
         return PublishInfo::make(Net::BitTorrent, PublishState::Waiting, PublishReason::BtHashingForTorrent);
     if (m_libraryDupes.contains(c))
         return PublishInfo::make(Net::BitTorrent, PublishState::NotPossible, PublishReason::BtDuplicateOfDownload);
+    if (const auto e = m_endedWithRow.constFind(c); e != m_endedWithRow.cend()) {   // [seed-611] step 2
+        PublishInfo i = PublishInfo::make(Net::BitTorrent, PublishState::NotPossible, PublishReason::BtEndedWithRow);
+        i.args << e->other << e->folderOff;
+        return i;
+    }
     if (!m_seedWanted.contains(c))
         return PublishInfo::make(Net::BitTorrent, PublishState::Off, PublishReason::BtLibrarySeedingOff);
     return PublishInfo::make(Net::BitTorrent, PublishState::NotKnown);
@@ -528,33 +532,84 @@ void BtPlugin::setSharedFiles(const QList<SharedFile> &files)
 {
     m_lastShared = files;
     m_haveShared = true;
-    const bool seedLibrary = m_ctx.settings && m_ctx.settings->value(QString(keys::bt::SeedLibrary)).toBool();
+    // [net-611] the torrents "only over I2P" follow the same list and the same folders: a file unshared or switched off
+    // stops them too (before 6.11 that session got no list). It never seeds the library: that is the open session's
+    if (m_hidden)
+        m_hidden->setSharedFiles(files);
+    const bool seedLibrary = !m_isHidden && m_ctx.settings && m_ctx.settings->value(QString(keys::bt::SeedLibrary)).toBool();
+    // [net-611] G4 the library's choices, each folder also as its canonical path: the worker judges canonical paths,
+    // and a torrent's files that the library does not list (not shared, or not read yet) too
+    m_nets = FolderNets();
+    if (m_ctx.library) {
+        const FolderNets nets = m_ctx.library->folderNets();
+        for (const QString &f : nets.folders()) {
+            m_nets.put(f, nets.choiceOf(f));
+            if (const QString c = QFileInfo(f).canonicalFilePath(); !c.isEmpty() && c != f && nets.choiceOf(c).isEmpty())
+                m_nets.put(c, nets.choiceOf(f));
+        }
+    }
     QSet<QString> paths;
     QHash<QString, QString> canon;   // [hash-1] the disk is asked once per file, not for every file at every push
     for (const SharedFile &f : files)
-        if (f.size > 0)
-            paths.insert(*canon.insert(f.path, m_canon.contains(f.path) ? m_canon.value(f.path) : canonicalPath(f.path)));
+        if (f.size > 0) {
+            const QString c = *canon.insert(f.path, m_canon.contains(f.path) ? m_canon.value(f.path) : canonicalPath(f.path));
+            if (!offByFolder(c) && !offByFolder(f.path))   // [net-611] G4 (the core leaves them out already: G1)
+                paths.insert(c);
+        }
     m_canon.swap(canon);
+    m_sharedCanon = paths;   // [seed-611]
+    ownFilesChanged();      // [seed-611] made again from the snapshots of now
+    QHash<QString, qint64> sizeOf;   // [seed-611] canonical path -> size, as the library gives it
+    for (const SharedFile &f : files)
+        if (f.size > 0)
+            sizeOf.insert(m_canon.value(f.path), f.size);
+    sweepPrivateOrigins(sizeOf);  // [seed-611]
+    sweepEndedWithRow();          // [seed-611] step 2
     // [net-3] a library file seeded as a torrent that is no longer shared (or every one of them, with
     // bt/seedLibrary off) stops being offered at once: its peers' rows end with the reason, the torrent
     // goes; a file still being hashed for it is dropped when the hash is done
     // [iss-47] B6 one whose folder is offline stays: the worker pauses it until the file is back in the list
     QList<QPair<QString, QString>> drop;
     QSet<QString> offlineSeeds;
+    QList<QPair<QString, QString>> offered;   // [seed-611] its file is offered with the torrent it came from
     m_seeds.forEach([&](const QString &path, const QString &id) {
         if (!seedLibrary || (!paths.contains(path) && !m_offline.contains(path)))
             drop << qMakePair(path, id);
         else if (!paths.contains(path))
             offlineSeeds.insert(id);
+        else if (offeredByOrigin(path, sizeOf.value(path, -1)))
+            offered << qMakePair(path, id);
     });
     const TypedText why = seedLibrary ? MX_TT("Stopped: the file is no longer shared")
                                       : MX_TT("Stopped: shared files are not offered on BitTorrent any more");
     for (const auto &d : std::as_const(drop)) {
-        qCInfo(lcBt) << "not seeding" << userText(d.first) << "any more:" << why.logged();
+        //: Uploads: why an upload ended; the user switched this network off for the folder of the file in Shared Files
+        const TypedText reason = seedLibrary && offByFolder(d.first) ? MX_TT("Stopped: its folder is switched off for this network") : why;   // [net-611] G4
+        qCInfo(lcBt) << "not seeding" << userText(d.first) << "any more:" << reason.logged();
         Worker *w = m_worker;
         const QString id = d.second;
-        toWorker([w, id, why] { w->endUploads(id, why); });
+        toWorker([w, id, reason] { w->endUploads(id, reason); });
         removeTorrent(id, false);
+    }
+    for (const auto &d : std::as_const(offered)) {   // [seed-611] one an earlier version made beside the original
+        qCInfo(lcBt) << "not seeding" << userText(d.first) << "as a torrent of its own any more: it is offered with the torrent it came from";
+        Worker *w = m_worker;
+        const QString id = d.second;
+        //: Uploads, BitTorrent: why an upload ended; the shared file was also seeded as a torrent OctoMX made of it,
+        //: and is now offered only with the torrent it was downloaded with
+        toWorker([w, id] { w->endUploads(id, MX_TT("Stopped: the file is offered with the torrent it came from")); });
+        removeTorrent(id, false);
+    }
+    // [seed-611] a torrent without its row with a file in a shared folder that is away waits for it, as a library seed
+    for (auto it = m_snap.cbegin(); it != m_snap.cend(); ++it) {
+        if (!it->noRow || m_offline.isEmpty())
+            continue;
+        const QDir dir(it->savePath);
+        for (const TorrentFile &tf : it->files)
+            if (tf.priority > 0 && m_offline.contains(QDir::cleanPath(dir.filePath(QDir::fromNativeSeparators(tf.path))))) {
+                offlineSeeds.insert(it.key());
+                break;
+            }
     }
     m_seedWanted = seedLibrary ? paths : QSet<QString>();
     for (auto it = m_libraryDupes.begin(); it != m_libraryDupes.end();)   // the download went, or its file
@@ -562,15 +617,21 @@ void BtPlugin::setSharedFiles(const QList<SharedFile> &files)
     // finished downloads whose shared files left the list stop seeding (the worker knows their files)
     {
         Worker *w = m_worker;
-        toWorker([w, paths, offlineSeeds] { w->applySharing(paths, offlineSeeds); });
+        toWorker([w, paths, offlineSeeds, nets = m_nets] { w->applySharing(paths, offlineSeeds, nets); });
     }
     if (!seedLibrary)
         return;
+    if (m_privateFrozen) {   // [seed-611] which files came from private torrents cannot be told now
+        qCWarning(lcBt) << "no shared file is seeded as a torrent of OctoMX: the files of private torrents cannot be read";
+        return;
+    }
     for (const SharedFile &f : files) {
         if (f.size <= 0)
             continue;
         const QString c = m_canon.value(f.path);
         if (m_seeds.hasPath(c) || m_hashing.contains(c) || m_libraryDupes.contains(c))
+            continue;
+        if (offeredByOrigin(c, f.size, f.path))   // [seed-611] with the torrent it came from, or a private torrent's
             continue;
         QString err;
         startSeed(f.path, &err, true);
@@ -589,6 +650,9 @@ void BtPlugin::wTraces(const QHash<QString, TorrentTrace> &traces)
 // spelling of the list that had them (the disk cannot be asked for the real path of a file that is not there)
 void BtPlugin::setOfflineFiles(const QStringList &paths)
 {
+    m_lastOffline = paths;   // [net-611] for the session of the torrents only over I2P, also one made later
+    if (m_hidden)
+        m_hidden->setOfflineFiles(paths);
     QSet<QString> now;
     for (const QString &p : paths)
         now.insert(m_canon.contains(p) ? m_canon.value(p) : canonicalPath(p));
@@ -851,6 +915,11 @@ void BtPlugin::removeTorrent(const QString &id, bool deleteFiles)
         return h->removeTorrent(id, deleteFiles);
     if (!m_snap.contains(id))
         return;
+    // [seed-611] its files stay: a private torrent's are never offered with a torrent of OctoMX. Noted first: the
+    // torrent leaves the session once the note is on the disk (flushPrivateOrigins)
+    const bool afterNote = !deleteFiles && notePrivateOrigin(m_snap.value(id));
+    m_rowlessEnded.remove(id);
+    ownFilesChanged();
     m_snap.remove(id);
     m_traces.remove(id);   // [iss-47]
     m_order.removeAll(id);
@@ -866,7 +935,10 @@ void BtPlugin::removeTorrent(const QString &id, bool deleteFiles)
     m_wantedSent.remove(id);
     Worker *w = m_worker;
     const bool quiet = m_moving.contains(id);   // [i2p-1] to the other session: nobody is told that it stopped
-    toWorker([w, id, deleteFiles, quiet] { w->removeTorrent(id, deleteFiles, quiet); });
+    if (afterNote)
+        m_afterPrivateSave << [this, w, id, deleteFiles, quiet] { toWorker([w, id, deleteFiles, quiet] { w->removeTorrent(id, deleteFiles, quiet); }); };
+    else
+        toWorker([w, id, deleteFiles, quiet] { w->removeTorrent(id, deleteFiles, quiet); });
 }
 
 void BtPlugin::pauseTorrent(const QString &id)
@@ -1005,6 +1077,17 @@ bool BtPlugin::moveStorage(const QString &id, const QString &newSaveDir)
     Worker *w = m_worker;
     toWorker([w, id, dir] { w->moveStorage(id, dir); });
     return true;
+}
+
+// [net-611] the engine took up a cut move and leaves the torrent where it is
+void BtPlugin::cutMoveSettled(const QString &id)
+{
+    if (BtPlugin *h = hiddenSide(id))   // [i2p-1]
+        return h->cutMoveSettled(id);
+    if (!m_snap.contains(id))
+        return;
+    Worker *w = m_worker;
+    toWorker([w, id] { w->cutMoveSettled(id); });
 }
 
 void BtPlugin::wStorageMoved(const QString &id, const QString &path, bool ok, const QString &error)
@@ -1347,6 +1430,12 @@ void BtPlugin::onSeedHashed(const QString &path, const QByteArray &torrent, cons
         emit m_events->seedFailed(path, MX_TR("no longer shared"));
         return;
     }
+    if (offeredByOrigin(path, QFileInfo(path).size())) {   // [seed-611] its torrent came meanwhile
+        qCInfo(lcBt) << "not seeding" << userText(path) << "as a torrent of its own: it is offered with the torrent it came from";
+        //: why a shared file is not seeded as a torrent of its own: it is offered with the torrent it was downloaded with
+        emit m_events->seedFailed(path, MX_TR("offered with the torrent it came from"));
+        return;
+    }
     QString err = error;
     if (err.isEmpty()) {
         auto atp = std::make_shared<lt::add_torrent_params>();
@@ -1462,6 +1551,18 @@ void BtPlugin::wLibraryBatch(const QList<RestoredSeed> &seeds, const QList<QPair
             emit m_events->seedRestored(r.seededPath, r.snap.id);   // [pubview] B2
         if (r.snap.hasMetadata)
             wTorrentMetadata(r.snap.id, QByteArray(), r.snap, r.ti);
+        if (m_haveShared && !r.seededPath.isEmpty()) {   // [seed-611] made by an earlier version beside the original
+            const QString c = canonicalPath(r.seededPath);
+            if (offeredByOrigin(c, QFileInfo(c).size())) {
+                qCInfo(lcBt) << "not seeding" << userText(c) << "as a torrent of its own any more: it is offered with the torrent it came from";
+                Worker *w = m_worker;
+                const QString id = r.snap.id;
+                //: Uploads, BitTorrent: why an upload ended; the shared file was also seeded as a torrent OctoMX made of
+                //: it, and is now offered only with the torrent it was downloaded with
+                toWorker([w, id] { w->endUploads(id, MX_TT("Stopped: the file is offered with the torrent it came from")); });
+                removeTorrent(id, false);
+            }
+        }
     }
     for (const auto &g : notRestored) {   // as a bad record at the start: gone without a word, seeded again
         if (!m_snap.contains(g.second))
@@ -1647,6 +1748,10 @@ void BtPlugin::wTorrentRemoved(const QString &id)
         return;
     }
     noteAlso(id, false);
+    if (m_snap.contains(id))   // [seed-611] removed by the worker (its seed limit, a file of it deleted or changed)
+        notePrivateOrigin(m_snap.value(id));
+    m_rowlessEnded.remove(id);
+    ownFilesChanged();
     m_seeds.forgetId(id);   // [lt-1] removed by the worker
     m_pausedHere.remove(id);   // [i2p-2]
     m_prioritySent.remove(id);

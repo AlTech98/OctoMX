@@ -2,6 +2,8 @@
 // OctoMX: BitTorrent plugin facade (main thread). Private to mxnet_bt.
 #pragma once
 
+#include <functional>
+
 #include <QtCore/QElapsedTimer>
 #include <QtCore/QHash>
 #include <QtCore/QPointer>
@@ -16,6 +18,7 @@
 #include "bt_plugin.h"
 #include "bt_worker.h"
 #include "mx/dht_counts.h"
+#include "mx/file_identity.h"   // [seed-611]
 #include "mx/torrent_announce.h"
 #include "mx/torrent_walk.h"
 #include "mx/hash_gate.h"
@@ -72,6 +75,12 @@ public:
     // [iss-47] audit point 4: what proves that the torrent is announced and reached (saved with it); empty if unknown
     TorrentTrace torrentTrace(const QString &id) const { return m_traces.value(id); }
     void setOwnIndexAgeForTests(qint64 ms) { m_ownMaxAgeMs = ms; }
+    // [seed-611] bt_norow.cpp
+    bool keepWithoutRow(const QString &id) override;
+    bool takeRowBack(const QString &id) override;
+    QList<int> foreignFiles(const QString &id, const QList<int> &indexes) override;   // [seed-611]
+    bool holdsTorrent(const QString &id) const override;
+    void removeLeftPartFiles(const QStringList &folders, const QStringList &infoHashes) override;
     DhtCounts dhtCounts() const override { return m_dhtCounts; }   // [iss-47] round 3
     // [load-604] the snapshots of both sessions in place (the same torrents as torrents())
     void forEachTorrent(const std::function<void(const TorrentSnapshot &)> &fn) const override
@@ -117,6 +126,7 @@ public:
     void dropFiles(const QString &id, const QList<int> &files) override;   // [after-files]
     void dropFilesDone(const QString &id, bool removed) override;         // [after-files]
     bool moveStorage(const QString &id, const QString &newSaveDir) override;   // [engine-3]
+    void cutMoveSettled(const QString &id) override;                           // [net-611]
     void reannounce(const QString &id) override;
     QStringList torrents() const override;
     TorrentSnapshot snapshot(const QString &id) const override { return (hiddenSide(id) ? m_hidden : this)->m_snap.value(id); }
@@ -165,6 +175,7 @@ public:
         int seedHashes = 0;          // files read to make a torrent of them
         qint64 seedIndexSteps = 0;   // entries of the seeded-file index looked at (SeedIndex)
         qint64 pieceFlushSteps = 0;  // torrents the worker looked at for piece events to pass on
+        qint64 rowlessWrites = 0;    // [seed-611] synced writes of the notes of the rowless torrents
     };
     Counts counts() const
     {
@@ -172,8 +183,12 @@ public:
         c.addedInInit = m_worker ? m_worker->addedInInit() : 0;
         c.seedIndexSteps = m_seeds.steps();
         c.pieceFlushSteps = m_worker ? m_worker->pieceFlushSteps() : 0;
+        c.rowlessWrites = m_worker ? m_worker->rowlessWrites() : 0;
         return c;
     }
+    // [seed-611] tests: `fn` runs on this thread once the session's thread has done what it was given before
+    void afterSessionThread(std::function<void()> fn);
+#define MX_BT_NOTES_BATCHED 1   // [seed-611] the notes of the rowless torrents: one file, written for a batch
 
     void wSnapshots(const QList<TorrentSnapshot> &snaps) override;
     void wPieces(const QString &id, const QList<int> &finished, const QList<int> &failed) override;
@@ -196,6 +211,7 @@ public:
     void wDiag(const QHash<QString, TorrentDiag> &torrents, const PluginDiagnostics &session) override;
     void wProbeDone(const QString &id, const std::shared_ptr<const lt::torrent_info> &ti, const QString &failure) override;   // [parent-files]
     void wProbeGone(const QString &id) override;
+    void wRowlessEnded(const QString &id, const QString &path) override { m_rowlessEnded.insert(id, path); }   // [seed-611]
 
 private:
     template <typename F> void toWorker(F &&fn)
@@ -328,6 +344,7 @@ private:
     void forgetQuietly(const QString &id);   // [iss-9]
     QSet<QString> m_hashing;                      // canonical paths being hashed
     QList<SharedFile> m_lastShared;               // [net-3] the Library's last list
+    QStringList m_lastOffline;                    // [net-611] the last setOfflineFiles (for the I2P session)
     QHash<QString, QString> m_canon;    // [hash-1] shared path -> canonicalPath()
     QSet<QString> m_seedWanted;                   // [net-3] canonical paths that may be seeded (bt/seedLibrary)
     QSet<QString> m_offline;                      // [iss-47] B6 canonical paths of shared files whose folder is offline
@@ -342,6 +359,56 @@ private:
     mutable QHash<QString, QString> m_ownFiles;
     mutable QElapsedTimer m_ownBuilt;
     qint64 m_ownMaxAgeMs = 2000;
+    // [seed-611] bt_norow.cpp. A shared file that is a file of a torrent in the session (with its row or without it) is
+    // offered with that torrent, never with one of OctoMX (bt/seedLibrary); nor one of a private torrent that left the
+    // session with its files kept, while it is unchanged (private-files.json)
+    void buildOwnFiles() const;                    // m_ownFiles when older than m_ownMaxAgeMs
+    bool sharedOnBitTorrent(const QString &path) const;   // in the library's last list (net-611: and on for BitTorrent)
+    QSet<QString> m_sharedCanon;                   // the canonical paths of that list
+    // [net-611] G4 the folders switched off per network, as the library spells them and canonical (setSharedFiles)
+    FolderNets m_nets;
+    bool offByFolder(const QString &path) const { return !path.isEmpty() && (m_nets.offAt(path) & FolderNets::bit(Net::BitTorrent)); }
+    void ownFilesChanged() { m_ownBuilt.invalidate(); }
+    mutable QHash<QString, qint64> m_ownSizes;     // full path -> the size of that file in its torrent
+    QString coveringTorrent(const QString &canonPath, qint64 size, const QString &asListed = QString()) const;   // id, or empty
+    // a file of a private torrent that left the session: at its noted path, or under another name (renamed, moved or
+    // linked: the same mx::FileIdentity), or a copy (the same size and time; a hint that is enough to say no)
+    bool privateOrigin(const QString &canonPath, qint64 size = -1) const;
+    bool offeredByOrigin(const QString &canonPath, qint64 size, const QString &asListed = QString()) const
+    {
+        return !coveringTorrent(canonPath, size, asListed).isEmpty() || privateOrigin(canonPath, size);
+    }
+    bool notePrivateOrigin(const TorrentSnapshot &sn);   // it leaves the session, its files stay (true: a file noted)
+    void loadPrivateOrigins();
+    bool savePrivateOrigins() const;
+    // the file is written once for every change of one pass of the event loop (150 private rows removed at once: one
+    // synced write, not 150 on the window's thread); the removals that wait for their notes are posted after it
+    void privateOriginsChanged();
+    void flushPrivateOrigins();
+    bool m_privateDirty = false, m_privateFlushQueued = false;
+    QList<std::function<void()>> m_afterPrivateSave;
+    // setSharedFiles: an entry whose file was deleted goes (mx::fileFate), unless a shared file is it under another
+    // name (the entry follows it); else it stays: it restricts, so no end by time and none when the file changed
+    void sweepPrivateOrigins(const QHash<QString, qint64> &sharedSizes);
+    struct PrivateOrigin { qint64 size = -1, mtimeMs = 0; QString infoHash, root; FileIdentity ident; };
+    QHash<QString, PrivateOrigin> m_privateOrigins;   // canonical path -> the file as its private torrent had it
+    QMultiHash<qint64, QString> m_privateBySize;      // size -> the paths of m_privateOrigins (made by indexPrivateOrigins)
+    void indexPrivateOrigins();
+    QString privateMatch(const QString &canonPath, qint64 size) const;   // the entry that is this file (by identity or hint)
+    bool m_privateLoaded = false;
+    // private-files.json is there and cannot be read, is damaged or of a later version: kept as it is, nothing written
+    // over it, and the library makes no torrent of any file (which files came from private torrents is not known)
+    bool m_privateFrozen = false;
+    mutable bool m_privateMatchLogged = false;
+    // [seed-611] step 2: why a torrent did not go on without its row, for Shared Files (bt_norow.cpp)
+    struct EndedWithRow { QString other, root; bool folderOff = false; qint64 size = -1, mtimeMs = 0; };
+    QHash<QString, EndedWithRow> m_endedWithRow;   // canonical path of a shared file -> why its torrent ended
+    bool m_endedLoaded = false, m_endedFrozen = false;
+    void loadEndedWithRow();
+    void saveEndedWithRow();
+    void noteEndedWithRow(const QStringList &shared, const QString &unshared);
+    void sweepEndedWithRow();
+    QHash<QString, QString> m_rowlessEnded;        // id -> its file that was deleted or changed (not noted as private)
     QSet<QString> m_confirmed;                    // ids the worker confirmed (torrentAdded emitted)
     QSet<QString> m_metaEmitted;
     bool m_restoring = false;

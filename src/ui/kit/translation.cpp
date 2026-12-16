@@ -274,7 +274,7 @@ bool setLanguage(const QString &code)
     setFormats(c);
     reinstall();
     if (!g_quietStart)
-        qInfo("octomx: language %s", qPrintable(c));
+        qInfo("octomx: language %s", qUtf8Printable(c));
     return known;
 }
 
@@ -353,7 +353,7 @@ bool apply(const QString &qmPath, QString *error)
         if (error)
             *error = QCoreApplication::translate("mx::ui::translation", "%1 is not a Qt translation file (.qm).")
                          .arg(QFileInfo(qmPath).fileName());
-        qWarning("octomx: language file %s could not be loaded, keeping the language", qPrintable(userText(qmPath)));
+        qWarning("octomx: language file %s could not be loaded, keeping the language", qUtf8Printable(userText(qmPath)));
         return false;
     }
     delete h->user;

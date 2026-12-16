@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // OctoMX UI: Settings pages, part 2 [ui-c]: Incoming Msgs & Privacy, Library, Channels,
 // Search, File Transfers (+ Queuing), Bandwidth Throttle, File Launching, Miscellaneous.
+#include "ui/pages/shared_nets.h"
 #include "ui/dialogs/settings_pages.h"
 #include "ui/kit/core_text.h"
 #include "ui/kit/fit_layout.h"
@@ -256,8 +257,11 @@ public:
                 m_core->library()->addFolder(p, true);
         });
         connect(m_remove, &QPushButton::clicked, this, [this] {
-            if (QTreeWidgetItem *it = m_list->currentItem())
-                m_core->library()->removeFolder(it->data(0, Qt::UserRole).toString());
+            if (QTreeWidgetItem *it = m_list->currentItem()) {
+                const QString path = it->data(0, Qt::UserRole).toString();
+                if (SharedNets::confirmLeaving(this, m_core->library(), {path}))   // [net-611]
+                    m_core->library()->removeFolder(path);
+            }
         });
         connect(core->library(), &LibraryService::foldersChanged, this, [this] { refill(); });
         refill();

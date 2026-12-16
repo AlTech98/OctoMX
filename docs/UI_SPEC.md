@@ -1447,6 +1447,65 @@ until the folder is back, and nothing of them is lost.` Its files are not offere
 their hashes, their shared-file torrents and the rest are kept; they are offered again, without being
 read again, as soon as the folder is back (the library looks every 10 s). Unshare Folder still removes
 it for good.
+[net-611] **Networks per folder** (6.11; owner: per folder only, no switch per file). The context menu of a
+folder row (one or several folders selected) has, after `Where Is This Shared?`, a sub menu `Networks` (tool tip
+`Choose the networks the files of this folder are offered on. Sub folders follow it unless you set them on their
+own.`) with one check box per network that serves files and is on in Settings (and any network a stored choice
+names), in this order: `eD2k and Kad` (one switch: they send files the same way), `BitTorrent`, `Gnutella`,
+`Soulseek`, `OctoMX`, `ed3k (preview)`; `(no network is on)`, disabled, when there is none. A box is ticked when
+the network is on for every selected folder; a click sets it for all of them. Tool tips: ticked `The files of
+this folder are offered on %1. Untick it to stop that at once. Others may still see the files for a while, but
+cannot get them.`, unticked `The files of this folder are not offered on %1. Tick it to offer them there again.`;
+added for eD2k and Kad `eD2k and Kad are one switch: they send files the same way.`, for BitTorrent `A finished
+torrent with a file in this folder stops seeding, with all its files; a download goes on.` After a click the
+status bar says `%1 is off for "%2" now. Others may still see its files for a while, but cannot get them.` or
+`%1 is on for "%2" again: its files are offered there.` (several folders: `%1 is off for %n folder(s) now. Others
+may still see their files for a while, but cannot get them.` / `%1 is on for %n folder(s) again: their files are
+offered there.`). A choice equal to what the folder follows from above is not stored; the own choice of a sub
+folder stays when the folder above changes. Uploads of a file that goes off end at once with `Stopped: its folder
+is switched off for this network` (an ed3k upload whose file left the shared files ends at once too, with `No
+longer shared`; before, it ended at the downloader's next request with `Protocol error`). A folder row's Path column names what is off: `<path> (not on BitTorrent, Soulseek)` (eD2k
+and Kad are both named), `<path> (not on any network)`; its tool tip gets one line per folder that decides: `Not
+offered on %1 (set for this folder).` or `Not offered on %1 (set for %2).` The Published column (state `Off`) and
+Where Is This Shared? say for each such file `not offered: switched off for the folder %1`, or, when the same
+content lies in a folder that is on and is offered from there, `not offered from here (switched off for the folder
+%1); the same file is offered from %2`. A choice moves with its folder when OctoMX renames or moves it and when a
+scan finds the folder again at another place in the shares (by its identity); it is kept while the drive is away;
+when the folder is really gone the choice goes, with the status bar notice `The folder "%1" is gone, and so are
+the networks chosen for it. If you moved it, choose them again at its new place.` Un-sharing a shared folder (the
+folder menu's `Un-share Folder`, the menu of the `Unshare Folder` button, Settings ▸ Shared Folders, the Setup
+Wizard) asks first, only when that forgets something (a network choice, or a file or folder un-shared below it
+that no other shared folder holds): title `Un-share Folder`, text `Un-share "%1"?` and, after a blank line, `The
+networks you switched off for it and the files you un-shared in it are forgotten.` (several: `Un-share %n
+folder(s)?` ... `The networks you switched off for them and the files you un-shared in them are forgotten.`),
+buttons `Yes` / `No`, default `No`. `Delete Folder...` keeps its own question. 6.10 ignores the choices and offers
+every folder on every network; 6.11 applies them again at its next start.
+[net-611] **BitTorrent follows the folder switch.** A finished torrent with a wanted file in a folder switched off
+for BitTorrent is paused as for an unshared file: its uploads end with `Stopped: its folder is switched off for
+this network`, the tracker hears `stopped`. Its row says `Complete, not seeding: its folder is switched off for
+BitTorrent in Shared Files`, and the Published tool tip of its other files says `not seeding: its torrent also
+holds "%1", which is in a folder switched off for BitTorrent, and a torrent is seeded with all of its files or not
+at all.` Switched on again, it seeds. A torrent that is still downloading is not touched.
+[seed-611] **A file and the torrent it came from.** A finished torrent of several files of which one left the
+shared files does not seed (6.10 rule), and the Published tool tip of its other files now says why: `not seeding:
+its torrent also holds "%1", which is no longer shared, and a torrent is seeded with all of its shared files or not
+at all. Share "%1" again and this file is seeded too.` With `Also seed shared library files as torrents` on,
+OctoMX makes no torrent of a file that a torrent in the session covers (with a row or not), nor of a file of a
+private torrent, also after that torrent's row was removed with its files kept; a library seed 6.10 made of such a
+file ends (its uploads: `Stopped: the file is offered with the torrent it came from`; why it is not seeded as its
+own torrent: `offered with the torrent it came from`).
+[seed-611] **A removed torrent goes on seeding** (6.11). A finished torrent removed from Transfers with its files kept
+(Remove from the list, Clear Completed, the automatic clearing, the local API with `files=keep`) goes on seeding with
+the torrent it was downloaded with, without a row, while all of its files are shared; it is outside the count of
+torrents seeding at once, and the seeding limits apply to it. The Published tool tip of its files says `seeding with
+the torrent it came from (its row was removed from Transfers), announced to %1 of %2 trackers` (`... announced to
+the DHT`, `... no announce answered yet`). One of its files unshared: the whole torrent stops, and its other files
+say `not seeding: its torrent also holds "%1", which is no longer shared ...` as above; shared again, it seeds again.
+A file of it deleted or changed: the torrent ends. A torrent with a file that was not shared at the removal ends
+with its row, and its files say `not seeding: its torrent ended when its row was removed from Transfers, because it
+also holds "%1", which is not shared. A torrent goes on without its row only while all of its files are shared.` (or
+`..., which is in a folder switched off for BitTorrent. ...`). The same torrent added again takes its row back
+without fetching anything. Torrents removed under 6.10 or older are not seeded this way.
 
 ### 8.4 Search
   The network rows start folded (their servers and peers open with the plus sign; owner's request:
@@ -1954,11 +2013,10 @@ Fidelity checks must treat these as intentional (the classic forms stay reachabl
   Download fetches it again.` (the row `Complete, but damaged: Restart Download fetches it again`, not
   shared). `Restart Download...` is offered for every download and always asks (`Restart Download`, buttons
   `Yes` / `No`, default `No`): `Restart "name" from the beginning?` with one line per download naming what is
-  thrown away (`the finished file goes to the trash`, `the 12.3 MB received so far go to the Recycle Bin`, or
-  `... are deleted for good (there is no trash for them)`, a file the download did not create `stays on the
-  disk`). Yes: the same row (same id, sources, folder, name, priority, wanted files, order flags, AFS / AEQ)
-  starts from zero, running even if it was paused; the notice `'name' starts again from zero: its old data
-  went to the trash.` Script driver: `verify-file <name part>`, `restart-download <name part> [yes|no]`.
+  thrown away ([del-611] `the finished file (263 MB) is deleted permanently`, `what was received so far (12.3 MB
+  on the disk) is deleted permanently`, a file the download did not create `stays on the disk`). Yes: the same
+  row (same id, sources, folder, name, priority, wanted files, order flags, AFS / AEQ) starts from zero, running
+  even if it was paused; the notice `'name' starts again from zero: its old data was deleted for good.` Script driver: `verify-file <name part>`, `restart-download <name part> [yes|no]`.
   [iss-5] (#29) A finished torrent whose torrent left the BitTorrent session (Settings, Torrent Seeding,
   "remove" when the seed limit is reached) is verified all the same: with the checksums of the whole file
   when they are known (a single file the library hashed), else the torrent comes back paused from its
@@ -2267,6 +2325,12 @@ Fidelity checks must treat these as intentional (the classic forms stay reachabl
   own file, proven_remove_win.cpp). A read error, a short read, a stop, a v2-only torrent, a piece that libtorrent
   wrote only in part (data where the torrent has no piece): the file stays, withheld from sharing. The complete
   files of the tick box: the same content check, of the torrent's size and as the window showed them.
+  **While it downloads** [frag-611] (owner, 6.10: "I deselected all but one files. Files already allocated
+  remained"): a file unticked in Select Files goes a few seconds after OK, by the same rules, not only when the row
+  completes. The torrent is out of its session for a moment (its row shows what it had), comes back without the
+  pieces of that file, and the pieces the file shares with wanted files are kept; at most once in 30 s per torrent.
+  When the row completes instead: private torrents, v2 only, and while it is checked, moved, renamed or played.
+  Ticked again in that moment: it is downloaded again. What cannot be proven the torrent's own stays, as above.
   **Select Files... on a completed row** (Transfers, the row's menu): the window shows the files the row
   wants ticked, the complete ones among them marked (italic, `here already, complete`, not counted in what
   will be downloaded); Select All / Select None; OK downloads what was added (the row goes back to
@@ -2412,6 +2476,35 @@ Fidelity checks must treat these as intentional (the classic forms stay reachabl
   there first: it can delete its file too.`); a file being uploaded right now (`... is being sent to
   <user> right now. Cancel that upload on the Transfers page, or wait until it has finished`: refused,
   never cut off). The library forgets the deleted files at once (the page, what others browse and find).
+* **[del-611] Deleting is permanent, file by file** (owner, 6.11: "not use anymore recycle bin. Direct
+  deletion"). Nothing goes to the trash or Recycle Bin any more, on any system, in Transfers, Shared Files,
+  Restart Download and the local API (`?files=trash` answers `400 trash_gone` and changes nothing). The
+  questions say it before anything happens: Remove Download `The download is finished: 3 files taking 700 MB
+  on the disk, in ...` / `The download is not finished: 1 file taking 120 MB on the disk, in ...` (what the
+  files take on the disk, a sparse file only what was written), in bold `Delete the file: its 3 files (700 MB)
+  are deleted permanently and cannot be brought back.`, several `Delete the files: 5 files taking 500 MB are
+  deleted permanently and cannot be brought back.`; Cancel stays the default button, and a delete is never
+  done without the question (a remembered `Delete the file too` still asks). A torrent's folder is never
+  taken as one item: its files go one by one, each only while it is as it was looked at, then the folders
+  the download made, deepest first, each only when it is empty; a file the user put there stays, and so
+  does its folder. A file another program holds open (Windows) is tried again after 2, 4, 8, 15, 30 s and
+  then each minute to about 4 minutes, the other files go at once, the box comes only when OctoMX has given
+  up, and until it has gone the file is neither hashed nor offered (also after a restart, when OctoMX tries
+  once more). On Windows a read-only file stays and is named; on Linux and macOS it goes as with `rm -f`.
+  Shared Files `Delete Folder...` deletes the files of the folder that the list shows (not hidden ones, not
+  ones not read yet, not ones the filter leaves out), never through a link, a junction or a mount below it
+  (what is behind one stays, with the link), then the folders that held one of them when they are empty
+  (an empty folder the user made stays); the question says how
+  many files go and what they take and, when there are others, `2 other files in it that the list does not
+  show (hidden, not read yet or left out by the filter) stay on the disk, and so does the folder.` A 6.10
+  delete still waiting for the trash at the first start of 6.11 is not done: its files stay, are not shared
+  when they were not complete, and a box names the folder (`OctoMX did not delete these files:` the folder,
+  then `An earlier version was to move them to the Recycle Bin or trash, which OctoMX no longer uses. ...`).
+  A delete left for the next start is carried out only on the drive it was asked for and only on files it
+  can tell apart from any other (their identity); else the files stay, are not shared when not complete,
+  and the same box says so (`They were to be deleted after OctoMX was closed, but it is not certain any
+  more that they are the same files. ...`). Files left alone on purpose come in that box of their own
+  (`downloadFilesLeft`), never in the box of files that could not be deleted.
 * **Search** [ui-j]: the results filter hides a merged row that has an excluded word even when one of its
   source rows does not (so `-eD2k -Kad` or `-debian` alone filter; before, a source row without the word
   kept its parent on the list). Source rows of eD2k / Kad say `4 sources (2 complete)`, never `seeds` and

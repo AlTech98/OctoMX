@@ -15,6 +15,8 @@
 //   torrentOverFinishedFileNoRename       the same without a rename (older than iss-12)
 //   torrentSeedsWhatIsThere               a torrent added to a folder that holds its data: it seeds it, nothing is renamed
 //   clashWayOut                           a torrent added later whose file another torrent has: what can the user do
+//   slowMove                              [del-611] a Change Destination whose move takes long (fallback_shim): the
+//                                         completion, a clean stop and kills in the middle of the move
 //   originalNameBack                      a name of the form of our working files: refused, except the item's own
 //   windowsRecordOneFile                  the repair of 5.15's Windows records leaves a download of one file of a torrent
 #include <QtTest/QSignalSpy>
@@ -354,6 +356,68 @@ int runChildProcess(const QStringList &args, const QStringList &env)
 
 QString shimPath() { return qEnvironmentVariable("MX_TEST_FALLBACK_SHIM"); }
 
+// [del-611] slowMove: C (a folder "Pack" of two files) is downloaded slowly from S; at a fifth of it Change
+// Destination moves it to incoming/slow target, where fallback_shim makes each rename() wait 4 s
+// (REVIEW_SLOW_RENAME). mode "complete": it completes (what the row says at that moment, 3 s later and the backend's
+// folder go to slow.txt); "stop", "kill" and "killBetween": the program stops in the middle of the move (cleanly, killed
+// before the first file moved, killed after the first and before the second). The row's id goes to ids.txt
+const QByteArray &slowC1() { static const QByteArray c = randomBytes(450 * 1024 + 9, 4211); return c; }
+const QByteArray &slowC2() { static const QByteArray c = randomBytes(470 * 1024 + 3, 4212); return c; }
+
+int childSlowMove(const QString &mode)
+{
+    Env env(QStringLiteral("r2-slowmove"), true, true);
+    const QString inc = env.root + QStringLiteral("/incoming");
+    writeFile(env.root + QStringLiteral("/seedC/Pack/one.bin"), slowC1());
+    writeFile(env.root + QStringLiteral("/seedC/Pack/two.bin"), slowC2());
+    const QByteArray torC = makeTorrent(env.root + QStringLiteral("/seedC/Pack"));
+    const QString tidC = idOf(torC);
+    writeFile(env.root + QStringLiteral("/C.torrent"), torC);
+    BtNode s(env.root + QStringLiteral("/nodeS"));
+    if (!startNode(s)) return 2;
+    QString err;
+    s.be->addTorrent(QString(), torC, env.root + QStringLiteral("/seedC"), false, {}, &err);
+    if (!QTest::qWaitFor([&] { return s.be->snapshot(tidC).finished; }, 30000)) return 3;
+    auto e = std::make_unique<BtNode>(env.root + QStringLiteral("/nodeE"), /*limitLan*/ true);
+    if (!startNode(*e)) return 4;
+    e->ctl->setRateLimits(150 * 1024, 0);   // about 6 s
+    env.engineUp(e->be, e->plugin.get());
+    DownloadRequest rc;
+    rc.uri = env.root + QStringLiteral("/C.torrent");
+    const QString idC = env.engine->download(rc);
+    writeFile(env.root + QStringLiteral("/ids.txt"), idC.toUtf8());
+    if (!QTest::qWaitFor([&] { return !e->be->snapshot(tidC).id.isEmpty(); }, 10000)) return 5;
+    e->ctl->addPeer(tidC, s.endpoint());
+    const qint64 total = slowC1().size() + slowC2().size();
+    if (!QTest::qWaitFor([&] { return e->be->snapshot(tidC).totalDone > total / 5; }, 30000)) return 6;
+    if (!env.engine->setDownloadTarget(idC, inc + QStringLiteral("/slow target"))) return 7;
+    qInfo("child: moving at %lld of %lld bytes; C state %d '%s'", e->be->snapshot(tidC).totalDone, total, int(env.info(idC).state),
+          qPrintable(env.info(idC).statusText));
+    if (mode == QLatin1String("complete")) {
+        if (!env.waitDone(idC, 60000)) return 11;
+        const QString atDone = env.info(idC).savePath;
+        QTest::qWait(3000);   // the next reports of the backend
+        const QString later = env.info(idC).savePath, backend = e->be->snapshot(tidC).savePath;
+        qInfo("child: at the completion '%s', 3 s later '%s', the backend's folder '%s'", qPrintable(atDone), qPrintable(later), qPrintable(backend));
+        writeFile(env.root + QStringLiteral("/slow.txt"), (atDone + QLatin1Char('\n') + later + QLatin1Char('\n') + backend).toUtf8());
+        env.engineDown(true);
+        e.reset();
+        return 0;
+    }
+    QTest::qWait(mode == QLatin1String("killBetween") ? 5500 : 1000);   // each rename waits 4 s
+    qInfo("child: %s in the middle of the move; C state %d '%s'", qPrintable(mode), int(env.info(idC).state), qPrintable(env.info(idC).statusText));
+    if (mode != QLatin1String("stop")) {
+#ifdef SIGKILL
+        ::raise(SIGKILL);
+#else
+        std::_Exit(9);
+#endif
+    }
+    env.engineDown(true);
+    e.reset();
+    return 0;
+}
+
 } // namespace
 
 class TstEngineRenameReview2 : public QObject {
@@ -370,6 +434,8 @@ private slots:
     void torrentOverRenamedFile();
     void torrentOverFinishedFileNoRename();
     void clashWayOut();
+    void slowMove_data();
+    void slowMove();   // [del-611]
     void torrentSeedsWhatIsThere();
     void originalNameBack();
     void windowsRecordOneFile();
@@ -419,8 +485,8 @@ void TstEngineRenameReview2::pausedForRename()
         const TorrentSnapshot s0 = e.be->snapshot(tid);
         qInfo("before: paused %d state %d status '%s' notSeeding '%s'", int(s0.paused), int(s0.state), qPrintable(s0.statusText),
               qPrintable(s0.notSeeding));
-        if (before == QLatin1String("queued"))
-            QVERIFY(s0.statusText.contains(QLatin1String("queued")));
+        if (before == QLatin1String("queued"))   // [small-611] at libtorrent's next queue turn (2.1 s after the start under wine)
+            QVERIFY(QTest::qWaitFor([&] { return e.be->snapshot(tid).statusText.contains(QLatin1String("queued")); }, 15000));
         env.engineDown(true);
     }
     QCOMPARE(runChildProcess({QStringLiteral("paused"), QString::number(ms), clean ? QStringLiteral("1") : QStringLiteral("0"), before}, {}),
@@ -779,6 +845,98 @@ void TstEngineRenameReview2::clashWayOut()
     QVERIFY2(moved || ren.ok, "no way out works for the newcomer");
 }
 
+// [del-611] A Change Destination whose move takes long (each rename() waits 4 s): the row completes where the move
+// put its file, and the row, the library and the backend name that folder (the completion used to take the folder
+// the move left, from a status of the backend that was older than the move: clashWayOut on a loaded machine). And a
+// stop in the middle of the move, clean or killed: after the next start one copy of the file, where the row, the
+// library and the backend say it is, and the row completes from it (the seed is not there any more)
+void TstEngineRenameReview2::slowMove_data()
+{
+    QTest::addColumn<QString>("mode");
+    QTest::newRow("complete") << QStringLiteral("complete");
+    QTest::newRow("clean stop") << QStringLiteral("stop");
+    QTest::newRow("kill before a file moved") << QStringLiteral("kill");
+    QTest::newRow("kill between the files") << QStringLiteral("killBetween");
+    // [net-611] the order a row started late can see (a paused or queued one): the backend's move again ends before the
+    // row takes the cut move up (the seam MX_ENGINE_TEST_CUT_TAKE_AFTER_REPORT: taken up only right after that report,
+    // from a snapshot that still tells of the cut move). It stayed "Moving..." for ever
+    QTest::newRow("kill between the files, the move ends before the row takes it up") << QStringLiteral("killBetween+late");
+}
+
+void TstEngineRenameReview2::slowMove()
+{
+    QFETCH(QString, mode);
+    if (shimPath().isEmpty())
+        QSKIP("needs fallback_shim (Linux)");
+    const bool late = mode.endsWith(QLatin1String("+late"));
+    if (late) mode.chop(5);
+    { Env fresh(QStringLiteral("r2-slowmove")); }
+    QCOMPARE(runChildProcess({QStringLiteral("slowmove"), mode},
+                             {QStringLiteral("LD_PRELOAD=") + shimPath(), QStringLiteral("REVIEW_SLOW_RENAME=/slow target/"),
+                              QStringLiteral("REVIEW_SLOW_RENAME_MS=4000")}),
+             mode.startsWith(QLatin1String("kill")) ? 9 : 0);
+    Env env(QStringLiteral("r2-slowmove"), true, true);
+    const QString inc = env.root + QStringLiteral("/incoming");
+    const QString oldTop = inc + QStringLiteral("/Pack"), newTop = inc + QStringLiteral("/slow target/Pack");
+    const QString idC = QString::fromUtf8(readFile(env.root + QStringLiteral("/ids.txt")));
+    const QByteArray torC = readFile(env.root + QStringLiteral("/C.torrent"));
+    const QString tidC = idOf(torC);
+    QVERIFY(!idC.isEmpty() && !tidC.isEmpty());
+    if (mode == QLatin1String("complete")) {
+        const QStringList seen = QString::fromUtf8(readFile(env.root + QStringLiteral("/slow.txt"))).split(QLatin1Char('\n'));
+        QCOMPARE(seen.size(), 3);
+        QCOMPARE(QDir::cleanPath(seen.at(0)), newTop);   // the row's path when it completed
+        QCOMPARE(QDir::cleanPath(seen.at(1)), newTop);
+        QCOMPARE(QDir::cleanPath(seen.at(2)), QFileInfo(newTop).absolutePath());
+    }
+    auto where = [&] {
+        QString w;
+        for (const QString &f : {QStringLiteral("one.bin"), QStringLiteral("two.bin")})
+            w += QStringLiteral(" %1: old %2 new %3").arg(f).arg(QFileInfo(oldTop + QLatin1Char('/') + f).size()).arg(QFileInfo(newTop + QLatin1Char('/') + f).size());
+        return w;
+    };
+    qInfo("after the stop:%s", qPrintable(where()));
+    BtNode s(env.root + QStringLiteral("/nodeS2"));   // the seed again, for what is missing
+    QVERIFY(startNode(s));
+    QString err;
+    s.be->addTorrent(QString(), torC, env.root + QStringLiteral("/seedC"), false, {}, &err);
+    QVERIFY(QTest::qWaitFor([&] { return s.be->snapshot(tidC).finished; }, 30000));
+    struct Seam {
+        bool on;
+        explicit Seam(bool o) : on(o) { if (on) qputenv("MX_ENGINE_TEST_CUT_TAKE_AFTER_REPORT", "1"); }
+        ~Seam() { if (on) qunsetenv("MX_ENGINE_TEST_CUT_TAKE_AFTER_REPORT"); }
+    } seam(late);
+    auto e = std::make_unique<BtNode>(env.root + QStringLiteral("/nodeE"));
+    QVERIFY(startNode(*e));
+    env.engineUp(e->be, e->plugin.get());
+    struct Down { Env &x; ~Down() { x.engineDown(true); } } down{env};
+    QVERIFY(QTest::qWaitFor([&] { return !e->be->snapshot(tidC).id.isEmpty(); }, 30000));
+    e->ctl->addPeer(tidC, s.endpoint());
+    const bool done = env.waitDone(idC, 60000);
+    QTest::qWait(3000);
+    const TransferInfo t = env.info(idC);
+    const QString backend = e->be->snapshot(tidC).savePath;
+    qInfo("after the start: done %d state %d '%s' path '%s' error '%s' move error '%s'; the backend's folder '%s';%s", int(done), int(t.state),
+          qPrintable(t.statusText), qPrintable(t.savePath), qPrintable(t.errorText),
+          qPrintable(env.engine->debugInfo(idC).value(QStringLiteral("moveError")).toString()), qPrintable(backend), qPrintable(where()));
+    QVERIFY2(done, qPrintable(t.statusText));
+    QCOMPARE(QDir::cleanPath(t.savePath), newTop);   // where the user moved it
+    QCOMPARE(QDir::cleanPath(backend), QFileInfo(newTop).absolutePath());
+    QCOMPARE(readFile(newTop + QStringLiteral("/one.bin")), slowC1());
+    QCOMPARE(readFile(newTop + QStringLiteral("/two.bin")), slowC2());
+    QVERIFY2(!QFileInfo::exists(oldTop + QStringLiteral("/one.bin")) && !QFileInfo::exists(oldTop + QStringLiteral("/two.bin")),
+             "a copy of a file is left in the folder it left");
+    Library *lib = env.library.get();
+    auto shared = [&](const QString &p) {
+        for (const SharedFile &sf : lib->sharedFiles())
+            if (QDir::cleanPath(sf.path) == QDir::cleanPath(p)) return true;
+        return false;
+    };
+    lib->rescan();
+    QVERIFY2(QTest::qWaitFor([&] { return !lib->isScanning() && shared(newTop + QStringLiteral("/one.bin")) && shared(newTop + QStringLiteral("/two.bin")); }, 30000),
+             "the finished files are not shared where they are");
+}
+
 // The legitimate case of the add: a torrent added to the folder that holds its data already (to seed it): its
 // file is checked, never renamed, and it seeds
 void TstEngineRenameReview2::torrentSeedsWhatIsThere()
@@ -922,6 +1080,8 @@ int main(int argc, char **argv)
         const QString what = QString::fromLocal8Bit(argv[2]);
         if (what == QLatin1String("paused") && argc >= 6)
             return childPaused(std::atoi(argv[3]), std::atoi(argv[4]) != 0, QString::fromLocal8Bit(argv[5]));
+        if (what == QLatin1String("slowmove") && argc >= 4)   // [del-611]
+            return childSlowMove(QString::fromLocal8Bit(argv[3]));
         if (what == QLatin1String("rename") && argc >= 6)
             return childRename(QString::fromLocal8Bit(argv[3]), QString::fromLocal8Bit(argv[4]), std::strcmp(argv[5], "ed2k") == 0);
         return 2;

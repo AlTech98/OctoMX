@@ -29,6 +29,8 @@ userPathsIn(r.error)  # program: an update error, the home and program folders i
 [src/api/update_install.cpp]
 keyIdOf(raw32)  # id
 names.join(QLatin1Char(' '))  # program (starter files of the program folder)
+o.kept  # number: [del-611] entries of an update folder that stay
+why  # program: [del-611] why a .new-/.old- folder is not provably the updater's (fixed texts)
 
 [src/app/main.cpp]
 qRound(mx::ui::uiScale() * 100)  # number
@@ -63,6 +65,8 @@ db.lastError().text()  # error
 schemaVersion()  # number
 v.lastError().text()  # error
 have  # number
+m_pending.size()  # number
+m_waitingSince.elapsed()  # number
 v  # number
 q.lastError().text()  # error
 sql  # program: a migration statement of the schema
@@ -151,6 +155,9 @@ m_rec.id  # id: the download's id (random)
 realFiles  # number: the files of the torrent's list
 
 [src/core/engine/download.cpp]
+foreign  # number: indexes of files in the torrent [seed-611]
+want  # number: the indexes of the files a row takes up from a torrent that went on without its row [seed-611; small-611]
+checkFirstWhy()  # program: why its files are checked first, a text of the program (small-611)
 (nowMs() - m_flushSinceMs) / 1000  # number: [flush-1] seconds waited for the backend's flush answer
 it.value()  # number: the unwanted files that stay for one reason [after-files]
 it.key()  # program: why they stay (Download::whyLeftoverStays, texts of the program) [after-files]
@@ -234,12 +241,33 @@ d->m_rec.id  # id: [iss-47] round 3, a download checked against its finished fil
 p  # number: [iss-47] round 3, a piece index
 
 [src/core/engine/download_order.cpp]
+o.kept  # number: entries a preview folder still holds [del-611; small-611]
 m_rec.id  # id
+o.kept  # number: [del-611] files of a preview folder that stay
 
 [src/core/engine/download_stream.cpp]
 m_rec.id  # id
 
 [src/core/engine/engine.cpp]
+v  # number: the version of the list of withheld files
+tune.withheldFilledSettleMs / 60000  # number (minutes)
+engine::verdictName(a.verdict)  # program: the verdict of a look at a withheld file's samples (withheld_samples.cpp)
+taken  # number: samples taken; notes that gave way to their rows
+same  # number
+ended  # number
+back  # number: rows that came back at the start [seed-611; small-611]
+left  # number: torrents that left at the start [seed-611; small-611]
+sn.id.left(8)  # id: a torrent's hash prefix [seed-611; small-611]
+note.at(1)  # marked where built: [del-611] the logged form of a size switch's Sentence, kept with the restart's mark
+torrentId.left(8)  # id: [del-611] a torrent's hash prefix
+stamped  # number [del-611]
+gone  # number [del-611]
+w.id  # id [del-611]
+k.rec.id  # id [del-611]
+noted  # number [del-611]
+int(withheld.size()) - before  # number [del-611]
+doc.value(QStringLiteral("v")).toInt()  # version [del-611] of pending-deletes.json
+failedTries  # number [del-611]
 old->id()  # id
 size  # number
 no  # program: why a download does not change its size (Download::sizeSwitchRefused, no values)
@@ -281,6 +309,7 @@ n  # number
 
 [src/core/json_settings.cpp]
 f.errorString()  # error
+error  # error: the stage and QSaveFile's error text of the writer's thread (mx/disk_writer.h)
 pe.errorString()  # error
 salvaged  # number
 values.size() - salvaged  # number
@@ -289,6 +318,10 @@ values.size() - salvaged  # number
 cachedCount  # number
 r.error  # error
 back  # number: [iss-47] files offered again
+r->gap  # program: [audit-611] why a scan was not complete, numbers and the program's words, no names
+r->stamped  # number
+r->expired  # number
+why  # program: [small-611] the reason forgetExcluded() is given, a fixed text of the callers
 
 [src/core/memory_watch.cpp]
 m.openFiles  # number
@@ -311,6 +344,11 @@ err  # error
 r  # number
 shown  # the window's copy of a log line: the marks taken off (withoutUserTextMarks)
 v.logReason  # marked where built: netpolicy::verdictFor, the adapter's name marked
+
+[src/core/profile_sweep.cpp]
+q.lastError().text()  # error
+countsText(c)  # program: [audit-611] the clean-up's counts and KB, no names
+unreadable  # number
 
 [src/core/real_core.cpp]
 lim  # program: ProcessMemory::raiseFileLimit, numbers and a system error text
@@ -347,7 +385,13 @@ t  # program: the keepAccepting line (mx/net_policy.h), a listener name and a sy
 L.writeStallMs / 1000  # number
 
 [src/core/stream/stream_service.cpp]
+why  # program: fixed texts of the program, why a stream cache stays [del-611; small-611]
+QFileInfo(p).fileName()  # id: a stream cache is named by its download id, checked before [del-611; small-611]
+o.kept  # number: entries a stream cache still holds [del-611; small-611]
 s->id  # id
+why  # program: [del-611] why a folder in Streams stays (fixed texts)
+QFileInfo(p).fileName()  # id: [del-611] a stream cache that goes is named by its download id (judgeCache)
+o.kept  # number: [del-611] entries of a cache that stay
 s->error  # program: built in the stream reader from numbers
 tid.left(8)  # id
 fi.fileName()  # id: a stream cache is named by its download id
@@ -372,6 +416,7 @@ id.left(8)  # id
 [src/net/bt/bt_plugin.cpp]
 hexId(atp->info_hashes).left(8)  # hash prefix: the torrent's info hash, 8 hex digits ([parent-files] metadata kept from a fetch of its file list)
 why.logged()  # marked where built: a typed text, the values of others marked
+reason.logged()  # marked where built: a typed text ([net-611] G4 why a library seed stops), the values of others marked
 want  # number
 m.internalPort  # number
 m.externalPort  # number
@@ -403,7 +448,59 @@ userPathsIn(reason)  # system error: why the names step failed, the home and pro
 next  # number: the seconds until the names step is tried again
 sharedWith  # program: "torrent " and an id, or a fixed text (whose file a torrent takes as its data)
 
+[src/net/bt/bt_drop.cpp]
+# [frag-611] unticked files that go while the download runs; the paths in these lines are marked with userText() there
+id.left(8)  # id: the start of a torrent's id
+t.id.left(8)  # id: the start of a torrent's id
+s.sidecarSize  # number: bytes
+t.swap.sidecarSize  # number: bytes
+free  # number: bytes
+f.errorString()  # error: what the system said about a write, no names in it
+why  # program: fixed texts with piece numbers, a system error, or paths marked with userPathsIn()
+bad  # number: a piece (test seam)
+problem  # program: fixed texts with piece numbers (editProblem)
+i  # number: a file's index
+withOrigin  # number: files
+blockBytes  # number: bytes
+c.index  # number: a file's index
+p  # number: a piece
+piece  # number: a piece
+how  # program: a fixed text
+times  # number: files
+
+[src/net/bt/bt_norow.cpp]
+tmp.errorString()  # error: what the system said about a write, no names in it
+ec.message()  # error: what the system said about a rename, no names in it
+# [small-611] torrents kept without their row; the file names in these lines are marked with userText() where they are
+dropped  # number: notes dropped
+n  # number: files
+id  # id: a torrent's id (its info hash)
+kv.first  # id: a torrent's id
+sn.id  # id: a torrent's id
+fi.lastModified().toString(Qt::ISODate)  # program: the time a record of ours was last written
+kept  # number: records kept
+gone  # number: records or files gone
+err  # error: what the system said about a write (writeFileAtomic, QFile::errorString), no names in it
+# the lines seed-611 is changing (unused until it is merged: a note only)
+starts  # number: starts in a row a record could not be restored at
+ranMs / 3600000  # number: hours of running
+err.errorString()  # error: QJsonParseError, no names in it
+followed  # number: files of private torrents shared under another name
+(state == ReadState::Unreadable ? "cannot be read now" : !doc.isObject() ? "are damaged" : "are of a later version")  # program: fixed texts
+
 [src/net/bt/bt_worker.cpp]
+no  # program: fixed texts (why unticked files wait for the completion) [frag-611]
+name  # program: fixed texts (record, resume data, .torrent) [small-611]
+it->failed  # number: failed writes [small-611]
+m_unwritten.keys()  # ids [small-611]
+carried  # number
+other  # number
+atNew - ownAtNew  # number
+atNew  # number [del-611] files of a cut move in its new folder
+atOld  # number [del-611]
+both  # number [del-611]
+withOrigin  # number: released files whose origin is known [frag-611]
+blockBytes  # number: bytes in blocks libtorrent wrote of pieces it does not have [frag-611]
 wrong  # number: shared pieces not written back, their bytes did not match the torrent [after2]
 put  # number: the shared pieces written again after a drop [after-files]
 t.id.left(8)  # id
@@ -434,8 +531,6 @@ piece  # number
 msg  # marked: built in Worker::handleAlert (libtorrent alert texts); otherwise an error or program text with port numbers
 t->id.left(8)  # id
 p  # number
-it->second.tries  # number
-t->onDiskLate  # number
 ra->error.message()  # error
 qs(ra->error.message())  # error
 qs(da->error.message())  # error
@@ -749,7 +844,7 @@ kept  # count
 [src/ui/kit/list_view.cpp]
 objectName()  # program (widget name)
 avail  # number
-qPrintable(l.join(QLatin1Char(',')))  # numbers (column widths)
+qUtf8Printable(l.join(QLatin1Char(',')))  # numbers (column widths)
 
 [src/ui/kit/scale.cpp]
 designPx  # number
@@ -816,6 +911,8 @@ g_startedPid  # number
 
 [src/ui/script_driver.cpp]
 msg  # marked: built in ScriptDriver::step
+o->objectName()  # program: the object name of a menu (a test tool)
+m_clock->elapsed()  # number
 rest  # script driver (a test tool): the echo line of the script itself
 
 [src/ui/update_ui.cpp]
@@ -851,9 +948,12 @@ l  # marked where built: the lines of NodeListFetch, the host marked
 
 [src/net/ed3k/ed3k_source.cpp]
 wait  # number: seconds a hash BUSY told to wait (ed3k2-604)
+b * kBlock  # number: the offset of a block that failed its check (small-611)
 
 [src/net/ed3k/ed3k_share.cpp]
 skipped  # number: lines of roots.txt skipped
+orphans  # number: [audit-611] trees without a line removed
+bytes / 1024  # number
 
 [src/core/torrent_file_lists.cpp]
 id.toHex().left(8)  # hash prefix: the first 8 hex digits of the torrent's info hash ([parent-files])
@@ -869,3 +969,6 @@ m_probeMs / 1000  # number
 failure  # program or library: a failure of the metadata fetch (a text of the program, with libtorrent's error message)
 msg  # library: libtorrent's error message of a torrent that could not be added
 st.total_payload_download  # number
+
+[src/ui/pages/shared_page.cpp]
+plan.linked  # number [del-611]

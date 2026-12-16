@@ -40,6 +40,9 @@
 #include "ui/kit/theme_manager.h"
 #include "ui/kit/icons.h"
 #include "ui/kit/plain_text.h"
+#include "ui/kit/quit_guard.h"
+
+#include <utility>
 #include "ui/kit/session.h"
 #include "ui/kit/scale.h"
 #include "ui/kit/theme.h"
@@ -68,6 +71,7 @@
 #include "core/diag/active_checks.h"
 #include "core/diag/port_mapper.h"
 #include "core/log.h"
+#include "core/memory_watch.h"
 #include "core/real_core.h"
 #include "mx/plugin.h"
 #endif
@@ -440,6 +444,7 @@ int verifyCommand(int argc, char **argv)
 
 int main(int argc, char **argv)
 {
+    mx::ProcessMemory::limitAllocatorArenas();   // [freeze-611] before any thread: the pools kept freed memory
 #ifdef Q_OS_WIN
     // GUI subsystem exe: still print to the console when started from one (--screenshot etc.)
     if (AttachConsole(ATTACH_PARENT_PROCESS)) {
@@ -599,13 +604,13 @@ int main(int argc, char **argv)
     if (QScreen *scr = QGuiApplication::primaryScreen())
         // [iss-1] with the size the screen reports (Automatic follows the pixel density on X11 / Wayland)
         qInfo("octomx: interface scale %d %% (setting %s), screen %dx%d at %.0f dpi, %.0fx%.0f mm, DPI awareness: %s",
-              qRound(mx::ui::uiScale() * 100), qPrintable(core->settings()->value(mx::keys::ui::Scale).toString()),
+              qRound(mx::ui::uiScale() * 100), qUtf8Printable(core->settings()->value(mx::keys::ui::Scale).toString()),
               scr->geometry().width(), scr->geometry().height(), scr->logicalDotsPerInch(), scr->physicalSize().width(),
               scr->physicalSize().height(), dpiAwarenessText());
     if (qEnvironmentVariableIsSet("MX_FONT_DEBUG")) {
         const QFontMetrics fm(mx::ui::normalFont());
         qInfo("scale %.2f font %s px=%d height=%d ascent=%d descent=%d leading=%d lineSpacing=%d width(Ignored)=%d",
-              mx::ui::uiScale(), qPrintable(mx::ui::normalFont().family()), mx::ui::normalFont().pixelSize(), fm.height(), fm.ascent(),
+              mx::ui::uiScale(), qUtf8Printable(mx::ui::normalFont().family()), mx::ui::normalFont().pixelSize(), fm.height(), fm.ascent(),
               fm.descent(), fm.leading(), fm.lineSpacing(), fm.horizontalAdvance(QStringLiteral("Ignored")));
     }
     mx::ui::SetupWizard::setPortTester([core](int port, bool udp) { return testPort(core->settings(), port, udp); });
@@ -624,7 +629,7 @@ int main(int argc, char **argv)
     mx::ui::OsIntegration *os = mx::ui::OsIntegration::createForApp(demo || automation, osArgs, &app);
     if (os) {
         os->attach(core->settings());
-        qInfo("octomx: OS integration: %s", qPrintable(os->backendName()));
+        qInfo("octomx: OS integration: %s", qUtf8Printable(os->backendName()));
     }
 
     // The terms of use, accepted once per profile before anything else is shown and before any
@@ -704,29 +709,44 @@ int main(int argc, char **argv)
     // saving downloads..." window when it takes long), then core->shutdown() and exit
     bool shuttingDown = false;
     int exitCode = 0;
-    auto shutdown = [&](int code) {
+    QList<std::function<void()>> afterShutdown;   // what a quit request wants done once the core has shut down
+    // [freeze-611] first what the user sees, at once and without waiting for anything: the menus and popups close
+    // (an open menu holds the pointer of the whole X11 desktop), the tray icon goes, the windows go; then, back in the
+    // main loop (a dialog that ran its own loop was closed), the waiting part: the safe quit and the core's shutdown
+    auto shutdown = [&](int code, std::function<void()> after) {
+        if (after)
+            afterShutdown << std::move(after);
         if (shuttingDown)
             return;
         shuttingDown = true;
         exitCode = code;
-        mw->saveState();
+        mx::ui::quit::begin();
+        mw->saveState();                   // the settings are written by the writer's thread, synced at the end
         mx::ui::saveFloatingPages(mw);   // [ui-c]
         mw->hide();
         for (QWidget *w : QApplication::topLevelWidgets())
-            w->hide();
-        mx::ui::waitForSafeQuit(core);
-        QObject::connect(core, &mx::Core::shutdownFinished, &app, [&] { app.exit(exitCode); });
-        core->shutdown();
+            if (w->objectName() != QLatin1String("closingWindow"))
+                w->hide();
+        mx::ui::quit::afterNestedLoops(&app, [&] {
+            mx::ui::waitForSafeQuit(core);
+            QObject::connect(core, &mx::Core::shutdownFinished, &app, [&] { app.exit(exitCode); });
+            core->shutdown();
+            const auto then = std::exchange(afterShutdown, {});
+            for (const auto &f : then)
+                f();
+        });
     };
-    QObject::connect(mw, &mx::ui::MainWindow::quitRequested, &app, [&] { shutdown(0); });
+    QObject::connect(mw, &mx::ui::MainWindow::quitRequested, &app, [&] { shutdown(0, {}); });
     // [safe-1] SIGTERM / SIGINT / SIGHUP (Linux, macOS), console Ctrl+C / close / logoff / shutdown
     // (Windows): the same safe quit
     mx::QuitSignals *quitSignals = mx::QuitSignals::install(&app);
     QObject::connect(quitSignals, &mx::QuitSignals::requested, &app, [&](const QString &why) {
-        qInfo("octomx: %s: closing safely", qPrintable(why));
-        shutdown(0);
-        core->sessionOver();   // [ui-k] the system may end the process now: not a crash
-        quitSignals->finished();
+        qInfo("octomx: %s: closing safely", qUtf8Printable(why));
+        // [freeze-611] the same way as the menu's quit: through the main loop, never inside a dialog's own loop
+        shutdown(0, [&] {
+            core->sessionOver();   // [ui-k] the system may end the process now: not a crash
+            quitSignals->finished();
+        });
     });
     // [safe-1] the session ends (logout, system shutdown): the desktop asks first (commitDataRequest:
     // the transfers stop and saving starts at once; on Windows the reason shows on the shutdown
@@ -747,6 +767,7 @@ int main(int argc, char **argv)
             return;
         shuttingDown = true;
         qInfo("octomx: quitting without the quit command (session end): saving downloads first");
+        mx::ui::quit::begin();   // [freeze-611] menus closed, nothing new shows
         mw->saveState();
         core->shutdown();
         core->sessionOver();   // [ui-k]
@@ -759,6 +780,8 @@ int main(int argc, char **argv)
         mw->addLinks(l);
     });
     QObject::connect(&single, &mx::app::SingleInstance::activateRequested, mw, [mw, tray] {
+        if (mx::ui::quit::begun())   // [freeze-611] closing: no window comes back
+            return;
         if (tray) {
             tray->restore();
         } else {
@@ -768,6 +791,9 @@ int main(int argc, char **argv)
         }
     });
 
+    // [freeze-611] the core's deferred database writes wait while a menu or popup is open (at most 10 s): on X11 it holds
+    // the pointer and keyboard of the whole desktop, and a wait for the disk then froze every program (#59)
+    core->setWritesWaitWhile([] { return QApplication::activePopupWidget() != nullptr; });
     core->start();
     if (wizard)
         wizard->applyFolders();   // the library needs a started core
@@ -789,7 +815,7 @@ int main(int argc, char **argv)
             : nothingLost
             ? QObject::tr("OctoMX stopped unexpectedly while it was closing the last time. Everything had been saved, nothing is lost.")
             : QObject::tr("OctoMX was not closed properly the last time; the downloads are being checked.");
-        qInfo("octomx: %s", qPrintable(text));
+        qInfo("octomx: %s", qUtf8Printable(text));
         if (!automation || qEnvironmentVariableIsSet("MX_SCRIPT_UNCLEAN_NOTICE")) {
             auto *box = new QMessageBox(QMessageBox::Information, QObject::tr("OctoMX"), text, QMessageBox::Ok, mw);
             box->setObjectName(QStringLiteral("uncleanStopNotice"));
@@ -822,7 +848,7 @@ int main(int argc, char **argv)
         driver = new mx::ui::ScriptDriver(mw, mw);
         QString err;
         if (!driver->loadFile(cl.value(oScript), &err)) {
-            qCritical("%s", qPrintable(err));
+            qCritical("%s", qUtf8Printable(err));
             return 2;
         }
         driver->setBaseDir(QDir::currentPath());
@@ -830,7 +856,7 @@ int main(int argc, char **argv)
             if (cl.isSet(oShot)) {
                 mx::ui::ScriptDriver::shot(mw, cl.value(oShot));
             }
-            shutdown(code);
+            shutdown(code, {});
         });
         driver->start(cl.value(oDelay).toInt() > 0 ? 300 : 0);
     } else if (cl.isSet(oShot)) {
@@ -838,8 +864,8 @@ int main(int argc, char **argv)
             QString err;
             const bool ok = mx::ui::ScriptDriver::shot(mw, cl.value(oShot), &err);
             if (!ok)
-                qCritical("%s", qPrintable(err));
-            shutdown(ok ? 0 : 1);
+                qCritical("%s", qUtf8Printable(err));
+            shutdown(ok ? 0 : 1, {});
         });
     }
 

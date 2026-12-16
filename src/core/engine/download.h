@@ -3,6 +3,7 @@
 // scheduler, the store (PartStore or TorrentStore), its state machine and persistence.
 #pragma once
 
+#include <QtCore/QFileInfo>
 #include <QtCore/QHash>
 #include <QtCore/QObject>
 #include <QtCore/QSet>
@@ -19,6 +20,7 @@
 #include "core/engine/part_store.h"
 #include "core/engine/torrent_store.h"
 #include "core/engine/verify_job.h"
+#include "core/engine/withheld_samples.h"   // [net-611]
 #include "mx/i2p.h"
 #include "mx/log_text.h"
 
@@ -74,15 +76,21 @@ public:
     // Download::sizeSwitchRefused() again when it acts; `text` is the notice to the user
     virtual void restartWithSize(class Download *d, qint64 size, const Sentence &text) { Q_UNUSED(d) Q_UNUSED(size) Q_UNUSED(text) }
     // [del-1] files removed off the main thread, by the engine's disposer (disposer.h: one job after the other, the
-    // deletes of removed downloads among them): job.paths to the trash (job.forGood: deleted for good where there is no
-    // trash; job.direct: always for good), then the folders of job.pruneDirs that are empty then. `done` comes on the
-    // main thread with what went (result.trashed / deleted, pruned) and what could not (result.failed with
+    // deletes of removed downloads among them): job.paths deleted for good ([del-611] file by file, never a folder), then
+    // the folders of job.pruneDirs that are empty then. `done` comes on the
+    // main thread with what went (result.deleted, pruned) and what could not (result.failed with
     // result.errors); guard what it uses (the caller may be gone by then). This default runs it here (a host of a test)
     virtual void disposeFiles(const DisposeJob &job, std::function<void(const DisposeDone &)> done)
     {
         const DisposeDone d = runDispose(job);
         if (done) done(d);
     }
+    // [net-611] files of this download that are never to be hashed, listed or offered (the engine's withheld files; a
+    // download of its torrent does not take them over): the copies a cut move may have made (Download::takeCutMove)
+    virtual void withholdFiles(class Download *d, const QStringList &paths) = 0;
+    // [net-611] the files withheld for this download below `dir` are no longer (a cut move that waited for its drive is
+    // settled now: what it made there is the torrent's again, or withheld anew)
+    virtual void releaseWithheld(class Download *d, const QString &dir) = 0;
     // [ask-files] the user is to choose files of this download (TransferService::filesToChoose); it waits for that
     // (choosingFiles() 2) or `proposed` names what a request would add
     virtual void filesToChoose(class Download *d, const QList<int> &proposed) { Q_UNUSED(d) Q_UNUSED(proposed) }
@@ -114,6 +122,7 @@ public:
 
     void restoreState(const QByteArray &blob);
     void removeStaleParts() const;   // [slsk-1] at the start
+    void removeStaleParts(const QFileInfoList &candidates) const;   // [freeze-611] of a listing made once
     QByteArray saveState() const;
     void persist(bool full);          // full = upsert record + blob; else progress + blob (deferred)
 
@@ -164,7 +173,9 @@ public:
     // [ui-j] stop for removal: every source closed, pending writes of the part file written (keep)
     // or dropped (delete), the part file closed; a torrent leaves the backend (its files stay, its
     // resume data in the profile goes). Nothing is deleted here.
-    void stopForRemoval(bool keepData);
+    // [seed-611] torrentStays: its torrent goes on in the backend without this row (TorrentBackend::keepWithoutRow):
+    // the row lets go of it, the backend keeps it
+    void stopForRemoval(bool keepData, bool torrentStays = false);
     // [api-2] removing a download that is finishing (a part file: the final check, then the move to
     // the target folder). FinalCheck: the check is cancelled (cancelFinalCheck), the download is
     // removed as a partial one (its data is the part file). Moving: the move is never cut; the removal
@@ -280,6 +291,7 @@ public:
     QString preparePreview(int fileIndex, QString *error);
     void dropPreview();               // remove the preview link / copy (best effort)
     static QString previewDirOf(const QString &incompleteDir);
+    static void cleanPreviews(const QString &incompleteDir);   // [del-611] at the start: only what OctoMX made there
 
     // ---- torrent events (routed by the engine by id)
     void onTorrentMetadata();
@@ -292,6 +304,14 @@ public:
     void onTorrentRemoved();
     void torrentReAdd();              // [ui-j] the removal of an earlier download of this torrent finished
     void onTorrentStorageMoved(const QString &path, bool ok, const QString &error);   // [engine-3]
+    void takeCutMove();   // [net-611] a move a stop cut, as the backend settled it (TorrentSnapshot::cut*)
+    QString movePlace() const;   // [net-611] where its files go while a move runs or a cut one waits (else empty)
+    // [net-611] a move of its torrent's files runs (or a cut one is not taken up yet): a removal waits for its end
+    // (afterTorrentMove: run once the move ended, failed, was given up, or its torrent left the session)
+    bool torrentMoveRunning() const;
+    void afterTorrentMove(std::function<void()> op) { m_afterTorrentMove.push_back(std::move(op)); }
+    bool removalWaitsForMove() const { return !m_afterTorrentMove.empty(); }
+    bool cutMoveWaiting() const { return m_cutWaiting; }   // [net-611] its drive is away: paused until a later start
     void onUrlTorrentAdded(const QString &url, const QString &id);
     void onUrlTorrentFailed(const QString &url, const QString &error);
     QString promoteTorrentId() const { return m_promoteTorrent; }
@@ -333,6 +353,11 @@ public:
     // a restarted torrent download waits until its old files are gone (persisted)
     void setRestartPending(bool on);
     bool restartPending() const { return m_restartPending; }
+    // [del-611] what the restart says when its old data went (a size switch's sentence: shown, logged), kept with the
+    // mark over a stop; empty: the restart's own account of what went
+    void setRestartNote(const QString &shown, const QString &logged) { m_restartNote = {shown, logged}; }
+    const QStringList &restartNote() const { return m_restartNote; }
+    bool restartFrom610() const { return m_restartFrom610; }   // [del-611] its old data was promised the trash
 
     // ---- [trk-1] Edit Trackers: the user's change belongs to one torrent and is given to the backend
     // whenever that torrent is added
@@ -363,6 +388,13 @@ public:
     // `id` is this row's (its own, the one it is promoted to, the one its file is part of)
     QString knownFile(qint64 *size) const;
     bool ownsTorrent(const QString &id) const;
+    // [seed-611] the torrents it owns (ownsTorrent) and the ones it takes up again once it runs (a promotion or a fallback
+    // of the last session); empty entries possible
+    QStringList claimedTorrents() const
+    {
+        return {m_torrentId, m_promoteTorrent, m_fallbackTorrent, m_restorePromote,
+                m_rec.hashes.btih.size() == 20 ? QString::fromLatin1(m_rec.hashes.btih.toHex()) : QString()};
+    }
     void afterRename(std::function<void()> op) { m_afterRename.push_back(std::move(op)); }   // remove waits for it
     void syncTorrentNames();   // the names the backend has (a stop between its record and ours), and the record
     QString originalName() const;      // TransferInfo::originalName
@@ -402,6 +434,7 @@ public:
         int btFile = -1;   // a single-file torrent: its file's index
     };
     ServeView serveView() const;
+    quint32 folderNetsOff() const;   // [net-611] the networks switched off for the folder it is saved into
     // [share-ed2k] round 2 a download restored paused or queued, a part file with verified data and nothing of a
     // torrent: its part file is opened now (as activate() would), so serveView() serves it. true: opened.
     bool openForServing();
@@ -412,6 +445,9 @@ public:
     // on the disk), whatever state the row is in: never hashed, listed or offered (a finished row: its unwanted files
     // that hold only the edges of shared pieces, or nothing). Without the torrent's state yet: the record's unwanted files
     QStringList incompleteTorrentFiles() const;
+    // [net-611] of those whose torrent's state is known: the places of each (its path as in incompleteTorrentFiles()) the
+    // torrent had and did not have, for the samples of a withheld file (withheld_samples.h)
+    QHash<QString, engine::FileGaps> incompleteTorrentGaps() const;
     // [after-files] files of its torrent it does not want, that are not complete, that this download made (not on the
     // disk before it, not larger than the torrent's file, not a torrent seeded in place): the backend takes them off the
     // disk. Asked when the row completes and once a session for a finished row (a profile of 6.02 with such files).
@@ -460,6 +496,7 @@ public:
     bool streamTrustsReceived() const;
     // The stream ends: keep = it becomes a normal download (fetches the rest, completes into `dir`)
     void endStream(bool keep, const QString &dir);
+    void markKeptCache();   // [del-611] the folder of a stream kept as a download: no stream cache any more
     void setStreamNote(const TypedText &text) { m_streamNote = text; }
     // no player for a while: every source is let go (a torrent pauses); a player that comes back
     // opens them again
@@ -474,6 +511,20 @@ signals:
     void needsSchedule();
 
 private:
+    // [net-611] a cut move's copy, read beside the file it was copied from before it may go (runCutProof)
+    struct CutProofAsk {
+        QString copy, from;
+        engine::FileStamp stamp;
+    };
+    void runCutProof(const QList<CutProofAsk> &asks, std::function<void(const QList<CutProofAsk> &, const QStringList &)> then);
+    void moveEnded();   // [net-611] runs what waits for the end of the move (afterTorrentMove), on the next turn
+    void endCutWait(const QString &to);   // [net-611] a cut move that waited for its drive is settled
+    std::vector<std::function<void()>> m_afterTorrentMove;
+    bool m_cutWaiting = false;
+    bool m_cutWaitUserPaused = false;   // [net-611] the user paused it (before or during the wait): it stays paused after it
+    QString m_cutWaitTo;   // [net-611] where the move that waits went (kept as "movingTo" for the next start)
+    bool m_testMoveReported = false;   // [net-611] the seam MX_ENGINE_TEST_CUT_TAKE_AFTER_REPORT
+    std::shared_ptr<std::atomic_bool> m_cutProofStop = std::make_shared<std::atomic_bool>(false);
     void unshareHidden();             // [i2p-1]
     // [str-1]
     RangeSet streamTarget(const RangeSet &target) const;
@@ -652,6 +703,7 @@ private:
     struct BlackBoxEntry { QString key; QList<Range> ranges; QList<QByteArray> sha1; };
     QHash<qint64, QList<BlackBoxEntry>> m_blackBox;   // failed unit start → what each contributor had sent
     QString m_movingTo;                        // [engine-3] torrent move_storage in progress
+    QString m_cutMoveTo;                       // [del-611] one that a stop cut (startTorrent() takes up how it ended)
     QString m_moveError;                       // last failed move (debugInfo / status)
     int m_unitFailures = 0;                    // this session (debugInfo)
     qint64 m_failedUnitBytes = 0;              // bytes of failed units = what had to be fetched again
@@ -671,6 +723,8 @@ private:
     bool m_repairWhole = false;                // ... the repair of damage only the whole-file checksum shows (persisted)
     qint64 m_awaitSetsUntil = 0;               // ... it waits for block hashes from the networks until then
     bool m_restartPending = false;             // restarted torrent: its old files go first (persisted)
+    QStringList m_restartNote;                 // [del-611] setRestartNote()
+    bool m_restartFrom610 = false;             // [del-611] written by 6.10 (the trash was promised): its old files stay
     // [ed3k-1] Protocol.md 12.3, a size not proven: the link's size and hashes (persisted while another size
     // is tried); every ed3k source's size (source key -> size, this run); the other size was tried (never
     // again; persisted); a source had the link's size (never another size; persisted); a switch is on its way;
@@ -726,6 +780,7 @@ private:
     // [flush-1] the wait for that answer: asked again now and then, never announced before it (see completeTorrent)
     int m_flushAsks = 0;
     qint64 m_flushSinceMs = 0;
+    const char *checkFirstWhy() const;   // [small-611] the words of the check's log lines
     bool m_flushChecked = false;   // no answer came, its files were checked again: the next wait may end without one
     void waitFlush();
     bool m_quitting = false;                  // [safe-1] beginShutdown() ran
@@ -788,6 +843,12 @@ private:
     bool m_dropFresh = false;          // this session saw it complete (or the user asked): a released file is taken as it is
     bool m_dropWithComplete = false;   // the drop asked includes complete files (the user ticked it)
     qint64 m_dropAskedMs = 0;          // a drop asked of the backend and not handled yet (0: none)
+    // [frag-611] unticked files of a torrent that still downloads go at once (the backend takes their pieces out while it
+    // runs): asked at m_dropRunAt (2 s after the last change of the wish, at most once in 30 s); each answer of the
+    // backend (TorrentSnapshot::dropSerial) is handled once
+    qint64 m_dropRunAt = 0, m_dropRunLast = 0;
+    qint64 m_dropSerialSeen = 0;
+    QList<int> runningDropFiles(const TorrentSnapshot &sn);
     QStringList m_disposing;           // given to the disposer: busy for the library until it is done
     mutable QStringList m_incomplete;
     QString m_promoteTorrent;                  // candidate torrent id while promotion is checked

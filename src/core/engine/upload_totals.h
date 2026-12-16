@@ -13,6 +13,7 @@
 #include <QtCore/QSet>
 #include <QtCore/QTimer>
 
+
 #include "mx/types.h"
 
 namespace mx {
@@ -45,6 +46,18 @@ public:
     void sum(const Ids &ids, qint64 *total, qint64 *session) const;
     // the same place always gives the same text (links in its folder are followed; folders are remembered)
     QString place(const QString &path) const;
+    // [audit-611] the profile sweep (core/profile_sweep.h): a copy of every entry, judged on the sweep's thread; then
+    // the ones nothing refers to are dropped, unless they counted more since the copy. Returned are their keys in the
+    // database, which the sweep deletes on its own thread (only rows not written since the copy).
+    struct SweepEntry {
+        int id = 0;
+        QString key;
+        FileHashes hashes;
+        QString path;
+        qint64 total = 0;
+    };
+    QList<SweepEntry> sweepCopy() const;
+    QStringList drop(const QList<SweepEntry> &dead);
 
 private:
     struct Entry {

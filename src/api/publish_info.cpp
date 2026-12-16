@@ -42,6 +42,7 @@ QString publishReasonName(PublishReason r)
     case PublishReason::I2pOnly: return QStringLiteral("i2pOnly");
     case PublishReason::Downloading: return QStringLiteral("downloading");
     case PublishReason::FolderNotAvailable: return QStringLiteral("folderNotAvailable");
+    case PublishReason::FolderNetOff: return QStringLiteral("folderNetworkOff");
     case PublishReason::Ed2kOfferQueue: return QStringLiteral("ed2k.offerQueue");
     case PublishReason::Ed2kTooLarge: return QStringLiteral("ed2k.tooLarge");
     case PublishReason::Ed2kNoLargeFiles: return QStringLiteral("ed2k.noLargeFiles");
@@ -63,6 +64,10 @@ QString publishReasonName(PublishReason r)
     case PublishReason::BtTorrentPaused: return QStringLiteral("bt.torrentPaused");
     case PublishReason::BtQueued: return QStringLiteral("bt.queued");
     case PublishReason::BtNoDhtNodes: return QStringLiteral("bt.noDhtNodes");
+    case PublishReason::BtKeptTorrent: return QStringLiteral("bt.keptTorrent");               // [seed-611]
+    case PublishReason::BtOtherFileUnshared: return QStringLiteral("bt.otherFileUnshared");   // [seed-611]
+    case PublishReason::BtOtherFileFolderOff: return QStringLiteral("bt.otherFileFolderOff");   // [net-611] G4
+    case PublishReason::BtEndedWithRow: return QStringLiteral("bt.endedWithRow");             // [seed-611] step 2
     case PublishReason::GnutNoUltrapeer: return QStringLiteral("gnutella.noUltrapeer");
     case PublishReason::GnutNoPushProxy: return QStringLiteral("gnutella.noPushProxy");
     case PublishReason::GnutTableNotSent: return QStringLiteral("gnutella.tableNotSent");

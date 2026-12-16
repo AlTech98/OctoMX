@@ -201,10 +201,12 @@ QVariant SharedFilesModel::data(const QModelIndex &idx, int role) const
     if (idx.internalId() == 0) {
         const Folder &fo = m_folders.at(idx.row());
         switch (role) {
-        case Qt::DisplayRole:
-            if (col == Path && fo.offline)   // [iss-47] B6
-                return tr("%1 (not available)").arg(fo.display);
-            return col == Path ? fo.display : QVariant();
+        case Qt::DisplayRole: {
+            if (col != Path)
+                return QVariant();
+            const QString shown = fo.offline ? tr("%1 (not available)").arg(fo.display) : fo.display;   // [iss-47] B6
+            return m_netText ? m_netText(fo.key, shown) : shown;   // [net-611] "(not on Soulseek)"
+        }
         case Qt::DecorationRole:
             return col == Path ? QVariant(iconPixmap(IconId::Folder)) : QVariant();
         case Qt::ForegroundRole:
@@ -212,11 +214,17 @@ QVariant SharedFilesModel::data(const QModelIndex &idx, int role) const
         case Qt::ToolTipRole:
             if (col != Path)
                 return QVariant();
+        {
+            QString tip;
             if (fo.offline)   // [iss-47] B6
-                return tr("Not available now: its files are not offered until the folder is back, and nothing of them is lost.");
-            // [qa-2] "%n file(s)" showed literally as "3 file(s)" (no translator loaded)
-            return tr("%1 file(s), %2", nullptr, int(fo.files.size())).arg(fmt::number(fo.files.size()))
-                .arg(fmt::exactSizes() ? fmt::exactBytes(fo.bytes) : fmt::size(fo.bytes));
+                tip = tr("Not available now: its files are not offered until the folder is back, and nothing of them is lost.");
+            else   // [qa-2] "%n file(s)" showed literally as "3 file(s)" (no translator loaded)
+                tip = tr("%1 file(s), %2", nullptr, int(fo.files.size())).arg(fmt::number(fo.files.size()))
+                          .arg(fmt::exactSizes() ? fmt::exactBytes(fo.bytes) : fmt::size(fo.bytes));
+            if (const QString nets = m_netTip ? m_netTip(fo.key) : QString(); !nets.isEmpty())   // [net-611]
+                tip += QLatin1Char('\n') + nets;
+            return tip;
+        }
         case SortRole:
             if (col == Size)
                 return fo.bytes;
@@ -263,6 +271,12 @@ QVariant SharedFilesModel::data(const QModelIndex &idx, int role) const
         return 1;
     }
     return {};
+}
+
+void SharedFilesModel::netMarksChanged()
+{
+    if (!m_folders.isEmpty())
+        emit dataChanged(index(0, Path), index(int(m_folders.size()) - 1, Path), {Qt::DisplayRole, Qt::ToolTipRole});
 }
 
 QString SharedFilesModel::folderKey(const QModelIndex &i) const

@@ -480,6 +480,50 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(qAbs(a.p->publisher()->keywordDueIn("weekword") - due) < 60000, 5000);
     }
 
+    // [small-611] 10.7 (spec 4e0a596): a publisher that replaces its own record signs a later `expires` than before.
+    // Two signings in one second and a clock set back by up to an hour sign the last one + 1 s, and a storing node
+    // takes the second as newer; a clock set back further, or a switch back from 7 days to 24 h, signs as now (more
+    // would be past a storing node's bound); later signings follow the clock again
+    void replacedRecordSignsLater()
+    {
+        const qint64 day = 24 * 3600;
+        User a;
+        const QByteArray content = randomBytes(300000), root = mx::hash::Blake3::hash(content);
+        a.p->setSharedFiles({a.lib.add("Zorblat Sample Notes.mkv", content)});
+        a.p->start();
+        QTRY_VERIFY_WITH_TIMEOUT(QFile::exists(a.dir.filePath("ed3k/trees/" + root.toHex())), 10000);
+        const QByteArray target = keywordTarget("zorblat");
+        const auto sign = [&](qint64 at, RecordMsg *rec) {
+            Publisher::s_clockShift = at - QDateTime::currentSecsSinceEpoch();
+            const SignedMsg m = a.p->publisher()->recordForTests(root, target);
+            Publisher::s_clockShift = 0;
+            if (rec) rec->parse(m.body);
+            return m;
+        };
+        const qint64 t0 = QDateTime::currentSecsSinceEpoch();
+        const qint64 base = t0 < kSevenDaySwitch ? t0 : t0 + 30 * day;   // a day of one lifetime: 7 days from the switch on
+        const qint64 life = signedLifeAt(base);
+        RecordMsg r1, r2, r3, r4, r5, r6;
+        const SignedMsg m1 = sign(base, &r1), m2 = sign(base, &r2);
+        QVERIFY(qAbs(qint64(r1.expires) - (base + life)) <= 2);
+        QCOMPARE(qint64(r2.expires), qint64(r1.expires) + 1);   // the same second: + 1 s
+        sign(base - 600, &r3);                                   // the clock 10 min back
+        QCOMPARE(qint64(r3.expires), qint64(r2.expires) + 1);
+        sign(base - 3 * 3600, &r4);                              // 3 h back: as now, the bound is an hour
+        QCOMPARE(qint64(r4.expires), base - 3 * 3600 + life);
+        sign(base + 60, &r5);                                    // the clock goes on: as now again
+        QCOMPARE(qint64(r5.expires), base + 60 + life);
+        sign(kSevenDaySwitch + 60, nullptr);                     // 7 days, then back before the switch: 24 h
+        sign(kSevenDaySwitch - 600, &r6);
+        QCOMPARE(qint64(r6.expires), kSevenDaySwitch - 600 + day);
+        // a storing node takes the record signed in the same second as newer (not OLDER)
+        RecordStore m(false);
+        const QByteArray key = a.p->node()->quic()->identity().publicKey();
+        const qint64 t = base;
+        QCOMPARE(m.putKeyword(target, 0, m1, key, site(1), t), Stored);
+        QCOMPARE(m.putKeyword(target, 0, m2, key, site(1), t), Stored);
+    }
+
     // 10.3 order of checks at a router: level only for KEYWORD searches; load in every KEYWORD answer; other
     // kinds of version 1 declined record by record; over the rate per kind BUSY per record, Error for a search;
     // over what the node answers in a minute, Error{BUSY}

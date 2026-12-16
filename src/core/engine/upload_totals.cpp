@@ -181,21 +181,49 @@ void UploadTotals::flush()
         rows << qMakePair(key, value);
     }
     m_dirty.clear();
-    m_db->deferWrite([rows](QSqlDatabase &db) {
+    // [audit-611] updated: the profile's clock, which only moves forward (ProfileSweep spares a total written after it
+    // took its copies; a wall clock set back would make a new one look older)
+    const qint64 at = m_db->clock().now();
+    m_db->deferWrite([rows, at](QSqlDatabase &db) {
         for (const auto &r : rows) {
             QSqlQuery q(db);
             if (r.second.isEmpty()) {
                 q.prepare(QStringLiteral("DELETE FROM kv WHERE ns=? AND key=?"));
             } else {
-                q.prepare(QStringLiteral("INSERT INTO kv (value,ns,key,updated) VALUES (?,?,?,strftime('%s','now')*1000)"
+                q.prepare(QStringLiteral("INSERT INTO kv (value,ns,key,updated) VALUES (?,?,?,?)"
                                          " ON CONFLICT(ns,key) DO UPDATE SET value=excluded.value, updated=excluded.updated"));
                 q.addBindValue(r.second);
             }
             q.addBindValue(kNs);
             q.addBindValue(r.first);
+            if (!r.second.isEmpty()) q.addBindValue(at);
             q.exec();
         }
     });
+}
+
+QList<UploadTotals::SweepEntry> UploadTotals::sweepCopy() const   // [audit-611]
+{
+    QList<SweepEntry> out;
+    out.reserve(m_entries.size());
+    for (auto it = m_entries.cbegin(); it != m_entries.cend(); ++it) out << SweepEntry{it.key(), it->key, it->hashes, it->path, it->total};
+    return out;
+}
+
+QStringList UploadTotals::drop(const QList<SweepEntry> &dead)   // [audit-611]
+{
+    QStringList gone;
+    for (const SweepEntry &e : dead) {
+        const auto it = m_entries.find(e.id);
+        if (it == m_entries.end() || it->key != e.key || it->total != e.total) continue;   // gone, or counting again
+        for (const QByteArray &k : hashKeys(it->hashes))
+            if (m_byHash.value(k) == it.key()) m_byHash.remove(k);
+        m_byKey.remove(it->key);
+        m_dirty.remove(it->key);
+        gone << it->key;
+        m_entries.erase(it);
+    }
+    return gone;
 }
 
 UploadTotals::Ids UploadTotals::ofTorrent(const QString &torrentId) const

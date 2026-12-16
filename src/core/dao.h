@@ -67,6 +67,7 @@ public:
     bool findByHashes(const FileHashes &h, DownloadRecord *out) const;
 
     QList<SourceRecord> sources(const QString &downloadId) const;
+    QHash<QString, QList<SourceRecord>> allSources() const;   // [freeze-611] of every download, each in the order of sources()
     bool addSources(const QString &downloadId, const QList<SearchSource> &sources); // insert or refresh
     bool removeSource(const QString &downloadId, Net net, const QString &uri, const QString &userId);
     void markSourceFailed(const QString &downloadId, Net net, const QString &uri, const QString &userId); // deferred
@@ -98,6 +99,7 @@ public:
     bool removeFolder(const QString &path);
     QStringList excluded() const;
     bool setExcluded(const QString &path, bool excluded);
+    void removeExcluded(const QStringList &paths);           // [net-611] deferred, one statement prepared once
     // hash cache
     bool lookup(const QString &path, qint64 size, qint64 mtimeMs, LibraryRecord *out) const;
     void store(const LibraryRecord &r);                      // deferred
@@ -107,6 +109,10 @@ public:
     QList<LibraryRecord> all() const;
     // cache lookup from a worker thread with its own connection (see Database::openThreadConnection)
     static QHash<QString, LibraryRecord> loadAll(const QString &connectionName);
+    // [audit-611] hash cache rows of files outside the shares: since when (ms) and the drive the file was on
+    // (mx/file_fate.h; empty: not known), worker connection
+    struct Unshared { qint64 since = 0; QString root; };
+    static QHash<QString, Unshared> unsharedSince(const QString &connectionName);
 private:
     Database *m_db;
 };

@@ -389,6 +389,8 @@ private slots:
     void reportSample();
     void everyArgumentIsKnown();
     void everyMarkedLineIsReplaced();
+    void printfArgumentsAreUtf8();
+    void lettersOfOtherScripts();
 };
 
 void TstLogPrivacy::marks()
@@ -616,6 +618,91 @@ void TstLogPrivacy::everyMarkedLineIsReplaced()
     }
     qInfo("%d log lines with marked arguments checked", checked);
     QVERIFY(checked > 50);
+}
+
+// [small-611] qInfo("... %s", x) reads x as UTF-8 (QString::vasprintf). qPrintable() gives the local 8 bit code page:
+// UTF-8 on Linux and macOS, but on Windows the ANSI code page, where « and » are the single bytes 0xAB and 0xBB, not
+// UTF-8: the log line got two replacement characters instead of the marks, and the problem report kept the name in
+// clear. Every argument of a printf-like log line is UTF-8 (qUtf8Printable(), toUtf8()), never local 8 bit.
+void TstLogPrivacy::printfArgumentsAreUtf8()
+{
+    static const QRegularExpression local(QStringLiteral(R"x(\b(?:qPrintable|toLocal8Bit|toLatin1)\s*\()x"));
+    static const QRegularExpression localAnywhere(QStringLiteral(R"x(\b(?:qPrintable|toLocal8Bit)\s*\()x"));   // a const char * streamed is read as UTF-8 too
+    QStringList problems;
+    int printfLines = 0;
+    for (const Statement &s : logStatements()) {
+        if (!s.call.startsWith(QLatin1Char('q'))) continue;
+        const qsizetype open = s.source.indexOf(QLatin1Char('('));
+        const qsizetype close = scanTo(s.source, open + 1, QString());
+        const QString inner = s.source.mid(open + 1, close - open - 1);
+        const bool printf = splitTop(inner, QStringLiteral(",")).size() >= (s.call.startsWith(QLatin1String("qC")) ? 3 : 2);   // %s arguments
+        printfLines += printf ? 1 : 0;
+        if ((printf && local.match(blankLiterals(inner)).hasMatch()) || localAnywhere.match(blankLiterals(s.source)).hasMatch())
+            problems << QStringLiteral("%1:%2: %3").arg(s.file).arg(s.line).arg(s.source.left(200));
+    }
+    qInfo("%d printf-like log lines", printfLines);
+    QVERIFY(printfLines > 50);
+    if (!problems.isEmpty())
+        QFAIL(qPrintable(QStringLiteral("%1 log lines pass text in the local code page (qUtf8Printable() is the form for %s):\n")
+                             .arg(problems.size()) + problems.join(QLatin1Char('\n'))));
+}
+
+// [small-611] a name in German, Russian and Japanese letters, logged as the program logs it, through Qt's printf form
+// and through the stream form: the line has the name exactly between its marks, and the problem report leaves no
+// letter of it. The same line made with the bytes that qPrintable() gave on Windows shows what happened before: the
+// marks were gone and the name was not in the log as it is; where the code page has no « » the report kept its words.
+void TstLogPrivacy::lettersOfOtherScripts()
+{
+    // invented names, each with words OctoMX writes in its own messages: unmarked, the report keeps such words
+    const QStringList names = {QString::fromUtf8("Grüße aus Müllerstraße complete torrent searching seeds"),
+                               QString::fromUtf8("Привет Зорблат complete torrent searching seeds"),
+                               QString::fromUtf8("ゾルブラット の 写真集 complete torrent searching seeds"),
+                               QString::fromUtf8("Zörblat Квинвекс 写真 complete torrent seeds")};
+    static thread_local QStringList captured;
+    const QtMessageHandler before = qInstallMessageHandler([](QtMsgType, const QMessageLogContext &, const QString &m) { captured << m; });
+    for (const QString &n : names) {
+        qInfo("octomx: download complete, said once: %s", qUtf8Printable(mx::userText(n)));
+        qInfo().noquote() << "octomx: download complete, said once:" << mx::userText(n);
+        // what qPrintable() gave on Windows before: code page 1252 (here Latin-1: the same bytes for these letters and
+        // marks), and a code page without « and » (932, 936, 949: "?" for each, as for every letter it lacks)
+        qInfo("octomx: download complete, said once: %s", mx::userText(n).toLatin1().constData());
+        QByteArray noMarks = mx::userText(n).toUtf8();
+        for (char &c : noMarks)
+            if (uchar(c) >= 0x80) c = '?';
+        qInfo("octomx: download complete, said once: %s", noMarks.replace("??", "?").constData());
+    }
+    qInstallMessageHandler(before);
+    QCOMPARE(captured.size(), names.size() * 4);
+    static const QRegularExpression word(QStringLiteral("[\\w]{2,}"), QRegularExpression::UseUnicodePropertiesOption);
+    const QString frame = QStringLiteral("2026-12-15 10:00:00.000 I default: octomx: download complete, said once: ");
+    auto lettersLeft = [&frame](const QString &out, const QString &name) {
+        QStringList left;
+        for (auto it = word.globalMatch(name); it.hasNext();) {
+            const QString w = it.next().captured();
+            if (out.count(w) > frame.count(w)) left << w;   // more often than in the line around the name
+        }
+        return left;
+    };
+    const QString expected = QStringLiteral("2026-12-15 10:00:00.000 I default: octomx: download complete, said once: <text 1>");
+    for (qsizetype i = 0; i < names.size(); ++i) {
+        const QString &n = names.at(i);
+        for (int form = 0; form < 2; ++form) {
+            const QString line = captured.at(i * 4 + form);
+            QCOMPARE(line, QStringLiteral("octomx: download complete, said once: ") + mx::userText(n));
+            const QString out = Scrubber().line(QStringLiteral("2026-12-15 10:00:00.000 I default: ") + line);
+            QVERIFY2(lettersLeft(out, n).isEmpty(), qUtf8Printable(out));
+            QCOMPARE(out, expected);
+        }
+        // the old forms on Windows: no « » in the line and the name not as it is (with 1252 the marks and the umlauts
+        // were replacement characters, which made the report replace the name by chance); without « and » in the code
+        // page the report kept the words of the name that OctoMX also writes
+        for (int form = 2; form < 4; ++form) {
+            const QString old = captured.at(i * 4 + form);
+            QVERIFY2(!old.contains(QChar(mx::kUserTextOpen)) && !old.contains(QChar(mx::kUserTextClose)) && !old.contains(n), qUtf8Printable(old));
+        }
+        const QString oldOut = Scrubber().line(QStringLiteral("2026-12-15 10:00:00.000 I default: ") + captured.at(i * 4 + 3));
+        QVERIFY2(!lettersLeft(oldOut, n).isEmpty(), qUtf8Printable(oldOut));
+    }
 }
 
 QTEST_GUILESS_MAIN(TstLogPrivacy)

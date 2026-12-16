@@ -23,6 +23,7 @@
 #include <QtCore/QFileSystemWatcher>
 #include <QtCore/QFutureWatcher>
 #include <QtCore/QHash>
+#include <QtCore/QMutex>
 #include <QtCore/QPointer>
 #include <QtCore/QReadWriteLock>
 #include <QtCore/QSet>
@@ -31,11 +32,14 @@
 
 #include <atomic>
 #include <functional>
+#include <memory>
 
 #include "mx/plugin.h"
 #include "mx/services.h"
 
 #include "mx/hash_gate.h"
+#include "mx/file_fate.h"
+#include "mx/file_identity.h"
 
 namespace mx {
 
@@ -73,6 +77,27 @@ public:
     QList<PublishTotals> folderPublishInfo(const QString &folder) const override;
     QDateTime folderPublishCountedAt(const QString &folder) const override;
     void setPublishView(PublishView *view);
+    // [net-611] networks switched off for folders (mx/folder_nets.h). The choices live here: stored in the kv table
+    // (ns "folderNets"), stamped on every entry (SharedFile::netsOff), kept while they restrict something: a choice
+    // goes only when its folder is really deleted on a drive that is there, or when no shared folder holds it any
+    // more. A folder renamed or moved outside OctoMX is found again by its identity (volume and file id).
+    FolderNets folderNets() const override { return m_nets; }
+    void setFolderNet(const QStringList &folders, Net n, bool on) override;
+    bool forgetsWithFolder(const QString &folder) const override;
+    quint32 netsOffAt(const QString &path) const { return m_nets.offAt(normPathOf(path)); }   // main thread
+    QString netSetAt(const QString &path, Net n) const { return m_nets.setAt(normPathOf(path), n); }   // main thread
+    static QString normPathOf(const QString &path);   // the library's spelling of a path
+    // [net-611] what one network may see (deny: FolderNets::bit of it; 0: everything). Thread-safe like the
+    // LibraryAccess calls; NetLibrary (core/net_library.h) is the view each network gets
+    QList<SharedFile> sharedFilesFor(quint32 deny) const;
+    bool findByHashFor(const FileHashes &h, SharedFile *out, quint32 deny) const;
+    QByteArray readFor(const FileHashes &h, qint64 offset, qint64 length, quint32 deny);
+    QList<QByteArray> ed2kPartHashesFor(const FileHashes &h, quint32 deny) const;
+    bool partialRangesFor(const FileHashes &h, QList<QPair<qint64, qint64>> *have, quint32 deny) const;
+    QList<SharedFile> partialSharesFor(quint32 deny) const;
+    bool offHereFor(const FileHashes &h, quint32 deny) const;
+    // [net-611] the drive side of "deleted or away" (mx::fileFate), a seam for tests; default: the system's
+    void setFateProbe(const mx::FateProbe &probe) { m_probe = probe; m_probeSet = true; }
     // [glue-3] Shared File Types filter (settings library/sharedTypes, otherExtensions,
     // shareUnlistedTypes), sub-folder exclusion, media folder suggestions
     QStringList sharedTypes() const override;
@@ -99,6 +124,15 @@ public:
     // [iss-9] The file files() lists under this path (the same spelling as QFileInfo::absoluteFilePath()),
     // hashed or not: one lookup instead of the whole list (the engine asks once per seeded file)
     bool sharedFileAt(const QString &path, SharedFile *out) const;
+    // [del-611] whether the file at `path` is in a shared folder by its rules (shared or to be shared once the scan has
+    // hashed it): what the clean-up of the stream caches never deletes. Main thread
+    bool inSharedFolder(const QString &path) const;
+    // [del-611] the same, by a shared folder that is `dir` or lies inside it (the user shared something inside that folder
+    // on purpose, not a folder around it)
+    bool inSharedFolderWithin(const QString &path, const QString &dir) const;
+    // [del-611] the first scan of this run has not listed the shared folders yet (scanListed() comes when it has; the
+    // hashing may go on after it). false with no shared folder
+    bool listingPending() const { return !m_listedOnce && !effectiveFolders().isEmpty(); }
     // [iss-9] entries that files() and sharedFiles() went through since the start (tests count them)
     qint64 entriesListed() const { return m_listed.load(); }
     QStringList excludedPaths() const;
@@ -121,6 +155,7 @@ public:
     // Number of files actually read + hashed by this Library (cache hits not counted). For tests.
     int hashRuns() const { return m_hashRuns.load(); }
     int peakParallelHashes() const { return m_hashPeak.load(); }   // [set-1] most files hashed at once (tests)
+    int hashingNow() const { return m_hashingNow.load(); }          // [del-611] files being read now (tests)
     // [iss-11] the library's tables for the memory line: files, their block hashes, files waiting to be hashed
     QList<MemoryUse> memoryUse() const;
     void recordUpload(const FileHashes &h, qint64 bytes);   // per-file statistics
@@ -141,15 +176,34 @@ public:
     // complete files (hashes over a half-written file, holes included, are wrong); the engine serves
     // their verified part through the partial provider instead. A directory covers everything under
     // it (a torrent's folder). Set by the engine whenever its downloads change.
-    void setBusyPaths(const QSet<QString> &paths);
+    // [del-611] deleting: those of them a delete is to take (a subset): a read of one of them stops at once
+    void setBusyPaths(const QSet<QString> &paths, const QSet<QString> &deleting = {});
+    // [del-611] incomplete files OctoMX withholds, by their identity: never hashed or offered under any name (a folder
+    // renamed or moved on the same drive). Only a file of one of their sizes is looked at for it (one lstat)
+    // [net-611] also a weak identity (no birth time where the file system has none: FileIdentity::restricts). Given before
+    // start() too (DownloadEngine::holdForLibrary), so that the first scan knows them
+    void setHeldFiles(const QList<FileIdentity> &files);
     // [iss-47] B6 the files kept for shared folders that are offline (not there at the last look): not offered,
     // their hashes kept; offered again, without being read, when the folder is back
     QStringList offlineFiles() const;
+    // [audit-611] the last scan was complete (core/profile_sweep.h): not cut short, every folder could be read, no
+    // shared folder lost all of its files at once. Only then is anything forgotten that is not shared any more.
+    bool lastScanComplete() const { return m_lastComplete; }
+    QString lastScanGap() const { return m_lastGap; }      // why not (no names)
+    // [audit-611] a scan went over every folder (not cut short) since the start; the folders whose files were not
+    // known then (unreadable: what is below them is kept); and whether things
+    // that cannot be told by a place (hash links, ed3k trees, totals without a path) may go: no such folder, or the
+    // newest of them is so for 90 days
+    bool lastScanWalked() const { return m_lastWalked; }
+    QStringList unknownFolders() const;
+    bool pathlessMayGo() const;
     bool isBusy(const QString &path) const;
     // [hash-1] What the download engine is doing now: hashing the shares gives way to it
     void setEngineLoad(HashGate::Load load);
     std::shared_ptr<HashGate> hashGate() const override { return m_gate; }   // [lt-1]
     QStringList sharedFolderPaths() const override;                           // [share-gnut]
+    bool scanComplete() const override { return pathlessMayGo(); }            // [audit-611] (mx/plugin.h)
+    QList<SharedFile> awayFiles() const override;                             // [audit-611]
     HashGate::Load engineLoad() const { return m_load; }
     // The network plugins get the list again after at least this time when the last push took costMs
     // on the main thread (at most one per cent of it), and a change on the disk starts the next scan
@@ -164,6 +218,7 @@ signals:
     void offlineFilesChanged(const QStringList &paths);
     void fileHashed(const mx::SharedFile &file);
     void scanFinished();
+    void scanListed();   // [del-611] a scan listed the shared folders (every file in them has its entry, hashed or not)
 
 private:
     struct Entry {
@@ -199,7 +254,38 @@ private:
     void pushRemovalNow();   // [net-3] a file left the shares: every network hears it at once
     void emitProgress(const QString &current);
     void updateWatcher(const QStringList &dirs);
-    QString findPathLocked(const FileHashes &h) const;
+    QString findPathLocked(const FileHashes &h, quint32 deny = 0) const;
+    bool partialFound(const FileHashes &h, SharedFile *out, quint32 deny) const;   // [net-611] a running download
+    // [net-611]
+    void loadFolderNets();
+    void saveFolderNet(const QString &folder);
+    void restampAll();                                // every entry again after a change of the choices
+    void stampLocked(Entry &e) const { e.file.netsOff = m_nets.offAt(e.file.path); }
+    bool underEffectiveFolder(const QString &path) const;
+    void dropUnheldRestrictions();                    // choices and exclusions no shared folder holds any more
+    void forgetNetsAt(const QString &folder, bool notify);
+    void forgetExcluded(const QStringList &paths, const char *why);   // D5: unshared entries that no longer restrict
+    void keepExcluded(const QString &path);
+    struct ForgetJob {
+        QMutex m;
+        QSet<QString> keep;   // unshared again while its entry was being forgotten
+    };
+    std::shared_ptr<ForgetJob> m_forget = std::make_shared<ForgetJob>();   // [net-611] shared with the scan's thread
+    // [net-611] the drive of each shared folder (mx::storageRootOf: its place and what it is), noted at the first
+    // complete scan that finds the folder there, in the session of that scan. Nothing below a shared folder is
+    // removed while another drive is at its place, nor before its note is of an earlier session (unless the folder
+    // is on the profile's drive)
+    struct DriveNote {
+        QString drive;
+        int session = 0;
+    };
+    QHash<QString, DriveNote> m_drives;
+    int m_session = 0;                 // counted up at each start
+    QSet<QString> m_otherDriveSaid;    // logged once a session
+    mx::FateProbe m_probe;
+    bool m_probeSet = false;
+    void loadDriveNotes();
+    void dropUnheldDriveNotes();
     bool busyLocked(const QString &path) const;
     bool hiddenLocked(const Entry &e) const { return e.offline || busyLocked(e.file.path); }   // [iss-47]
     void setOfflineRoots(const QStringList &roots);   // [iss-47] B6
@@ -213,12 +299,14 @@ private:
     QPointer<PublishView> m_publishView;   // [pubview]
     mutable QReadWriteLock m_lock;     // guards m_entries + m_index + partial provider
     QHash<QString, Entry> m_entries;   // path -> entry (shared or hashed-on-request)
-    QHash<QByteArray, QString> m_index;// kind byte + hash -> path
+    QMultiHash<QByteArray, QString> m_index;   // kind byte + hash -> every path with it ([net-611] two copies: both)
     PartialFinder m_partialFinder;
     PartialReader m_partialReader;
     PartialDetails m_partialDetails;   // [up-1]
     PartialLister m_partialLister;     // [share-ed2k] round 2
     QSet<QString> m_busy;              // [up-1] normalised paths written by running downloads
+    QSet<QString> m_deleting;          // [del-611] those a delete is to take (setBusyPaths)
+    QHash<qint64, QList<FileIdentity>> m_held;   // [del-611] withheld files by their size (setHeldFiles)
 
     QList<SharedFolder> m_folders;     // user folders (main thread)
     QSet<QString> m_excluded;
@@ -232,10 +320,12 @@ private:
     QHash<QString, std::shared_ptr<HashGate::Job>> m_running;   // read right now
     QMultiHash<QString, QString> m_spellings;   // shared path -> other spellings whose hashes were asked for
     QSet<QString> m_again;             // changed on the disk while being read
+    QSet<QString> m_busyStopped;       // [del-611] its read was stopped because it became busy (closed at once)
     QSet<QString> m_storedAside;       // in the hash cache, maybe not yet when the running scan read it
     int m_bulkRunning = 0, m_promptRunning = 0;
     QFutureWatcher<ScanResult *> m_scanWatcher;
     bool m_scanning = false;
+    bool m_listedOnce = false;   // [del-611] scanListed() came in this run
     bool m_rescanPending = false;
     QStringList m_hashQueue;
     QStringList m_promptQueue;         // [hash-1] served first, by m_promptPool
@@ -251,6 +341,13 @@ private:
     std::atomic<int> m_hashingNow{0}, m_hashPeak{0};   // [set-1]
     bool m_started = false;
     bool m_stopped = false;
+    std::atomic<bool> m_lastComplete{false};
+    std::atomic<bool> m_lastWalked{false};   // [audit-611]
+    std::atomic<qint64> m_holdUntil{0};
+    QStringList m_unknown;                    // (m_lock)
+    QList<SharedFile> m_missing;              // (m_lock) missing below a shared folder, noted for 90 days
+    void noteUnknown(const QStringList &unknown);
+    QString m_lastGap;
 
     QTimer m_updateTimer;              // debounced filesChanged (500 ms)
     QTimer m_pushTimer;                // debounced sharedFilesUpdated (2 s)
@@ -259,6 +356,9 @@ private:
     QElapsedTimer m_scanClock;         // [hash-1] how long a scan takes
     QFileSystemWatcher *m_watcher = nullptr;
     QStringList m_offlineRoots;        // [iss-47] B6 shared folders that were not there at the last look
+    FolderNets m_nets;                 // [net-611] main thread; entries carry what it says for them
+    QHash<QString, QString> m_netIds;  // [net-611] folder with choices -> its identity (to find it after a move outside)
+    QHash<QString, QJsonObject> m_netUnknown;   // [net-611] names of networks of a newer version, kept as they were
     QStringList m_offlineSent;         // what offlineFilesChanged() said last
     QTimer m_offlineTimer;             // looks for them now and then (on the scan's thread: a dead network drive can hang)
     bool m_offlineLooking = false;

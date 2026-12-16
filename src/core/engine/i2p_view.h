@@ -61,6 +61,8 @@ public:
     void restartWithSize(Download *d, qint64 size, const Sentence &text) override { m_real->restartWithSize(d, size, text); }
     void disposeFiles(const DisposeJob &job, std::function<void(const DisposeDone &)> done) override { m_real->disposeFiles(job, std::move(done)); }   // [del-1]
     void filesToChoose(Download *d, const QList<int> &proposed) override { m_real->filesToChoose(d, proposed); }   // [ask-files]
+    void withholdFiles(Download *d, const QStringList &paths) override { m_real->withholdFiles(d, paths); }   // [net-611] files, of no side
+    void releaseWithheld(Download *d, const QString &dir) override { m_real->releaseWithheld(d, dir); }
 
 private:
     // ---- TorrentBackend
@@ -92,6 +94,12 @@ private:
     TorrentDiag torrentDiagnostics(const QString &id) const override { return sees(id) ? be()->torrentDiagnostics(id) : TorrentDiag(); }
     QByteArray pieceHash(const QString &id, int piece) const override { return sees(id) ? be()->pieceHash(id, piece) : QByteArray(); }
     void removeTorrent(const QString &id, bool deleteFiles) override { if (sees(id)) be()->removeTorrent(id, deleteFiles); }
+    // [seed-611] a torrent without its row (mx/plugin.h)
+    bool keepWithoutRow(const QString &id) override { return sees(id) && be()->keepWithoutRow(id); }
+    bool takeRowBack(const QString &id) override { return sees(id) && be()->takeRowBack(id); }
+    QList<int> foreignFiles(const QString &id, const QList<int> &indexes) override { return sees(id) ? be()->foreignFiles(id, indexes) : indexes; }
+    bool holdsTorrent(const QString &id) const override { return sees(id) && be()->holdsTorrent(id); }
+    void removeLeftPartFiles(const QStringList &folders, const QStringList &ids) override { if (!hidden) be()->removeLeftPartFiles(folders, ids); }
     void pauseTorrent(const QString &id) override { if (sees(id)) be()->pauseTorrent(id); }
     void resumeTorrent(const QString &id) override { if (sees(id)) be()->resumeTorrent(id); }
     bool setSeedingPaused(const QString &id, bool p) override { return sees(id) && be()->setSeedingPaused(id, p); }   // [iss-5]
@@ -100,6 +108,7 @@ private:
     void recheck(const QString &id) override { if (sees(id)) be()->recheck(id); }
     void dropFiles(const QString &id, const QList<int> &f) override { if (sees(id)) be()->dropFiles(id, f); }   // [after-files]
     void dropFilesDone(const QString &id, bool removed) override { if (sees(id)) be()->dropFilesDone(id, removed); }
+    void cutMoveSettled(const QString &id) override { if (sees(id)) be()->cutMoveSettled(id); }   // [net-611]
     void reannounce(const QString &id) override { if (sees(id)) be()->reannounce(id); }
     void reservePieces(const QString &id, const QList<int> &p, bool on) override { if (sees(id)) be()->reservePieces(id, p, on); }
     void injectPiece(const QString &id, int piece, const QByteArray &data) override { if (sees(id)) be()->injectPiece(id, piece, data); }

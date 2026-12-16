@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ed2k_server.h"
+#include "mx/disk_writer.h"
 #include "ed2k_core.h"
 #include "ed2k_io.h"
 #include "ed2k_opcodes.h"
@@ -338,9 +339,11 @@ void ServerManager::load()
 {
     QFile f(QDir(m_core->dataDir()).filePath(QStringLiteral("server.met")));
     QList<ServerInfo> list;
-    if (f.open(QIODevice::ReadOnly)) {
+    QByteArray asked;   // [freeze-611] a list saved a moment ago that the writer has not written yet
+    const bool pending = diskwriter::pending(f.fileName(), &asked);
+    if (pending || f.open(QIODevice::ReadOnly)) {
         QString err;
-        if (!parseServerMet(f.read(16 * 1024 * 1024), &list, &err))
+        if (!parseServerMet(pending ? asked : f.read(16 * 1024 * 1024), &list, &err))
             emit log(QStringLiteral("server.met unreadable (%1), using built-in list").arg(err));
     }
     m_servers.clear();
@@ -352,14 +355,14 @@ void ServerManager::load()
     emit changed();
 }
 
-void ServerManager::save()
+void ServerManager::save(bool waitForDisk)
 {
-    QDir().mkpath(m_core->dataDir());
-    QSaveFile f(QDir(m_core->dataDir()).filePath(QStringLiteral("server.met")));
-    if (!f.open(QIODevice::WriteOnly)) return;
     for (ServerInfo &s : m_servers) s.chosen = !m_chosenId.isEmpty() && s.id() == m_chosenId;   // [share-ed2k] issue 55
-    f.write(writeServerMet(m_servers));
-    f.commit();
+    // [freeze-611] written by the writer's thread (folders made, synced, put in place): on a busy disk its sync held
+    // the window (measured); load() reads it only at the start
+    const QString path = QDir(m_core->dataDir()).filePath(QStringLiteral("server.met"));
+    diskwriter::replace(path, writeServerMet(m_servers));
+    if (waitForDisk) diskwriter::flush(path);   // [freeze-611] the user's choice of a server (issue 55): kept as before
     m_dirty = false;
     m_lastSaveMs = m_clock.elapsed();
 }
@@ -646,7 +649,7 @@ void ServerManager::chooseServer(const QString &id)
     if (indexOf(id) < 0) return;
     if (m_chosenId != id) {
         m_chosenId = id;
-        save();   // now: a crash at close (issue 54) would skip a later save
+        save(true);   // now and on the disk before this returns: a crash at close (issue 54) would skip a later save
     }
     connectServer(id);
 }

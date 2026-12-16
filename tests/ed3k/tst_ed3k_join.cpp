@@ -32,6 +32,12 @@
 
 namespace {
 
+quint16 freeUdpPort()                                         // [small-611]
+{
+    QUdpSocket s;
+    return s.bind(QHostAddress::LocalHost, 0) ? s.localPort() : 0;
+}
+
 // a node list file (bootstrap.md 2) of the test network, naming `nodes`, signed by `id`; of the public network
 // (network empty) without the network field, as the built-in list
 QByteArray nodeList(const QList<Contact> &nodes, const std::shared_ptr<Identity> &id, qint64 created,
@@ -1103,7 +1109,13 @@ private slots:
         // names as a music and video library has them: 5 to 9 words, some shared by many files
         static const char *const common[] = {"live", "remastered", "2019", "2021", "album", "official", "video", "1080p",
                                              "episode", "season", "mix", "edit", "radio", "version", "acoustic", "demo"};
+        SimpleSettings settings;                               // [small-611] one port over the restarts below
+        settings.setValue(keys::ed3k::Port, int(freeUdpPort()));
+        settings.setValue(keys::ed3k::Router, false);
+        settings.setValue(keys::ed3k::SeedFromEd2k, false);
         User a;
+        a.settings = &settings;
+        a.make();
         QList<SharedFile> list;
         QRandomGenerator g(42);
         for (int i = 0; i < files; ++i) {
@@ -1117,7 +1129,7 @@ private slots:
         qint64 bytes = 0, datagrams = 0;
         QSet<QString> to;
         QuicEndpoint::s_sentForTests = [&](const QuicEndpoint *e, const Endpoint &ep, qint64 n) {
-            if (!a.p->node() || e != a.p->node()->quic()) return;
+            if (!a.p || !a.p->node() || e != a.p->node()->quic()) return;   // (none while it is replaced)
             bytes += n;
             ++datagrams;
             to.insert(ep.toString());
@@ -1145,8 +1157,35 @@ private slots:
         int words = 0;
         for (const SharedFile &f : std::as_const(list)) words += int(publishKeywords(f.name).size());
         qInfo("%d files (%d keyword entries, %d distinct keywords) to %d routers: sources %.0f s, %lld bytes in %lld datagrams; "
-              "all %.0f s, %lld bytes in %lld datagrams, %d nodes", files, words, pub->keywordCount(), routers, sourcesAt,
-              sourceBytes, sourceDatagrams, s, bytes, datagrams, int(to.size()));
+              "all %.0f s, %lld bytes in %lld datagrams, %d nodes; %d lookups (%d of sources), at most %d at a time", files,
+              words, pub->keywordCount(), routers, sourcesAt, sourceBytes, sourceDatagrams, s, bytes, datagrams, int(to.size()),
+              pub->lookupsForTests(), pub->sourceLookupsForTests(), pub->mostRunningForTests());
+        // [small-611] the same user started again (publish.dat, the same port): at once, and 20 h later (the sources
+        // ended, the keywords are held until 24 h); measured until nothing more begins for 20 s
+        const auto again = [&](qint64 shift, const char *what) {
+            a.p.reset();
+            Publisher::s_clockShift = shift;
+            bytes = datagrams = 0;
+            to.clear();
+            a.make();
+            a.p->setSharedFiles(list);
+            a.p->start();
+            a.p->addServer(nodeLink({rs[0]->id(), rs[0]->adopted()}), {});
+            t.restart();
+            QTRY_VERIFY_WITH_TIMEOUT(a.p->share() && a.p->share()->files().size() == files, 600000);
+            const auto *p = a.p->publisher();
+            QTRY_VERIFY_WITH_TIMEOUT(p->published() == files && p->keywordsDue() == 0, 3600000);
+            int was = -1;
+            QElapsedTimer still;
+            QTRY_VERIFY_WITH_TIMEOUT((p->lookupsForTests() != was ? (was = p->lookupsForTests(), still.restart(), false)
+                                                                   : still.elapsed() >= 20000) && p->runningForTests() == 0,
+                                     3600000);
+            qInfo("%s: %d lookups (%d of sources) in %.0f s, %lld bytes in %lld datagrams, %d nodes", what, p->lookupsForTests(),
+                  p->sourceLookupsForTests(), t.nsecsElapsed() / 1e9 - 20, bytes, datagrams, int(to.size()));
+        };
+        again(0, "started again at once");
+        again(20 * 3600, "started again 20 h later");
+        Publisher::s_clockShift = 0;
         QuicEndpoint::s_sentForTests = nullptr;
     }
 

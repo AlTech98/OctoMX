@@ -200,15 +200,7 @@
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>%1 cannot go to the %2 and was not deleted</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>%1 copy</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>%1 does not exist</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -629,10 +621,6 @@
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>&apos;%1&apos; starts again from zero: its old data went to the %2.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>&apos;%1&apos;: a source has the file at the link&apos;s size, %2 bytes. It starts again with that size and keeps it.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -982,6 +970,10 @@
     </message>
     <message>
         <source>Cannot prepare the preview: %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The preview cannot be made: %1 is in the way</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -2577,10 +2569,6 @@
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Recycle Bin</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>Refused</source>
         <translation type="unfinished"></translation>
     </message>
@@ -3248,10 +3236,6 @@
     </message>
     <message>
         <source>Transferring</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Trash</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -4708,23 +4692,11 @@
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>cannot create the trash folder %1</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>cannot delete %1</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
         <source>cannot move %1 to %2 (%3)</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>cannot move %1 to the %2</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>cannot move %1 to the trash</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -5075,10 +5047,6 @@
     </message>
     <message>
         <source>no files</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>no free name in the trash</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -8197,10 +8165,6 @@
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>trash</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>unknown</source>
         <translation type="unfinished"></translation>
     </message>
@@ -8239,6 +8203,80 @@
     </message>
     <message>
         <source>rats-search peers</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>%1 is a folder and was not deleted</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>%1 is read-only and was not deleted</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>%1 was not deleted: its drive is not connected, or another drive is in its place</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>An earlier version was to move them to the Recycle Bin or trash, which OctoMX no longer uses. Delete them yourself if you do not need them.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>An earlier version was to move them to the Recycle Bin or trash, which OctoMX no longer uses. OctoMX does not share them. Delete them yourself if you do not need them.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>OctoMX tries again at its next start and does not share them until then. Or close the program that has them open and delete them yourself.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Stopped: its folder is switched off for this network</source>
+        <extracomment>Uploads: why an upload ended; the user switched this network off for the folder of the file in Shared Files</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Stopped: the file is offered with the torrent it came from</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>They were to be deleted after OctoMX was closed, but it is not certain any more that they are the same files. Delete them yourself if you do not need them.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>They were to be deleted after OctoMX was closed, but it is not certain any more that they are the same files. OctoMX does not share them. Delete them yourself if you do not need them.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>its folder is switched off for BitTorrent in Shared Files</source>
+        <extracomment>Transfers and Published, BitTorrent: why a finished torrent does not seed (after &quot;not seeding: &quot;): a file of it lies in a folder of Shared Files whose BitTorrent is switched off (right click on the folder, Networks)</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>offered with the torrent it came from</source>
+        <extracomment>why a shared file is not seeded as a torrent of its own: it is offered with the torrent it was downloaded with</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>&quot;%1&quot; was already here and seeding, so the download goes on in its folder, %2, not in %3.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>%1 of &quot;%2&quot; is not downloaded: a file that this torrent did not make has its name in %3, and it stays as it is.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>OctoMX was closed while its files were being moved to %1, and some files there cannot be told to be the move&apos;s own: it stays in %2, and the files the move may have made there are not shared</source>
+        <extracomment>Transfers: why a Change Destination did not end (a stop cut the move, at the next start). %1 the folder it went to, %2 the folder it stays in</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>OctoMX was closed while its files were being moved to %1, and the copies it made there could not all be deleted: it stays where it is, and those copies are not shared</source>
+        <extracomment>Transfers: why a Change Destination did not end (a stop cut the move; at the next start the copies it made could not all be deleted). %1 the folder it went to</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>OctoMX was closed while its files were being moved, and the drive of %1 is not connected. Connect it and start OctoMX again: the move goes on then. Until then the files in %2 are not shared.</source>
+        <extracomment>Transfers: why a download waits (a stop cut a Change Destination, and the drive of the folder it was moved from is not there now). %1 the folder it was moved from, %2 the folder it was moved to</extracomment>
         <translation type="unfinished"></translation>
     </message>
 </context>
@@ -8776,35 +8814,11 @@
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>The download is finished. The file (%1) is in %2.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>Keep the file: only the row goes, the file stays where it is.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Delete the file: the file is moved to the %1, where you can restore it.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Delete the file: the file is deleted for good. It is on a drive without a %1 and cannot be restored.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>The download is not finished: %1 are on the disk, in %2.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>Keep the file: the partial file stays on the disk. Load Incomplete, or downloading the same file again, continues it.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Delete the file: the partial file (%1) is moved to the %2, and OctoMX forgets the download.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Delete the file: the partial file (%1) is deleted for good. It is on a drive without a %2 and cannot be restored.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -8851,14 +8865,6 @@
     </message>
     <message>
         <source>Keep the files: only the rows go. Finished files stay where they are; partial downloads can be continued later with Load Incomplete or by downloading them again.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Delete the files: all of it (%1) goes. Some of it is on a drive without a %2: that part is deleted for good and cannot be restored; the rest is moved to the %2.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Delete the files: all of it (%1) is moved to the %2, where you can restore it.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -12305,10 +12311,6 @@ OctoMX never replaces its own files here.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Let a program that uses the API delete the files of a download it removes (to the trash or for good). Off: a program can still take a download off the list, and its files stay. Applies at once.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>The access token: every call to the API must send it, and every stream link carries a key made from it. Give it only to programs you trust. New Token makes the old token and all old links stop working.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -12650,10 +12652,6 @@ OctoMX never replaces its own files here.</source>
     </message>
     <message>
         <source>Ask before a download is cancelled and its partial file deleted.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>What happens to the file when you remove a download from the Transfers list (Cancel, Clear, Del). Ask: a question each time. Keep the file: a finished file stays, a partial one can be continued later. Delete the file too: it goes to the trash or Recycle Bin; where there is none you are still asked. Default: Ask.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -13614,14 +13612,6 @@ Open it all the same?
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>It leaves OctoMX&apos;s shared files and the disk: it is moved to the %1, where you can restore it.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>It leaves OctoMX&apos;s shared files and the disk: it is deleted for good. It is on a drive without a %1 and cannot be restored.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>Delete File</source>
         <translation type="unfinished"></translation>
     </message>
@@ -13634,23 +13624,11 @@ Open it all the same?
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Delete the shared folder below, with everything in it, from your disk?</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>In %1. This is one of your shared folders. Deleting it removes the share AND deletes its content (%2) from the disk.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>To stop sharing it without deleting anything, use Unshare Folder instead.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
         <source>Delete Folder</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Delete this folder, with everything in it, from your disk?</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -13681,23 +13659,11 @@ Open it all the same?
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>They leave OctoMX&apos;s shared files and the disk: they are moved to the %1, where you can restore them.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>They leave OctoMX&apos;s shared files and the disk: they are deleted for good. Some are on a drive without a %1 and cannot be restored.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>One of them is a shared folder: its share is removed and its content deleted.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
         <source>To stop sharing a folder without deleting anything, use Unshare Folder instead.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Deleted for good: this cannot be undone.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -14144,6 +14110,95 @@ Close it and start it again to see the new language.</source>
     </message>
     <message>
         <source>Cable</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Counting the files and their size...</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message numerus="yes">
+        <source>The download is finished: %n file(s) taking %1 on the disk, in %2.</source>
+        <translation>
+            <numerusform>The download is finished: %n file taking %1 on the disk, in %2.</numerusform>
+            <numerusform>The download is finished: %n files taking %1 on the disk, in %2.</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>Delete the file: its %n file(s) (%1) are deleted permanently and cannot be brought back.</source>
+        <translation>
+            <numerusform>Delete the file: its file (%1) is deleted permanently and cannot be brought back.</numerusform>
+            <numerusform>Delete the file: its %n files (%1) are deleted permanently and cannot be brought back.</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>The download is not finished: %n file(s) taking %1 on the disk, in %2.</source>
+        <translation>
+            <numerusform>The download is not finished: %n file taking %1 on the disk, in %2.</numerusform>
+            <numerusform>The download is not finished: %n files taking %1 on the disk, in %2.</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>Delete the file: its %n partial file(s) (%1) are deleted permanently and cannot be brought back, and OctoMX forgets the download.</source>
+        <translation>
+            <numerusform>Delete the file: its partial file (%1) is deleted permanently and cannot be brought back, and OctoMX forgets the download.</numerusform>
+            <numerusform>Delete the file: its %n partial files (%1) are deleted permanently and cannot be brought back, and OctoMX forgets the download.</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>Delete the files: %n file(s) taking %1 are deleted permanently and cannot be brought back.</source>
+        <translation>
+            <numerusform>Delete the files: %n file taking %1 is deleted permanently and cannot be brought back.</numerusform>
+            <numerusform>Delete the files: %n files taking %1 are deleted permanently and cannot be brought back.</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Let a program that uses the API delete the files of a download it removes (permanently). Off: a program can still take a download off the list, and its files stay. Applies at once.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>What happens to the file when you remove a download from the Transfers list (Cancel, Clear, Del). Ask: a question each time. Keep the file: a finished file stays, a partial one can be continued later. Delete the file too: you are still asked each time, because the file is deleted permanently. Default: Ask.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>It leaves OctoMX&apos;s shared files and the disk: it is deleted permanently and cannot be brought back.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>They leave OctoMX&apos;s shared files and the disk: they are deleted permanently and cannot be brought back.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message numerus="yes">
+        <source>%n other file(s) in it that the list does not show (hidden, not read yet or left out by the filter) stay on the disk, and so does the folder.</source>
+        <translation>
+            <numerusform>%n other file in it that the list does not show (hidden, not read yet or left out by the filter) stays on the disk, and so does the folder.</numerusform>
+            <numerusform>%n other files in it that the list does not show (hidden, not read yet or left out by the filter) stay on the disk, and so does the folder.</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Delete the shared folder below and the files of it that the list shows from your disk?</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>In %1. This is one of your shared folders. Deleting it removes the share AND deletes its files (%2) from the disk.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Delete this folder and the files in it that the list shows from your disk?</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message numerus="yes">
+        <source>%n other file(s) in the chosen folders that the list does not show stay on the disk.</source>
+        <translation>
+            <numerusform>%n other file in the chosen folders that the list does not show stays on the disk.</numerusform>
+            <numerusform>%n other files in the chosen folders that the list does not show stay on the disk.</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>It keeps seeding while its files are shared.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Finished torrents keep seeding while their files are shared.</source>
         <translation type="unfinished"></translation>
     </message>
 </context>
@@ -17984,10 +18039,6 @@ Select a row to see what it means and what to do.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Move it to the %1 and stop sharing it.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>Cancel</source>
         <translation type="unfinished"></translation>
     </message>
@@ -20309,15 +20360,55 @@ a folder&apos;s tool tip, one line per network: %1 the network (&quot;Kad&quot;)
         <extracomment>Shared Files, the tool tip of the Published column&apos;s header. A network&apos;s short name alone means other users can find the file there; a mark follows it only where something is still to happen or not possible; a grey name without a mark: the file&apos;s hashes are still being made. Keep the marks and the short names (Gnut, MX, Slsk) as they are.</extracomment>
         <translation type="unfinished"></translation>
     </message>
+    <message>
+        <source>seeding with the torrent it came from (its row was removed from Transfers), announced to %1 of %2 trackers</source>
+        <extracomment>Published tool tip, BitTorrent: the file goes on being seeded with the torrent it was downloaded with, after the user removed that torrent&apos;s row from Transfers; %1 trackers of %2 answered its announce</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>seeding with the torrent it came from (its row was removed from Transfers), announced to the DHT</source>
+        <extracomment>Published tool tip, BitTorrent: seeded with the torrent it was downloaded with, whose row the user removed from Transfers; announced to the DHT (the replies are not counted)</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>seeding with the torrent it came from (its row was removed from Transfers), no announce answered yet</source>
+        <extracomment>Published tool tip, BitTorrent: seeded with the torrent it was downloaded with, whose row the user removed from Transfers; no announce answered yet that the program counts</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>not offered from here (switched off for the folder %1); the same file is offered from %2</source>
+        <extracomment>Published tool tip: this copy&apos;s folder is switched off for the network, another copy of the same file lies in a folder that is on and is offered (%1: the folder that was switched off, %2: the other copy&apos;s path)</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>not offered: switched off for the folder %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>not seeding: its torrent also holds &quot;%1&quot;, which is no longer shared, and a torrent is seeded with all of its shared files or not at all. Share &quot;%1&quot; again and this file is seeded too.</source>
+        <extracomment>Published tool tip, BitTorrent: this file is shared, but another file of the same torrent (%1, its name) left the shared files (unshared, a folder or type rule, or its folder is not there now), and a torrent is seeded with all of its shared files or not at all</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>not seeding: its torrent also holds &quot;%1&quot;, which is in a folder switched off for BitTorrent, and a torrent is seeded with all of its files or not at all.</source>
+        <extracomment>Published tool tip, BitTorrent: this file is shared, but another file of the same torrent (%1, its name) lies in a folder whose BitTorrent is switched off in Shared Files, and a torrent is seeded with all of its files or not at all</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>not seeding: its torrent ended when its row was removed from Transfers, because it also holds &quot;%1&quot;, which is in a folder switched off for BitTorrent. A torrent goes on without its row only while all of its files are shared.</source>
+        <extracomment>Published tool tip, BitTorrent: the user removed the row of this file&apos;s torrent from Transfers; the torrent did not go on seeding without its row because another file of it (%1, its name) lies in a folder whose BitTorrent is switched off in Shared Files</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>not seeding: its torrent ended when its row was removed from Transfers, because it also holds &quot;%1&quot;, which is not shared. A torrent goes on without its row only while all of its files are shared.</source>
+        <extracomment>Published tool tip, BitTorrent: the user removed the row of this file&apos;s torrent from Transfers; the torrent did not go on seeding without its row because another file of it (%1, its name) is not shared (another folder, a type or name that is not shared)</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
 </context>
 <context>
     <name>mx::ui::RemoveDownloadDialog</name>
     <message>
         <source>Do not ask again</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Use the button you click now every time a download leaves the list, without this question. Settings, File Transfers, &quot;Removing a download&quot; changes it back. Where a file would be deleted for good you are still asked.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -20329,19 +20420,19 @@ a folder&apos;s tool tip, one line per network: %1 the network (&quot;Kad&quot;)
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>The rows leave the list and their files are deleted; what cannot go to the %1 is deleted for good.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>The rows leave the list and their files are moved to the %1.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>Cancel</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
         <source>Leave everything as it is: the downloads stay in the list, nothing is deleted.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Use the button you click now every time a download leaves the list, without this question. Settings, File Transfers, &quot;Removing a download&quot; changes it back. Where files would be deleted, you are still asked.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The rows leave the list and their files are deleted permanently: they cannot be brought back.</source>
         <translation type="unfinished"></translation>
     </message>
 </context>
@@ -21731,6 +21822,128 @@ Incoming files:  %6</source>
     </message>
 </context>
 <context>
+    <name>mx::ui::SharedNets</name>
+    <message>
+        <source>eD2k and Kad</source>
+        <extracomment>Shared Files, a folder&apos;s Networks menu: one switch for both networks (they send files the same way)</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>ed3k (preview)</source>
+        <extracomment>Shared Files, a folder&apos;s Networks menu: the network as it is named everywhere else</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Networks</source>
+        <extracomment>Shared Files, context menu of a folder: the sub menu with one check box per network</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Choose the networks the files of this folder are offered on. Sub folders follow it unless you set them on their own.</source>
+        <extracomment>Shared Files, the tool tip of the Networks sub menu of a folder</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>(no network is on)</source>
+        <extracomment>Shared Files, a folder&apos;s Networks menu when no network that offers files is on in Settings</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The files of this folder are offered on %1. Untick it to stop that at once. Others may still see the files for a while, but cannot get them.</source>
+        <extracomment>Shared Files, a folder&apos;s Networks menu, a ticked network (%1: its name)</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The files of this folder are not offered on %1. Tick it to offer them there again.</source>
+        <extracomment>Shared Files, a folder&apos;s Networks menu, an unticked network (%1: its name)</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>eD2k and Kad are one switch: they send files the same way.</source>
+        <extracomment>Shared Files, a folder&apos;s Networks menu: added to the tip of &quot;eD2k and Kad&quot;</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>%1 is off for &quot;%2&quot; now. Others may still see its files for a while, but cannot get them.</source>
+        <extracomment>Shared Files, the status bar after a network was switched off for a folder (%1 the network, %2 the folder)</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>%1 is on for &quot;%2&quot; again: its files are offered there.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message numerus="yes">
+        <source>%1 is off for %n folder(s) now. Others may still see their files for a while, but cannot get them.</source>
+        <extracomment>Shared Files, the status bar after a network was switched off for several folders (%1 the network, %n how many)</extracomment>
+        <translation>
+            <numerusform>%1 is off for %n folder now. Others may still see their files for a while, but cannot get them.</numerusform>
+            <numerusform>%1 is off for %n folders now. Others may still see their files for a while, but cannot get them.</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%1 is on for %n folder(s) again: their files are offered there.</source>
+        <translation>
+            <numerusform>%1 is on for %n folder again: their files are offered there.</numerusform>
+            <numerusform>%1 is on for %n folders again: their files are offered there.</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>%1 (not on any network)</source>
+        <extracomment>Shared Files, Path column of a folder that every network is switched off for (%1: the folder)</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>%1 (not on %2)</source>
+        <extracomment>Shared Files, Path column of a folder with networks switched off (%1: the folder, %2: &quot;Soulseek, BitTorrent&quot;)</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Not offered on %1 (set for this folder).</source>
+        <extracomment>Shared Files, tool tip of a folder row (%1: &quot;Soulseek, BitTorrent&quot;)</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Not offered on %1 (set for %2).</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Un-share &quot;%1&quot;?
+
+The networks you switched off for it and the files you un-shared in it are forgotten.</source>
+        <extracomment>Shared Files, the question before a shared folder leaves Shared Files (%1: the folder); the second sentence says what is lost: its network choices and the files unshared in it are not remembered</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message numerus="yes">
+        <source>Un-share %n folder(s)?
+
+The networks you switched off for them and the files you un-shared in them are forgotten.</source>
+        <extracomment>Shared Files, the same question for several shared folders (%n how many)</extracomment>
+        <translation>
+            <numerusform>Un-share %n folder?
+
+The networks you switched off for them and the files you un-shared in them are forgotten.</numerusform>
+            <numerusform>Un-share %n folders?
+
+The networks you switched off for them and the files you un-shared in them are forgotten.</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Un-share Folder</source>
+        <extracomment>Shared Files, the title of the question before a shared folder leaves Shared Files</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The folder &quot;%1&quot; is gone, and so are the networks chosen for it. If you moved it, choose them again at its new place.</source>
+        <extracomment>Shared Files, status bar: a folder with networks switched off was deleted outside OctoMX (%1: the folder)</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>A finished torrent with a file in this folder stops seeding, with all its files. A download goes on, and does not seed when it is complete.</source>
+        <extracomment>Shared Files, a folder&apos;s Networks menu: added to the tip of BitTorrent. Switched off, a finished torrent (in Transfers or kept without its row) with a file in this folder stops seeding, all of its files; a torrent that is still downloading goes on, and does not seed once it is complete</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+</context>
+<context>
     <name>mx::ui::SharedPage</name>
     <message>
         <source>Shared Files</source>
@@ -21854,10 +22067,6 @@ Incoming files:  %6</source>
         </translation>
     </message>
     <message>
-        <source>Delete this folder and everything in it from the disk (to the trash or Recycle Bin where there is one); it also leaves the share. You are asked first.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>Open File</source>
         <translation type="unfinished"></translation>
     </message>
@@ -21900,10 +22109,6 @@ Incoming files:  %6</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Delete the file from the disk (to the trash or Recycle Bin where there is one); it also leaves the share. You are asked first.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>Cannot Delete</source>
         <translation type="unfinished"></translation>
     </message>
@@ -21917,10 +22122,6 @@ Incoming files:  %6</source>
 %1
 
 %2</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Moved %1 to the %2.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -21960,13 +22161,6 @@ Incoming files:  %6</source>
             <numerusform>Un-share %n Files</numerusform>
         </translation>
     </message>
-    <message numerus="yes">
-        <source>%n items</source>
-        <translation>
-            <numerusform>%n items</numerusform>
-            <numerusform>%n items</numerusform>
-        </translation>
-    </message>
     <message>
         <source>Other Files Of This Torrent...</source>
         <translation type="unfinished"></translation>
@@ -21975,6 +22169,39 @@ Incoming files:  %6</source>
         <source>Show the files of the torrent this came from: the ones that are here are ticked and marked; tick more to download them into the same folder</source>
         <extracomment>Shared Files, context menu of a file or folder that came from a torrent of several files</extracomment>
         <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Delete the files of this folder that the list shows from the disk, permanently, and the folder when it is empty then; it also leaves the share. You are asked first.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Delete the file from the disk, permanently; it also leaves the share. You are asked first.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message numerus="yes">
+        <source>%n files</source>
+        <translation>
+            <numerusform>%n files</numerusform>
+            <numerusform>%n files</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Nothing was deleted.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message numerus="yes">
+        <source>%n file(s) changed after the question and were not deleted.</source>
+        <translation>
+            <numerusform>%n file changed after the question and was not deleted.</numerusform>
+            <numerusform>%n files changed after the question and were not deleted.</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n other file(s) that the list did not show stay on the disk.</source>
+        <translation>
+            <numerusform>%n other file that the list did not show stays on the disk.</numerusform>
+            <numerusform>%n other files that the list did not show stay on the disk.</numerusform>
+        </translation>
     </message>
 </context>
 <context>
@@ -22548,10 +22775,6 @@ Incoming files:  %6</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Moved &quot;%1&quot; to the %2.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>Deleted &quot;%1&quot; for good.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -22628,10 +22851,6 @@ The file is larger than the download, cannot be read, or is already used by anot
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Throw away what was received (a finished file goes to the %1) and download the whole file again from the beginning; you are asked first</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>Edit Trackers...</source>
         <translation type="unfinished"></translation>
     </message>
@@ -22649,22 +22868,6 @@ The file is larger than the download, cannot be read, or is already used by anot
     </message>
     <message>
         <source>nothing was received yet</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>the finished file goes to the %1</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>the finished file is deleted for good (there is no %1 for it)</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>the %1 received so far go to the %2</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>the %1 received so far are deleted for good (there is no %2 for them)</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -22707,13 +22910,6 @@ Everything is then downloaded again from zero, with the same sources, folder, na
         <translation>
             <numerusform>%1 of %n download shown</numerusform>
             <numerusform>%1 of %n downloads shown</numerusform>
-        </translation>
-    </message>
-    <message numerus="yes">
-        <source>Moved the files of %n downloads to the %1.</source>
-        <translation>
-            <numerusform>Moved the files of %n downloads to the %1.</numerusform>
-            <numerusform>Moved the files of %n downloads to the %1.</numerusform>
         </translation>
     </message>
     <message numerus="yes">
@@ -23065,6 +23261,26 @@ Everything is then downloaded again from zero, with the same sources, folder, na
     <message>
         <source>Ticked: the complete files you untick are deleted from the disk for good when you press OK. Not ticked: they stay on the disk and stay shared. What this download wrote of other files you unticked is deleted when the download is complete, where it is certain that it is its own; such files are never shared. Files that were on the disk before the download are never deleted.</source>
         <extracomment>Select Files, the tool tip of the tick box that deletes the complete files that are unticked</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>OctoMX did not delete these files:
+
+%1
+
+%2</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Delete what was received (also a finished file, permanently) and download the whole file again from the beginning; you are asked first</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>the finished file (%1) is deleted permanently</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>what was received so far (%1 on the disk) is deleted permanently</source>
         <translation type="unfinished"></translation>
     </message>
 </context>

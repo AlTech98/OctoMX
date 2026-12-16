@@ -71,6 +71,44 @@ private slots:
         }
     }
 
+    // [net-611] G5: a shared file seeded as a torrent whose folder is switched off for a network: its hash link is not
+    // published there (it is on the others, and so is the one of a file of a folder that is on)
+    void seedLinkOfAFolderSwitchedOff()
+    {
+        Env env(QStringLiteral("seedlinks-off"), true);
+        const QString dir = env.root + QStringLiteral("/lib");
+        const QString onPath = dir + QStringLiteral("/open/reedwarbler-a.bin"), offPath = dir + QStringLiteral("/quiet/reedwarbler-b.bin");
+        for (const QString &p : {onPath, offPath}) {
+            QDir().mkpath(QFileInfo(p).absolutePath());
+            QFile f(p);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write(QByteArray(50000, p == onPath ? 'a' : 'b'));
+        }
+        auto *ed = env.addPlugin(Net::ED2K, NetworkPlugin::CanHashLinks);
+        auto *ov = env.addPlugin(Net::Overlay, NetworkPlugin::CanHashLinks);
+        SeedBackend be;
+        env.engineUp(&be);
+        env.library->addFolder(dir, true);
+        QVERIFY(env.library->waitIdle(60000));
+        env.library->setFolderNet({dir + QStringLiteral("/quiet")}, Net::Overlay, false);
+        QCOMPARE(int(env.library->files().size()), 2);
+        const QByteArray onId(20, '\x31'), offId(20, '\x32');
+        emit be.seeds->seedReady(QFileInfo(onPath).absoluteFilePath(), QString::fromLatin1(onId.toHex()));
+        emit be.seeds->seedReady(QFileInfo(offPath).absoluteFilePath(), QString::fromLatin1(offId.toHex()));
+        auto named = [](const test::FakePlugin *p, const QByteArray &btih) {
+            for (const FileHashes &h : p->publishedLinks) if (h.btih == btih) return true;
+            return false;
+        };
+        QTRY_VERIFY_WITH_TIMEOUT(named(ed, onId) && named(ed, offId), 10000);   // eD2k: both folders are on
+        QVERIFY(named(ov, onId));
+        QVERIFY2(!named(ov, offId), "the link of a file whose folder is off for the OctoMX network was published there");
+        // stored for the program either way (the link is true; only where it is told follows the folder)
+        HashLinksDao links(env.db.get());
+        FileHashes h;
+        h.btih = offId;
+        QVERIFY(!links.expand(h).sha1.isEmpty());
+    }
+
     // [kad-4] RealCore::shutdown() closes the database right after the engine's shutdown and the event loop runs on
     // until the program ends: a seed whose torrent was made meanwhile (or a hash that finished) still arrives. It
     // ran the hash_links lookup on the closed database (a reporter's log at the update from 5.15 to 6.00:

@@ -22,7 +22,6 @@
 #include "mx/log_text.h"
 #include "mx/file_names.h"
 #include "mx/settings_keys.h"
-#include "mx/trash.h"
 #include "mxhash/encoding.h"
 
 #include <QtCore/QDir>
@@ -505,8 +504,7 @@ QJsonObject StreamService::removedJson(const Removed *r) const
     else if (!r->failed.isEmpty())
         msg = QStringLiteral("Removed from the list; %1 of its files could not be removed (see failed and errors).").arg(r->failed.size());
     else
-        msg = r->files == QLatin1String("trash") ? QStringLiteral("Removed from the list; its files are in the %1.").arg(trash::placeName())
-                                                 : QStringLiteral("Removed from the list; its files are deleted.");
+        msg = QStringLiteral("Removed from the list; its files are deleted.");   // [del-611] always for good
     if (meanwhile && r->files != QLatin1String("keep"))
         msg = QStringLiteral("It finished while it was being removed: the finished file is what was removed. ") + msg;
     o.insert(QStringLiteral("message"), msg);
@@ -951,10 +949,17 @@ void StreamService::removeDownloadCall(HttpResponse &resp, const QString &id, co
 {
     const QString files = filesIn.isEmpty() ? QStringLiteral("keep") : filesIn;
     FileRemoval mode = FileRemoval::Keep;
-    if (files == QLatin1String("trash")) mode = FileRemoval::Trash;
-    else if (files == QLatin1String("delete")) mode = FileRemoval::Delete;
+    if (files == QLatin1String("trash")) {
+        // [del-611] OctoMX no longer moves files to the trash: neither a silent permanent delete nor a silent keep for a
+        // caller that wanted to be able to bring them back; nothing is done
+        error(resp, 400, QStringLiteral("trash_gone"),
+              QStringLiteral("OctoMX no longer moves files to the trash or Recycle Bin. ?files=delete deletes them permanently, "
+                             "?files=keep (the default) keeps them. Nothing was changed."));
+        return;
+    }
+    if (files == QLatin1String("delete")) mode = FileRemoval::Delete;
     else if (files != QLatin1String("keep")) {
-        error(resp, 400, QStringLiteral("files"), QStringLiteral("?files= is keep (the default), trash or delete."));
+        error(resp, 400, QStringLiteral("files"), QStringLiteral("?files= is keep (the default) or delete."));
         return;
     }
     // [api-2] removed already and waiting for its move to the incoming folder: no second removal (the

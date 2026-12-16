@@ -4,7 +4,11 @@
 #include "core/dao.h"
 #include "core/database.h"
 
+#include <QtCore/QElapsedTimer>
 #include <QtCore/QTemporaryDir>
+#include <QtCore/QTimer>
+
+#include <time.h>
 #include <QtSql/QSqlQuery>
 
 using namespace mx;
@@ -39,6 +43,114 @@ private slots:
         Database again;
         QVERIFY(again.open(path()));
         QCOMPARE(again.schemaVersion(), Database::latestSchemaVersion());
+    }
+
+    // [freeze-611] the timer's flush of many deferred rows runs in slices of about 8 ms, each in a transaction of its
+    // own, in their order; the event loop runs between them (one batch of 5,004 rows held the main thread 75 to 84 ms
+    // of processor time, more with its commit on a busy disk); flush() still runs all of it at once
+    void deferredWritesInSlices()
+    {
+        Database db;
+        QVERIFY(db.open(m_dir.filePath(QStringLiteral("slices.db"))));   // a database of its own: the others count rows
+        DownloadsDao dao(&db);
+        const int rows = 4000;
+        QVERIFY(db.transaction([&](QSqlDatabase &) {
+            for (int i = 0; i < rows; ++i) {
+                DownloadRecord r;
+                r.id = QStringLiteral("s%1").arg(i);
+                r.name = QStringLiteral("Meadow Sample %1.bin").arg(i);
+                r.size = 1000 + i;
+                if (!dao.upsert(r)) return false;
+            }
+            return true;
+        }));
+        for (int round = 0; round < 3; ++round)   // three updates of every row: the last one wins
+            for (int i = 0; i < rows; ++i) {
+                dao.updateProgress(QStringLiteral("s%1").arg(i), 4, qint64(round) * 100 + i, QStringLiteral("Downloading"));
+                dao.setEngineState(QStringLiteral("s%1").arg(i), QByteArray(512, char('a' + round)));
+            }
+        // processor time of this thread between two turns of the event loop (a wait for the disk is not counted: the
+        // test's disk may be busy)
+        const auto cpuMs = [] {
+            timespec ts{};
+            clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts);
+            return qint64(ts.tv_sec) * 1000 + ts.tv_nsec / 1000000;
+        };
+        QElapsedTimer all;
+        const qint64 cpu0 = cpuMs();
+        int ticks = 0;
+        qint64 longest = 0, last = cpu0;
+        QTimer tick;
+        connect(&tick, &QTimer::timeout, this, [&] {
+            const qint64 now = cpuMs();
+            longest = qMax(longest, now - last);
+            last = now;
+            ++ticks;
+        });
+        all.start();
+        tick.start(0);
+        DownloadRecord g;
+        while (all.elapsed() < 60000) {
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+            if (dao.get(QStringLiteral("s%1").arg(rows - 1), &g) && g.done == 200 + rows - 1) break;
+        }
+        tick.stop();
+        longest = qMax(longest, cpuMs() - last);   // the last gap: the turn that ran the last slice
+        QVERIFY2(g.done == 200 + rows - 1, "the queued writes were not all run");
+        qInfo("24,000 deferred writes in %lld ms (%lld ms of processor time), at most %lld ms of it between two turns of the event loop (%d turns)",
+              all.elapsed(), cpuMs() - cpu0, longest, ticks);
+#ifdef Q_OS_MACOS
+        constexpr qint64 limit = 150;   // an Intel Mac runner took 56 ms once; the strict limit holds the same code elsewhere
+#else
+        constexpr qint64 limit = 40;
+#endif
+        QVERIFY2(longest < limit, qPrintable(QStringLiteral("%1 ms of processor time without a turn of the event loop").arg(longest)));
+        for (int i = 0; i < rows; i += 397) {
+            QVERIFY(dao.get(QStringLiteral("s%1").arg(i), &g));
+            QCOMPARE(g.done, 200 + i);
+            QCOMPARE(g.engineState, QByteArray(512, 'c'));
+        }
+        // flush(): everything at once
+        for (int i = 0; i < rows; ++i) dao.updateProgress(QStringLiteral("s%1").arg(i), 5, 9, QStringLiteral("Paused"));
+        db.flush();
+        QVERIFY(dao.get(QStringLiteral("s%1").arg(rows - 1), &g));
+        QCOMPARE(g.done, 9);
+    }
+
+    // [freeze-611] while the window says a menu is open, the timer's writes wait, each queue at most 10 s; flush() does not
+    void deferredWritesWaitForAnOpenMenu()
+    {
+        Database db;
+        QVERIFY(db.open(m_dir.filePath(QStringLiteral("menu.db"))));
+        DownloadsDao dao(&db);
+        DownloadRecord r;
+        r.id = QStringLiteral("m1");
+        r.name = QStringLiteral("Harbor Lights.bin");
+        r.size = 1000;
+        QVERIFY(dao.upsert(r));
+        bool menuOpen = true;
+        db.setWaitWhile([&] { return menuOpen; });
+        DownloadRecord g;
+        const auto done = [&] { return dao.get(QStringLiteral("m1"), &g) ? g.done : -1; };
+        dao.updateProgress(QStringLiteral("m1"), 4, 11, QStringLiteral("Downloading"));
+        QTest::qWait(1500);
+        QCOMPARE(done(), qint64(0));   // waits while the menu is open
+        menuOpen = false;
+        QTRY_COMPARE_WITH_TIMEOUT(done(), qint64(11), 1000);   // and runs once it is closed
+        // a menu that stays open: at most 10 s
+        menuOpen = true;
+        QElapsedTimer t;
+        t.start();
+        dao.updateProgress(QStringLiteral("m1"), 4, 22, QStringLiteral("Downloading"));
+        QTRY_COMPARE_WITH_TIMEOUT(done(), qint64(22), 20000);
+        qInfo("written %lld ms after it was queued, the menu open all the time", t.elapsed());
+        QVERIFY2(t.elapsed() >= Database::kWaitMaxMs, qPrintable(QString::number(t.elapsed())));
+        // the next queue waits again; flush() does not wait
+        dao.updateProgress(QStringLiteral("m1"), 4, 33, QStringLiteral("Downloading"));
+        QTest::qWait(1000);
+        QCOMPARE(done(), qint64(22));
+        db.flush();
+        QCOMPARE(done(), qint64(33));
     }
 
     void downloads()

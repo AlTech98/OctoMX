@@ -448,8 +448,8 @@ void TstEngineBt::firstLastWithRealLibtorrent() { order(false); }
 
 // [ui-j] removing a torrent download with the real libtorrent: "keep the file" leaves the data in
 // the incoming folder and the same torrent continues from it (libtorrent checks what it finds);
-// "delete the file" moves the data to the trash seam once libtorrent let it go, and the resume data
-// in the profile goes too. The trash is the seam under MX_OS_ROOT of this test.
+// "delete the file" deletes the data for good ([del-611] nothing goes to the trash seam) once libtorrent let it go, and
+// the resume data in the profile goes too.
 void TstEngineBt::removeKeepResumeAndDelete()
 {
     Env env(QStringLiteral("bt-remove"));
@@ -510,7 +510,7 @@ void TstEngineBt::removeKeepResumeAndDelete()
     QVERIFY2(env.waitDone(again, 120000), qPrintable(env.info(again).statusText));
     QCOMPARE(readFile(in + QStringLiteral("/keep.bin")), data);
 
-    // ---- delete: the data to the trash, the resume data out of the profile, nothing else touched
+    // ---- delete: the data for good, the resume data out of the profile, nothing else touched
     writeFile(in + QStringLiteral("/someone else.txt"), "not ours");
     b.ctl->setRateLimits(512 * 1024, 0);
     DownloadRequest r2;
@@ -521,11 +521,11 @@ void TstEngineBt::removeKeepResumeAndDelete()
     QVERIFY(QTest::qWaitFor([&] { return b.be->snapshot(tid2).totalDone > 1024 * 1024; }, 60000));
     QVERIFY(QTest::qWaitFor([&] { return QFile::exists(persisted + tid2 + QStringLiteral(".fastresume")); }, 15000));
     QSignalSpy deleted(env.engine.get(), &TransferService::downloadFilesDeleted);
-    env.engine->removeDownload(id2, FileRemoval::Trash);
+    env.engine->removeDownload(id2, FileRemoval::Delete);
     QVERIFY(QTest::qWaitFor([&] { return deleted.count() == 1; }, 20000));
-    QCOMPARE(deleted.first().at(2).toStringList(), QStringList{in + QStringLiteral("/gone.bin")});
+    QCOMPARE(deleted.first().at(3).toStringList(), QStringList{in + QStringLiteral("/gone.bin")});
     QVERIFY(!QFile::exists(in + QStringLiteral("/gone.bin")));
-    QVERIFY(QFile::exists(osRoot + QStringLiteral("/trash/files/gone.bin")));
+    QVERIFY(!QFile::exists(osRoot + QStringLiteral("/trash/files/gone.bin")));
     for (const char *ext : {".fastresume", ".torrent", ".json"})
         QVERIFY2(!QFile::exists(persisted + tid2 + QLatin1String(ext)), ext);
     QTest::qWait(1500);   // nothing comes back once libtorrent's disk thread is done
@@ -620,13 +620,14 @@ void TstEngineBt::verifyAndRestartWithRealLibtorrent()
     qInfo("the seed sent %lld bytes again (piece length %lld)", sent1 - sent0, pl);
     QVERIFY2(sent1 - sent0 >= pl && sent1 - sent0 <= 2 * pl, qPrintable(QString::number(sent1 - sent0)));   // that piece, not the file
 
-    // ---- Restart Download: the file to the trash, every piece again (same metadata, no magnet fetch)
+    // ---- Restart Download: the file deleted for good, every piece again (same metadata, no magnet fetch)
     b.ctl->setRateLimits(400 * 1024, 0);   // slow enough to pause it in the middle below
     notices.clear();
     QVERIFY(env.engine->restartDownload(id));
     QVERIFY(QTest::qWaitFor([&] { return !notices.isEmpty(); }, 20000));
     QVERIFY2(notices.last().at(1).toString().contains(QStringLiteral("starts again from zero")), qPrintable(notices.last().at(1).toString()));
-    QVERIFY(QFile::exists(osRoot + QStringLiteral("/trash/files/Lantern.mkv")));
+    QVERIFY2(notices.last().at(1).toString().contains(QStringLiteral("deleted for good")), qPrintable(notices.last().at(1).toString()));
+    QVERIFY(!QFile::exists(osRoot + QStringLiteral("/trash/files/Lantern.mkv")));   // [del-611]
     // the backend's figures show the restart once its status after the recheck arrived
     QVERIFY(QTest::qWaitFor([&] { return b.be->snapshot(tid).totalDone < 2 * 1024 * 1024; }, 20000));
     int tick = 0;

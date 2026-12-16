@@ -2,11 +2,13 @@
 // [trk-1] The trackers of a torrent: what the user sees and changes (Transfers, Edit Trackers...).
 #include "bt_plugin_impl.h"
 #include "bt_i2p.h"
+#include "bt_tracker_state.h"   // [small-611]
 
 #include <QtCore/QFileInfo>
 #include <QtCore/QUrl>
 
 #include <libtorrent/announce_entry.hpp>
+#include <libtorrent/error_code.hpp>   // [small-611] errors::announce_skipped
 #include <libtorrent/load_torrent.hpp>
 #include <libtorrent/magnet_uri.hpp>
 #include <libtorrent/torrent_info.hpp>
@@ -33,32 +35,43 @@ std::shared_ptr<lt::add_torrent_params> paramsOf(const QString &magnetOrFile)
     return atp;
 }
 
-Tracker trackerOf(const lt::announce_entry &ae)
+} // namespace
+
+// [small-611] (bt_tracker_state.h) ranks of a way to the tracker: the best one is what the row shows
+Tracker trackerOf(const lt::announce_entry &ae, const lt::info_hash_t &hashes)
 {
+    enum Rank { None = 0, Skipped, Unknown, Failed, Waiting, Working };
     Tracker r;
     r.url = QString::fromStdString(ae.url);
     r.tier = ae.tier;
-    QString warning;
+    int best = None;
+    const bool all = !hashes.has_v1() && !hashes.has_v2();
     for (const lt::announce_endpoint &ep : ae.endpoints) {
-        for (const lt::announce_infohash &ih : ep.info_hashes) {
-            // one way to the tracker that works is enough (IPv6 is often the one that does not)
-            Tracker::State s = Tracker::Unknown;
-            if (ih.start_sent && ih.fails == 0 && !ih.last_error) s = Tracker::Working;
-            else if (ih.updating) s = Tracker::Waiting;
-            else if (ih.fails > 0 || ih.last_error) s = Tracker::Failed;
-            const QString said = QString::fromStdString(ih.message.empty() && ih.last_error ? ih.last_error.message() : ih.message);
-            const bool better = r.state == Tracker::Unknown || (s != Tracker::Unknown && s != Tracker::Failed && r.state != Tracker::Working);
-            if (better && s != Tracker::Unknown) {
-                r.state = s;
-                r.message = said;
+        for (const lt::protocol_version v : {lt::protocol_version::V1, lt::protocol_version::V2}) {
+            if (!all && !hashes.has(v)) continue;   // a v1 torrent never asks for v2: that half stays as it was made
+            const lt::announce_infohash &ih = ep.info_hashes[v];
+            int rank = Unknown;
+            if (ih.start_sent && ih.fails == 0 && !ih.last_error) rank = Working;
+            else if (ih.updating) rank = Waiting;
+            else if (ih.last_error == lt::errors::announce_skipped) rank = Skipped;
+            else if (ih.fails > 0 || ih.last_error) rank = Failed;
+            if (rank > best) {
+                best = rank;
+                r.message = QString::fromStdString(ih.message.empty() && ih.last_error ? ih.last_error.message() : ih.message);
             }
             r.seeds = qMax(r.seeds, ih.scrape_complete);
             r.peers = qMax(r.peers, ih.scrape_incomplete);
         }
     }
+    switch (best) {
+    case Working: r.state = Tracker::Working; break;
+    case Waiting: r.state = Tracker::Waiting; break;
+    case Failed:
+    case Skipped: r.state = Tracker::Failed; break;   // every way failed or was skipped
+    default: r.state = Tracker::Unknown; r.message.clear(); break;
+    }
     return r;
 }
-} // namespace
 
 QList<Tracker> trackersOf(const lt::add_torrent_params &atp)
 {
@@ -105,8 +118,9 @@ void Worker::requestTrackers(const QString &id)
         return;
     }
     TorrentTrackers r;
+    const lt::info_hash_t hashes = t->h.info_hashes();   // [small-611] only the torrent's own halves count
     for (const lt::announce_entry &ae : t->h.trackers())
-        r.list << trackerOf(ae);
+        r.list << trackerOf(ae, hashes);
     if (!t->trackersBefore)
         t->trackersBefore = trackersOf(*paramsOf(t->rec.uri.isEmpty() ? torrentsDir(m_dataDir) + QLatin1Char('/') + id + QStringLiteral(".torrent") : t->rec.uri));
     r.original = *t->trackersBefore;

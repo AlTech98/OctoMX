@@ -300,7 +300,7 @@ void UpdateChecker::onFinished()
         QString why;
         if (!parseLatestRelease(body, &r, &why)) {
             res.error = MX_TR("The update server sent an answer OctoMX does not understand.");
-            qInfo("octomx: update check: malformed answer (%s)", qPrintable(why));
+            qInfo("octomx: update check: malformed answer (%s)", qUtf8Printable(why));
         } else {
             const int status = res.httpStatus;
             res = evaluate(r, m_current);

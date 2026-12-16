@@ -3,6 +3,8 @@
 // contract (so implementations that predate them, e.g. the mock core, keep working).
 #include "mx/services.h"
 
+#include <QtCore/QTimer>
+
 namespace mx {
 
 namespace {
@@ -19,6 +21,16 @@ int numberAfter(const QString &s, QLatin1StringView tag)
     return s.mid(j, k - j).toInt();
 }
 } // namespace
+
+// [del-611]
+void TransferService::diskInfoLater(const QStringList &ids, QObject *context, std::function<void(const QList<DownloadDiskInfo> &)> done)
+{
+    QTimer::singleShot(0, context, [this, ids, done = std::move(done)] {
+        QList<DownloadDiskInfo> out;
+        for (const QString &id : ids) out << diskInfo(id);
+        done(out);
+    });
+}
 
 NetworkSummary NetworkService::summary() const
 {

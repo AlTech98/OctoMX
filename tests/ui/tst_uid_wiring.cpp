@@ -411,11 +411,11 @@ private slots:
             asked << d->texts().warning + QLatin1Char('|') + d->texts().question;
             return int(RemoveDownloadDialog::Cancel);
         };
+        uib::armMenu();   // [win-604] waited for, not 20 ms
         transfers()->showDownloadMenu(viewRowOf(transfers()->downloadList(),
                                                 transfers()->downloadModel()->index(downloadRowOf(n.id), 0)),
                                       QPoint(10, 10));
-        QTest::qWait(20);
-        QAction *del = uib::menuAction(uib::openMenu(), QStringLiteral("Delete File..."));
+        QAction *del = uib::menuAction(uib::waitMenu("manuallyResumeFromPartialFile"), QStringLiteral("Delete File..."));
         QVERIFY(del);
         del->trigger();
         uib::closeMenus();
@@ -443,9 +443,9 @@ private slots:
         // Enter Queue on an errored download revives it into the remote queue
         selectFile(QStringLiteral("d7"));
         QCOMPARE(download(QStringLiteral("d7")).state, TransferState::Error);
+        uib::armMenu();   // [win-604] waited for, not a fixed time
         p->showDownloadMenu(viewRowOf(l, p->downloadModel()->index(downloadRowOf(QStringLiteral("d7")), 0)), QPoint(5, 5));
-        QTest::qWait(10);
-        QAction *eq = uib::menuAction(uib::openMenu(), QStringLiteral("Enter Queue"));
+        QAction *eq = uib::menuAction(uib::waitMenu("findSourcesAndEnterQueue"), QStringLiteral("Enter Queue"));
         QVERIFY(eq);
         eq->trigger();
         uib::closeMenus();
@@ -463,9 +463,9 @@ private slots:
         const auto i2pMenu = [&](const QString &id) {
             const QModelIndex vi = viewRowOf(l, p->downloadModel()->index(downloadRowOf(id), 0));
             l->selectionModel()->select(vi, QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
+            uib::armMenu();   // [win-604] waited for, not a fixed time
             p->showDownloadMenu(vi, QPoint(5, 5));
-            QTest::qWait(10);
-            QMenu *m = uib::openMenu();
+            QMenu *m = uib::waitMenu("i2pMenuOfATorrent");
             return m ? m->findChild<QMenu *>(QStringLiteral("i2pMenu")) : nullptr;
         };
         QMenu *m = i2pMenu(QStringLiteral("d11"));
@@ -516,9 +516,9 @@ private slots:
         const QString sid = m->sourceFor(src2).id;
         QVERIFY(!sid.isEmpty());
         // priority: the user row's Bandwidth Priority menu -> setSourcePriority
+        uib::armMenu();   // [win-604] waited for, not a fixed time
         p->showDownloadMenu(viewRowOf(l, src2), QPoint(5, 5));
-        QTest::qWait(10);
-        QMenu *menu = uib::openMenu();
+        QMenu *menu = uib::waitMenu("perSourceCancelAndPriority");
         QAction *bp = uib::menuAction(menu, QStringLiteral("Bandwidth Priority"));
         QVERIFY(bp && bp->isEnabled() && bp->menu());
         QAction *x2 = uib::menuAction(bp->menu(), QStringLiteral("x4"));
@@ -541,9 +541,9 @@ private slots:
             QVERIFY(s.id != sid);
         // a BitTorrent peer row cannot be addressed: its source actions are disabled
         const QModelIndex d3 = m->index(downloadRowOf(QStringLiteral("d3")), 0);
+        uib::armMenu();   // [win-604] waited for, not a fixed time
         p->showDownloadMenu(viewRowOf(l, m->index(0, 0, d3)), QPoint(5, 5));
-        QTest::qWait(10);
-        menu = uib::openMenu();
+        menu = uib::waitMenu("perSourceCancelAndPriority");
         QVERIFY(!uib::menuAction(menu, QStringLiteral("Cancel"))->isEnabled());
         QVERIFY(!uib::menuAction(menu, QStringLiteral("Bandwidth Priority"))->isEnabled());
         uib::closeMenus();
@@ -554,10 +554,10 @@ private slots:
         TransfersPage *p = transfers();
         MxListView *l = p->uploadList();
         TransferModel *m = p->uploadModel();
-        auto menuFor = [&](const QString &id) {
+        auto menuFor = [&](const QString &id) {   // [win-604] waited for, not 10 ms
+            uib::armMenu();
             p->showUploadMenu(viewRowOf(l, m->index(m->rowOfId(id), 0)), QPoint(5, 5));
-            QTest::qWait(10);
-            return uib::openMenu();
+            return uib::waitMenu(qPrintable(QStringLiteral("uploadStartAndPriority ") + id));
         };
         // a queued eD2k client: Start Transfer gives it a slot now
         QMenu *menu = menuFor(QStringLiteral("u6"));
@@ -593,10 +593,10 @@ private slots:
         TransfersPage *p = transfers();
         const QString dir = m_dir.filePath(QStringLiteral("elsewhere"));
         TransfersPage::s_dirHook = [dir](QWidget *, const QString &) { return dir; };
+        uib::armMenu();   // [win-604] waited for, not a fixed time
         p->showDownloadMenu(viewRowOf(p->downloadList(), p->downloadModel()->index(downloadRowOf(QStringLiteral("d4")), 0)),
                             QPoint(5, 5));
-        QTest::qWait(10);
-        uib::menuAction(uib::openMenu(), QStringLiteral("Change Destination..."))->trigger();
+        uib::menuAction(uib::waitMenu("changeDestination"), QStringLiteral("Change Destination..."))->trigger();
         uib::closeMenus();
         TransfersPage::s_dirHook = nullptr;
         QCOMPARE(QFileInfo(download(QStringLiteral("d4")).savePath).absolutePath(), QFileInfo(dir).absoluteFilePath());
@@ -652,11 +652,11 @@ private slots:
             return int(RemoveDownloadDialog::Delete);
         };
         m_app.mw->showPage(QStringLiteral("transfers"));
+        uib::armMenu();   // [win-604] waited for, not a fixed time
         transfers()->showDownloadMenu(viewRowOf(transfers()->downloadList(),
                                                 transfers()->downloadModel()->index(downloadRowOf(id), 0)),
                                       QPoint(5, 5));
-        QTest::qWait(10);
-        uib::menuAction(uib::openMenu(), QStringLiteral("Delete File..."))->trigger();
+        uib::menuAction(uib::waitMenu("loadIncompleteSearchesAndResumes"), QStringLiteral("Delete File..."))->trigger();
         uib::closeMenus();
         RemoveDownloadDialog::s_execHook = nullptr;
         QCOMPARE(asked.size(), 1);
@@ -856,9 +856,9 @@ private slots:
         for (QDialog *d : m_app.mw->findChildren<QDialog *>())
             if (d->objectName() == QLatin1String("chatWarningDialog"))
                 d->accept();
+        uib::armMenu();   // [win-604] waited for, not a fixed time
         chat->showListChannelsMenu();
-        QTest::qWait(10);
-        QMenu *menu = uib::openMenu();
+        QMenu *menu = uib::waitMenu("listChannelsCoversChatNetworks");
         QVERIFY(menu);
         QCOMPARE(menu->actions().size(), 2);
         QCOMPARE(menu->actions().at(0)->text(), QStringLiteral("OctoMX Peer Network"));

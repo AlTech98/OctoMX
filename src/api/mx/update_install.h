@@ -177,6 +177,13 @@ bool checkStagedTree(const QString &stageDir, const QString &version, const QStr
                      Manifest *manifest, QString *error = nullptr);
 QString stageDirFor(const QString &programDir, const QString &version);   // <programDir>/.new-<version>
 QString oldDirFor(const QString &programDir, const QString &version);     // <programDir>/.old-<version>
+// [del-611] the update's own folders in the program folder (which can be any folder, a portable OctoMX's): noted when they
+// are made (<programDir>/.update-made), deleted by the safe walk (mx/trash.h: never through a link, a junction or a
+// mount). removeUpdateDir: true when it is gone; provablyUpdates: a folder of that name that the update made (or one of
+// 6.10 that holds only what its manifest lists), else *why says why it stays
+void noteUpdateDir(const QString &programDir, const QString &dir);
+bool removeUpdateDir(const QString &programDir, const QString &dir);
+bool provablyUpdates(const QString &programDir, const QString &name, QString *why = nullptr);
 
 // ------------------------------------------------------------------------------------ swap
 struct SwapPlan {

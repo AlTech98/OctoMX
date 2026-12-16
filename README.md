@@ -50,7 +50,7 @@ responsibility; the authors are not responsible for the content exchanged with i
 start the program asks you to accept these terms before it connects to any network. See
 [Legal](#legal).
 
-Version 6.10 for Windows 10/11 (64-bit), Linux (x86_64) and macOS 14.4 or newer. Website:
+Version 6.11 for Windows 10/11 (64-bit), Linux (x86_64) and macOS 14.4 or newer. Website:
 https://octomx.com (downloads, also as torrent, magnet and eD2k links). Project page:
 https://github.com/robtacconelli/OctoMX
 
@@ -110,8 +110,8 @@ table says it; everything else that is missing or untested is under [Known limit
 | | |
 |---|---|
 | What is shared | Nothing until you add shared folders, except completed downloads (shared by default, can be turned off). |
-| Where | The OctoMX network, eD2k, Kad, Gnutella, Soulseek and ed3k. BitTorrent seeds your torrents. |
-| Torrents seeding at once | 50 of your finished torrents by default (0 to 500); shared files offered as torrents are not counted and seed for as long as they are shared. |
+| Where | The OctoMX network, eD2k, Kad, Gnutella, Soulseek and ed3k. BitTorrent seeds your torrents. Each shared folder can be switched off for any of these networks (right-click, Networks). |
+| Torrents seeding at once | 50 of your finished torrents by default (0 to 500); shared files offered as torrents are not counted and seed for as long as they are shared, and so are finished torrents you removed from the list with their files kept. |
 | Who may browse your files | Everyone (default), your hotlist, or nobody. On Gnutella the hotlist choice means nobody. |
 | Where a file is published | Shared Files: the Published column and Where Is This Shared? (right-click) show for each network whether others can find the file, or why it waits or is left out. |
 | Without an open port | Searching and downloading work. On eD2k and Kad only users with an open port can download from you; Kad publishes your files only once a buddy is found. ed3k reaches users without an open port through its routers (hole punching). |
@@ -215,9 +215,9 @@ built-in demo data:
 
 | | |
 |---|---|
-| **Windows** | Unzip `OctoMX-6.10-win64.zip` anywhere and double-click `octomx.exe`. Nothing is installed. Windows Firewall may ask whether OctoMX may accept connections. |
-| **Linux** | `tar xf OctoMX-6.10-linux-x86_64.tar.xz` and run `OctoMX-6.10-linux-x86_64/octomx`. Qt does not need to be installed. Run `./install-desktop-entry.sh` once for a menu entry and icon. |
-| **macOS** | Unzip `OctoMX-6.10-macos-universal.zip` (one app for Apple Silicon and Intel Macs, macOS 14.4 or newer) and drag `OctoMX.app` into Applications. The first time, right-click `OctoMX.app` and choose **Open**, then **Open** again (on macOS 15: System Settings > Privacy & Security > **Open Anyway**): the app has no Apple Developer ID signature. `README-mac.txt` in the archive has the details. |
+| **Windows** | Unzip `OctoMX-6.11-win64.zip` anywhere and double-click `octomx.exe`. Nothing is installed. Windows Firewall may ask whether OctoMX may accept connections. |
+| **Linux** | `tar xf OctoMX-6.11-linux-x86_64.tar.xz` and run `OctoMX-6.11-linux-x86_64/octomx`. Qt does not need to be installed. Run `./install-desktop-entry.sh` once for a menu entry and icon. |
+| **macOS** | Unzip `OctoMX-6.11-macos-universal.zip` (one app for Apple Silicon and Intel Macs, macOS 14.4 or newer) and drag `OctoMX.app` into Applications. The first time, right-click `OctoMX.app` and choose **Open**, then **Open** again (on macOS 15: System Settings > Privacy & Security > **Open Anyway**): the app has no Apple Developer ID signature. `README-mac.txt` in the archive has the details. |
 
 `SHA256SUMS` next to the archives has their checksums.
 
@@ -234,7 +234,7 @@ libraries are too old, and changes nothing.
 1. Download the `.deb` of the release and, in its folder:
 
    ```sh
-   sudo apt install ./octomx_6.10_amd64.deb
+   sudo apt install ./octomx_6.11_amd64.deb
    ```
 
    The package also adds the OctoMX APT repository (`/etc/apt/sources.list.d/octomx.sources`,
@@ -277,6 +277,32 @@ Ubuntu 24.04, Debian 13, Fedora 40 and later), plus the normal desktop libraries
 xkbcommon, fontconfig, freetype, OpenGL/libglvnd, glib 2, D-Bus) and OpenSSL 3 for HTTPS.
 It uses X11; on Wayland desktops it runs through XWayland. `docs/RELEASE.md` describes how the
 bundle is checked (`tools/release/verify-linux.sh` prints the exact list for a build).
+On Linux OctoMX keeps the C library's memory pools to two, so memory it frees goes back to the
+system instead of staying with the program (a `MALLOC_ARENA_MAX` you set yourself is kept).
+
+### Updating from 6.10
+
+* **Deleting is for good.** OctoMX no longer moves files to the Recycle Bin or the trash. Every delete
+  asks first and says what goes. A delete that 6.10 left waiting for the trash is not done: its files
+  stay, and a box names their folder.
+* **A one-time clean-up** of what older versions kept runs in the background after the first start,
+  once the library has looked through every shared folder, in small steps (it goes on at the next
+  start if you close OctoMX). It removes what no longer means anything: most sources of finished
+  downloads (their BitTorrent sources, web mirrors, sources from a link and the last 20 others stay),
+  hash links and upload totals that belong to no download, torrent or known file, the hashes of files
+  that are no longer shared (after 90 days) and their ed3k hash trees (after a day of running; read
+  again if you share the file again), update packages of this version or older, routers
+  not seen for 90 days, switches of web index sites that were removed, and logs beyond the number you
+  keep. A file that is missing keeps its data for 90 days; the files of a shared folder whose drive is
+  not connected keep theirs. The log says once what was removed. The database file does not get
+  smaller: the freed space is used again. 6.10 can still open the profile.
+* **Shared files as torrents:** with `Also seed shared library files as torrents` on, a file that its
+  own torrent seeds in Transfers loses the second torrent 6.10 had made of it.
+* **Torrents you removed under 6.10 or older** are not seeded with their original torrent. Add the torrent
+  again if you want to seed it.
+* **Going back to 6.10** ignores the networks switched off for folders (6.10 does not know them): it
+  offers every shared folder on every network. 6.11 applies them again at its next start. A torrent you
+  removed from the list under 6.11 seeds there too, while its files are shared.
 
 ## First start: the Setup Wizard
 
@@ -374,12 +400,15 @@ says why; the other networks are not affected.
   `Published` column. Measured on a SATA SSD: 150 MB/s (68 MB/s while downloads
   run), so about 1 hour for 500 GB (2 hours while downloading); a hard disk takes longer.
 * **Publishing** your shared files on ed3k (measured with 5,000 files in a closed test network of 40
-  nodes): a source record for each file, about 3 MB in all, spread over the first 4 hours after a start and
-  renewed every 4 hours;
+  nodes): a source record for each file, about 3 MB in all, renewed every 4 hours;
   a keyword record for each word of the file names (about 9,000 for 5,000 files), one a second, so the
   first time takes about 2.5 hours and about 70 MB, again every 22 hours (every 7 days from 20 December
   2026). In the long run about 4 MB an hour (about 1.3 MB an hour from 20 December 2026), to ed3k nodes
-  anywhere in the network.
+  anywhere in the network. Since 6.11 OctoMX remembers what it has published (`publish.dat` in the
+  `ed3k` folder of the profile): after a restart it stores again only what has ended or what names
+  another address (1,000 files: 0.12 MB instead of 25 MB). Files never published before are spread
+  20 seconds a file, over at most 4 hours (25 files: about 8 minutes); source records go before
+  keywords.
 * **Router** (Settings > ed3k, on): only while others can reach you from outside, you carry part of the
   network (part of its search index, connection requests for users behind routers, port tests), within
   limits on memory, disk and upload.
@@ -412,6 +441,14 @@ says why; the other networks are not affected.
   `Other Files Of This Torrent...` in Shared Files on a file or folder that came from a torrent:
   tick more files and they are downloaded into the same folder. Complete files you untick stay on
   the disk and shared, unless you tick the box that deletes them.
+* **Deleting is permanent** (since 6.11): OctoMX no longer uses the Recycle Bin or the trash, on any
+  system. Removing a download with its files, `Restart Download...`, and `Delete File...` and `Delete
+  Folder...` in Shared Files ask first and say what goes and how much space it takes (`... are deleted
+  permanently and cannot be brought back.`); Cancel is the default button, also when you chose "Delete
+  the file too" in the settings. Of a download only what it made goes, file by file, each only while
+  it is still the file OctoMX looked at; a file you put into its folder stays, and so does the folder. On
+  Windows a file another program holds open is tried again for about 4 minutes and once more at the
+  next start, and is not shared meanwhile; files OctoMX leaves alone are named in a box.
 * **Verify File** checks a few files at a time: at most 2 at once and one per disk, the others
   say `Completed, waiting to verify`. A verification that was waiting when OctoMX closed runs after
   the next start.
@@ -426,6 +463,45 @@ says why; the other networks are not affected.
 * **Limits:** download and upload limits for the whole program (Settings > Bandwidth Throttle, the
   Bandwidth page, the tray menu) and a weekly schedule with other limits (Settings > Bandwidth
   Schedule).
+
+## Shared Files
+
+* **Where a file is published:** the Published column and Where Is This Shared? (right-click) say for
+  each network whether others can find the file, or why it waits or is left out.
+* **Networks per folder** (since 6.11): right-click a folder and choose `Networks`: one check box for
+  each network that is on in Settings. Untick one and the files of that folder are no longer offered
+  there: their uploads on that network end at once, and requests are refused. Others may still see the
+  files for a while (an eD2k server's list, records that Kad and ed3k nodes keep, results already
+  sent), but cannot get them. Sub folders follow the folder above unless you set them on their own.
+  eD2k and Kad are one switch, because they send files the same way. The folder's path then names the
+  networks it is not on (`<folder> (not on BitTorrent, Soulseek)`), and the Published column says it for
+  each of its files. The same file in another folder that is on is still offered from there.
+* **BitTorrent follows the switch:** a finished torrent with a file in a folder switched off for
+  BitTorrent stops seeding, with all its files (its uploads end, the tracker is told), and its row says
+  why. Switched on again, it seeds again. A torrent that is still downloading goes on.
+* **A removed torrent goes on seeding** (since 6.11): remove a finished torrent from Transfers and keep
+  its files, and it goes on seeding with the torrent you downloaded, for as long as all of its files are
+  shared. It has no row then; the Published column of its files says `seeding with the torrent it came
+  from (its row was removed from Transfers)`. Unshare one of its files and the whole torrent stops, and
+  the Published column of the others names that file; share it again and the torrent seeds again. When
+  a file of it is deleted or changed, the torrent ends. The seeding limits apply to it as before. A
+  torrent with a file that was not shared when you removed it ends with its row, and the Published
+  column says which file. Add the same torrent again and it has its row back, without downloading
+  anything again.
+* **A choice stays with its folder:** it moves along when the folder is renamed or moved within your
+  shared folders, and it is kept while the folder's drive is not connected. When the folder is deleted,
+  its choice goes and the status bar says so. Removing a shared folder from Shared Files (or in
+  Settings, or in the Setup Wizard) asks first when that forgets networks you switched off or files you
+  un-shared in it.
+* **One file, two folders:** when one copy leaves the shared files, the other is still found by its
+  hash at once (before 6.11 only after a restart).
+* **Shared files as torrents** (`Also seed shared library files as torrents`, off by default): a file
+  that its own torrent seeds in Transfers gets no second torrent made by OctoMX (6.10 made one), and a
+  file of a private torrent gets none either, also after its download was removed from the list with
+  its files kept.
+* **Deleting:** `Delete File...` and `Delete Folder...` delete permanently, after a question (see
+  Transfers). A folder is deleted file by file, only the files the list shows; links, junctions and
+  other drives inside it are never entered, and a folder that still holds other files stays.
 
 ## Languages
 
@@ -489,7 +565,7 @@ It listens on this computer only unless you allow your home network. The three c
 The last answer has the `url` for the player. The same API **downloads files of any type** (from a
 search result or a magnet / ed2k / http link) into the incoming folder, lists every download of the
 Transfers window with its state, speed, sources and peers, and pauses, resumes, changes, renames or removes
-them; deleting their files needs its own switch, "Programs may delete downloaded files" (off):
+them; deleting their files (permanently) needs its own switch, "Programs may delete downloaded files" (off):
 
     curl -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
          -d '{"search": 1, "result": "<key>"}' http://127.0.0.1:17580/api/v1/downloads
@@ -512,7 +588,9 @@ Streaming works with every network, like a download. For a smooth stream:
   stream's status has the name and type of the file that is streamed.
 * Only audio and video files are streamed, nothing is converted, and a stream that is being played
   keeps what it fetched until it ends. A stream nobody reads for 4 hours (a setting) ends and its
-  cache is deleted.
+  cache is deleted. Since 6.11 OctoMX deletes stream caches and previews only in folders it can show it
+  made itself; a folder named `Streams` or `Preview` that you made in the incomplete folder stays as it
+  is (from 5.7 to 6.10 such folders were emptied).
 
 ## Where your data lives (profile)
 
@@ -529,6 +607,12 @@ part files of unfinished downloads, the installed themes (`themes/`) and the log
 
 Completed downloads go to `Downloads/OctoMX` in your home folder unless you choose another
 folder in the wizard or the settings.
+
+Since 6.11 OctoMX removes what it stored about things that are gone (sources of finished downloads,
+hashes of files no longer shared, and the rest listed under "Updating from 6.10"), in the background,
+at most once an hour and only after the library has looked through every shared folder. What belongs
+to a shared folder whose drive is not connected stays; any other missing file keeps its data for 90
+days.
 
 ## Ports, firewall and UPnP
 
@@ -676,17 +760,26 @@ Plainly, from the status reports of the people who built it:
 * **Torrents of several files:** when a file you chose shares its last piece with a file you did
   not choose, and only BitTorrent has that other file, your file stays a few KB short until a
   BitTorrent peer is there (no other network can give those bytes). What a download wrote of files
-  you unticked is deleted when it is complete, where its content proves that it is the torrent's
-  own (the hashes of the pieces it holds, nothing else in it) and that no other program uses it; a
-  piece received only in part proves nothing, so such a file stays on the disk and is never
-  shared. The unticked files of torrents downloaded with 6.02 or older stay too, and under Windows
-  all of them on a network drive.
+  you unticked is deleted a few seconds after you untick them (since 6.11; for private torrents, and
+  while the torrent is checked, moved, renamed or played, when the download is complete), where its content proves that it is the torrent's
+  own (the hashes of the pieces it holds, the parts of pieces libtorrent wrote, nothing else in
+  it), that no other program uses it, and (since 6.11) that nothing but the download wrote to it
+  (its change time shows it: a file you copied over it stays). The parts of pieces count only for a
+  file libtorrent made itself: it was not on the disk when the download began and it is still the
+  same file (not replaced or copied over). A file that holds bytes of a piece that failed its check stays on the
+  disk and is never shared. Now and then a piece arrives in the very moment the file is taken out:
+  OctoMX does not know it then, and keeps the file on the disk to be safe; you can delete it by
+  hand. Torrents started with 6.10 have no such record: a file of theirs with
+  a piece received only in part stays. The unticked files of torrents downloaded with 6.02 or older
+  stay too, and under Windows all of them on a network drive.
 * **A torrent and files already on the disk:** a file in the folder with the name of a torrent's
   file and exactly the same size is taken as that file's data, checked and rewritten where it
   differs, as BitTorrent programs do, also when OctoMX knows it as another torrent's complete file
   or as a finished download (that one is not checked again; the log names both). A file of that
   name that OctoMX does not know, of any size, is taken as the torrent's data too. A file another
-  program puts there later cannot be protected.
+  program puts there later cannot be protected. The same holds for a move that closing OctoMX cut
+  short: when its old folder was deleted before the next start, a file of yours with the same name
+  and size at the new place is taken as the torrent's data and can be written over.
 * **Streaming API:** tested with ffprobe and ffmpeg as the player, not with mpv or VLC. eD2k parts
   and plain web links are played as they arrive and checked afterwards (the status counts those
   bytes). With "Allow other devices on my network" the traffic in your network is plain HTTP.

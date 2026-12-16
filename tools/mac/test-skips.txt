@@ -1,6 +1,7 @@
 # tools/mac/test-skips.txt: ctest names that tools/mac/test.sh does not run on macOS, with the reason
 # (name<TAB>reason). Keep this list short; every line needs a reason.
 engine_engine_rename_race	Linux only (not built on macOS): race_shim.c is put into rename() / renameat2() with LD_PRELOAD
+engine_engine_cutmove	Linux only (not built on macOS): cutmove_shim.c makes rename() into another folder fail and stops the child inside the copy with LD_PRELOAD
 netpolicy_netns	Linux only (not built on macOS): a user network namespace with dummy adapters (unshare -rn, ip)
 ed2k_netguard	Linux only (not built on macOS): the network guard is put into connect(), sendto() and the resolver with LD_PRELOAD
 ui_langfit_de_100_macrows	for Linux only: it makes the check box rows of Linux as tall as those of macOS (2 px more); on the Mac they are already, and ui_langfit_de_100 checks them there

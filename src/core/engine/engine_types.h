@@ -4,6 +4,7 @@
 
 #include <QtCore/QElapsedTimer>
 #include <QtCore/QHash>
+#include <QtCore/QList>
 #include <QtCore/QPointer>
 #include <QtCore/QString>
 
@@ -46,6 +47,17 @@ struct Tuning {
     int     flushAskAgainMs = 15000;
     int     flushGiveUpMs = 300000;
     int     removeEventDelayMs = 0;
+    // [del-611] what a delete could not remove (a file in use) is tried again after each of these pauses (about 4
+    // minutes in all), then at the next start
+    QList<int> deleteRetryMs = {2000, 4000, 8000, 15000, 30000, 60000, 60000, 60000};
+    // [del-611] withheld incomplete files of torrents are looked at this often (changed or gone: forgotten)
+    int     withheldCheckMs = 60000;
+    // [net-611] a withheld file whose sampled missing places all hold data is taken as complete only when it did not
+    // change for this long and a read of all its missing places finds no block of zeros (withheld_samples.h)
+    int     withheldFilledSettleMs = 600000;
+    // [del-611] records of files that may be gone (withheld files, kept downloads) are looked at off the main thread at
+    // the start and then this often: deleted with their folder: they end; on a drive that is away: they stay
+    int     recordSweepMs = 600000;
     // [merge-1] sources matched only by name and size (candidates) of a network that no verified unit
     // confirmed yet: at most this many units of the judge in flight / unverified at once (the waste
     // cap), and that network is dropped from the download after this many different sources failed
@@ -71,6 +83,9 @@ struct Tuning {
     bool    dropUnwanted = true;
     // [after-files] tests: the released files are recorded and nothing is deleted (a stop between the two)
     bool    dropHold = false;
+    // [frag-611] unticked files of a torrent that still downloads go at once (the backend takes their pieces out while it
+    // runs); false: they wait for the completion (6.10; tests of the completion's own steps)
+    bool    dropWhileRunning = true;
     int     dropLateLooks = 0;      // tests: the backend says "finished" this many looks after the completion
     // [iss-7] a magnet with a web source (ws=) and its size (xl): the web source starts as a part file
     // when no peer gave the metadata after this long (three times as long while peers are connected);

@@ -5,6 +5,7 @@
 #pragma once
 
 #include <QtCore/QHash>
+#include <QtCore/QMap>
 #include <QtCore/QPointer>
 #include <QtCore/QSet>
 #include <QtCore/QTimer>
@@ -23,6 +24,11 @@ struct FileValues {
     qint64 size = 0;
     QHash<qint64, QByteArray> cv;                    // block -> value
     QSet<QByteArray> valuesFrom;                     // node IDs whose values are in cv
+    // [small-611] whose values cv holds, for the log: first block -> (end, node ID), ranges apart; a later answer
+    // replaces the values it covers, so it takes their blocks over (noteValues)
+    QMap<qint64, std::pair<qint64, QByteArray>> cvFrom;
+    void noteValues(qint64 first, qint64 count, const QByteArray &node);
+    QByteArray valuesOf(qint64 block) const;         // the node whose value of `block` is in cv; empty: not known
     bool sizeProven = false;                         // the final block passed under this size (12.3)
     QByteArray lastBlock;                            // that final block, fetched first, until the engine takes it
     // fifth fix round (12.3): one source fetches block n-1 at a time (another after 30 s or when it goes); the
@@ -145,7 +151,7 @@ private:
     bool onFrame(int type, const QByteArray &body);  // false: the stream is over
     void onStatus(const FileStatusMsg &s);
     void blockComplete();
-    bool takeBlock(qint64 b, const QByteArray &d);   // false: the source failed
+    bool takeBlock(qint64 b, const QByteArray &d, bool compressed);   // false: the source failed; [small-611] compressed: for the log
     void verifyHeld();
     void askMore();
     void deliver();
@@ -169,6 +175,7 @@ private:
     QList<Req> m_reqs;
     QHash<qint64, QByteArray> m_blocks;              // verified, not all handed on yet
     QHash<qint64, QByteArray> m_unverified;          // arrived while their values were not there (a false size)
+    QSet<qint64> m_unverifiedZ;                      // [small-611] those of them that came compressed (the log)
     QList<qint64> m_asked;                           // blocks outstanding at the uploader
     QByteArray m_have;                               // piece bitmap; missing bits are 1
     BlockMsg m_in;                                   // the block arriving now (size 0 = none)

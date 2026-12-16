@@ -217,7 +217,9 @@ void Ed3kPlugin::start()
     o.router = m_ctx.settings && m_ctx.settings->b(keys::ed3k::Router);    // without settings (tests): a leaf
     o.declineKinds = declinedKinds();
     if (!m_network.isEmpty()) o.storeNeedsContacts = 1;
-    if (!m_share) m_share = std::make_unique<ShareIndex>(m_ctx.library, m_ctx.dataDir);
+    if (!m_share) {
+        m_share = std::make_unique<ShareIndex>(m_ctx.library, m_ctx.dataDir, m_ctx.profileClock);
+    }
     m_node = std::make_unique<Node>(m_identity, o);
     m_node->quic()->traffic = [this](qint64 down, qint64 up) { m_wireDown += down; m_wireUp += up; };
     m_node->quic()->stray = [](const QByteArray &d) { consumeProbeDatagram(d); };    // the Connection Test's port check
@@ -226,6 +228,7 @@ void Ed3kPlugin::start()
     m_node->kad()->upLimit = [l = m_ctx.limiter] { return l ? l->limitBps(RateLimiter::Up) : 0; };
     connect(m_node->kad(), &Kad::changed, this, [this] { emit serversChanged(); });
     m_publish = std::make_unique<Publisher>(m_node.get(), m_share.get());
+    m_publish->setStateFile(QDir(m_ctx.dataDir).filePath(QStringLiteral("publish.dat")));   // [small-611]
     m_uploads = std::make_unique<Uploads>(m_node.get(), m_share.get(), m_ctx);
     m_node->onFileRequest = [this](Exchange *x, QuicConn *c, const QByteArray &b) { m_uploads->accept(x, c, b); };
     m_node->onSlotOffer = [this](Exchange *x, QuicConn *c, const QByteArray &b) { m_hub->slotOffer(x, c, b); };
@@ -786,8 +789,8 @@ void Ed3kPlugin::setSharedFiles(const QList<SharedFile> &files)
     if (m_started) m_share->setFiles(files);                   // hashed only while the network is on
 }
 
-// [pubview] ed3k: the BLAKE3 tree read or waiting, then the file's source record of this run (store times are not
-// kept over a restart: until the first store of a start the answer is "waiting", never a stored record of before)
+// [pubview] ed3k: the BLAKE3 tree read or waiting, then the file's source record ([small-611] also one the last run
+// stored that is still held and names our address now: publish.dat)
 PublishInfo Ed3kPlugin::publishInfo(const SharedFile &f) const
 {
     if (!m_started || !m_share || !m_publish || !m_node)

@@ -12,6 +12,7 @@
 
 #include "mx/types.h"
 #include "ui/pages/page.h"
+#include "ui/dialogs/remove_dialogs.h"   // [del-611] RemoveItem
 
 class QLabel;
 class QMenu;
@@ -55,6 +56,8 @@ public:
     static QString s_dirTitle;   // [iss-3] the title of the last folder chooser ("... of 3 Downloads")
     // [ui-e] replaces the message box of an open / show-in-folder that failed (tests)
     static std::function<void(const QString &why)> s_messageHook;
+    // [del-611] tests: the state of a download right before its delete (default: the core's)
+    static std::function<mx::TransferInfo(const QString &id)> s_stateNowHook;
     static std::function<bool(LoadIncompleteDialog *)> s_loadIncompleteHook;
     static std::function<bool(AddLinkDialog *)> s_addLinkHook;   // [dl-1] tests: fill + accept the Add Link dialog
     static std::function<QStringList()> s_torrentFilesHook;      // [iss-10] tests: the files the .torrent chooser picks
@@ -118,6 +121,10 @@ private:
     // choice (Settings, File Transfers); Delete File... always asks
     enum class RemoveWay { Cancel, Clear, DeleteFile };
     void removeDownloads(const QList<mx::TransferInfo> &sel, RemoveWay way);
+    // [del-611] the question (filled in when the look at the disk ends) and what the answer does
+    void askRemoval(QList<RemoveItem> items, const QStringList *ids);
+    mx::TransferInfo stateNow(const mx::TransferInfo &was) const;   // [del-611]
+    void finishRemoval(const QList<RemoveItem> &items, RemoveDownloadDialog::Choice choice);
     void onFilesDeleted(const QString &id, const QString &name, const QStringList &trashed, const QStringList &deleted,
                         const QStringList &failed, const QStringList &errors);
     void reportDeletes();
@@ -155,7 +162,8 @@ private:
     QTimer *m_noticeBatchTimer = nullptr;
     // [ui-j] outcome of deletes, reported together (status bar; a message box for what failed)
     QTimer *m_deleteReport = nullptr;
-    QStringList m_trashedNames, m_deletedNames, m_failedPaths, m_failedErrors;
+    QStringList m_deletedNames, m_failedPaths, m_failedErrors;   // [del-611] nothing goes to the trash
+    QStringList m_leftFolders, m_leftReasons;                     // [del-611] left alone on purpose (downloadFilesLeft)
     bool m_splitRestored = false;
 };
 

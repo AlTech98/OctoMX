@@ -8,6 +8,9 @@ add_library(mxapi STATIC
     # [pubview] where a shared file is really published, per network
     mx/publish_info.h
     publish_info.cpp
+    # [net-611] networks switched off for a folder of Shared Files
+    mx/folder_nets.h
+    folder_nets.cpp
     # settings catalogue + in-memory Settings (added by the core task)
     mx/settings_keys.h
     mx/soulseek_account.h
@@ -35,6 +38,12 @@ add_library(mxapi STATIC
     # [safe-1] sync to the disk, copies never seen half done, the crash / power cut test seams
     mx/durable_file.h
     durable_file.cpp
+    # [freeze-611] whole-file saves on a thread of their own (the main thread never waits for the disk)
+    mx/disk_writer.h
+    disk_writer.cpp
+    # [frag-611] what makes a file this file (the origin of a file libtorrent made)
+    mx/file_identity.h
+    file_identity.cpp
     mx/quit_signals.h
     quit_signals.cpp
     # [crash-1] the crash file, the problem report the user sees and sends himself
@@ -88,6 +97,12 @@ add_library(mxapi STATIC
     # [ed3k-12] ed3k:node and ed3k:nodes links (no downloads)
     mx/ed3k_links.h
     ed3k_links.cpp
+    # [seed-611] what became of a noted file: deleted, changed, or only away (its drive)
+    mx/file_fate.h
+    file_fate.cpp
+    # [audit-611] the clock of a profile: only forward, at most 7 days a start
+    mx/profile_clock.h
+    profile_clock.cpp
 )
 target_include_directories(mxapi PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 # [iss-11] L-d the crash handler's pthread_create wrapper (Linux) is left out of sanitizer builds (their runtime
@@ -119,4 +134,5 @@ endif()
 # builds (tools/release.sh: MX_TEST_HOOKS=OFF, and the verify scripts check the binary)
 if(MX_TEST_HOOKS)
     target_compile_definitions(mxapi PUBLIC MX_UPDATE_TEST_HOOKS=1)
+    target_compile_definitions(mxapi PUBLIC MX_FILE_IDENTITY_TEST_HOOKS=1)   # [frag-611] mx::setTestNoBirthTimes
 endif()

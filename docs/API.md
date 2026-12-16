@@ -28,7 +28,7 @@ The API is **off by default**. Nothing listens until you switch it on.
   warnings](#limits-and-warnings), [walk-through: search, pick, download, watch,
   remove](#walk-through-search-pick-download-watch-remove)
 * [Shared files: where they are published](#shared-files-where-they-are-published)
-* [What changed since 5.9: only additions](#what-changed-since-59-only-additions)
+* [What changed since 5.9](#what-changed-since-59)
 
 ## Switching it on
 
@@ -39,7 +39,7 @@ Settings, Other Networks, **Local API** (called Streaming API in 5.9):
 | Switch on the local API | off | Listens on 127.0.0.1 and ::1 (this computer only). Applies at once. |
 | Port | 17580 | The port it listens on. A port another program holds is said on the page and in the log; no other port is taken by itself. |
 | Allow other devices on my network | off | Also listens on this computer's private addresses (10.x, 172.16 to 31.x, 192.168.x, fc00::/7), never on a public one. Every device there that knows the token can then search, stream, download and remove downloads. |
-| Programs may delete downloaded files | off | A program may delete the files of a download it removes (`DELETE /api/v1/downloads/<id>?files=delete` or `files=trash`). Off: `403`, nothing is touched; taking a download off the list (its files stay) is always allowed. Applies at once. |
+| Programs may delete downloaded files | off | A program may delete the files of a download it removes (`DELETE /api/v1/downloads/<id>?files=delete`; deleted permanently). Off: `403`, nothing is touched; taking a download off the list (its files stay) is always allowed. Applies at once. |
 | Access token | made when first switched on | Every API call must send it. **Copy** puts it in the clipboard, **New** makes a new one (the old token and every old stream link stop working). |
 | Address | | The base address to give the program, for example `http://127.0.0.1:17580/api/v1/`. |
 | All stream caches at most | 4096 MB | When all stream caches together hold more, streams nobody reads are ended and their caches deleted, the longest unread first. A stream that is being played is never cut: its cache can grow to the size of its file. The status calls show each cache and the total against the limit. |
@@ -315,8 +315,7 @@ not_started` (with the engine's reason), `429 busy` (8 streams open).
 
     {"message": "stopped through the API", "state": "ended", "stopped": true}
 
-Every player connection of it ends; the download row goes; its cache is deleted (not moved to the
-trash). With "Keep what was streamed as a download" on, it becomes a normal download instead. A link
+Every player connection of it ends; the download row goes; its cache is deleted (for good). With "Keep what was streamed as a download" on, it becomes a normal download instead. A link
 of an ended stream answers `410` with the reason.
 
 ### The stream link
@@ -431,7 +430,7 @@ where an answer is long (`...`); the profile folder of that run is shown as
 | `POST /api/v1/downloads/<id>/resume` | Continue it (a download that failed is tried again, as with the window's Resume) |
 | `POST /api/v1/downloads/<id>/sources` | Ask every network for more sources now ("Find More Sources") |
 | `POST /api/v1/downloads/<id>/rename` | Give it another name, also on the disk: `{"name": "..."}`, a file or folder inside a torrent with `"file": "<path as in files>"` (the window's Rename...) |
-| `DELETE /api/v1/downloads/<id>` | Take it off the list. `?files=keep` (the default): its files stay; `?files=delete`: its files are deleted for good; `?files=trash`: they go to the trash / Recycle Bin. `delete` and `trash` need "Programs may delete downloaded files" |
+| `DELETE /api/v1/downloads/<id>` | Take it off the list. `?files=keep` (the default): its files stay; `?files=delete`: its files are deleted for good (needs "Programs may delete downloaded files"). `?files=trash` is refused since 6.11 (`400 trash_gone`, nothing changed) |
 | `POST /api/v1/downloads/pause`, `/resume` | Pause or continue every download of the list |
 | `DELETE /api/v1/downloads?state=completed` | Clear the finished downloads off the list (their files stay), like the window's Clear Completed |
 | `GET /api/v1/status` | Also counts the downloads per state and their total speeds |
@@ -874,12 +873,17 @@ folder for unfinished files until then).
 
 | `?files=` | Its files | Needs |
 |---|---|---|
-| `keep` (default) | Stay. A finished file stays in the incoming folder; partial data stays in the incomplete folder and the download continues from it when the same file is downloaded again (`"continued": true`), as in the window | nothing |
-| `delete` | Deleted for good (a program on the other end has nobody who empties a trash) | "Programs may delete downloaded files" |
-| `trash` | Moved to the trash / Recycle Bin; what cannot go there stays and is named in `failed` | "Programs may delete downloaded files" |
+| `keep` (default) | Stay. A finished file stays in the incoming folder; partial data stays in the incomplete folder and the download continues from it when the same file is downloaded again (`"continued": true`), as in the window. A finished torrent whose files are all shared goes on seeding without its row (6.11, as in the window) | nothing |
+| `delete` | Deleted for good, file by file; they cannot be brought back | "Programs may delete downloaded files" |
+| `trash` | Refused since 6.11: OctoMX no longer moves files to the trash or Recycle Bin. The answer is `400` with `"error": "trash_gone"`; nothing is changed (the download stays in the list, its files on the disk). Ask again with `delete` or `keep` | |
+
+Every delete of OctoMX is permanent since 6.11, in the window and here. `trashed` stays in the answers
+for programs written for 6.10 and is always empty.
 
 Only what the download created goes: the part file or the finished file, a torrent's files and the
-folder it made (when nothing else is in it), its resume data. A file that was on the disk before the
+folders it made (each when it is empty then), its resume data. Each file goes only when it is still
+the one OctoMX looked at (the same size and time; a link is removed, never what it leads to); a file
+put into a torrent's folder meanwhile stays, and so does the folder. A file that was on the disk before the
 download (a torrent that found one of its files there) stays in every case (`kept`). A download the
 user resumed in the window from a file of his own ("Manually Resume") has made that file its data: it
 is deleted with the rest, and the answer names it (`inPlaceFile`). Deleting works for a running, a
@@ -915,7 +919,7 @@ paused and a finished download.
     }
 
 What the answer says comes from the engine when it has removed the download, not from a look at
-the disk before: `kept`, `trashed`, `deleted` and `failed` name the files where they really are,
+the disk before: `kept`, `deleted` and `failed` name the files where they really are (`trashed` is empty),
 `finished` says whether the download was finished when it left the list.
 
 A download that is **finishing** (its whole file is checked, then moved to the incoming folder;
@@ -923,10 +927,10 @@ A download that is **finishing** (its whole file is checked, then moved to the i
 
 * In its final check: the check is stopped (the call waits at most 2 s for it) and the download is
   removed as a partial one: with `keep` its part file stays and continues when the same file is
-  downloaded again; with `delete` / `trash` the part file goes.
+  downloaded again; with `delete` the part file goes.
 * In its move to the incoming folder: the move is never cut (a move to another disk is a copy that can
   take a while); the download leaves the list when the move has ended, as a finished download: with
-  `keep` the finished file stays in the incoming folder, with `delete` / `trash` the finished file is
+  `keep` the finished file stays in the incoming folder, with `delete` the finished file is
   what goes. The answer then has `"finished": true` and `"finishedWhileRemoved": true`. Until the move
   has ended the download is still in the list (`GET` shows it, `statusText` "Moving... (it is removed
   when the move ends)") and the answer, when it comes before, says `"removed": false`. A second DELETE
@@ -936,8 +940,12 @@ A download that is **finishing** (its whole file is checked, then moved to the i
 
 The answer comes when the download has left the list and its files are gone (a torrent's files can
 be deleted only after libtorrent has closed them), at most after 15 s; when that takes longer it is
-`202` with `"pending": true`, and the outcome can be read with `GET /api/v1/downloads/<id>`. A
-removed download stays readable for 10 minutes: `410` with that record:
+`202` with `"pending": true`, and the outcome can be read with `GET /api/v1/downloads/<id>`. A file
+that another program holds open (Windows) is tried again after growing pauses for about 4 minutes;
+the other files go at once, and the outcome comes when the file has gone or the tries have ended
+(then it is named in `failed` with the system's error, OctoMX tries once more at its next start and
+does not share it until then). A removed download stays readable for 10 minutes: `410` with that
+record:
 
     curl -s -H "Authorization: Bearer $T" $A/downloads/dc6083110ca84e240
 
@@ -970,7 +978,7 @@ removed download stays readable for 10 minutes: `410` with that record:
         "trashed": []
     }
 
-With the switch off, `files=delete` and `files=trash` are refused and nothing is touched:
+With the switch off, `files=delete` is refused and nothing is touched:
 
     HTTP 403
     {
@@ -1019,7 +1027,8 @@ A stream that plays the download ends first (its link answers `410`); the answer
         "ids": []
     }
 
-The finished downloads (completed, seeding, cancelled) leave the list; their files stay. Only
+The finished downloads (completed, seeding, cancelled) leave the list; their files stay (a finished torrent whose
+files are all shared goes on seeding, see `files=keep` above). Only
 `state=completed` is taken here (`400` otherwise); the upload list is not touched.
 
 ### GET /api/v1/status for downloads
@@ -1120,9 +1129,10 @@ A removed download's record (`410`) says `"state": "removed"`.
 | 400 | `nothing` | A change with nothing to change |
 | 400 | `name` | `rename`: not one name the system can store (`repaired`: the name that could be used) |
 | 400 | `state` | An unknown state word, or `DELETE /downloads` without `state=completed` |
-| 400 | `files` | `?files=` other than keep, trash, delete |
+| 400 | `files` | `?files=` other than keep, delete |
+| 400 | `trash_gone` | `?files=trash`: OctoMX no longer moves files to the trash (6.11); nothing was changed |
 | 400 | `json` | A body that is not a JSON object |
-| 403 | `delete_not_allowed` | `files=delete` or `files=trash` while "Programs may delete downloaded files" is off |
+| 403 | `delete_not_allowed` | `files=delete` while "Programs may delete downloaded files" is off |
 | 404 | `not_found` | No such download, search or result (a stream's own cache: the answer has `stream`) |
 | 405 | `method` | Another method (the `Allow` header lists the ones it takes) |
 | 409 | `search_empty` | The search has no results yet |
@@ -1269,6 +1279,7 @@ digits.
         "folder": null,
         "ready": true,
         "countedAt": "2026-12-14T13:40:05Z",
+        "networksOff": [],
         "networks": [
             {"network": "eD2k", "files": 1300, "states": {"notKnown": 0, "notPossible": 2, "off": 0,
              "waiting": 498, "inOurList": 0, "sent": 800, "confirmed": 0}},
@@ -1281,6 +1292,10 @@ The totals are counted when asked, a few hundred files at a time, and kept a few
 the last count (`countedAt`) and a newer one starts when it is older than 5 seconds. `"ready": false` with
 an empty `networks` means the first count runs: ask again a second later. `networks` lists every network
 that serves files, switched on or not, in a fixed order; `states` always names all seven states.
+`networksOff` (6.11) names the networks switched off for the folder in Shared Files (its own choice or one of a
+folder above it; for a file: for the folder it is in), by the names of `network`; eD2k and Kad are one switch and
+are named together. Empty when nothing is switched off there, and for the totals of all files (no `folder`). The API
+only reads these choices.
 
     curl -s -H "Authorization: Bearer $T" "$A/shared/published/file?path=%2Fhome%2Fme%2FVideos%2Fbig_buck_bunny_1080p.mp4"
 
@@ -1289,6 +1304,7 @@ that serves files, switched on or not, in a fixed order; `states` always names a
         "name": "big_buck_bunny_1080p.mp4",
         "size": 276134947,
         "hashed": true,
+        "networksOff": [],
         "networks": [
             {"network": "eD2k", "state": "sent", "reason": null, "args": [], "since": null, "due": null,
              "expires": null, "confirmedBy": null, "outOf": null, "where": "eDonkey Server No1",
@@ -1316,19 +1332,38 @@ for a time or a count means the network does not keep it, never 0.
 | `notKnown` | The network cannot tell |
 
 Reasons common to every network: `networkOff`, `notConnected`, `networkBlocked`, `notHashed`, `noEd2kHash`,
-`emptyFile`, `i2pOnly`, `downloading`, `folderNotAvailable`. The others start with the network:
+`emptyFile`, `i2pOnly`, `downloading`, `folderNotAvailable`, `folderNetworkOff` (6.11: state `off`, the network is
+switched off for the file's folder; `args` holds the folder it was chosen for and, when there is one, the path of a
+copy of the same content in a folder that is on, which is offered on that network instead). The others start with the network:
 `ed2k.offerQueue`, `ed2k.tooLarge`, `ed2k.noLargeFiles`, `ed2k.overServerLimit`, `kad.publishingOff`,
 `kad.selfLookup`, `kad.firewalledNoBuddy`, `kad.buddyLost`, `kad.publishQueue`, `kad.viaBuddy`,
 `bt.seedingPaused`, `bt.librarySeedingOff`, `bt.hashingForTorrent`, `bt.duplicateOfDownload`,
 `bt.notInSession`, `bt.librarySeed`, `bt.ownTorrent`, `bt.notSeeding`, `bt.torrentPaused`, `bt.queued`,
-`bt.noDhtNodes`, `gnutella.noUltrapeer`, `gnutella.noPushProxy`, `soulseek.notLoggedIn`,
+`bt.noDhtNodes`, `bt.keptTorrent`, `bt.otherFileUnshared`, `bt.otherFileFolderOff`, `bt.endedWithRow`, `gnutella.noUltrapeer`, `gnutella.noPushProxy`, `gnutella.tableNotSent`, `soulseek.notLoggedIn`,
 `soulseek.sameVirtualPath`, `overlay.overLimit`, `ed3k.treeNotDone`, `ed3k.notReachable`,
 `ed3k.firstStores`, `ed3k.storeQueue`. A program should show an unknown reason as it is: new ones come.
+`bt.keptTorrent` (new in 6.11) is a kind of entry, as `bt.ownTorrent`: the file is seeded with the torrent it was
+downloaded with, whose download was removed from the list with its files kept (`args`: the peers connected now).
+Such a torrent seeds while all of its files are shared; one of them unshared stops it (`bt.otherFileUnshared` on the
+others), shared again it seeds again.
+`bt.otherFileUnshared` (new in 6.11, `notPossible`): another file of the same torrent left the shared files, and a
+torrent is seeded with all of its shared files or not at all (`args`: that file's name).
+`bt.otherFileFolderOff` (new in 6.11, `notPossible`): another file of the same torrent lies in a folder whose
+BitTorrent is switched off, so the torrent does not seed (`args`: that file's name).
+`bt.endedWithRow` (new in 6.11, `notPossible`): the torrent ended when its download was removed from the list,
+because another file of it was not shared then (`args`: that file's name, and `true` when that file lies in a folder
+whose BitTorrent is switched off).
+`gnutella.tableNotSent` (`waiting`): the file is in the list searches are answered from, but the search table that
+holds it has not gone to any ultrapeer yet.
 
-## What changed since 5.9: only additions
+## What changed since 5.9
 
 A program written for the 5.7 to 5.9 API works unchanged: no path, method, field name, field type,
-status code or error code changed its meaning; answers only gained fields. The test
+status code or error code changed its meaning; answers only gained fields. Until 6.10 everything after 5.9 was an
+addition too. 6.11 changes one of those additions: `DELETE /api/v1/downloads/<id>?files=trash` is refused with
+`400 trash_gone` and changes nothing, because OctoMX no longer moves files to the trash or Recycle Bin. A program
+that asked for `trash` must ask for `delete` (permanent) or `keep` instead; `trashed` stays in the answers and is
+always empty. The test
 `tests/stream/tst_api_compat.cpp` plays the walk-through of 5.7 call by call and checks every field
 this document shows for it.
 
@@ -1339,6 +1374,10 @@ this document shows for it.
 * New in 6.10: `GET /api/v1/shared/published` and `/shared/published/file` (where the shared files are
   published). They read the state of shared files and folders, by a path the program gives; before, the
   API could not reach the shared folders at all.
+* Changed in 6.11: `?files=trash` answers `400 trash_gone` (see above); every delete is permanent.
+* New in 6.11: the published reasons `bt.keptTorrent`, `bt.otherFileUnshared` and `bt.endedWithRow`.
+* New in 6.11: `networksOff` in both answers of `/shared/published`, and the reasons `folderNetworkOff`
+  (a network switched off for a folder in Shared Files) and `bt.otherFileFolderOff`.
 * `GET /api/v1/status`: gained `downloads`, `types`, `deleteFilesAllowed`; in 6.10 `searchesPerMinute` for
   each network.
 * `POST /api/v1/searches`: gained `types`; the answer gained `networks`, `skipped` and `note`. `networks`

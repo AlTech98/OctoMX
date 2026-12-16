@@ -489,7 +489,7 @@ QWidget *SettingsBinder::bind(QWidget *c, const QString &key, SettingType fallba
         connect(ab, &QAbstractButton::toggled, this, [this, ab, key](bool on) { commit(key, on, ab); });
         return c;
     }
-    qWarning("SettingsBinder: cannot bind %s to %s", c->metaObject()->className(), qPrintable(key));
+    qWarning("SettingsBinder: cannot bind %s to %s", c->metaObject()->className(), qUtf8Printable(key));
     return c;
 }
 

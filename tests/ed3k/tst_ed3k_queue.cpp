@@ -3,6 +3,8 @@
 // written here frame by frame, and against OctoMX's own uploader. Only generated data, on this computer.
 #include <optional>
 
+#include <QtCore/QScopeGuard>
+
 #include "ui/kit/core_text.h"
 #include "ui/kit/translation.h"
 #include "ed3k_test_util.h"
@@ -1485,6 +1487,86 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(liar.badBlocks, QList<quint64>({0}), 3000);
     }
 
+    // [small-611] a block that fails its check is said in the log of the ed3k category: offset, length, whether it
+    // came compressed (also when it was held unchecked and judged later, at the proof), whose values it was checked
+    // against, whether the size was proven. Held block 0 of a partial liar, as heldBlocksJudgedAtTheProof; its
+    // block comes compressed or raw
+    void failedBlockIsLogged_data()
+    {
+        QTest::addColumn<bool>("compressed");
+        QTest::newRow("raw") << false;
+        QTest::newRow("compressed") << true;
+    }
+    void failedBlockIsLogged()
+    {
+        QFETCH(bool, compressed);
+        static QStringList lines;
+        lines.clear();
+        static QtMessageHandler before = nullptr;
+        before = qInstallMessageHandler([](QtMsgType t, const QMessageLogContext &c, const QString &m) {
+            if (QByteArray(c.category ? c.category : "") == "mx.ed3k") lines << m;
+            if (before) before(t, c, m);
+        });
+        const auto restore = qScopeGuard([] { qInstallMessageHandler(before); });
+        Node::setSecondForTests(100);
+        const qint64 n = 20;
+        const QByteArray content = randomBytes(int(n * kBlock));
+        FakeUp honest(content), liar(content);
+        honest.hold = true;
+        liar.have = QByteArray(1, char(0x01));
+        if (compressed) liar.compress = true;          // random bytes as a frame of one repeated byte: wrong
+        else liar.corrupt = 0;
+        User b;
+        b.p->start();
+        const FileHashes h = hashesOf(honest.root);
+        Client ch(b.p->openSource("d", h, content.size(), honest.source()), content.size());
+        Client cl(b.p->openSource("d", h, content.size(), liar.source()), content.size());
+        for (Client *c : {&ch, &cl}) c->s->open();
+        QTRY_VERIFY_WITH_TIMEOUT(ch.ready() && cl.ready(), 10000);
+        ch.s->request(kBlock, kBlock);
+        QTRY_COMPARE_WITH_TIMEOUT(honest.asked, QList<qint64>({n - 1}), 5000);
+        cl.s->request(0, kBlock);
+        auto *src = static_cast<Ed3kSource *>(cl.s.get());
+        QTRY_COMPARE_WITH_TIMEOUT(src->heldForTests(), 1, 4000);
+        QVERIFY(lines.isEmpty());                      // held unchecked: nothing said yet
+        honest.hold = false;
+        honest.release();
+        QTRY_COMPARE_WITH_TIMEOUT(cl.s->state(), RangeSource::Failed, 5000);
+        QCOMPARE(lines.size(), 1);
+        const QString whose = liar.hashRequests > 0 ? "this source" : "another source";
+        QCOMPARE(lines[0], QString("a block failed its check: offset 0 length %1 (came %2), values of %3, size proven")
+                               .arg(kBlock).arg(compressed ? "compressed" : "raw", whose));
+        Node::setSecondForTests(1000);
+    }
+
+    // [small-611] whose values the file holds for a block: a later answer takes over the blocks it covers, also
+    // inside a range of another node and over several ranges
+    void valuesOfABlock()
+    {
+        FileValues f;
+        const QByteArray a("A"), b("B"), c("C");
+        f.noteValues(0, 8, a);
+        f.noteValues(2, 2, b);                         // inside A
+        QCOMPARE(f.valuesOf(0), a);
+        QCOMPARE(f.valuesOf(2), b);
+        QCOMPARE(f.valuesOf(3), b);
+        QCOMPARE(f.valuesOf(4), a);
+        QCOMPARE(f.valuesOf(7), a);
+        QCOMPARE(f.valuesOf(8), QByteArray());
+        f.noteValues(3, 4, c);                         // over the end of B and into A
+        QCOMPARE(f.valuesOf(2), b);
+        QCOMPARE(f.valuesOf(3), c);
+        QCOMPARE(f.valuesOf(6), c);
+        QCOMPARE(f.valuesOf(7), a);
+        f.noteValues(0, 10, b);                        // over all of them
+        for (int i = 0; i < 10; ++i) QCOMPARE(f.valuesOf(i), b);
+        QCOMPARE(f.cvFrom.size(), 1);
+        QCOMPARE(f.valuesOf(10), QByteArray());
+        f.noteValues(20, 4, c);                        // apart: the gap is nobody's
+        QCOMPARE(f.valuesOf(15), QByteArray());
+        QCOMPARE(f.valuesOf(21), c);
+    }
+
     // seventh fix round, Low 3 (12.3): over one part of hash values (here 4 blocks instead of 4,096), with block n-1
     // on disk, no block of another part and none of its values are asked before the final part's values are in
     void finalPartFirst()
@@ -2298,6 +2380,43 @@ private slots:
         e.q->finish();                                  // neither: the slot is held for a new stream
         QTRY_VERIFY_WITH_TIMEOUT(up->holdUntilForTests(e.n->id()) > 0, 3000);
         QVERIFY(up->queuedForTests(e.n->id()));
+    }
+
+    // [net-611] a file that leaves the list ends its uploads at once, running and queued, the downloader told DENIED;
+    // the row says why: its folder is switched off for ed3k (the library still shares it), or no longer shared
+    void filesLeavingEndUploads_data()
+    {
+        QTest::addColumn<bool>("folderOff");
+        QTest::newRow("its folder switched off for ed3k") << true;
+        QTest::newRow("no longer shared") << false;
+    }
+    void filesLeavingEndUploads()
+    {
+        QFETCH(bool, folderOff);
+        Node::setSecondForTests(1000);
+        User a;
+        const QByteArray root = share(a, 4);
+        QVERIFY(!root.isEmpty());
+        QList<TransferInfo> ended;
+        QObject::connect(a.p.get(), &NetworkPlugin::uploadChanged, a.p.get(), [&](const TransferInfo &t) {
+            if (t.state == TransferState::Completed) ended << t;
+        });
+        RawDown d;
+        QVERIFY(d.connectTo(a.p->node()));
+        d.open(root);
+        QTRY_COMPARE_WITH_TIMEOUT(d.lastRank(), 0, 10000);
+        d.ask({0});
+        QTRY_COMPARE_WITH_TIMEOUT(d.blocks(0), 1, 10000);
+        a.lib.offHereToo = folderOff;
+        a.p->setSharedFiles({});
+        QCOMPARE(ended.size(), 1);   // at once, not at its next request
+        const QString why = folderOff ? QStringLiteral("Stopped: its folder is switched off for this network") : QStringLiteral("No longer shared");
+        QVERIFY2(ended.first().statusText == why, qPrintable(QString(ended.first().statusText)));
+        QTRY_COMPARE_WITH_TIMEOUT(d.errors(Err::Denied), 1, 5000);
+        d.ask({quint64(kBlock)});
+        QTest::qWait(300);
+        QCOMPARE(d.blocks(kBlock), 0);
+        QCOMPARE(ended.size(), 1);
     }
 
     // 12.1 (spec 334c62b): a stream the uploader closes with a file-level error while a HashRequest is unanswered:

@@ -5,6 +5,7 @@
 
 #include "core/dao.h"
 #include "engine_env.h"
+#include "core/net_library.h"
 #include "mxhash/ed2k.h"
 
 using namespace mx;
@@ -69,6 +70,8 @@ private slots:
     void collisionNamesWithPercent();
     void diskErrorPauses();
     void partialSharing();
+    void folderOffDownload();   // [net-611]
+    void folderOffHashLinks();  // [net-611]
     void completionNotHashedTwice();
     void allSourcesFakeEndsInError();
     void unverifiedSourcesExplained();
@@ -709,6 +712,83 @@ void TstEngine::partialSharing()
     QVERIFY(env.library->read(h, P + 10, 100).isEmpty());   // not verified → not served
     env.settings.setValue(QString(keys::library::ShareIncomplete), false);
     QTRY_VERIFY_WITH_TIMEOUT(!env.library->findByHash(h, &f), 5000);
+}
+
+// [net-611] a download into a folder whose networks are switched off (Shared Files): what it has verified is not offered
+// on them, the hash links it confirms are not published there; switched on again, its parts are offered at once
+void TstEngine::folderOffDownload()
+{
+    Env env(QStringLiteral("folder-off"), /*library*/ true);
+    env.settings.setValue(QString(keys::transfers::ShareCompleted), true);   // the incoming folder is shared
+    const QString incoming = env.root + QStringLiteral("/incoming");
+    QDir().mkpath(incoming);
+    env.library->setFolderNet({incoming}, Net::Overlay, false);
+    env.library->setFolderNet({incoming}, Net::Soulseek, false);
+    QCOMPARE(env.library->folderNets().size(), 1);
+    // a partial download (only its first part exists anywhere)
+    {
+        auto *ed = env.addPlugin(Net::ED2K, NetworkPlugin::CanFetchRanges | NetworkPlugin::CanFindSources);
+        const QByteArray data = randomBytes(3 * P, 31);
+        ed->hashSetOnFind << qMakePair(P, ed2kParts(data));
+        SourceConfig c;
+        c.data = data;
+        c.bytesPerSec = 4 << 20;
+        c.avail = {{0, P + 5}};
+        const SearchSource s = ed->addSource(QStringLiteral("ed2k://partial-off"), c, QStringLiteral("14.0.0.2:4662"));
+        env.engineUp();
+        const FileHashes h = hashesOf(data, 2);
+        const QString id = env.engine->download(req(QStringLiteral("partial-off.bin"), data, h, {s}));
+        QTRY_VERIFY_WITH_TIMEOUT(env.info(id).done >= P, 20000);
+        QTRY_VERIFY_WITH_TIMEOUT(env.library->findByHash(h, nullptr), 5000);   // the whole library: yes
+        NetLibrary slsk(env.library.get(), Net::Soulseek), gnut(env.library.get(), Net::Gnutella);
+        QVERIFY(gnut.findByHash(h, nullptr));
+        QCOMPARE(gnut.read(h, 1000, 64), data.mid(1000, 64));
+        QVERIFY(!slsk.findByHash(h, nullptr));
+        QVERIFY(slsk.read(h, 1000, 64).isEmpty());
+        QList<QPair<qint64, qint64>> have;
+        QVERIFY(!slsk.partialRanges(h, &have));
+        QVERIFY(slsk.partialShares().isEmpty());
+        QCOMPARE(gnut.partialShares().size(), 1);
+        // switched on again for Soulseek, and off: at once (not at the engine's next round over its downloads)
+        env.library->setFolderNet({incoming}, Net::Soulseek, true);
+        QVERIFY(slsk.findByHash(h, nullptr));
+        env.library->setFolderNet({incoming}, Net::Soulseek, false);
+        QVERIFY(!slsk.findByHash(h, nullptr));
+        env.engine->cancel(id);
+    }
+}
+
+// [net-611] the hash links a download into such a folder confirms: published on the networks that are on for it only
+void TstEngine::folderOffHashLinks()
+{
+    Env env(QStringLiteral("folder-off-links"), /*library*/ true);
+    env.settings.setValue(QString(keys::transfers::ShareCompleted), true);
+    const QString incoming = env.root + QStringLiteral("/incoming");
+    QDir().mkpath(incoming);
+    env.library->setFolderNet({incoming}, Net::Overlay, false);
+    auto *ed = env.addPlugin(Net::ED2K, NetworkPlugin::CanFetchRanges | NetworkPlugin::CanFindSources | NetworkPlugin::CanHashLinks);
+    auto *gn = env.addPlugin(Net::Gnutella, NetworkPlugin::CanFetchRanges | NetworkPlugin::CanFindSources);
+    auto *ov = env.addPlugin(Net::Overlay, NetworkPlugin::CanHashLinks);
+    const QByteArray data = randomBytes(6 * 1000 * 1000, 32);
+    const FileHashes ed2k = hashesOf(data, 2), sha1 = hashesOf(data, 1);
+    SourceConfig slowTrusted, cand;
+    slowTrusted.data = cand.data = data;
+    slowTrusted.bytesPerSec = 200 * 1024;
+    cand.bytesPerSec = 4 << 20;
+    const SearchSource st = ed->addSource(QStringLiteral("ed2k://t-off"), slowTrusted, QStringLiteral("6.6.6.7:4662"));
+    SearchSource sc = gn->addSource(QStringLiteral("gnut://c-off"), cand, QStringLiteral("7.7.7.8:6346"));
+    sc.extra.insert(QStringLiteral("candidate"), true);
+    sc.extra.insert(QStringLiteral("hashes"), sha1.toVariant());
+    env.engineUp();
+    const QString id = env.engine->download(req(QStringLiteral("links-off.bin"), data, ed2k, {st, sc}));
+    QVERIFY2(env.waitDone(id, 30000), qPrintable(env.info(id).statusText));
+    QCOMPARE(env.info(id).hashes.sha1, sha1.sha1);   // the link was confirmed
+    auto published = [&](const test::FakePlugin *p) {
+        for (const FileHashes &h : p->publishedLinks) if (h.sha1 == sha1.sha1 && h.ed2k == ed2k.ed2k) return true;
+        return false;
+    };
+    QVERIFY(published(ed));    // on for the folder
+    QVERIFY(!published(ov));   // switched off for it
 }
 
 void TstEngine::completionNotHashedTwice()

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "mx/value_formats.h"
 #include "core/library.h"
+#include "core/profile_sweep.h"
+#include "mx/file_fate.h"
 #include "core/publish_view.h"
 #include "core/memory_watch.h"
 #include "mx/background.h"
@@ -22,14 +24,18 @@
 #include <QtCore/QDirIterator>
 #include <QtCore/QFile>
 #include <QtCore/QFileInfo>
+#include <QtCore/QJsonDocument>
 #include <QtCore/QLocale>
 #include <QtCore/QPointer>
 #include <QtCore/QRegularExpression>
 #include <QtCore/QStandardPaths>
+#include <QtCore/QThread>
 #include <QtCore/QUuid>
 
 #ifdef Q_OS_WIN
 #include <qt_windows.h>
+#else
+#include <sys/stat.h>
 #endif
 
 namespace mx {
@@ -47,6 +53,20 @@ struct Library::ScanResult {
     QStringList dirs;
     QStringList stale;
     QStringList offline;   // [iss-47] B6 shared folders that are not there
+    // [net-611] folders with choices and unshared paths that are really deleted (on a drive that is there); the
+    // identity of each folder with choices that is there; of the folders walked, when one with choices is deleted
+    QStringList gone;
+    QHash<QString, QString> ids;
+    QHash<QString, QString> dirIds;   // identity -> folder
+    bool walked = false;              // not cut short (a folder may have been unreadable or empty: see complete)
+    QHash<QString, QString> drives;   // shared folder that is there -> its drive now (mx::storageRootOf)
+    // [audit-611] complete: not cut short, every folder could be read, no shared folder lost all of its files at once
+    // (a disk not mounted: an empty mount point). Only a complete scan forgets what is not shared any more.
+    bool complete = false;
+    QStringList unknown;   // folders whose files are not known now: unreadable
+    QList<SharedFile> missing;   // cached files missing below a shared folder (90 days: awayFiles())
+    QString gap;           // why not (no names)
+    int stamped = 0, expired = 0;   // hash cache rows of files outside the shares: stamped now, gone after 90 days
 };
 
 struct Library::HashResult {
@@ -131,6 +151,15 @@ QString joined(const QString &dir, const QString &rest)
     return dir.endsWith(QLatin1Char('/')) ? dir + rest : dir + QLatin1Char('/') + rest;
 }
 
+// [frag-611] OctoMX's own work files beside the downloads, never shared (also when hidden files are, whatever the user's
+// patterns): a file a drop sets aside while libtorrent comes back (".<name>.octomx-<mark>", bt_drop.cpp) and the copy of
+// a durable write (".<name>.octomx-copy", durable_file.cpp)
+bool octomxWorkFile(const QString &name)
+{
+    static const QRegularExpression re(QStringLiteral("^\\..+\\.octomx-(copy|[0-9a-f]{8})$"), QRegularExpression::CaseInsensitiveOption);
+    return re.match(name).hasMatch();
+}
+
 QList<QRegularExpression> compilePatterns(const QStringList &patterns)
 {
     QList<QRegularExpression> out;
@@ -147,9 +176,66 @@ QString humanSize(qint64 bytes)
     return QLocale::c().formattedDataSize(bytes, 1, QLocale::DataSizeTraditionalFormat);
 }
 
-void addIndex(QHash<QByteArray, QString> &idx, char kind, const QByteArray &h, const QString &path)
+// every path that holds the content: one of two copies that leaves must not take the other one's hashes along
+// [net-611] the folder above ("/a/b" -> "/a" -> "/"; "C:/a" -> "C:/"); empty above the top
+QString parentDir(const QString &p)
 {
-    if (!h.isEmpty()) idx.insert(kind + h, path);
+    if (p.isEmpty() || p == QLatin1String("/") || (p.size() == 3 && p.endsWith(QLatin1String(":/")))) return QString();
+    const qsizetype slash = p.lastIndexOf(QLatin1Char('/'));
+    if (slash < 0) return QString();
+    if (slash == 0) return QStringLiteral("/");
+    if (p.at(slash - 1) == QLatin1Char(':')) return p.left(slash + 1);
+    return p.left(slash);
+}
+
+// [net-611] a folder's identity on its volume, the same after a rename or a move on that volume: device and inode,
+// on Windows the volume serial number and the file index. Empty when it cannot be read.
+QString folderIdentity(const QString &path)
+{
+#ifdef Q_OS_WIN
+    const HANDLE h = CreateFileW(reinterpret_cast<const wchar_t *>(QDir::toNativeSeparators(path).utf16()), 0,
+                                 FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+                                 FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return QString();
+    BY_HANDLE_FILE_INFORMATION i;
+    const bool ok = GetFileInformationByHandle(h, &i);
+    CloseHandle(h);
+    if (!ok || (i.nFileIndexHigh == 0 && i.nFileIndexLow == 0)) return QString();
+    return QStringLiteral("%1:%2").arg(i.dwVolumeSerialNumber).arg((quint64(i.nFileIndexHigh) << 32) | i.nFileIndexLow);
+#else
+    struct stat st;
+    if (::stat(QFile::encodeName(path).constData(), &st) != 0 || !S_ISDIR(st.st_mode)) return QString();
+    return QStringLiteral("%1:%2").arg(quint64(st.st_dev)).arg(quint64(st.st_ino));
+#endif
+}
+
+// [net-611] really deleted, not away: the path is not there, and the nearest folder above it that is there (within its
+// shared folder) can be read and holds something. A shared folder that is not there, or answers empty (a network drive
+// that is not connected), or a folder that cannot be read: away, nothing is decided.
+bool reallyGone(const QString &path, const QString &root)
+{
+    if (QFileInfo::exists(path) || QFileInfo(path).isSymLink()) return false;
+    QString a = parentDir(path);
+    while (!a.isEmpty() && a != root && a.startsWith(root) && !QFileInfo(a).isDir()) a = parentDir(a);
+    if (a.isEmpty() || !(a == root || a.startsWith(root.endsWith(QLatin1Char('/')) ? root : root + QLatin1Char('/'))))
+        return false;
+    const QDir d(a);
+    if (!d.exists() || !d.isReadable()) return false;
+    return !d.entryList(QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden | QDir::System).isEmpty();
+}
+
+// [net-611] one drive: the same place and the same identity (none noted: the place alone, as mx::fileFate does)
+bool sameDrive(const QString &noted, const QString &now)
+{
+    return !noted.isEmpty() && mx::normalizedRoot(noted) == mx::normalizedRoot(now)
+           && (mx::volumeIdentityOf(noted).isEmpty() || mx::volumeIdentityOf(noted) == mx::volumeIdentityOf(now));
+}
+
+void addIndex(QMultiHash<QByteArray, QString> &idx, char kind, const QByteArray &h, const QString &path)
+{
+    if (h.isEmpty()) return;
+    const QByteArray key = kind + h;
+    if (!idx.contains(key, path)) idx.insert(key, path);
 }
 
 } // namespace
@@ -197,6 +283,8 @@ Library::Library(Settings *settings, Database *db, QObject *parent)
             || key == keys::library::ExcludePatterns || key == keys::library::ShareHidden
             || key == keys::library::SharedTypes || key == keys::library::OtherExtensions
             || key == keys::library::ShareUnlistedTypes) {
+            if (key == keys::transfers::ShareCompleted || key == keys::transfers::IncomingDir)
+                dropUnheldRestrictions();   // [net-611] the incoming folder may no longer be shared
             emit foldersChanged();
             startScan();
         } else if (key == keys::library::RescanIntervalMin) {
@@ -272,6 +360,8 @@ void Library::start()
         m_folders << c;
     }
     for (const QString &p : m_dao->excluded()) m_excluded.insert(normPath(p));
+    loadFolderNets();   // [net-611] before any entry: each is stamped with them
+    loadDriveNotes();
     // [iss-47] B6 a folder that is not there now: its cached files are kept, not offered (the scan looks again)
     QStringList offlineRoots;
     for (const SharedFolder &f : effectiveFolders())
@@ -301,6 +391,7 @@ void Library::start()
             e.ed2kParts = r.ed2kParts;
             e.aichParts = r.aichParts;
             e.offline = underAny(r.path, QSet<QString>(offlineRoots.cbegin(), offlineRoots.cend()));   // [iss-47] B6
+            stampLocked(e);   // [net-611]
             m_entries.insert(r.path, e);
             if (!e.offline) indexEntryLocked(e);
         }
@@ -379,6 +470,7 @@ bool Library::isUnderSharedFolder(const QString &path, const QList<QRegularExpre
     // hashed on request, the hash cache at start): the Shared File Types, "Never share files
     // matching", hidden files and folders, unshared files and folders
     const QFileInfo fi(path);
+    if (octomxWorkFile(fi.fileName())) return false;   // [frag-611]
     if (!typeAllowed(fi.fileName())) return false;   // [glue-3] Shared File Types
     const QList<QRegularExpression> own = patterns ? QList<QRegularExpression>() : compilePatterns(m_settings->sl(keys::library::ExcludePatterns));
     for (const QRegularExpression &re : patterns ? *patterns : own)
@@ -456,6 +548,7 @@ void Library::removeFolder(const QString &path)
     if (removed) m_dao->removeFolder(p);
     if (m_settings->b(keys::transfers::ShareCompleted) && normPath(m_settings->s(keys::transfers::IncomingDir)) == p)
         m_settings->setValue(keys::transfers::ShareCompleted, false);
+    dropUnheldRestrictions();   // [net-611] what only this shared folder held
     emit foldersChanged();
     startScan();
 }
@@ -470,6 +563,7 @@ void Library::unshareFile(const QString &path)
     const QString p = normPath(path);
     if (p.isEmpty()) return;
     m_excluded.insert(p);
+    keepExcluded(p);   // [net-611] (before the row is written: see forgetExcluded)
     m_dao->setExcluded(p, true);
     {
         QWriteLocker l(&m_lock);
@@ -510,6 +604,15 @@ void Library::forgetPaths(const QStringList &paths)
         }
     }
     dequeue(gone);
+    // [net-611] deleted here: the choices and exclusions of what is no longer on the disk go with it
+    QStringList excludedGone;
+    for (const QString &p : std::as_const(ps)) {
+        for (const QString &f : m_nets.folders())
+            if (isUnder(f, p) && !QFileInfo::exists(f)) forgetNetsAt(f, false);
+        for (const QString &x : std::as_const(m_excluded))
+            if (isUnder(x, p) && !QFileInfo::exists(x)) excludedGone << x;
+    }
+    forgetExcluded(excludedGone, "deleted in OctoMX");
     pushRemovalNow();
 }
 
@@ -635,6 +738,13 @@ void Library::startScan()
     const QList<SharedFolder> folders = effectiveFolders();
     const QSet<QString> excluded = m_excluded;
     m_scanExcluded = excluded;   // [netcol-604] onScanDone: what was unshared while it ran
+    const QStringList netFolders = m_nets.folders();   // [net-611] each looked at: there, gone, or away
+    const QHash<QString, QString> netIds = m_netIds;
+    const QHash<QString, DriveNote> notes = m_drives;
+    const int session = m_session;
+    const ProfileClock *profileClock = &m_db->clock();   // [audit-611] stamps and their 90 days: mx/profile_clock.h
+    const bool probeSet = m_probeSet;
+    const mx::FateProbe probe = m_probe;
     const QList<QRegularExpression> patterns = compilePatterns(m_settings->sl(keys::library::ExcludePatterns));
     const bool hidden = m_settings->b(keys::library::ShareHidden);
     const QStringList typeIds = sharedTypes();
@@ -643,9 +753,11 @@ void Library::startScan()
     const QString dbPath = m_db->path();
     std::atomic<bool> *cancel = &m_cancel;
     QSet<QString> busy;   // [up-1] files running downloads still write: not hashed, not shared
+    QHash<qint64, QList<FileIdentity>> held;   // [del-611]
     {
         QReadLocker l(&m_lock);
         busy = m_busy;
+        held = m_held;
     }
     m_db->flush(); // make our deferred hash results visible to the scanner's connection
 
@@ -655,12 +767,18 @@ void Library::startScan()
         QSet<QString> dirsSeen;   // [hash-1] (a list was searched for every folder)
         const QString conn = QStringLiteral("mxlib-scan-") + QUuid::createUuid().toString(QUuid::WithoutBraces);
         QHash<QString, LibraryRecord> cache;
+        QHash<QString, LibraryDao::Unshared> unshared;   // [audit-611] path -> outside the shares since (ms), its drive
         if (!dbPath.isEmpty()) {
             QSqlDatabase db = Database::openThreadConnection(dbPath, conn);
-            if (db.isValid()) cache = LibraryDao::loadAll(conn);
+            if (db.isValid()) {
+                cache = LibraryDao::loadAll(conn);
+                unshared = LibraryDao::unsharedSince(conn);
+            }
             db = QSqlDatabase();
             Database::closeThreadConnection(conn);
         }
+        QSet<QString> unreadable;   // [audit-611] folders that could not be listed: what is below them is not known
+        QStringList emptied;        // [audit-611] shared folders that have none of their cached files any more
         QSet<QString> seen;
         auto isExcluded = [&](const QString &p) {
             for (const QString &ex : excluded)
@@ -679,6 +797,10 @@ void Library::startScan()
                 if (dirsSeen.contains(dir)) continue;
                 dirsSeen.insert(dir);
                 res->dirs << dir;
+                if (!sweep::listable(dir)) {   // [audit-611] its files are not known now (not gone)
+                    unreadable.insert(dir);
+                    continue;
+                }
                 QDir::Filters filters = QDir::AllEntries | QDir::NoDotAndDotDot | QDir::System;
                 if (hidden) filters |= QDir::Hidden;
                 QDirIterator it(dir, filters);
@@ -694,6 +816,7 @@ void Library::startScan()
                         continue;
                     }
                     if (!fi.isFile() || !fi.isReadable()) continue;
+                    if (octomxWorkFile(fi.fileName())) continue;   // [frag-611]
                     if (fi.size() <= 0) continue;   // [hot-603b] an empty file is nothing to offer (an unwanted file of a torrent, often)
                     if (!fileMatchesSharedTypes(fi.fileName(), typeIds, otherExt, unlisted)) continue;   // [glue-3]
                     bool skip = false;
@@ -702,6 +825,12 @@ void Library::startScan()
                     }
                     if (skip || seen.contains(path)) continue;
                     if (underAny(path, busy)) continue;   // [up-1] its hashes would be computed over a half-written file
+                    if (const auto h = held.constFind(fi.size()); h != held.cend()) {   // [del-611] withheld, under another name
+                        const FileIdentity id = fileIdentityOf(path);
+                        bool isHeld = false;
+                        for (const FileIdentity &x : *h) isHeld = isHeld || x.restricts(id);   // [net-611] a weak one too
+                        if (isHeld) continue;
+                    }
                     seen.insert(path);
                     ScanItem item;
                     item.path = path;
@@ -718,14 +847,183 @@ void Library::startScan()
                     res->items << item;
                 }
             }
+            // [audit-611] a folder whose every cached file is gone at once may be a disk that is not there (an empty
+            // mount point): its drive now is not noted from this scan (the missing files themselves: see below). Asked
+            // of the files themselves, not of this walk: another shared folder's walk may have taken them (one inside
+            // the other, the same folder twice)
+            if (!cancel->load() && !unreadable.contains(folder.path)) {
+                bool any = false, there = false;
+                for (auto c = cache.constBegin(); c != cache.constEnd() && !there; ++c)
+                    if (isUnder(c.key(), folder.path) && (folder.recursive || QFileInfo(c.key()).absolutePath() == folder.path)) {
+                        any = true;
+                        there = QFileInfo::exists(c.key());
+                    }
+                if (any && !there) emptied << folder.path;
+            }
+        }
+        // [net-611] folders with choices and unshared paths: there (a folder's identity is noted), really deleted, or away
+        if (!cancel->load()) {
+            auto driveOf = [&](const QString &dir) {   // the drive of this folder itself (not of the one above it)
+                const QString p = dir + QStringLiteral("/.");
+                return probeSet ? (probe.rootOf ? probe.rootOf(p) : QString()) : mx::storageRootOf(p);
+            };
+            for (const SharedFolder &f : folders)
+                if (!res->offline.contains(f.path)) res->drives.insert(f.path, driveOf(f.path));
+            QString profileDrive;
+            if (!dbPath.isEmpty() && QFileInfo(dbPath).isFile()) profileDrive = driveOf(QFileInfo(dbPath).absolutePath());
+            // the shared folder's drive is the noted one (or none is noted yet): what is below it can be looked at
+            auto noted = [&](const QString &root) {
+                const QString now = res->drives.value(root);
+                const auto n = notes.constFind(root);
+                return !now.isEmpty() && (n == notes.cend() || sameDrive(n->drive, now));
+            };
+            // the drive that a deletion below this shared folder is told on: the noted one of an earlier session, or
+            // the profile's own drive; empty: nothing below it is removed in this session
+            auto decidesOn = [&](const QString &root) -> QString {
+                const QString now = res->drives.value(root);
+                if (!noted(root)) return QString();
+                const auto n = notes.constFind(root);
+                if (n != notes.cend() && n->session < session) return n->drive;
+                if (!profileDrive.isEmpty() && sameDrive(profileDrive, now)) return now;
+                return QString();
+            };
+            auto rootOf = [&](const QString &p) -> QString {
+                for (const SharedFolder &f : folders)
+                    if (isUnder(p, f.path)) return f.path;
+                return QString();
+            };
+            auto deleted = [&](const QString &p, const QString &root) {
+                const QString drive = decidesOn(root);
+                if (drive.isEmpty() || !reallyGone(p, root)) return false;
+                const mx::FileFate fate = probeSet ? mx::fileFate(p, -1, -1, drive, probe) : mx::fileFate(p, -1, -1, drive);
+                return fate == mx::FileFate::Deleted;
+            };
+            bool folderGone = false;
+            auto look = [&](const QString &p, bool folder) {
+                const QString root = rootOf(p);
+                if (root.isEmpty() || res->offline.contains(root) || !noted(root)) return;   // unheld, or away
+                if (folder && QFileInfo(p).isDir()) {
+                    if (const QString id = folderIdentity(p); !id.isEmpty()) res->ids.insert(p, id);
+                } else if (deleted(p, root)) {
+                    res->gone << p;
+                    if (folder && netIds.contains(p)) folderGone = true;
+                }
+            };
+            for (const QString &p : netFolders) look(p, true);
+            for (const QString &p : excluded) look(p, false);
+            if (folderGone) {   // moved outside OctoMX? the folders walked now, by identity, on noted drives only
+                const QSet<QString> ruled(netFolders.cbegin(), netFolders.cend());
+                for (const QString &d : std::as_const(res->dirs)) {
+                    if (cancel->load()) break;
+                    if (ruled.contains(d) || !noted(rootOf(d))) continue;
+                    if (const QString id = folderIdentity(d); !id.isEmpty() && !res->dirIds.contains(id)) res->dirIds.insert(id, d);
+                }
+            }
         }
         if (!cancel->load()) {
+            res->walked = true;
             const QSet<QString> offline(res->offline.cbegin(), res->offline.cend());
-            for (auto it = cache.constBegin(); it != cache.constEnd(); ++it) {
-                if (seen.contains(it.key()) || underAny(it.key(), offline)) continue;   // [iss-47] B6 kept for its return
-                // keep cache rows of files that still exist (hashed on request, outside the shares)
-                if (!QFileInfo::exists(it.key())) res->stale << it.key();
+            for (const QString &f : std::as_const(emptied)) {   // (net-611 notes the drive of a folder with files)
+                const auto n = notes.constFind(f);
+                if (n == notes.cend() || !sameDrive(n->drive, res->drives.value(f))) res->drives.remove(f);
             }
+            // [audit-611] a folder that cannot be read: what is below it is not known, kept while it is so
+            const QSet<QString> &unknown = unreadable;
+            res->unknown = QStringList(unknown.cbegin(), unknown.cend());
+            res->complete = unknown.isEmpty();
+            if (!unreadable.isEmpty()) res->gap = QStringLiteral("%1 folders could not be read").arg(unreadable.size());
+            const qint64 now = profileClock->now();
+            QList<QPair<QString, LibraryRecord>> gone;   // stale rows, with the size and time they were stored with
+            QStringList unstamp, expire;
+            QList<QPair<QString, QString>> stamp;          // path, its drive
+            auto underShares = [&](const QString &p) {
+                for (const SharedFolder &f : folders)
+                    if (isUnder(p, f.path) && (f.recursive || QFileInfo(p).absolutePath() == f.path)) return true;
+                return false;
+            };
+            for (auto it = cache.constBegin(); it != cache.constEnd(); ++it) {
+                if (seen.contains(it.key())) {
+                    if (unshared.contains(it.key())) unstamp << it.key();
+                    continue;
+                }
+                if (underAny(it.key(), offline) || underAny(it.key(), unknown)) continue;   // [iss-47] B6 kept for its return
+                const auto u = unshared.constFind(it.key());
+                if (!QFileInfo::exists(it.key())) {
+                    // [audit-611] a file missing below a shared folder is not taken as deleted: its folder may be a
+                    // drive mounted there that is not now (share/disk2 on Linux, a drive in a folder or a junction on
+                    // Windows), which a scan cannot tell from a deletion. Its row is noted and goes after 90 days;
+                    // until then its hashes keep its links, upload totals and ed3k tree (awayFiles()). Outside the
+                    // shares: mx::fileFate tells a deletion on a drive that is there (noted with the stamp)
+                    if (underShares(it.key())) {
+                        SharedFile f;
+                        f.path = it.key();
+                        f.name = QFileInfo(it.key()).fileName();
+                        f.size = it->size;
+                        f.hashes = it->hashes;
+                        f.hashed = true;
+                        res->missing << f;
+                    } else if (fileFate(it.key(), it->size, it->mtimeMs, u == unshared.constEnd() ? QString() : u->root) == FileFate::Deleted) {
+                        res->stale << it.key();
+                        gone << qMakePair(it.key(), it.value());
+                        continue;
+                    }
+                }
+                // [audit-611] a file outside the shares (unshared, hashed on request, or on a drive that is away) or
+                // missing below them: its cached hashes only spare a new reading; kept 90 days from a scan that found
+                // it so (what is below a folder that cannot be read was skipped above)
+                if (underAny(it.key(), busy)) continue;
+                if (u == unshared.constEnd()) stamp << qMakePair(it.key(), QFileInfo::exists(it.key()) ? storageRootOf(it.key()) : QString());
+                // a stamp from the future (by the wall clock, before the profile had its clock): its days start again
+                else if (u->since > now + ProfileClock::kFutureSlackMs) {
+                    unstamp << it.key();
+                    stamp << qMakePair(it.key(), u->root);
+                } else if (now - qMax(u->since, profileClock->floor()) >= sweep::kAwayMs) {   // (ageMs(): mx/profile_clock.h)
+                    expire << it.key();
+                    if (!res->missing.isEmpty() && res->missing.constLast().path == it.key()) res->missing.removeLast();
+                }
+            }
+            for (auto u = unshared.constBegin(); u != unshared.constEnd(); ++u)
+                if (!cache.contains(u.key())) unstamp << u.key();
+            // [audit-611] written here, in short transactions: a profile of 6.10 may hold tens of thousands of these
+            if (!dbPath.isEmpty() && (!gone.isEmpty() || !stamp.isEmpty() || !unstamp.isEmpty() || !expire.isEmpty())) {
+                const QString wconn = conn + QStringLiteral("-w");
+                QSqlDatabase db = Database::openThreadConnection(dbPath, wconn);
+                if (db.isValid()) {
+                    const int pause = sweep::pauseMs();
+                    sweep::inSlices(db, QStringLiteral("DELETE FROM library_files WHERE path=? AND size=? AND mtime=?"), int(gone.size()),
+                                    [&](QSqlQuery &q, int i) {
+                                        q.addBindValue(gone.at(i).first);
+                                        q.addBindValue(gone.at(i).second.size);
+                                        q.addBindValue(gone.at(i).second.mtimeMs);
+                                    }, cancel, pause);
+                    sweep::inSlices(db, QStringLiteral("DELETE FROM library_unshared WHERE path=?"), int(unstamp.size()),
+                                    [&](QSqlQuery &q, int i) { q.addBindValue(unstamp.at(i)); }, cancel, pause);
+                    sweep::inSlices(db, QStringLiteral("INSERT OR IGNORE INTO library_unshared (path, since, root) VALUES (?,?,?)"), int(stamp.size()),
+                                    [&](QSqlQuery &q, int i) {
+                                        q.addBindValue(stamp.at(i).first);
+                                        q.addBindValue(now);
+                                        q.addBindValue(stamp.at(i).second);
+                                    }, cancel, pause);
+                    sweep::inSlices(db, QStringLiteral("DELETE FROM library_unshared WHERE path=?"), int(gone.size()),
+                                    [&](QSqlQuery &q, int i) { q.addBindValue(gone.at(i).first); }, cancel, pause);
+                    // only while it is still stamped as long ago (shared again meanwhile: the stamp went)
+                    sweep::inSlices(db, QStringLiteral("DELETE FROM library_files WHERE path=? AND EXISTS (SELECT 1 FROM library_unshared"
+                                                       " WHERE path=? AND since<=?)"), int(expire.size()),
+                                    [&](QSqlQuery &q, int i) {
+                                        q.addBindValue(expire.at(i));
+                                        q.addBindValue(expire.at(i));
+                                        q.addBindValue(now - sweep::kAwayMs);
+                                    }, cancel, pause);
+                    sweep::inSlices(db, QStringLiteral("DELETE FROM library_unshared WHERE path=? AND since<=?"), int(expire.size()),
+                                    [&](QSqlQuery &q, int i) { q.addBindValue(expire.at(i)); q.addBindValue(now - sweep::kAwayMs); }, cancel, pause);
+                }
+                db = QSqlDatabase();
+                Database::closeThreadConnection(wconn);
+                res->stamped = int(stamp.size());
+                res->expired = int(expire.size());
+            }
+        } else {
+            res->gap = QStringLiteral("the scan was cut short");
         }
         return res;
     }));
@@ -739,6 +1037,54 @@ void Library::onScanDone()
     if (m_stopped) {
         delete r;
         return;
+    }
+    // [net-611] choices and exclusions: a folder with choices found again at another place takes them along; what is
+    // really deleted loses them; nothing of a scan that was cut short
+    bool netsMoved = false;
+    if (r->walked) {
+        // the drive of each shared folder: noted when first found; another drive at its place is said once
+        KvStore kv(m_db);
+        for (auto it = r->drives.cbegin(); it != r->drives.cend(); ++it) {
+            if (it.value().isEmpty()) continue;
+            const auto n = m_drives.constFind(it.key());
+            if (n == m_drives.cend()) {
+                m_drives.insert(it.key(), DriveNote{it.value(), m_session});
+                QJsonObject o{{QLatin1String("drive"), it.value()}, {QLatin1String("session"), m_session}};
+                kv.put(QStringLiteral("folderDrives"), it.key(), QJsonDocument(o).toJson(QJsonDocument::Compact));
+            } else if (!sameDrive(n->drive, it.value()) && !m_otherDriveSaid.contains(it.key())) {
+                m_otherDriveSaid.insert(it.key());
+                qCInfo(lcLibrary) << "another drive is at the place of" << userText(it.key())
+                                  << "now: what was switched off or unshared below it is kept";
+            }
+        }
+        dropUnheldDriveNotes();
+        for (auto it = r->ids.cbegin(); it != r->ids.cend(); ++it)
+            if (m_nets.choiceOf(it.key()).isEmpty() == false && m_netIds.value(it.key()) != it.value()) {
+                m_netIds.insert(it.key(), it.value());
+                saveFolderNet(it.key());
+            }
+        QStringList excludedGone;
+        for (const QString &g : std::as_const(r->gone)) {
+            if (m_excluded.contains(g)) excludedGone << g;   // (the scan's thread looked: deleted, not away)
+            if (m_nets.choiceOf(g).isEmpty()) continue;
+            const QString id = m_netIds.value(g);
+            const QString to = id.isEmpty() ? QString() : r->dirIds.value(id);
+            if (!to.isEmpty() && m_nets.choiceOf(to).isEmpty()) {
+                const auto moved = m_nets.move(g, to);
+                for (const auto &m : moved) {
+                    KvStore(m_db).remove(QStringLiteral("folderNets"), m.first);
+                    if (m_netIds.contains(m.first)) m_netIds.insert(m.second, m_netIds.take(m.first));
+                    if (m_netUnknown.contains(m.first)) m_netUnknown.insert(m.second, m_netUnknown.take(m.first));
+                    saveFolderNet(m.second);
+                }
+                netsMoved = true;
+                qCInfo(lcLibrary) << "networks chosen for" << userText(g) << "follow it to" << userText(to);
+            } else {
+                forgetNetsAt(g, true);
+                netsMoved = true;
+            }
+        }
+        forgetExcluded(excludedGone, "deleted");
     }
     QSet<QString> found;
     QStringList toQueue;
@@ -788,6 +1134,7 @@ void Library::onScanDone()
                 ++cachedCount;
             }
             if (it != m_entries.end()) unindexLocked(*it);
+            stampLocked(e);   // [net-611]
             m_entries.insert(item.path, e);
             if (e.file.hashed) indexEntryLocked(e);
             else if (m_running.contains(item.path)) m_again.insert(item.path);   // [hash-1]
@@ -815,8 +1162,33 @@ void Library::onScanDone()
         m_hashQueue << p;
         ++m_hashTotal;
     }
-    m_dao->removeFiles(r->stale);
+    // (the stale cache rows went on the scan's thread: [audit-611])
+    m_lastComplete = r->complete;
+    if (r->walked) {
+        noteUnknown(r->unknown);
+        QWriteLocker l(&m_lock);
+        m_missing = r->missing;
+    }
+    if (!r->complete && r->gap != m_lastGap) {   // [audit-611] once per reason, and at most once a day over restarts
+        KvStore kv(m_db);
+        const QList<QByteArray> said = kv.get(QStringLiteral("librarySaid"), QStringLiteral("gap")).split('\n');
+        const qint64 at = said.value(0).toLongLong(), now = m_db->clock().now();
+        if (said.value(1) != r->gap.toUtf8() || at <= 0 || at > now || now - at >= 24LL * 3600 * 1000) {
+            kv.put(QStringLiteral("librarySaid"), QStringLiteral("gap"), QByteArray::number(now) + '\n' + r->gap.toUtf8());
+            qCInfo(lcLibrary).noquote() << "the scan was not complete:" << r->gap
+                                        << "- what may be below them is kept, and for 90 days what cannot be told by its place";
+        }
+    }
+    m_lastGap = r->complete ? QString() : r->gap;
+    if (r->stamped || r->expired)
+        qCInfo(lcLibrary) << "hash cache: files outside the shares, noted now:" << r->stamped << "forgotten after 90 days:" << r->expired;
     updateWatcher(r->dirs);
+    dropUnheldRestrictions();   // [net-611]
+    if (netsMoved) {
+        restampAll();
+        emit folderNetsChanged();
+        ++removed;   // pushed at once below: a folder whose choices went may offer more, one that took them less
+    }
     const QStringList offlineRoots = r->offline;   // [iss-47]
     qCInfo(lcLibrary) << "scan done:" << r->items.size() << "files," << cachedCount << "from cache,"
                       << toQueue.size() << "to hash," << r->stale.size() << "stale cache rows";
@@ -835,6 +1207,8 @@ void Library::onScanDone()
         startScan();
         return;
     }
+    m_listedOnce = true;
+    emit scanListed();   // [del-611]
     pumpHashQueue();
     if (m_inFlight == 0 && m_hashQueue.isEmpty() && m_promptQueue.isEmpty()) {
         m_hashTotal = m_hashDone = 0;
@@ -1129,15 +1503,20 @@ void Library::store(const HashResult &r)
     m_dao->store(rec);
 }
 
-void Library::onHashed(const HashResult &r)
+void Library::onHashed(const HashResult &result)
 {
     --m_inFlight;
+    HashResult r = result;
+    bool busyStopped = false;   // [del-611]
     if (r.read) {
         m_running.remove(r.path);
         if (r.prompt) m_gate->setPromptJobs(--m_promptRunning);
         else --m_bulkRunning;
+        // the read stopped because the file became busy: as a file found busy (not read again for an asker now)
+        busyStopped = m_busyStopped.remove(r.path) && !r.ok;
+        if (busyStopped) r.busy = true;
     }
-    if (!r.ok && r.read && !r.prompt && !m_stopped && m_priority.contains(r.path)) {
+    if (!r.ok && r.read && !r.prompt && !busyStopped && !m_stopped && m_priority.contains(r.path)) {
         // [hash-1] asked for while the shares' own job was at it, and that one gave nothing (the file was
         // being written then): read for the one who asked
         startHashJob(r.path, true);
@@ -1172,6 +1551,7 @@ void Library::onHashed(const HashResult &r)
                 e.file.name = QFileInfo(r.path).fileName().normalized(QString::NormalizationForm_C);   // [mac-1] NFC (macOS: NFD names)
                 e.file.type = mediaTypeForFileName(e.file.name);
                 e.shared = isUnderSharedFolder(r.path);
+                stampLocked(e);   // [net-611]
                 it = m_entries.insert(r.path, e);
             } else if (it != m_entries.end() && priority && !it->shared) {
                 it->shared = isUnderSharedFolder(r.path);
@@ -1282,22 +1662,23 @@ void Library::unindexLocked(const Entry &e)
                                                          {'t', &h.tth}, {'2', &h.sha256}, {'m', &h.md5}};
     for (const auto &k : kinds) {
         if (k.second->isEmpty()) continue;
-        const QByteArray key = k.first + *k.second;
-        const auto it = m_index.constFind(key);
-        if (it != m_index.constEnd() && it.value() == e.file.path) m_index.remove(key);
+        m_index.remove(k.first + *k.second, e.file.path);
     }
 }
 
-QString Library::findPathLocked(const FileHashes &h) const
+QString Library::findPathLocked(const FileHashes &h, quint32 deny) const
 {
     const std::pair<char, const QByteArray *> kinds[] = {{'e', &h.ed2k}, {'s', &h.sha1}, {'t', &h.tth},
                                                          {'2', &h.sha256}, {'a', &h.aich}, {'m', &h.md5}};
     for (const auto &k : kinds) {
         if (k.second->isEmpty()) continue;
-        const auto it = m_index.constFind(k.first + *k.second);
-        if (it == m_index.constEnd()) continue;
-        const auto e = m_entries.constFind(it.value());
-        if (e != m_entries.constEnd() && e->shared && e->file.hashes.matches(h) && !hiddenLocked(*e)) return it.value();
+        const QByteArray key = k.first + *k.second;
+        for (auto it = m_index.constFind(key); it != m_index.constEnd() && it.key() == key; ++it) {
+            const auto e = m_entries.constFind(it.value());
+            if (e != m_entries.constEnd() && e->shared && e->file.hashes.matches(h) && !hiddenLocked(*e)
+                && !(e->file.netsOff & deny))   // [net-611] another copy that is on for this network, if there is one
+                return it.value();
+        }
     }
     return QString();
 }
@@ -1358,15 +1739,34 @@ bool Library::busyLocked(const QString &path) const
     return underAny(path, m_busy);
 }
 
+void Library::setHeldFiles(const QList<FileIdentity> &files)   // [del-611]
+{
+    QHash<qint64, QList<FileIdentity>> by;
+    for (const FileIdentity &f : files)
+        if (f.known && f.size >= 0) by[f.size] << f;
+    bool more = false;
+    {
+        QWriteLocker l(&m_lock);
+        for (auto it = by.cbegin(); it != by.cend() && !more; ++it)
+            for (const FileIdentity &f : it.value()) {
+                bool had = false;
+                for (const FileIdentity &o : m_held.value(it.key())) had = had || o.restricts(f);
+                more = more || !had;
+            }
+        m_held = by;
+    }
+    if (more && m_started && !m_stopped) m_watchDebounce.start();   // a file of one may be listed under another name: looked at again
+}
+
 bool Library::isBusy(const QString &path) const
 {
     QReadLocker l(&m_lock);
     return busyLocked(normPath(path));
 }
 
-void Library::setBusyPaths(const QSet<QString> &paths)
+void Library::setBusyPaths(const QSet<QString> &paths, const QSet<QString> &deleting)
 {
-    QSet<QString> norm;
+    QSet<QString> norm, normDeleting;   // [del-611] normDeleting: the spellings of what a delete wants
     // [hash-1] and as the shares spell it: a torrent saved through a link to a shared folder writes shared files
     const QList<Root> roots = realRoots();
     QHash<QString, QString> dirs;   // folder -> where it really is (a torrent: many files in few folders)
@@ -1377,6 +1777,8 @@ void Library::setBusyPaths(const QSet<QString> &paths)
         const QString p = normPath(path);
         if (p.isEmpty()) continue;
         norm.insert(p);
+        const bool del = deleting.contains(path);
+        if (del) normDeleting.insert(p);
         const qsizetype slash = p.lastIndexOf(QLatin1Char('/'));
         const QString dir = p.left(qMax<qsizetype>(slash, 0));
         if (dir.isEmpty()) continue;
@@ -1397,12 +1799,16 @@ void Library::setBusyPaths(const QSet<QString> &paths)
 #endif
         const QString real = joined(*d, name);
         for (const Root &r : roots)
-            if (isUnder(real, r.real)) norm.insert(joined(r.path, real.mid(r.real.size() + (r.real.endsWith(QLatin1Char('/')) ? 0 : 1))));
+            if (isUnder(real, r.real)) {
+                const QString spelled = joined(r.path, real.mid(r.real.size() + (r.real.endsWith(QLatin1Char('/')) ? 0 : 1)));
+                norm.insert(spelled);
+                if (del) normDeleting.insert(spelled);
+            }
     }
     bool released = false, hidden = false;
     {
         QWriteLocker l(&m_lock);
-        if (norm == m_busy) return;
+        if (norm == m_busy && normDeleting == m_deleting) return;
         for (const QString &p : std::as_const(m_busy))
             if (!norm.contains(p)) released = true;
         // [ver-1] a shared file that became busy (a finished download found damaged by Verify File):
@@ -1411,6 +1817,16 @@ void Library::setBusyPaths(const QSet<QString> &paths)
         for (auto it = m_entries.constBegin(); !added.isEmpty() && it != m_entries.constEnd() && !hidden; ++it)
             if (it->shared && underAny(it.key(), added)) hidden = true;
         m_busy = norm;
+        // [del-611] a file a delete is to take is not read on: the read stops at its next block and closes the file (on
+        // Windows it is open without FILE_SHARE_DELETE, the delete would fail). A file a download holds is read to its end
+        // as before (a torrent added for a file being read: its hashes are kept) and only not offered
+        const QSet<QString> stopNow = QSet<QString>(normDeleting).subtract(m_deleting);
+        m_deleting = normDeleting;
+        for (auto it = m_running.cbegin(); !stopNow.isEmpty() && it != m_running.cend(); ++it)
+            if (it.value() && !it.value()->prompt && underAny(it.key(), stopNow)) {
+                m_busyStopped.insert(it.key());
+                m_gate->cancel(*it.value());
+            }
     }
     if (hidden && m_started) pushRemovalNow();
     else scheduleUpdate();   // the lists the networks see change at once (busy entries are left out)
@@ -1469,13 +1885,67 @@ qint64 Library::totalBytes() const
 }
 
 // ---------------------------------------------------------------- LibraryAccess
+QList<SharedFile> Library::awayFiles() const   // [audit-611]
+{
+    QList<SharedFile> out;
+    QReadLocker l(&m_lock);
+    for (const Entry &e : m_entries)
+        if (e.shared && e.offline && e.file.hashed) out << e.file;
+    out << m_missing;
+    return out;
+}
+
+// [audit-611] since when each folder whose files are not known has been so (kv "libraryUnknown", kept over restarts):
+// things that cannot be told by their place (hash links, ed3k trees, totals without a path) wait 90 days from the
+// newest of them
+void Library::noteUnknown(const QStringList &unknown)
+{
+    m_lastWalked = true;
+    KvStore kv(m_db);
+    const QString ns = QStringLiteral("libraryUnknown");
+    const QSet<QString> now(unknown.cbegin(), unknown.cend());
+    qint64 newest = 0;
+    for (const QString &k : kv.keys(ns))
+        if (!now.contains(k)) kv.remove(ns, k);
+    for (const QString &f : unknown) {
+        qint64 since = kv.get(ns, f).toLongLong();
+        const qint64 at = m_db->clock().now();
+        if (since <= 0 || since > at + ProfileClock::kFutureSlackMs) {   // (a time from another clock: it starts again)
+            since = at;
+            kv.put(ns, f, QByteArray::number(since));
+        }
+        newest = qMax(newest, qMax(since, m_db->clock().floor()));   // (counted from the clock's floor at most)
+    }
+    {
+        QWriteLocker l(&m_lock);
+        m_unknown = unknown;
+    }
+    m_holdUntil = newest > 0 ? newest + sweep::kAwayMs : 0;
+}
+
+QStringList Library::unknownFolders() const
+{
+    QReadLocker l(&m_lock);
+    return m_unknown;
+}
+
+bool Library::pathlessMayGo() const
+{
+    return m_lastWalked && (m_holdUntil == 0 || m_db->clock().now() >= m_holdUntil);
+}
+
 QList<SharedFile> Library::sharedFiles() const
+{
+    return sharedFilesFor(0);
+}
+
+QList<SharedFile> Library::sharedFilesFor(quint32 deny) const
 {
     QList<SharedFile> out;
     QReadLocker l(&m_lock);
     m_listed += m_entries.size();
     for (const Entry &e : m_entries)
-        if (e.shared && e.file.hashed && !hiddenLocked(e)) out << e.file;
+        if (e.shared && e.file.hashed && !hiddenLocked(e) && !(e.file.netsOff & deny)) out << e.file;
     return out;
 }
 
@@ -1516,31 +1986,70 @@ bool Library::sharedFileAt(const QString &path, SharedFile *out) const
     return true;
 }
 
+bool Library::inSharedFolder(const QString &path) const
+{
+    return isUnderSharedFolder(normPath(path));
+}
+
+bool Library::inSharedFolderWithin(const QString &path, const QString &dir) const
+{
+    const QString p = normPath(path), d = normPath(dir);
+    for (const SharedFolder &f : effectiveFolders())
+        if (isUnder(f.path, d) && (f.recursive ? isUnder(p, f.path) : QFileInfo(p).absolutePath() == f.path)) return isUnderSharedFolder(p);
+    return false;
+}
+
 bool Library::findByHash(const FileHashes &h, SharedFile *out) const
+{
+    return findByHashFor(h, out, 0);
+}
+
+// [net-611] a running download the partial provider serves, unless its folder is switched off for the asker
+bool Library::partialFound(const FileHashes &h, SharedFile *out, quint32 deny) const
 {
     PartialFinder finder;
     {
         QReadLocker l(&m_lock);
-        const QString p = findPathLocked(h);
+        finder = m_partialFinder;
+    }
+    if (!finder) return false;
+    SharedFile f;
+    if (!finder(h, &f) || (f.netsOff & deny)) return false;
+    if (out) *out = f;
+    return true;
+}
+
+bool Library::findByHashFor(const FileHashes &h, SharedFile *out, quint32 deny) const
+{
+    {
+        QReadLocker l(&m_lock);
+        const QString p = findPathLocked(h, deny);
         if (!p.isEmpty()) {
             if (out) *out = m_entries.value(p).file;
             return true;
         }
-        finder = m_partialFinder;
     }
-    return finder ? finder(h, out) : false;
+    return partialFound(h, out, deny);
 }
 
 QByteArray Library::read(const FileHashes &h, qint64 offset, qint64 length)
+{
+    return readFor(h, offset, length, 0);
+}
+
+QByteArray Library::readFor(const FileHashes &h, qint64 offset, qint64 length, quint32 deny)
 {
     QString path;
     PartialReader reader;
     {
         QReadLocker l(&m_lock);
-        path = findPathLocked(h);
+        path = findPathLocked(h, deny);
         reader = m_partialReader;
     }
-    if (path.isEmpty()) return reader ? reader(h, offset, length) : QByteArray();
+    if (path.isEmpty()) {
+        if (!reader || (deny && !partialFound(h, nullptr, deny))) return QByteArray();
+        return reader(h, offset, length);
+    }
     if (offset < 0 || length <= 0) return {};
     QFile f(path);
     if (!f.open(QIODevice::ReadOnly)) return {};
@@ -1551,28 +2060,39 @@ QByteArray Library::read(const FileHashes &h, qint64 offset, qint64 length)
 
 QList<QByteArray> Library::ed2kPartHashes(const FileHashes &h) const
 {
+    return ed2kPartHashesFor(h, 0);
+}
+
+QList<QByteArray> Library::ed2kPartHashesFor(const FileHashes &h, quint32 deny) const
+{
     PartialDetails details;
     {
         QReadLocker l(&m_lock);
-        const QString p = findPathLocked(h);
+        const QString p = findPathLocked(h, deny);
         if (!p.isEmpty()) return m_entries.value(p).ed2kParts;
         details = m_partialDetails;
     }
     // [up-1] a running download: only the trusted set its own parts are checked against
     QList<QByteArray> parts;
-    if (details && details(h, nullptr, &parts)) return parts;
+    if (details && (!deny || partialFound(h, nullptr, deny)) && details(h, nullptr, &parts)) return parts;
     return {};
 }
 
 bool Library::partialRanges(const FileHashes &h, QList<QPair<qint64, qint64>> *have) const
 {
+    return partialRangesFor(h, have, 0);
+}
+
+bool Library::partialRangesFor(const FileHashes &h, QList<QPair<qint64, qint64>> *have, quint32 deny) const
+{
     PartialDetails details;
     {
         QReadLocker l(&m_lock);
-        if (!findPathLocked(h).isEmpty()) return false;   // a complete shared file
+        if (!findPathLocked(h, deny).isEmpty()) return false;   // a complete shared file
         details = m_partialDetails;
     }
-    return details && details(h, have, nullptr);
+    if (!details || (deny && !partialFound(h, nullptr, deny))) return false;
+    return details(h, have, nullptr);
 }
 
 void Library::setPartialDetails(PartialDetails details)
@@ -1590,6 +2110,11 @@ void Library::setPartialLister(PartialLister lister)
 
 QList<SharedFile> Library::partialShares() const
 {
+    return partialSharesFor(0);
+}
+
+QList<SharedFile> Library::partialSharesFor(quint32 deny) const
+{
     PartialLister lister;
     {
         QReadLocker l(&m_lock);
@@ -1598,10 +2123,19 @@ QList<SharedFile> Library::partialShares() const
     QList<SharedFile> out;
     if (!lister) return out;
     for (const SharedFile &f : lister()) {
+        if (f.netsOff & deny) continue;   // [net-611] downloaded into a folder switched off for the asker
         QReadLocker l(&m_lock);
-        if (findPathLocked(f.hashes).isEmpty()) out << f;   // a complete shared file is not a partial one
+        if (findPathLocked(f.hashes, deny).isEmpty()) out << f;   // a complete shared file is not a partial one
     }
     return out;
+}
+
+// [net-611] shared, only not for this network: the content is in the library (or downloading), every copy of it off
+bool Library::offHereFor(const FileHashes &h, quint32 deny) const
+{
+    if (!deny || h.isEmpty()) return false;
+    if (findByHashFor(h, nullptr, deny)) return false;
+    return findByHashFor(h, nullptr, 0);
 }
 
 QList<QByteArray> Library::aichPartHashes(const FileHashes &h) const
@@ -1660,6 +2194,13 @@ QList<QPair<QString, QString>> Library::renamePaths(const QString &fromIn, const
             m_entries.insert(np, e);
             moves << qMakePair(k, np);
         }
+        // [net-611] the choices of the folder and of those below it go with it
+        for (const auto &m : m_nets.move(from, to)) {
+            KvStore(m_db).remove(QStringLiteral("folderNets"), m.first);
+            if (m_netIds.contains(m.first)) m_netIds.insert(m.second, m_netIds.take(m.first));
+            if (m_netUnknown.contains(m.first)) m_netUnknown.insert(m.second, m_netUnknown.take(m.first));
+        }
+        for (const auto &m : std::as_const(moves)) stampLocked(m_entries[m.second]);
         for (auto it = m_spellings.begin(); it != m_spellings.end();)   // asked for under another spelling: no longer
             it = isUnder(it.key(), from) ? m_spellings.erase(it) : std::next(it);
     }
@@ -1682,9 +2223,260 @@ QList<QPair<QString, QString>> Library::renamePaths(const QString &fromIn, const
     QList<QPair<QString, QString>> rows = moves;
     if (rows.isEmpty()) rows << qMakePair(from, to);   // a cached row of a file that is not listed (not shared)
     m_dao->renameFiles(rows);
+    for (const QString &f : m_nets.folders())   // [net-611] stored under the new names
+        if (isUnder(f, to)) saveFolderNet(f);
     qCInfo(lcLibrary) << "renamed on the disk:" << userText(from) << "->" << userText(to) << "," << moves.size() << "shared files follow without hashing";
     if (!moves.isEmpty() && m_started) pushRemovalNow();   // the old name leaves every network at once
     return moves;
+}
+
+// ================================================================ [net-611] networks switched off for folders
+QString Library::normPathOf(const QString &path) { return normPath(path); }
+
+static const QString kNetsNs = QStringLiteral("folderNets");
+
+void Library::loadFolderNets()
+{
+    m_nets = FolderNets();
+    m_netIds.clear();
+    m_netUnknown.clear();
+    KvStore kv(m_db);
+    for (const QString &key : kv.keys(kNetsNs)) {
+        const QJsonObject o = QJsonDocument::fromJson(kv.get(kNetsNs, key)).object();
+        QJsonObject unknown;
+        const FolderNets::Choice c = FolderNets::fromJson(o, &unknown);
+        const QString folder = normPath(key);
+        if (c.isEmpty() && unknown.isEmpty()) {
+            kv.remove(kNetsNs, key);
+            continue;
+        }
+        m_nets.put(folder, c);
+        if (const QString id = o.value(QLatin1String("id")).toString(); !id.isEmpty()) m_netIds.insert(folder, id);
+        if (!unknown.isEmpty()) m_netUnknown.insert(folder, unknown);
+    }
+    if (!m_nets.isEmpty()) qCInfo(lcLibrary) << "folders with networks switched off:" << m_nets.size();
+}
+
+bool Library::forgetsWithFolder(const QString &folder) const
+{
+    const QString f = normPath(folder);
+    if (f.isEmpty()) return false;
+    QList<SharedFolder> rest;
+    for (const SharedFolder &e : effectiveFolders())
+        if (e.path != f) rest << e;
+    auto held = [&](const QString &p) {
+        for (const SharedFolder &e : std::as_const(rest))
+            if (isUnder(p, e.path)) return true;
+        return false;
+    };
+    for (const QString &c : m_nets.folders())
+        if (isUnder(c, f) && !held(c)) return true;
+    for (const QString &x : m_excluded)
+        if (isUnder(x, f) && !held(x)) return true;
+    return false;
+}
+
+// [net-611] the drives noted for the shared folders, and this session's number
+void Library::loadDriveNotes()
+{
+    KvStore kv(m_db);
+    m_session = kv.get(QStringLiteral("librarySession"), QStringLiteral("n")).toInt() + 1;
+    kv.put(QStringLiteral("librarySession"), QStringLiteral("n"), QByteArray::number(m_session));
+    m_drives.clear();
+    m_otherDriveSaid.clear();
+    for (const QString &key : kv.keys(QStringLiteral("folderDrives"))) {
+        const QJsonObject o = QJsonDocument::fromJson(kv.get(QStringLiteral("folderDrives"), key)).object();
+        const QString drive = o.value(QLatin1String("drive")).toString();
+        if (!drive.isEmpty()) m_drives.insert(normPath(key), DriveNote{drive, o.value(QLatin1String("session")).toInt()});
+    }
+}
+
+// a shared folder that leaves the settings takes its note along (added again later, it starts anew)
+void Library::dropUnheldDriveNotes()
+{
+    QSet<QString> held;
+    for (const SharedFolder &f : effectiveFolders()) held.insert(f.path);
+    KvStore kv(m_db);
+    for (auto it = m_drives.begin(); it != m_drives.end();) {
+        if (held.contains(it.key())) {
+            ++it;
+            continue;
+        }
+        kv.remove(QStringLiteral("folderDrives"), it.key());
+        it = m_drives.erase(it);
+    }
+}
+
+void Library::saveFolderNet(const QString &folder)
+{
+    KvStore kv(m_db);
+    const FolderNets::Choice c = m_nets.choiceOf(folder);
+    const QJsonObject unknown = m_netUnknown.value(folder);
+    if (c.isEmpty() && unknown.isEmpty()) {
+        kv.remove(kNetsNs, folder);
+        m_netIds.remove(folder);
+        return;
+    }
+    QJsonObject o = FolderNets::toJson(c, unknown);
+    if (const QString id = m_netIds.value(folder); !id.isEmpty()) o.insert(QLatin1String("id"), id);
+    o.insert(QLatin1String("set"), QDateTime::currentMSecsSinceEpoch());
+    kv.put(kNetsNs, folder, QJsonDocument(o).toJson(QJsonDocument::Compact));
+}
+
+void Library::restampAll()
+{
+    QElapsedTimer t;
+    t.start();
+    QHash<QString, quint32> perFolder;   // one walk up per folder, not per file
+    QWriteLocker l(&m_lock);
+    for (Entry &e : m_entries) {
+        const QString dir = parentDir(e.file.path);
+        auto it = perFolder.constFind(dir);
+        if (it == perFolder.constEnd()) it = perFolder.insert(dir, m_nets.offAt(dir));
+        e.file.netsOff = *it;
+    }
+    if (t.elapsed() > 50) qCInfo(lcLibrary) << "networks of" << m_entries.size() << "files set again in" << t.elapsed() << "ms";
+}
+
+// (with or without its sub folders: a shared folder switched to "without sub folders" and back keeps their choices)
+bool Library::underEffectiveFolder(const QString &path) const
+{
+    for (const SharedFolder &f : effectiveFolders())
+        if (isUnder(path, f.path)) return true;
+    return false;
+}
+
+void Library::forgetNetsAt(const QString &folder, bool notify)
+{
+    if (m_nets.choiceOf(folder).isEmpty() && !m_netUnknown.contains(folder)) return;
+    m_nets.remove(folder);
+    m_netUnknown.remove(folder);
+    m_netIds.remove(folder);
+    KvStore(m_db).remove(kNetsNs, folder);
+    qCInfo(lcLibrary) << "networks chosen for" << userText(folder) << "removed: the folder is"
+                      << (notify ? "deleted" : "no longer shared");
+    if (notify) emit folderNetsForgotten(folder);
+}
+
+// The owner's rule: a restriction is kept for as long as it restricts something. A shared folder that is away keeps
+// its choices and exclusions (it is still in the settings); one that left the settings takes them along.
+void Library::dropUnheldRestrictions()
+{
+    bool nets = false;
+    for (const QString &f : m_nets.folders())
+        if (!underEffectiveFolder(f)) {
+            forgetNetsAt(f, false);
+            nets = true;
+        }
+    const QList<SharedFolder> roots = effectiveFolders();
+    QStringList unheld;
+    for (const QString &x : std::as_const(m_excluded)) {
+        bool held = false;
+        for (const SharedFolder &f : roots)
+            if (isUnder(x, f.path)) { held = true; break; }
+        if (!held) unheld << x;
+    }
+    forgetExcluded(unheld, "no shared folder holds them");
+    dropUnheldDriveNotes();
+    if (nets) {
+        restampAll();
+        emit folderNetsChanged();
+    }
+}
+
+// [net-611] D5, and the clean-up of profiles of 6.10 and older (they never removed an entry of library_excluded): the
+// entries go from memory at once and from the database on the scan's thread, through a connection of its own, in
+// batches of 200 (one short transaction each, a pause between them), so that neither thousands of them nor a slow disk
+// hold the window. Not finished at a stop: what is left is found again at the next start. A path unshared again
+// meanwhile is kept (m_forget->keep, checked under its lock before each row goes)
+void Library::forgetExcluded(const QStringList &paths, const char *why)
+{
+    if (paths.isEmpty()) return;
+    for (const QString &p : paths) m_excluded.remove(p);
+    {
+        QMutexLocker l(&m_forget->m);
+        for (const QString &p : paths) m_forget->keep.remove(p);
+    }
+    if (paths.size() == 1) qCInfo(lcLibrary) << "unshared" << userText(paths.first()) << "forgotten:" << why;
+    else qCInfo(lcLibrary) << paths.size() << "unshared files and folders forgotten:" << why;
+    emit foldersChanged();   // (a path unshared again from here on is kept)
+    const QString dbPath = m_db->path();
+    if (dbPath.isEmpty() || m_stopped) {
+        m_dao->removeExcluded(paths);
+        return;
+    }
+    const std::shared_ptr<ForgetJob> job = m_forget;
+    std::atomic<bool> *cancel = &m_cancel;
+    m_scanPool.start([job, dbPath, paths, cancel] {
+        background::lowerThread(background::Level::Low);
+        const QString conn = QStringLiteral("mxlib-forget-") + QUuid::createUuid().toString(QUuid::WithoutBraces);
+        {
+            QSqlDatabase db = Database::openThreadConnection(dbPath, conn);
+            for (qsizetype at = 0; db.isValid() && at < paths.size() && !cancel->load(); at += 200) {
+                if (at > 0) QThread::msleep(20);
+                if (!db.transaction()) break;
+                QSqlQuery q(db);
+                q.prepare(QStringLiteral("DELETE FROM library_excluded WHERE path=?"));
+                for (const QString &p : paths.mid(at, 200)) {
+                    QMutexLocker l(&job->m);
+                    if (job->keep.contains(p)) continue;
+                    q.addBindValue(p);
+                    q.exec();
+                }
+                if (!db.commit()) db.rollback();
+            }
+        }
+        Database::closeThreadConnection(conn);
+    });
+}
+
+// [net-611] unshared again: an entry that is being forgotten on the scan's thread stays
+void Library::keepExcluded(const QString &path)
+{
+    QMutexLocker l(&m_forget->m);
+    m_forget->keep.insert(path);
+}
+
+void Library::setFolderNet(const QStringList &foldersIn, Net n, bool on)
+{
+    if (!FolderNets::bit(n)) return;
+    QStringList changed;
+    for (const QString &in : foldersIn) {
+        const QString f = normPath(in);
+        if (f.isEmpty() || !underEffectiveFolder(f)) continue;
+        if (!m_nets.set(f, n, on)) continue;
+        saveFolderNet(f);
+        changed << f;
+    }
+    if (changed.isEmpty()) return;
+    // their identities (to find a folder again that is renamed or moved outside OctoMX), read on the scan's thread: a
+    // network drive that does not answer must not hold the window
+    QStringList need;
+    for (const QString &f : std::as_const(changed))
+        if (!m_nets.choiceOf(f).isEmpty() && !m_netIds.contains(f)) need << f;
+    if (!need.isEmpty() && m_started && !m_stopped) {
+        QPointer<Library> self(this);
+        m_scanPool.start([self, need] {
+            QHash<QString, QString> ids;
+            for (const QString &f : need)
+                if (const QString id = folderIdentity(f); !id.isEmpty()) ids.insert(f, id);
+            QMetaObject::invokeMethod(qApp, [self, ids] {
+                if (!self || self->m_stopped) return;
+                for (auto it = ids.cbegin(); it != ids.cend(); ++it)
+                    if (!self->m_nets.choiceOf(it.key()).isEmpty() && !self->m_netIds.contains(it.key())) {
+                        self->m_netIds.insert(it.key(), it.value());
+                        self->saveFolderNet(it.key());
+                    }
+            }, Qt::QueuedConnection);
+        });
+    }
+    qCInfo(lcLibrary) << netName(n) << (on ? "switched on" : "switched off") << "for" << changed.size() << "folder(s):"
+                      << userText(changed.first());
+    restampAll();
+    emit folderNetsChanged();
+    if (!m_started) return;
+    if (on) scheduleUpdate(true);
+    else pushRemovalNow();   // every network hears it at once, as for an unshared file: uploads there end
 }
 
 } // namespace mx

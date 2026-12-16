@@ -21,7 +21,6 @@ Delete %n Files...	Delete %n Files...	Delete %n Files...
 Un-share %n Items	Un-share %n Items	Un-share %n Items
 Un-share %n Files	Un-share %n Files	Un-share %n Files
 Join %n Channels	Join %n Channels	Join %n Channels
-Moved the files of %n downloads to the %1.	Moved the files of %n downloads to the %1.	Moved the files of %n downloads to the %1.
 Deleted the files of %n downloads for good.	Deleted the files of %n downloads for good.	Deleted the files of %n downloads for good.
 The destination of these %n downloads cannot be changed (finished downloads and running torrents keep their place):	The destination of these %n downloads cannot be changed (finished downloads and running torrents keep their place):	The destination of these %n downloads cannot be changed (finished downloads and running torrents keep their place):
 Remove these %n downloads from the download list?	Remove these %n downloads from the download list?	Remove these %n downloads from the download list?
@@ -43,3 +42,12 @@ You changed %n colours or fonts of this theme.	You changed one colour or font of
 %n not known	%n not known	%n not known
 # [after-files] Select Files, the tick box under the totals: "it" for one file
 %n unticked file(s) complete (%1): delete them from the disk	%n unticked file complete (%1): delete it from the disk	%n unticked files complete (%1): delete them from the disk
+# [del-611] deleting for good: the counted texts of the questions and notices whose verb follows the count
+Delete the file: its %n file(s) (%1) are deleted permanently and cannot be brought back.	Delete the file: its file (%1) is deleted permanently and cannot be brought back.	Delete the file: its %n files (%1) are deleted permanently and cannot be brought back.
+Delete the file: its %n partial file(s) (%1) are deleted permanently and cannot be brought back, and OctoMX forgets the download.	Delete the file: its partial file (%1) is deleted permanently and cannot be brought back, and OctoMX forgets the download.	Delete the file: its %n partial files (%1) are deleted permanently and cannot be brought back, and OctoMX forgets the download.
+Delete the files: %n file(s) taking %1 are deleted permanently and cannot be brought back.	Delete the files: %n file taking %1 is deleted permanently and cannot be brought back.	Delete the files: %n files taking %1 are deleted permanently and cannot be brought back.
+%n other file(s) in it that the list does not show (hidden, not read yet or left out by the filter) stay on the disk, and so does the folder.	%n other file in it that the list does not show (hidden, not read yet or left out by the filter) stays on the disk, and so does the folder.	%n other files in it that the list does not show (hidden, not read yet or left out by the filter) stay on the disk, and so does the folder.
+%n other file(s) in the chosen folders that the list does not show stay on the disk.	%n other file in the chosen folders that the list does not show stays on the disk.	%n other files in the chosen folders that the list does not show stay on the disk.
+%n file(s) changed after the question and were not deleted.	%n file changed after the question and was not deleted.	%n files changed after the question and were not deleted.
+%n other file(s) that the list did not show stay on the disk.	%n other file that the list did not show stays on the disk.	%n other files that the list did not show stay on the disk.
+%n files	%n files	%n files

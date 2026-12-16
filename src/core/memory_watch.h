@@ -51,6 +51,13 @@ struct ProcessMemory {
     // the open file limit raised to what the system allows (Linux, macOS); the result, for the log
     static QString raiseFileLimit();
     static constexpr qint64 kMaxFileLimit = 65536;   // [iss-11] L-a the most it raises to
+    // [freeze-611] Linux (glibc): at most kMallocArenas memory pools of the allocator, set before any thread
+    // starts. With a pool per thread (up to 8 per processor, 34 here) each pool kept the memory freed in it:
+    // in 36 minutes the memory in use stayed at 46 to 47 MB while the pools grew from 69 to 113 MB and the
+    // program from 117 to 135 MB; with 2 pools they stayed at 59 MB and the program went from 106 to 113 MB.
+    // A limit the user set (MALLOC_ARENA_MAX, GLIBC_TUNABLES) is kept. The limit set, or 0 when none was.
+    static int limitAllocatorArenas();
+    static constexpr int kMallocArenas = 2;
 };
 
 class MemoryWatch : public QObject {

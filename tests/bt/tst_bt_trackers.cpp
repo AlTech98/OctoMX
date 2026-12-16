@@ -9,6 +9,7 @@
 
 #include "bt_test_util.h"
 #include "bt_plugin_impl.h"   // [iss-47] torrentTrace()
+#include "bt_tracker_state.h"   // [small-611] trackerOf
 
 using namespace bttest;
 using namespace mx;
@@ -117,6 +118,8 @@ private slots:
     void privateTorrents();
     void tracesAreKept();   // [iss-47] round 2, audit point 4
     void forceReannounceKeepsMinInterval();   // [iss-51]
+    void stateOfWays_data();   // [small-611]
+    void stateOfWays();
 };
 
 void TstBtTrackers::addresses()
@@ -415,6 +418,69 @@ void TstBtTrackers::forceReannounceKeepsMinInterval()
 
     // an unknown torrent: not this backend's
     QVERIFY(!announcer->announceNow(QStringLiteral("00112233445566778899aabbccddeeff00112233"), [](const mx::AnnounceResult &) {}));
+}
+
+// [small-611] the row of a tracker from its ways (one per listen socket: IPv4, IPv6, ...). Each letter is one way:
+// W works, A is being asked, U not asked yet, F failed (the tracker answered with an error or could not be reached),
+// S skipped by libtorrent (its socket cannot reach the tracker: "skipping tracker announce (unreachable)").
+// A skipped way does not win over one that is not asked yet or is being asked; only when every way failed or was
+// skipped the row says "failed", with a real failure's message before the skip's. A v1 torrent's v2 halves are
+// never asked and do not count.
+void TstBtTrackers::stateOfWays_data()
+{
+    QTest::addColumn<QString>("ways");
+    QTest::addColumn<bool>("v2");          // the torrent has a v2 info hash too (both halves are filled then)
+    QTest::addColumn<int>("state");
+    QTest::addColumn<QString>("message");  // a part of the message the row shows ("" = none)
+    const int unk = Tracker::Unknown, wai = Tracker::Waiting, wor = Tracker::Working, fai = Tracker::Failed;
+    QTest::newRow("skipped, other not asked yet") << "SU" << false << unk << "";
+    QTest::newRow("not asked yet, skipped") << "US" << false << unk << "";
+    QTest::newRow("skipped, other being asked") << "SA" << false << wai << "";
+    QTest::newRow("being asked, skipped") << "AS" << false << wai << "";
+    QTest::newRow("skipped, other works") << "SW" << false << wor << "";
+    QTest::newRow("works, skipped") << "WS" << false << wor << "";
+    QTest::newRow("only skipped") << "S" << false << fai << "unreachable";
+    QTest::newRow("every way skipped") << "SS" << false << fai << "unreachable";
+    QTest::newRow("skipped and failed") << "SF" << false << fai << "Sample tracker refused";
+    QTest::newRow("failed and skipped") << "FS" << false << fai << "Sample tracker refused";
+    QTest::newRow("failed, other not asked yet") << "FU" << false << fai << "Sample tracker refused";
+    QTest::newRow("failed, other being asked") << "FA" << false << wai << "";
+    QTest::newRow("failed, other works") << "FW" << false << wor << "";
+    QTest::newRow("nothing asked yet") << "UU" << false << unk << "";
+    QTest::newRow("no way yet") << "" << false << unk << "";
+    QTest::newRow("v2 torrent: skipped, other not asked yet") << "SU" << true << unk << "";
+    QTest::newRow("v2 torrent: only skipped") << "S" << true << fai << "unreachable";
+}
+
+void TstBtTrackers::stateOfWays()
+{
+    QFETCH(QString, ways);
+    QFETCH(bool, v2);
+    QFETCH(int, state);
+    QFETCH(QString, message);
+    lt::announce_entry ae(std::string("http://tracker.example.org/announce"));
+    for (const QChar c : ways) {
+        lt::announce_endpoint ep;
+        for (const lt::protocol_version v : {lt::protocol_version::V1, lt::protocol_version::V2}) {
+            if (v == lt::protocol_version::V2 && !v2) continue;   // as libtorrent leaves it for a v1 torrent: as made
+            lt::announce_infohash &ih = ep.info_hashes[v];
+            switch (c.toLatin1()) {
+            case 'W': ih.start_sent = true; break;
+            case 'A': ih.updating = true; break;
+            case 'F': ih.fails = 1; ih.message = "Sample tracker refused the announce"; break;
+            case 'S': ih.fails = 1; ih.last_error = lt::errors::announce_skipped; break;
+            default: break;   // U
+            }
+        }
+        ae.endpoints.push_back(ep);
+    }
+    lt::info_hash_t hashes(lt::sha1_hash("0123456789abcdefghij"));
+    if (v2) hashes.v2 = lt::sha256_hash("0123456789abcdefghij0123456789ab");
+    const Tracker t = bt::trackerOf(ae, hashes);
+    QCOMPARE(int(t.state), state);
+    if (message.isEmpty()) QVERIFY2(t.message.isEmpty(), qUtf8Printable(t.message));
+    else QVERIFY2(t.message.contains(message), qUtf8Printable(t.message));
+    QCOMPARE(t.url, QStringLiteral("http://tracker.example.org/announce"));
 }
 
 QTEST_GUILESS_MAIN(TstBtTrackers)

@@ -4,7 +4,7 @@
 // RemoveDownloadDialog: a download (or several) leaves the Transfers list: "Remove from the list,
 // keep the file" / "Remove from the list and delete the file" / Cancel (the default button), with
 // "Do not ask again". It names the file (or "these 5 downloads" with what they have on disk) and
-// says what deleting does: to the trash / Recycle Bin, or deleted for good where there is none.
+// says what deleting does: [del-611] deleted permanently, with the number of files and what they take.
 //
 // DeleteFilesDialog: Shared Files ▸ Delete File... / Delete Folder...: names the file, or the folder
 // with its number of files and their size, says that it leaves the share AND the disk; a shared
@@ -21,6 +21,7 @@
 #include "mx/types.h"
 
 class QCheckBox;
+class QLabel;
 class QPushButton;
 
 namespace mx::ui {
@@ -47,13 +48,18 @@ struct RemoveTexts {
     bool forGood = false;      // something would be deleted for good (no trash)
     qint64 bytes = 0;
 };
-RemoveTexts removeTexts(const QList<RemoveItem> &items);
+// [del-611] counting: what is on the disk is still being looked at (the question opens at once and fills in): no sizes,
+// the delete button off until then
+RemoveTexts removeTexts(const QList<RemoveItem> &items, bool counting = false);
 
 class RemoveDownloadDialog : public QDialog {
     Q_OBJECT
 public:
     enum Choice { Cancel = 0, Keep, Delete };
-    RemoveDownloadDialog(const QList<RemoveItem> &items, QWidget *parent = nullptr);
+    // [del-611] counting: opened before the look at the disk has ended; setItems() fills it in
+    RemoveDownloadDialog(const QList<RemoveItem> &items, QWidget *parent = nullptr, bool counting = false);
+    void setItems(const QList<RemoveItem> &items);   // [del-611] what the look at the disk found
+    bool counting() const { return m_counting; }
     Choice choice() const { return m_choice; }
     bool dontAskAgain() const;
     const RemoveTexts &texts() const { return m_texts; }
@@ -61,12 +67,21 @@ public:
     QPushButton *deleteButton() const { return m_delete; }
     QPushButton *cancelButton() const { return m_cancel; }
     QCheckBox *dontAskBox() const { return m_dont; }
-    // tests: instead of exec(); return the Choice (and tick the box through dontAskBox())
+    // tests: instead of exec(); return the Choice (and tick the box through dontAskBox()); [del-611] called once the
+    // dialog is filled in (it waits for setItems() up to 60 s)
     static std::function<int(RemoveDownloadDialog *)> s_execHook;
     Choice ask();   // exec() or the hook
 
+signals:
+    void filled();   // [del-611] setItems() has put in what is on the disk
+
 private:
+    void build();    // [del-611] the texts and their places (again after setItems())
     RemoveTexts m_texts;
+    bool m_counting = false;
+    int m_count = 0;
+    QLabel *m_icon = nullptr;
+    QList<WrapLabel *> m_labels;
     Choice m_choice = Cancel;
     QPushButton *m_keep = nullptr;
     QPushButton *m_delete = nullptr;

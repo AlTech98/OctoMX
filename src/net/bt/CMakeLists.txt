@@ -12,6 +12,7 @@ add_library(mxnet_bt STATIC
     bt_common.cpp
     bt_worker.h
     bt_trackers.cpp
+    bt_tracker_state.h   # [small-611]
     bt_worker.cpp
     bt_pacing.h
     bt_up_memory.h
@@ -20,6 +21,8 @@ add_library(mxnet_bt STATIC
     bt_i2p.cpp
     bt_rename.h
     bt_rename.cpp
+    bt_norow.cpp   # [seed-611]
+    bt_drop.cpp   # [frag-611]
     bt_probe.cpp   # [parent-files]
 )
 target_include_directories(mxnet_bt PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})

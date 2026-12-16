@@ -114,7 +114,7 @@ bool startProgram(const QString &exe, QStringList args, bool newLanguage = false
     p.setProcessEnvironment(env);
     qint64 pid = 0;
     const bool ok = p.startDetached(&pid);
-    qInfo("octomx: update: %s %s (pid %lld)", ok ? "started" : "could not start", qPrintable(userText(QDir::toNativeSeparators(exe))), pid);
+    qInfo("octomx: update: %s %s (pid %lld)", ok ? "started" : "could not start", qUtf8Printable(userText(QDir::toNativeSeparators(exe))), pid);
     if (startedPid)
         *startedPid = ok ? pid : 0;
     return ok;
@@ -380,7 +380,7 @@ void UpdateController::runCheck(Origin origin)
     if (!manual)
         m_mw->core()->settings()->setValue(updates::LastCheck, QDateTime::currentDateTimeUtc().toString(Qt::ISODate));
     qInfo("octomx: checking for updates (%s, mode %s)",
-          manual ? "manual" : origin == Origin::WhileRunning ? "while running" : "at start", qPrintable(mode()));
+          manual ? "manual" : origin == Origin::WhileRunning ? "while running" : "at start", qUtf8Printable(mode()));
     if (m_state == State::Idle)   // a download or a ready update keeps its state
         setState(State::Checking);
     m_checker->check();
@@ -439,14 +439,14 @@ void UpdateController::onResult(const UpdateChecker::Result &r)
         s->setValue(updates::LatestSeen, r.release.version);
     switch (r.outcome) {
     case UpdateChecker::Outcome::Newer: {
-        qInfo("octomx: update check: %s is available (this is %s)", qPrintable(r.release.tag), qPrintable(currentVersion()));
+        qInfo("octomx: update check: %s is available (this is %s)", qUtf8Printable(r.release.tag), qUtf8Printable(currentVersion()));
         const QString skip = s->s(updates::SkipVersion);
         if (!manual && !skip.isEmpty() && compareVersions(r.release.version, skip) == 0)
             break;
         // [pkg-1] installed by a system package: every mode only tells, the package manager installs it
         if (const mx::upd::Layout lay = layout(); lay.systemPackage.installed) {
             qInfo("octomx: update: %s is available; installed by a system package (%s), the package manager installs it",
-                  qPrintable(r.release.tag), qPrintable(lay.systemPackage.manager));
+                  qUtf8Printable(r.release.tag), qUtf8Printable(lay.systemPackage.manager));
             offer(r.release, Kind::Notify, coreText(lay.why));   // [pkg-1c] translated, the values as written
             break;
         }
@@ -469,27 +469,27 @@ void UpdateController::onResult(const UpdateChecker::Result &r)
             offer(r.release, Kind::Ask);
         else {
             if (md != QLatin1String("notify"))
-                qInfo("octomx: update: no automatic install of %s: %s", qPrintable(r.release.tag), qPrintable(userPathsIn(why)));
+                qInfo("octomx: update: no automatic install of %s: %s", qUtf8Printable(r.release.tag), qUtf8Printable(userPathsIn(why)));
             offer(r.release, Kind::Notify, md == QLatin1String("notify") ? QString() : why);
         }
         break;
     }
     case UpdateChecker::Outcome::UpToDate:
     case UpdateChecker::Outcome::NotOffered:
-        qInfo("octomx: update check: up to date (%s, latest release %s%s)", qPrintable(currentVersion()), qPrintable(r.release.tag),
+        qInfo("octomx: update check: up to date (%s, latest release %s%s)", qUtf8Printable(currentVersion()), qUtf8Printable(r.release.tag),
               r.outcome == UpdateChecker::Outcome::NotOffered ? ", a pre-release or draft, not offered" : "");
         if (manual)
             message(tr("You have the latest version (OctoMX %1).").arg(cur));
         break;
     case UpdateChecker::Outcome::Older:
-        qInfo("octomx: update check: this build (%s) is newer than the latest release %s", qPrintable(currentVersion()),
-              qPrintable(r.release.tag));
+        qInfo("octomx: update check: this build (%s) is newer than the latest release %s", qUtf8Printable(currentVersion()),
+              qUtf8Printable(r.release.tag));
         if (manual)
             message(tr("You have the latest version (OctoMX %1). The latest published release is %2.")
                         .arg(cur, displayVersion(r.release.version)));
         break;
     case UpdateChecker::Outcome::Failed:
-        qInfo("octomx: update check failed: %s (HTTP %d)", qPrintable(r.error), r.httpStatus);
+        qInfo("octomx: update check failed: %s (HTTP %d)", qUtf8Printable(r.error), r.httpStatus);
         if (manual)
             message(tr("OctoMX could not check for updates.\n\n%1").arg(coreText(r.error)), true);
         break;
@@ -541,7 +541,7 @@ void UpdateController::startUpdate(const ReleaseInfo &r, bool quiet)
                 m_progressText->setText(tr("%1 of %2 KB").arg(QLocale().toString(done / 1024)).arg(QLocale().toString(total / 1024)));
         });
     }
-    qInfo("octomx: update: downloading %s (%s)", qPrintable(r.tag), quiet ? "in the background" : "Update Now");
+    qInfo("octomx: update: downloading %s (%s)", qUtf8Printable(r.tag), quiet ? "in the background" : "Update Now");
     if (!quiet)
         showProgressBox();
     m_download->start(r, mx::upd::platformTag());
@@ -564,8 +564,11 @@ void UpdateController::onDownloaded(const ReleaseInfo &r, bool ok, const QString
         mx::upd::Manifest manifest;
     };
     auto res = std::make_shared<Prep>();
-    QThread *t = QThread::create([res, stage, archive, version = r.version] {
-        QDir(stage).removeRecursively();
+    QThread *t = QThread::create([res, stage, archive, version = r.version, prog = l.programDir] {
+        // [del-611] the update's own folder: noted before it is made, deleted by the safe walk (never through a junction)
+        const QString stageName = QFileInfo(stage).fileName();
+        mx::upd::removeUpdateDir(prog, stageName);
+        mx::upd::noteUpdateDir(prog, stageName);
         QString err;
         if (!mx::upd::unpackArchive(archive, stage, &err)) {
             res->error = QObject::tr("The package could not be unpacked: %1").arg(err);
@@ -575,7 +578,7 @@ void UpdateController::onDownloaded(const ReleaseInfo &r, bool ok, const QString
             res->ok = true;
             return;
         }
-        QDir(stage).removeRecursively();
+        mx::upd::removeUpdateDir(prog, stageName);
     });
     QPointer<UpdateController> self(this);
     connect(t, &QThread::finished, t, &QObject::deleteLater);
@@ -603,8 +606,8 @@ void UpdateController::onPrepared(const ReleaseInfo &r, bool ok, const QString &
     g_pending.plan.toVersion = r.version;
     g_pending.plan.oldManifest = l.manifest;
     g_pending.plan.newManifest = m;
-    qInfo("octomx: update: OctoMX %s is ready to install (%d files staged in %s)", qPrintable(r.version), int(m.files.size()),
-          qPrintable(userText(QDir::toNativeSeparators(stageTop))));
+    qInfo("octomx: update: OctoMX %s is ready to install (%d files staged in %s)", qUtf8Printable(r.version), int(m.files.size()),
+          qUtf8Printable(userText(QDir::toNativeSeparators(stageTop))));
     setState(State::Ready);
     if (m_dialog && m_dialog->objectName() == QLatin1String("updateProgressBox"))
         m_dialog->close();
@@ -615,7 +618,7 @@ void UpdateController::onPrepared(const ReleaseInfo &r, bool ok, const QString &
 void UpdateController::failed(const ReleaseInfo &r, const QString &error, bool quiet)
 {
     Q_UNUSED(quiet);
-    qInfo("octomx: update: no automatic install of %s: %s", qPrintable(r.tag), qPrintable(userPathsIn(error)));
+    qInfo("octomx: update: no automatic install of %s: %s", qUtf8Printable(r.tag), qUtf8Printable(userPathsIn(error)));
     setState(State::Idle);
     if (m_dialog && m_dialog->objectName() == QLatin1String("updateProgressBox"))
         m_dialog->close();
@@ -699,17 +702,17 @@ void UpdateController::answerReady(int a)
     if (!g_pending.valid)
         return;
     if (a == RestartNow) {
-        qInfo("octomx: update: Restart Now (OctoMX %s)", qPrintable(g_pending.version));
+        qInfo("octomx: update: Restart Now (OctoMX %s)", qUtf8Printable(g_pending.version));
         g_pending.restart = true;
         requestQuit();
     } else if (a == SkipVersion) {
-        qInfo("octomx: update: OctoMX %s skipped, the staged files are removed", qPrintable(g_pending.version));
+        qInfo("octomx: update: OctoMX %s skipped, the staged files are removed", qUtf8Printable(g_pending.version));
         m_mw->core()->settings()->setValue(updates::SkipVersion, g_pending.version);
-        QDir(mx::upd::stageDirFor(g_pending.plan.programDir, g_pending.version)).removeRecursively();
+        mx::upd::removeUpdateDir(g_pending.plan.programDir, QFileInfo(mx::upd::stageDirFor(g_pending.plan.programDir, g_pending.version)).fileName());   // [del-611]
         g_pending.valid = false;
         setState(State::Idle);
     } else {   // Later (also: the box closed without an answer)
-        qInfo("octomx: update: OctoMX %s is installed when OctoMX closes", qPrintable(g_pending.version));
+        qInfo("octomx: update: OctoMX %s is installed when OctoMX closes", qUtf8Printable(g_pending.version));
         if (m_balloonShownFor != g_pending.version) {
             m_balloonShownFor = g_pending.version;
             balloon(tr("OctoMX %1 will be installed when you close OctoMX.").arg(displayVersion(g_pending.version)));
@@ -1007,7 +1010,7 @@ void UpdateController::openPage(const QString &url)
         return;
     }
     if (qEnvironmentVariableIsSet("MX_LAUNCH_LOG") || qEnvironmentVariableIsSet("MX_OS_ROOT")) {   // scripted runs record instead
-        qInfo("octomx: would open %s", qPrintable(url));
+        qInfo("octomx: would open %s", qUtf8Printable(url));
         return;
     }
     QDesktopServices::openUrl(QUrl(url));
@@ -1016,7 +1019,7 @@ void UpdateController::openPage(const QString &url)
 void UpdateController::balloon(const QString &text)
 {
     shownText(text, "tray message");   // [iss-10]
-    qInfo("octomx: update: %s", qPrintable(text));
+    qInfo("octomx: update: %s", qUtf8Printable(text));
     if (s_balloonHook) {
         s_balloonHook(text);
         return;
@@ -1105,14 +1108,14 @@ bool UpdateController::waitForPreviousProcess()
                     : QStringLiteral("the previous OctoMX (pid %1) is still running after %2 s: not starting a second one")
                           .arg(pid).arg(t.elapsed() / 1000);
     if (!gone)
-        qWarning("octomx: update: %s", qPrintable(g_waited));
+        qWarning("octomx: update: %s", qUtf8Printable(g_waited));
     return gone;
 }
 
 bool UpdateController::startupRecovery()
 {
     if (!g_waited.isEmpty())
-        qInfo("octomx: update: %s", qPrintable(g_waited));
+        qInfo("octomx: update: %s", qUtf8Printable(g_waited));
     const QString prog = mx::upd::programDirOf(QCoreApplication::applicationDirPath());
     if (prog.isEmpty() || mx::upd::systemPackageOf(prog).installed)   // [pkg-1] the package manager's folder
         return false;
@@ -1123,28 +1126,28 @@ bool UpdateController::startupRecovery()
     case mx::upd::Recovery::Nothing:
         return false;
     case mx::upd::Recovery::Busy:
-        qInfo("octomx: update: another OctoMX is updating %s", qPrintable(userText(QDir::toNativeSeparators(prog))));
+        qInfo("octomx: update: another OctoMX is updating %s", qUtf8Printable(userText(QDir::toNativeSeparators(prog))));
         return false;
     case mx::upd::Recovery::Cleaned:
     case mx::upd::Recovery::Finished:
         if (!rec.to.isEmpty())
-            qInfo("octomx: update: OctoMX %s replaced %s in %s (%s), old files removed", qPrintable(rec.to), qPrintable(rec.from),
-                  qPrintable(userText(QDir::toNativeSeparators(prog))), rec.what == mx::upd::Recovery::Finished ? "finished at this start" : "done");
+            qInfo("octomx: update: OctoMX %s replaced %s in %s (%s), old files removed", qUtf8Printable(rec.to), qUtf8Printable(rec.from),
+                  qUtf8Printable(userText(QDir::toNativeSeparators(prog))), rec.what == mx::upd::Recovery::Finished ? "finished at this start" : "done");
         else
-            qInfo("octomx: update: removed leftover update folders in %s", qPrintable(userText(QDir::toNativeSeparators(prog))));
+            qInfo("octomx: update: removed leftover update folders in %s", qUtf8Printable(userText(QDir::toNativeSeparators(prog))));
         if (!rec.to.isEmpty() && compareVersions(rec.to, cur) == 0) {
             g_updatedFrom = rec.from;
             g_updatedTo = rec.to;
         }
         break;
     case mx::upd::Recovery::RolledBack:
-        qWarning("octomx: update: the interrupted update to %s was undone (%s)", qPrintable(rec.to), qPrintable(userPathsIn(rec.error)));
+        qWarning("octomx: update: the interrupted update to %s was undone (%s)", qUtf8Printable(rec.to), qUtf8Printable(userPathsIn(rec.error)));
         g_recoveryNote = QObject::tr("The update to OctoMX %1 could not be finished and was undone. OctoMX %2 is installed.\n\n"
                                      "OctoMX offers the update again at the next check.")
                              .arg(displayVersion(rec.to), displayVersion(rec.from));
         break;
     case mx::upd::Recovery::Failed:
-        qWarning("octomx: update: the interrupted update to %s could not be finished: %s", qPrintable(rec.to), qPrintable(userPathsIn(rec.error)));
+        qWarning("octomx: update: the interrupted update to %s could not be finished: %s", qUtf8Printable(rec.to), qUtf8Printable(userPathsIn(rec.error)));
         return false;
     }
     if (rec.moved > 0 && !qEnvironmentVariableIsSet("MX_UPDATE_RECOVERED")) {
@@ -1249,9 +1252,9 @@ bool UpdateController::finishOnExit()
     if (!QThreadPool::globalInstance()->waitForDone(120000))
         err = QStringLiteral("a task of the old version did not end");
     else
-        qInfo("octomx: update: installing OctoMX %s into %s", qPrintable(p.version), qPrintable(userText(QDir::toNativeSeparators(p.plan.programDir))));
+        qInfo("octomx: update: installing OctoMX %s into %s", qUtf8Printable(p.version), qUtf8Printable(userText(QDir::toNativeSeparators(p.plan.programDir))));
     if (!err.isEmpty() || !mx::upd::swapInstall(p.plan, &err)) {
-        qWarning("octomx: update: OctoMX %s was not installed: %s", qPrintable(p.version), qPrintable(userPathsIn(err)));
+        qWarning("octomx: update: OctoMX %s was not installed: %s", qUtf8Printable(p.version), qUtf8Printable(userPathsIn(err)));
         const QString text = QObject::tr("OctoMX %1 could not be installed: %2").arg(displayVersion(p.version), err);
         if (s_messageHook) {
             s_messageHook(text);
@@ -1263,8 +1266,8 @@ bool UpdateController::finishOnExit()
         }
         return false;
     }
-    qInfo("octomx: update: OctoMX %s installed (old files in .old-%s, removed at the next start)", qPrintable(p.version),
-          qPrintable(p.plan.fromVersion));
+    qInfo("octomx: update: OctoMX %s installed (old files in .old-%s, removed at the next start)", qUtf8Printable(p.version),
+          qUtf8Printable(p.plan.fromVersion));
     if (!p.restart)
         return false;
     const mx::upd::Layout l = layout();

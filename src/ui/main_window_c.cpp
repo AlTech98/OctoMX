@@ -30,6 +30,7 @@
 
 #include "mx/services.h"
 #include "mx/settings_keys.h"
+#include "ui/kit/quit_guard.h"
 #include "ui/dialogs/close_prompt.h"
 #include "ui/file_choice.h"
 #include "ui/dialogs/settings_binding.h"
@@ -207,7 +208,7 @@ void MainWindow::openSettings(const QString &settingsPage)
         });
     }
     if (!settingsPage.isEmpty() && !dlg->showPage(settingsPage))
-        qWarning("openSettings: unknown settings page '%s'", qPrintable(settingsPage));
+        qWarning("openSettings: unknown settings page '%s'", qUtf8Printable(settingsPage));
     // [ui-h] ui/settingsPage: a plain Settings click opens the page that was open last time
     if (settingsPage.isEmpty() && fresh) {
         const QString last = m_core->settings()->s(keys::ui::SettingsPage);
@@ -541,6 +542,8 @@ void TrayController::hideToTray()
 
 void TrayController::restore()
 {
+    if (quit::begun())   // [freeze-611] the quit has begun: no window comes back
+        return;
     const bool wasHidden = m_hidden || !m_mw->isVisible() || m_mw->isMinimized();
     m_hidden = false;
     if (m_wasMaximized)

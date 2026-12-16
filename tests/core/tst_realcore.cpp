@@ -6,8 +6,10 @@
 #include "core/library.h"
 #include "core/log.h"
 #include "core/rate_limiter.h"
+#include "core/engine/engine.h"
 #include "core/real_core.h"
 #include "fake_plugin.h"
+#include "mx/library_seeds.h"
 #include "mx/settings_keys.h"
 
 #include <QtCore/QElapsedTimer>
@@ -20,6 +22,13 @@ using mx::test::FakeChatPlugin;
 using mx::test::FakePlugin;
 
 namespace {
+// [net-611] a network that names the torrents of shared files (as the OctoMX network does)
+class SeedSinkPlugin : public FakePlugin, public LibrarySeedsSink {
+public:
+    using FakePlugin::FakePlugin;
+    QHash<QString, QByteArray> seeds;
+    void setLibrarySeeds(const QHash<QString, QByteArray> &s) override { seeds = s; }
+};
 const char *kMagnet = "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567&dn=Big%20Buck%20Bunny.mkv&xl=276134947"
                       "&tr=udp%3A%2F%2Ftracker.example%3A80";
 }
@@ -64,6 +73,7 @@ private slots:
         installLogHandler(m_profile, 64 * 1024, 2, false, 0);
         qCInfo(lcCore) << "hello log";
         for (int i = 0; i < 2000; ++i) qCDebug(lcCore) << "filler line to force rotation" << i;
+        flushLog();   // [freeze-611] the log's thread writes them
         QVERIFY(QFile::exists(m_profile + QStringLiteral("/logs/octomx.log")));
         QVERIFY(QFile::exists(m_profile + QStringLiteral("/logs/octomx.1.log")));   // rotated
         QCOMPARE(logFilePath(), m_profile + QStringLiteral("/logs/octomx.log"));
@@ -245,6 +255,33 @@ private slots:
         QCOMPARE(core->bandwidth()->allTimeDownloaded(), 123456);
         // the overlay plugin is connected → favourite room auto-joined
         QTRY_COMPARE_WITH_TIMEOUT(ov->joinCalls, QStringList{QStringLiteral("Lobby")}, 30000);   // [flaky-1] was 2 s
+        shutdownAndDelete(core);
+    }
+
+    // [net-611] G5: the torrents of the shared files seeded as torrents, told to each network without the files whose
+    // folder is switched off for it
+    void librarySeedsFollowTheFolders()
+    {
+        QTemporaryDir other;
+        const QString share = QDir::cleanPath(other.filePath(QStringLiteral("share")));
+        const QString onFile = share + QStringLiteral("/open/finch-notes.bin"), offFile = share + QStringLiteral("/quiet/finch-song.bin");
+        for (const QString &f : {onFile, offFile}) {
+            QDir().mkpath(QFileInfo(f).absolutePath());
+            QFile w(f);
+            QVERIFY(w.open(QIODevice::WriteOnly));
+            w.write(QByteArray(4000, f == onFile ? 'o' : 'q'));
+        }
+        auto *ov = new SeedSinkPlugin(Net::Overlay, NetworkPlugin::CanSearch | NetworkPlugin::CanServe);
+        auto *gn = new SeedSinkPlugin(Net::Gnutella, NetworkPlugin::CanSearch | NetworkPlugin::CanServe);
+        auto *core = static_cast<RealCore *>(createRealCore(other.filePath(QStringLiteral("p")), {ov, gn}));
+        core->start();
+        core->library()->addFolder(share);
+        QVERIFY(core->libraryImpl()->waitIdle(30000));
+        core->libraryImpl()->setFolderNet({share + QStringLiteral("/quiet")}, Net::Overlay, false);
+        const QHash<QString, QByteArray> seeds{{onFile, QByteArray(20, '\x11')}, {offFile, QByteArray(20, '\x22')}};
+        emit core->engine()->librarySeedsChanged(seeds);
+        QCOMPARE(gn->seeds, seeds);
+        QCOMPARE(ov->seeds, (QHash<QString, QByteArray>{{onFile, QByteArray(20, '\x11')}}));
         shutdownAndDelete(core);
     }
 

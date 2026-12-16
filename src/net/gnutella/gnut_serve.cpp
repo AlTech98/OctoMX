@@ -315,7 +315,7 @@ void GnutellaPlugin::dropUnshared()
         if (s->file().path.isEmpty() && s->file().hashes.sha1.isEmpty()) continue;
         if (!stillShared(s->file().hashes.sha1, s->file().path)) {
             log(QStringLiteral("upload of %1 stopped: no longer shared").arg(userText(s->file().name)));
-            s->stopNotShared();
+            s->stopNotShared(m_ctx.library && m_ctx.library->offHere(s->file().hashes));   // [net-611] or its folder is off here
         }
     }
     bool changed = false;
@@ -324,7 +324,10 @@ void GnutellaPlugin::dropUnshared()
         const bool kept = id.size() == 20 ? stillShared(id, QString()) : paths.contains(QString::fromUtf8(id));
         if (kept) continue;
         const QueueEntry e = m_uploadQueue.takeAt(i);
-        if (e.session && e.session->uploadId() == e.uploadId) e.session->stopNotShared();
+        mx::FileHashes asked;   // [net-611] what it waited for: shared still, only its folder is off for Gnutella?
+        if (id.size() == 20) asked.sha1 = id;
+        if (e.session && e.session->uploadId() == e.uploadId)
+            e.session->stopNotShared(m_ctx.library && !asked.isEmpty() && m_ctx.library->offHere(asked));
         else if (!e.uploadId.isEmpty()) reportUploadFinished(e.uploadId);
         changed = true;
     }

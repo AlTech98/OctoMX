@@ -122,8 +122,14 @@ void OverlayPlugin::useShared(const QList<SharedFile> &files)
             if (f.size == s->size && (f.path == s->path || f.hashes.matches(s->hashes))) { kept = true; break; }
         if (!kept) gone << s;
     }
-    for (UploadSession *s : std::as_const(gone))
-        closeUpload(s, QStringLiteral("unshared"), true, TransferState::Error, MX_TT("Stopped: the file is no longer shared"));
+    for (UploadSession *s : std::as_const(gone)) {
+        // [net-611] still shared, only its folder is switched off for the OctoMX network
+        if (m_ctx.library && m_ctx.library->offHere(s->hashes))
+            closeUpload(s, QStringLiteral("folder switched off"), true, TransferState::Error,
+                        MX_TT("Stopped: its folder is switched off for this network"));
+        else
+            closeUpload(s, QStringLiteral("unshared"), true, TransferState::Error, MX_TT("Stopped: the file is no longer shared"));
+    }
     if (m_running && before != m_shared.size() && nowMs() - m_lastPresenceMs > 5000) announcePresence();
 }
 
@@ -581,6 +587,7 @@ void OverlayPlugin::sendHeldHashLinks()
     for (int i = 0; i < 8 && !m_hlHeld.isEmpty(); ++i) {
         const HashLink l = m_hlHeld.takeFirst();
         m_hlHeldKeys.remove(l.h.btih + l.h.ed2k + l.h.sha1);
+        if (m_ctx.library && m_ctx.library->offHere(l.h)) continue;   // [net-611] G5: its folder was switched off since
         sendHashLink(l.h, l.size, l.name);
         ++m_hlHeldSent;
     }

@@ -326,8 +326,8 @@ bool uieVerbs(MainWindow *mw, const QString &verb, const QString &rest, const QS
             for (const TransferInfo &x : mw->core()->transfers()->downloads())
                 if (x.name.contains(want, Qt::CaseInsensitive) &&
                     (x.state == TransferState::Completed || x.state == TransferState::Seeding)) {
-                    qInfo("wait-download: %s complete after %lld s (%s)", qPrintable(userText(x.name)), clock->elapsed() / 1000,
-                          qPrintable(userText(x.savePath)));
+                    qInfo("wait-download: %s complete after %lld s (%s)", qUtf8Printable(userText(x.name)), clock->elapsed() / 1000,
+                          qUtf8Printable(userText(x.savePath)));
                     return true;
                 }
             return false;
@@ -335,7 +335,7 @@ bool uieVerbs(MainWindow *mw, const QString &verb, const QString &rest, const QS
         return true;
     }
     if (verb == QLatin1String("notice")) {
-        qInfo("notice: %s", qPrintable(mw->notice()));
+        qInfo("notice: %s", qUtf8Printable(mw->notice()));
         return true;
     }
     // [qa-2] report-windows: every visible top-level with its frame and the screen's work area;
@@ -346,7 +346,7 @@ bool uieVerbs(MainWindow *mw, const QString &verb, const QString &rest, const QS
                 continue;
             const QRect f = w->frameGeometry();
             const QRect avail = w->screen() ? w->screen()->availableGeometry() : QRect();
-            qInfo("window %s (%s) frame %d,%d %dx%d client %dx%d screen %dx%d%s", qPrintable(w->objectName()),
+            qInfo("window %s (%s) frame %d,%d %dx%d client %dx%d screen %dx%d%s", qUtf8Printable(w->objectName()),
                   w->metaObject()->className(), f.x(), f.y(), f.width(), f.height(), w->width(), w->height(), avail.width(),
                   avail.height(), avail.contains(f) ? "" : " OUTSIDE");
         }
@@ -408,7 +408,7 @@ bool uieVerbs(MainWindow *mw, const QString &verb, const QString &rest, const QS
                                     QString::number(p->width()), QString::number(p->height()));
                 if (!what.isEmpty()) {
                     ++n;
-                    qInfo("clipped [%s] %s: %s", qPrintable(top->objectName()), qPrintable(name), qPrintable(what));
+                    qInfo("clipped [%s] %s: %s", qUtf8Printable(top->objectName()), qUtf8Printable(name), qUtf8Printable(what));
                 }
             }
         }

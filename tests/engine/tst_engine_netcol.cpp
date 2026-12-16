@@ -162,6 +162,15 @@ void TstEngineNetCol::finishedRows()
     QTRY_COMPARE_WITH_TIMEOUT(env.info(id).networks, (QList<Net>{Net::ED2K, Net::Kad}), 8000);
     gnut->start();
     QTRY_COMPARE_WITH_TIMEOUT(env.info(id).networks, (QList<Net>{Net::ED2K, Net::Kad, Net::Gnutella}), 8000);
+    // [net-611] Gnutella switched off for its folder in Shared Files, then on again; eD2k and Kad together
+    const QString folder = QFileInfo(path).absolutePath();
+    env.library->setFolderNet({folder}, Net::Gnutella, false);
+    QTRY_COMPARE_WITH_TIMEOUT(env.info(id).networks, (QList<Net>{Net::ED2K, Net::Kad}), 8000);
+    env.library->setFolderNet({folder}, Net::Gnutella, true);
+    env.library->setFolderNet({folder}, Net::Kad, false);
+    QTRY_COMPARE_WITH_TIMEOUT(env.info(id).networks, (QList<Net>{Net::Gnutella}), 8000);
+    env.library->setFolderNet({folder}, Net::ED2K, true);
+    QTRY_COMPARE_WITH_TIMEOUT(env.info(id).networks, (QList<Net>{Net::ED2K, Net::Kad, Net::Gnutella}), 8000);
 
     env.library->unshareFile(path);   // out of Shared Files: offered nowhere
     QTRY_VERIFY_WITH_TIMEOUT(env.info(id).networks.isEmpty(), 15000);

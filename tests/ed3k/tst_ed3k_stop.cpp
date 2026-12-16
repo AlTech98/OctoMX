@@ -58,9 +58,10 @@ bool storeWithAlso(int type, const QByteArray &body)
 }
 
 struct Spread {                                                // Publisher::s_startSpread for one test
-    qint64 was = Publisher::s_startSpread;
-    explicit Spread(qint64 ms) { Publisher::s_startSpread = ms; }
-    ~Spread() { Publisher::s_startSpread = was; }
+    qint64 was = Publisher::s_startSpread, wasEach = Publisher::s_spreadEach;
+    // [small-611] the whole window for one file too (a file spreads over 20 s otherwise)
+    explicit Spread(qint64 ms) { Publisher::s_startSpread = Publisher::s_spreadEach = ms; }
+    ~Spread() { Publisher::s_startSpread = was; Publisher::s_spreadEach = wasEach; }
 };
 
 } // namespace

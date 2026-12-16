@@ -39,6 +39,7 @@
 #   a green macOS run measures them: ed3k_router and ed3k_queue their arm64 times in run 49176835941 (254 and 393 s)
 #   times 1.07 (x86_64 ran the 6.01 tests 1.14 times as long as arm64); the others their Linux durations times 1.66
 #   (ed3k_router's ratio of arm64 to Linux, the larger of the two measured). [hot-603] ed3k_stop likewise: 35 s on Linux.
+#   [small-611] ed3k_publish likewise: 229 s on Linux beside other builds and tests (part 1, the shortest; 127.0.0.1 only).
 #   soulseek_review is pinned to part 1 (the loopback addresses); soulseek_engine is pinned to another part, so
 #   that the two longest Soulseek tests do not start together (review's hK, 500 answers in 0.5 s, once got 390
 #   of 500 on x86_64 while both ran, and passed on the second try)
@@ -58,6 +59,7 @@ ed3k_router	1	272	pin
 i2p_privacy	1	228
 engine_engine_rename_review2	1	185
 ed3k_network	1	178	pin
+ed3k_publish	1	380
 engine_crash_kill_whole	1	172
 soulseek_review	1	169	pin
 engine_crash_kill_tth	1	142
@@ -122,15 +124,18 @@ ui_tst_second_app	1	0
 ui_tst_update_bridge	1	0
 # ---- part 2: about 27 min
 ed2k_publish	2	573
+engine_engine_delete_wait	2	493
 engine_engine_delete	2	327
 soulseek_engine	2	310	pin
 ed3k_core	2	282
+bt_drop	2	655
 engine_engine_seedpause	2	191
 i2p_bt	2	183
 engine_engine	2	136
 netpolicy_settings_p2p	2	131
 engine_engine_bt	2	117
 engine_set1_engine	2	111
+stream_stream_rowless	2	100
 netpolicy_settings	2	97
 bt_limits	2	96
 ui_tst_lang_values	2	90
@@ -143,6 +148,7 @@ core_parent_files_core	2	50
 overlay_tst_overlay_transfer	2	49
 engine_crash_cut_whole	2	44
 core_publish_view	2	43
+ui_tst_quit_ui	2	43
 gnutella_share	2	42
 engine_engine_verify_net	2	41
 engine_engine_sources	2	39
@@ -158,11 +164,14 @@ ui_langfit_it_125	2	22
 engine_crash_slowquit_whole	2	21
 engine_crash_quit_merged	2	19
 engine_engine_rename	2	18
+core_folder_nets	2	17
 engine_crash_closenow_tth	2	16
 engine_crash_term_ed2k	2	16
 gnutella_glue3	2	15
 engine_crash_quit_ed2k	2	15
 ed2k_share	2	15
+core_disk_writer	2	13
+stream_stream_clean	2	12
 engine_engine_netcol	2	11
 engine_crash_closenow_torrent	2	11
 engine_crash_slowquit_torrent	2	10
@@ -192,6 +201,7 @@ ui_tst_pkg_texts	2	0
 bt_pacing	2	0
 core_upload_rows	2	0
 # ---- part 3: about 27 min
+bt_seed	3	1062
 engine_engine_widen	3	517
 ed3k_queue	3	420
 ed3k_sources	3	315
@@ -257,6 +267,7 @@ ui_tst_perf	3	2
 ui_tst_conntest	3	2
 ui_tst_iss13_wizard	3	2
 ui_tst_pubview	3	2
+core_file_fate	3	2
 ui_tst_qa1_fidelity	3	1
 ui_tst_trk1	3	1
 ui_tst_problem_report	3	1
@@ -268,8 +279,13 @@ site_check_versions	3	0
 core_mac_core	3	0
 mxversion_matches_cmake	3	0
 # ---- part 4: about 27 min, offscreen+cocoa+live
+engine_engine_widen_files	4	720
 engine_engine_askfiles	4	269
+bt_frag_origin	4	163
 engine_engine_winpaths	4	111
+bt_folder_off	4	76
+netpolicy_folder_off	4	76
+engine_engine_rowless	4	76
 ui_tst_iss1_uploads	4	68
 engine_crash_lie_torrent	4	68
 engine_engine_btlink	4	66
@@ -279,6 +295,7 @@ soulseek_share	4	54
 engine_crash_cut_torrent	4	50
 ed2k_glue3	4	44
 engine_crash_lie_ed2k	4	43
+core_profile_sweep	4	40
 engine_crash_cut_ed2k	4	37
 engine_engine_merge	4	37
 ui_tst_ver1	4	30
@@ -303,6 +320,8 @@ engine_crash_slowquit_merged	4	11
 ui_tst_restart	4	9
 engine_engine_folder	4	8
 bt_dht	4	8
+bt_record	4	15
+core_profile_clock	4	15
 core_memory_watch	4	7
 core_glue2	4	6
 engine_engine_i2p	4	6
@@ -316,6 +335,8 @@ ui_tst_iss15	4	2
 ui_tst_bundle1	4	2
 ui_tst_logo	4	2
 ui_tst_fwui	4	2
+ed3k_sweep	4	2
+core_safe_tree	4	2
 ui_tst_iss12	4	1
 ui_tst_uig_lang	4	1
 ui_tst_settings_registry	4	1

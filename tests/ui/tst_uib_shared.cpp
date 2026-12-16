@@ -7,12 +7,15 @@
 #include <QtTest/QSignalSpy>
 #include <QtWidgets/QAbstractButton>
 #include <QtWidgets/QHeaderView>
+#include <QtWidgets/QMenu>
+#include <QtWidgets/QMessageBox>
 
 #include "mx/settings_keys.h"
 #include "uib_helpers.h"
 #include "ui/kit/list_view.h"
 #include "ui/models/roles.h"
 #include "ui/models/shared_model.h"
+#include "ui/pages/shared_nets.h"
 #include "ui/pages/shared_page.h"
 
 using namespace mx;
@@ -200,13 +203,77 @@ private slots:
             texts << (a->isSeparator() ? QStringLiteral("-") : a->text());
         // the 3.53 entries, then [ui-j] Delete Folder... (UI_SPEC 8.11)
         // [pubview] Where Is This Shared? after Open Folder
+        // [net-611] Networks after it
         QCOMPARE(texts, (QStringList{QStringLiteral("Expand"), QStringLiteral("-"), QStringLiteral("Open Folder"),
-                                     QStringLiteral("Where Is This Shared?"), QStringLiteral("-"),
+                                     QStringLiteral("Where Is This Shared?"), QStringLiteral("Networks"), QStringLiteral("-"),
                                      QStringLiteral("Un-share Folder"), QStringLiteral("Delete Folder...")}));
         QCOMPARE(m->defaultAction()->text(), QStringLiteral("Expand"));
         uib::menuAction(m, QStringLiteral("Expand"))->trigger();
         uib::closeMenus();
         QVERIFY(p->list()->isExpanded(vi));
+    }
+
+    // [net-611] a folder's Networks sub menu: one box per network that is on (eD2k and Kad one), unticking one switches
+    // it off for the folder (the Path column says so, its tip says where it was set), ticking it again undoes it; the
+    // question before a shared folder with choices leaves Shared Files ("No" keeps it), none for one without
+    void folderNetworksMenu()
+    {
+        SharedPage *p = page();
+        LibraryService *lib = m_app.core->library();
+        const QModelIndex vi = p->list()->model()->index(1, 0);   // a folder of the demo's shared folder
+        const QString key = p->model()->folderKey(p->list()->mapToSource(vi));
+        QVERIFY(!key.isEmpty());
+        auto box = [&](const QString &name) -> QAction * {
+            p->showContextMenu(vi, p->list()->viewport()->mapToGlobal(QPoint(40, 8)));
+            QMenu *m = uib::openMenu();
+            QAction *nets = m ? m->findChild<QAction *>(QStringLiteral("actFolderNets")) : nullptr;
+            if (!nets || !nets->menu())
+                return nullptr;
+            QStringList texts;
+            for (QAction *a : nets->menu()->actions())
+                texts << a->text();
+            if (!texts.contains(QStringLiteral("eD2k and Kad")) || texts.contains(QStringLiteral("Kad")))
+                return nullptr;
+            return uib::menuAction(nets->menu(), name);
+        };
+        QAction *g = box(QStringLiteral("Gnutella"));
+        QVERIFY(g);
+        QVERIFY(g->isChecked());
+        QVERIFY2(g->toolTip().simplified().contains(QStringLiteral("but cannot get them")), qPrintable(g->toolTip()));   // (wrapped)
+        g->trigger();
+        uib::closeMenus();
+        QVERIFY(lib->folderNets().offAt(QDir::fromNativeSeparators(key)) & FolderNets::bit(Net::Gnutella));
+        QTRY_VERIFY(vi.data().toString().endsWith(QStringLiteral("(not on Gnutella)")));
+        QVERIFY(vi.data(Qt::ToolTipRole).toString().contains(QStringLiteral("Not offered on Gnutella (set for this folder).")));
+        g = box(QStringLiteral("Gnutella"));
+        QVERIFY(g);
+        QVERIFY(!g->isChecked());
+        // the folder's shared folder leaves: asked, "No" keeps it
+        QString asked;
+        SharedNets::s_askHook = [&asked](QMessageBox &b) {
+            asked = b.text();
+            return false;
+        };
+        QString root;
+        for (const SharedFolder &f : lib->folders())
+            if (key.startsWith(shared::dirKey(f.path)))
+                root = shared::dirKey(f.path);
+        QVERIFY(!root.isEmpty());
+        QVERIFY(!SharedNets::confirmLeaving(p, lib, {root}));
+        QVERIFY(asked.contains(QStringLiteral("forgotten")));
+        asked.clear();
+        QString plain;   // a shared folder with nothing chosen in it: not asked
+        for (const SharedFolder &f : lib->folders())
+            if (!lib->forgetsWithFolder(f.path))
+                plain = shared::dirKey(f.path);
+        QVERIFY(!plain.isEmpty());
+        QVERIFY(SharedNets::confirmLeaving(p, lib, {plain}));
+        QVERIFY(asked.isEmpty());
+        SharedNets::s_askHook = nullptr;
+        g->trigger();   // on again
+        uib::closeMenus();
+        QVERIFY(!(lib->folderNets().offAt(QDir::fromNativeSeparators(key)) & FolderNets::bit(Net::Gnutella)));
+        QTRY_VERIFY(!vi.data().toString().contains(QStringLiteral("(not on")));
     }
 
     void unshareMenuListsFolders()

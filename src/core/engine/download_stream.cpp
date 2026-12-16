@@ -15,6 +15,8 @@
 // in the backend's memory and written to its file afterwards, so a player gets it only once the
 // backend has compared the file with it (streamPieceReadable()).
 #include "core/engine/download.h"
+#include "core/engine/own_note.h"
+#include "mx/trash.h"
 
 #include "core/dao.h"
 #include "core/log.h"
@@ -385,6 +387,30 @@ void Download::askStreamPiecesOnDisk()
     m_streamTrustHave = !be || !be->confirmPiecesOnDisk(m_torrentId, ask);
 }
 
+// [del-611] a stream kept as a download: its folder in Streams is no stream cache from now on, whatever becomes of the
+// move after it (a torrent that cannot move, setTarget() refuses, completes in it). Its note says so first, and the
+// clean-up of the stream caches never takes what is in it (StreamService::judgeCache: only the note and empty folders,
+// once nothing else is left). A note that cannot be written: the note of the cache goes at least (without one only what
+// a stream writes could go, never the files of a torrent that is not a stream's)
+void Download::markKeptCache()
+{
+    QStringList dirs;
+    if (!m_rec.saveDir.isEmpty()) dirs << QDir::cleanPath(m_rec.saveDir);
+    if (!m_partPath.isEmpty() && !dirs.contains(QDir::cleanPath(QFileInfo(m_partPath).absolutePath())))
+        dirs << QDir::cleanPath(QFileInfo(m_partPath).absolutePath());
+    for (const QString &dir : std::as_const(dirs)) {
+        const QFileInfo fi(dir);
+        if (fi.fileName() != m_rec.id || fi.isSymLink() || fi.isJunction() || !fi.isDir()) continue;
+        ownnote::Note n = ownnote::read(dir);
+        n.ok = true;
+        n.kind = ownnote::kindKept();
+        n.id = m_rec.id;
+        if (ownnote::write(dir, n)) continue;
+        trash::removeFile(QDir(dir).filePath(ownnote::fileName()), nullptr);
+        qCWarning(lcEngine) << m_rec.id << "cannot mark the folder of the kept stream:" << userText(QDir::toNativeSeparators(dir));
+    }
+}
+
 void Download::endStream(bool keep, const QString &dir)
 {
     if (!m_streamOn) return;
@@ -401,6 +427,7 @@ void Download::endStream(bool keep, const QString &dir)
         if (m_host->backend() && !m_torrentId.isEmpty()) m_host->backend()->setStreamPieces(m_torrentId, {}, false, 0);
     }
     if (owned && keep) {
+        markKeptCache();   // [del-611] before anything else: its folder is no stream cache from now on
         // a normal download from now on: it fetches the rest and completes into the incoming folder
         m_streamRestrict = false;
         if (!dir.isEmpty()) setTarget(dir, QString());

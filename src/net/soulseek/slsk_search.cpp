@@ -246,11 +246,13 @@ void SoulseekPlugin::buildShares()
         idx->set(files, salt, roots);
         return [this, idx] {
             m_sharesBuilding = false;
-            m_sharesReady = true;
+            // [net-611] built from a list that still had files which have left since: not used for answers
+            m_sharesReady = !(m_sharesDirty && !m_goneNow.isEmpty());
             auto old = std::exchange(m_shares, std::shared_ptr<const ShareIndex>(idx));
             dropOnWorker(old);
             old.reset();
             m_sharesMessage.clear();
+            if (!m_sharesDirty) m_goneNow.clear();   // [net-611] the list in use has them no more
             // [share-gnut] the counts of files no longer shared go
             for (auto it = m_fileTraces.begin(); it != m_fileTraces.end();)
                 it = m_shares->findFile(it.key()) ? std::next(it) : m_fileTraces.erase(it);

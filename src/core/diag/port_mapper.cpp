@@ -109,6 +109,27 @@ QString PortMapper::internalClient() const
     return m_router.localAddress;
 }
 
+// [audit-611] see the header
+QVariantMap PortMapper::prunedCache(const QVariantMap &cache, qint64 nowMs)
+{
+    QList<QPair<qint64, QString>> bySeen;
+    QVariantMap out;
+    for (auto it = cache.cbegin(); it != cache.cend(); ++it) {
+        QVariantMap e = it.value().toMap();
+        qint64 seen = e.value(QStringLiteral("seen")).toLongLong();
+        if (seen <= 0) {   // remembered by 6.10 or older: counts from now
+            seen = nowMs;
+            e.insert(QStringLiteral("seen"), seen);
+        }
+        if (nowMs - seen >= 90LL * 24 * 3600 * 1000) continue;
+        out.insert(it.key(), e);
+        bySeen << qMakePair(seen, it.key());
+    }
+    std::sort(bySeen.begin(), bySeen.end(), [](const auto &a, const auto &b) { return a.first > b.first; });
+    for (int i = kMaxCachedRouters; i < bySeen.size(); ++i) out.remove(bySeen.at(i).second);
+    return out;
+}
+
 void PortMapper::setAdapter(const QString &wanted)
 {
     if (wanted == m_adapter) return;
@@ -809,8 +830,13 @@ void PortMapper::chooseRouter()
             e.insert(QStringLiteral("location"), best.location);
             e.insert(QStringLiteral("controlUrl"), best.controlUrl);
             e.insert(QStringLiteral("serviceType"), best.serviceType);
-            if (m_cache.value(gw).toMap() != e) {
+            // [audit-611] when it was last found: a router not seen for 90 days goes, at most kMaxCachedRouters stay
+            QVariantMap had = m_cache.value(gw).toMap();
+            const qint64 seen = had.take(QStringLiteral("seen")).toLongLong(), now = QDateTime::currentMSecsSinceEpoch();
+            if (had != e || now - seen > 24LL * 3600 * 1000) {
+                e.insert(QStringLiteral("seen"), now);
                 m_cache.insert(gw, e);
+                m_cache = prunedCache(m_cache, now);
                 emit cacheUpdated();
             }
         }

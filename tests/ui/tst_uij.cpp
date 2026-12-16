@@ -1,10 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // [ui-j] Removing a download (keep the file or delete it too), Shared Files ▸ Delete File... /
-// Delete Folder..., the trash seam, and two Search fixes (a filter of exclusions only, the wording of
-// eD2k / Kad source rows). Frozen demo core; every file this test deletes is one it created below
-// its own folder in the build tree, and the "trash" is the seam under MX_OS_ROOT (set here to a
-// folder of this test), never the real trash or Recycle Bin.
+// Delete Folder..., the delete helpers ([del-611] every delete is permanent, file by file, nothing goes to
+// a trash), and two Search fixes (a filter of exclusions only, the wording of eD2k / Kad source rows).
+// Frozen demo core; every file this test deletes is one it created below its own folder in the build
+// tree; MX_OS_ROOT points to a folder of this test, whose old trash seam must stay empty.
 #include <QtCore/QDirIterator>
+#include <cstdio>   // [del-611] ::rename
+#include <QtCore/QProcess>
+#include <QtCore/QScopeGuard>
+#include <QtCore/QRegularExpression>
 #include <QtWidgets/QCheckBox>
 #include <QtWidgets/QComboBox>
 #include <QtWidgets/QLineEdit>
@@ -19,6 +23,7 @@
 #include "ui/kit/format.h"
 #include "ui/kit/list_view.h"
 #include "ui/kit/session.h"
+#include "ui/kit/status_bar.h"
 #include "ui/kit/text_filter.h"
 #include "ui/kit/widgets.h"
 #include "ui/models/search_model.h"
@@ -40,8 +45,13 @@ void writeFile(const QString &path, const QByteArray &data)
     QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
     f.write(data);
 }
+QByteArray readFile(const QString &path)
+{
+    QFile f(path);
+    return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray();
+}
 
-DownloadDiskInfo disk(bool finished, const QStringList &paths, qint64 bytes, qint64 total, bool trashOk = true)
+DownloadDiskInfo disk(bool finished, const QStringList &paths, qint64 bytes, qint64 total)
 {
     DownloadDiskInfo d;
     d.known = true;
@@ -49,7 +59,6 @@ DownloadDiskInfo disk(bool finished, const QStringList &paths, qint64 bytes, qin
     d.paths = paths;
     d.bytes = bytes;
     d.total = total;
-    d.trash = trashOk;
     d.folder = paths.isEmpty() ? QString() : QFileInfo(paths.first()).absolutePath();
     return d;
 }
@@ -60,6 +69,15 @@ TransferInfo info(const QString &id, const QString &name)
     t.id = id;
     t.name = name;
     return t;
+}
+
+// [del-611] a text with a counted noun: the English plural forms come from translations/octomx_en.ts once it is filled
+// (tools/lang-update.sh, check_ts.py --fill-english); before that the source's "file(s)" shows. Both are accepted:
+// what is checked is the count and the words around it
+bool says(const QString &text, QString pattern)
+{
+    pattern.replace(QStringLiteral("(S)"), QStringLiteral("(\\(s\\))?"));
+    return QRegularExpression(pattern).match(text).hasMatch();
 }
 
 // the files below a folder (relative paths), to prove "nothing else touched"
@@ -177,99 +195,116 @@ private slots:
         TransfersPage::s_messageHook = nullptr;
     }
 
-    // ------------------------------------------------------------------------------ trash seam
-    void trashSeam()
+    // ------------------------------------------------------------------------------ [del-611] delete helpers
+    void deleteHelpers()
     {
         const QString dir = m_root + QStringLiteral("/seam");
         writeFile(dir + QStringLiteral("/a.txt"), "a");
         writeFile(dir + QStringLiteral("/sub/b.txt"), "bb");
-        writeFile(seamFiles() + QStringLiteral("/a.txt"), "older");   // a name already in the trash
-        QVERIFY(trash::available(dir + QStringLiteral("/a.txt")));
-        const trash::Result r = trash::dispose({dir + QStringLiteral("/a.txt"), dir + QStringLiteral("/sub")}, false);
-        QVERIFY(r.ok());
-        QCOMPARE(r.trashed.size(), 2);
+        // files go for good; a folder is never taken as one (it stays, with what is in it)
+        trash::Result r = trash::removeAll({dir + QStringLiteral("/a.txt"), dir + QStringLiteral("/sub")});
+        QCOMPARE(r.deleted, QStringList{dir + QStringLiteral("/a.txt")});
+        QCOMPARE(r.failed, QStringList{dir + QStringLiteral("/sub")});
         QVERIFY(!QFileInfo::exists(dir + QStringLiteral("/a.txt")));
+        QVERIFY(QFileInfo::exists(dir + QStringLiteral("/sub/b.txt")));
+        QVERIFY(!QFileInfo::exists(seamFiles()));   // nothing went to a trash
+        // a file that is not what was looked at stays: another size, another time
+        const QFileInfo bi(dir + QStringLiteral("/sub/b.txt"));
+        trash::Expect e;
+        e.size = 5;
+        e.mtimeMs = bi.lastModified().toMSecsSinceEpoch();
+        QCOMPARE(trash::removeFile(bi.filePath(), &e), trash::Outcome::Changed);
+        e.size = 2;
+        e.mtimeMs -= 5000;
+        QCOMPARE(trash::removeFile(bi.filePath(), &e), trash::Outcome::Changed);
+        QVERIFY(bi.exists());
+        // a folder that is not empty stays and says so; an empty one goes
+        bool notEmpty = false;
+        QVERIFY(!trash::removeEmptyDir(dir + QStringLiteral("/sub"), &notEmpty));
+        QVERIFY(notEmpty);
+        e.mtimeMs += 5000;
+        QCOMPARE(trash::removeFile(bi.filePath(), &e), trash::Outcome::Removed);
+        QVERIFY(trash::removeEmptyDir(dir + QStringLiteral("/sub")));
         QVERIFY(!QFileInfo::exists(dir + QStringLiteral("/sub")));
-        QVERIFY(QFileInfo::exists(seamFiles() + QStringLiteral("/a (1).txt")));   // the older one stays
-        QVERIFY(QFileInfo::exists(seamFiles() + QStringLiteral("/sub/b.txt")));   // a folder goes as one
-        QFile infoFile(QDir(trash::seamDir()).filePath(QStringLiteral("info/a (1).txt.trashinfo")));
-        QVERIFY(infoFile.open(QIODevice::ReadOnly));
-        QVERIFY(infoFile.readAll().contains(QUrl::toPercentEncoding(QFileInfo(dir).absoluteFilePath(), "/")));
-        // a volume without a trash: refused unless the user was told "for good"
-        qputenv("MX_TRASH", "none");
-        writeFile(dir + QStringLiteral("/c.txt"), "c");
-        QVERIFY(!trash::available(dir + QStringLiteral("/c.txt")));
-        trash::Result n = trash::dispose({dir + QStringLiteral("/c.txt")}, false);
-        QCOMPARE(n.failed, QStringList{dir + QStringLiteral("/c.txt")});
-        QVERIFY(QFileInfo::exists(dir + QStringLiteral("/c.txt")));
-        n = trash::dispose({dir + QStringLiteral("/c.txt")}, true);
-        QCOMPARE(n.deleted.size(), 1);
-        QVERIFY(!QFileInfo::exists(dir + QStringLiteral("/c.txt")));
-        qunsetenv("MX_TRASH");
         // never "/" or a relative path; a path that is gone already is no failure
-        n = trash::dispose({QStringLiteral("/"), QStringLiteral("relative.txt"), dir + QStringLiteral("/gone")}, true);
+        trash::Result n = trash::removeAll({QStringLiteral("/"), QStringLiteral("relative.txt"), dir + QStringLiteral("/gone")});
         QCOMPARE(n.failed.size(), 2);
-        QVERIFY(n.trashed.isEmpty() && n.deleted.isEmpty());
-        // a link is moved, never what it points to
+        QVERIFY(n.deleted.isEmpty());
+        QCOMPARE(trash::removeFile(dir + QStringLiteral("/gone"), nullptr), trash::Outcome::Gone);
+        // a link is removed, never what it points to
 #ifndef Q_OS_WIN
         writeFile(dir + QStringLiteral("/target/keep.txt"), "k");
         QVERIFY(QFile::link(dir + QStringLiteral("/target"), dir + QStringLiteral("/link")));
-        QVERIFY(trash::dispose({dir + QStringLiteral("/link")}, false).ok());
+        QVERIFY(QFile::link(dir + QStringLiteral("/target/keep.txt"), dir + QStringLiteral("/flink")));
+        QVERIFY(trash::removeAll({dir + QStringLiteral("/link"), dir + QStringLiteral("/flink")}).ok());
+        QVERIFY(!QFileInfo(dir + QStringLiteral("/link")).isSymLink() && !QFileInfo(dir + QStringLiteral("/flink")).isSymLink());
         QVERIFY(QFileInfo::exists(dir + QStringLiteral("/target/keep.txt")));
-        qputenv("MX_TRASH", "none");
-        QVERIFY(QFile::link(dir + QStringLiteral("/target"), dir + QStringLiteral("/link2")));
-        QVERIFY(trash::dispose({dir + QStringLiteral("/link2")}, true).ok());
+        trash::Expect le;
+        le.link = true;
+        QVERIFY(QFile::link(dir + QStringLiteral("/target/keep.txt"), dir + QStringLiteral("/flink2")));
+        e.size = 1;
+        e.mtimeMs = QFileInfo(dir + QStringLiteral("/target/keep.txt")).lastModified().toMSecsSinceEpoch();
+        QCOMPARE(trash::removeFile(dir + QStringLiteral("/flink2"), &e), trash::Outcome::Changed);   // a file then, a link now
+        QCOMPARE(trash::removeFile(dir + QStringLiteral("/flink2"), &le), trash::Outcome::Removed);
         QVERIFY(QFileInfo::exists(dir + QStringLiteral("/target/keep.txt")));
-        qunsetenv("MX_TRASH");
+        // what a file takes on the disk: a sparse file only what was written
+        {
+            QFile sp(dir + QStringLiteral("/sparse.bin"));
+            QVERIFY(sp.open(QIODevice::WriteOnly));
+            QVERIFY(sp.resize(qint64(64) << 20));
+            sp.seek(0);
+            sp.write(QByteArray(4096, 's'));
+        }
+        QVERIFY2(trash::allocatedSize(dir + QStringLiteral("/sparse.bin")) < (qint64(1) << 20),
+                 qPrintable(QString::number(trash::allocatedSize(dir + QStringLiteral("/sparse.bin")))));
+        QCOMPARE(trash::allocatedSize(dir + QStringLiteral("/link")), qint64(0));
 #endif
-    }
-
-    // The real platform call, only by hand: MX_TRASH_PROBE=<a file this run created> moves that one
-    // file with QFile::moveToTrash (MX_OS_ROOT is unset for it). Used under wine with HOME and the
-    // XDG folders redirected into the build tree, to see what wine does with the Recycle Bin.
-    void realTrashProbe()
-    {
-        const QString probe = qEnvironmentVariable("MX_TRASH_PROBE");
-        if (probe.isEmpty())
-            QSKIP("MX_TRASH_PROBE not set (the real trash is never used by the normal run)");
-        QVERIFY(QFileInfo(probe).isFile());
-        const QByteArray saved = qgetenv("MX_OS_ROOT");
-        qunsetenv("MX_OS_ROOT");
-        QVERIFY(!trash::redirected());
-        const bool avail = trash::available(probe);
-        QString where, err;
-        const bool ok = trash::moveToTrash(probe, &where, &err);
-        qputenv("MX_OS_ROOT", saved);
-        qInfo("probe %s: available %d, moved %d, at \"%s\", error \"%s\", still there %d", qPrintable(probe), avail, ok, qPrintable(where),
-              qPrintable(err), int(QFileInfo::exists(probe)));
     }
 
     // ------------------------------------------------------------------------------ the question
     void removeTextsVariants()
     {
-        const QString where = trash::placeName();
-        // one finished file, to the trash
+        // [del-611] one finished file: how many files, what they take on the disk, deleted permanently
         RemoveTexts t = removeTexts({{info(QStringLiteral("a"), QStringLiteral("Big Buck Bunny.mp4")),
                                       disk(true, {QStringLiteral("/x/in/Big Buck Bunny.mp4")}, 263 << 20, 263 << 20)}});
         QCOMPARE(t.question, QStringLiteral("Remove \"Big Buck Bunny.mp4\" from the download list?"));
         QCOMPARE(t.keepButton, QStringLiteral("Remove from the list, keep the file"));
         QCOMPARE(t.deleteButton, QStringLiteral("Remove from the list and delete the file"));
-        QVERIFY(t.details.contains(QStringLiteral("finished")) && t.details.contains(QStringLiteral("263 MB")));
-        QVERIFY(t.deleteLine.contains(QStringLiteral("moved to the %1").arg(where)));
-        QVERIFY(!t.forGood && t.canDelete && t.warning.isEmpty());
-        // one partial download: what is on the disk, how it is resumed, what deleting does
+        QVERIFY2(says(t.details, QStringLiteral("finished: 1 file(S) taking 263 MB on the disk")), qPrintable(t.details));
+        QVERIFY2(says(t.deleteLine, QStringLiteral("its (1 )?file(S) \\(263 MB\\) (is|are) deleted permanently and cannot be brought back")),
+                 qPrintable(t.deleteLine));
+        QVERIFY(t.forGood && t.canDelete && t.warning.isEmpty());
+        QVERIFY(!t.deleteLine.contains(QStringLiteral("trash")) && !t.deleteLine.contains(QStringLiteral("Recycle")));
+        // a torrent of several files: the number, never "the folder"
+        DownloadDiskInfo three = disk(true, {QStringLiteral("/x/in/T/a.mkv"), QStringLiteral("/x/in/T/b.mkv"), QStringLiteral("/x/in/T/c.nfo")},
+                                      700 << 20, 700 << 20);
+        t = removeTexts({{info(QStringLiteral("t"), QStringLiteral("T")), three}});
+        QVERIFY2(says(t.details, QStringLiteral("3 file(S)s? taking 700 MB")), qPrintable(t.details));
+        QVERIFY2(says(t.deleteLine, QStringLiteral("its 3 file(S)s? \\(700 MB\\) are deleted permanently")), qPrintable(t.deleteLine));
+        // [seed-611] a finished torrent goes on without its row: the keep line says so; a file of another network, a
+        // partial torrent and a delete do not
+        QVERIFY2(!t.keepLine.contains(QStringLiteral("seeding")), qPrintable(t.keepLine));
+        three.torrent = true;
+        t = removeTexts({{info(QStringLiteral("t"), QStringLiteral("T")), three}});
+        QVERIFY2(t.keepLine.endsWith(QStringLiteral("the file stays where it is. It keeps seeding while its files are shared.")),
+                 qPrintable(t.keepLine));
+        QVERIFY(!t.deleteLine.contains(QStringLiteral("seeding")));
+        DownloadDiskInfo partialTorrent = disk(false, {QStringLiteral("/x/inc/T/a.mkv")}, 1 << 20, 700 << 20);
+        partialTorrent.torrent = true;
+        t = removeTexts({{info(QStringLiteral("p"), QStringLiteral("P")), partialTorrent}});
+        QVERIFY2(!t.keepLine.contains(QStringLiteral("seeding")), qPrintable(t.keepLine));
+        t = removeTexts({{info(QStringLiteral("t"), QStringLiteral("T")), three}, {info(QStringLiteral("p"), QStringLiteral("P")), partialTorrent}});
+        QVERIFY2(t.keepLine.endsWith(QStringLiteral(" Finished torrents keep seeding while their files are shared.")), qPrintable(t.keepLine));
+        t = removeTexts({{info(QStringLiteral("p"), QStringLiteral("P")), partialTorrent}, {info(QStringLiteral("q"), QStringLiteral("Q")), partialTorrent}});
+        QVERIFY2(!t.keepLine.contains(QStringLiteral("seeding")), qPrintable(t.keepLine));
+        // one partial download: what is on the disk (what it takes, not "of" the whole size), how it is resumed
         t = removeTexts({{info(QStringLiteral("b"), QStringLiteral("ubuntu.iso")),
                           disk(false, {QStringLiteral("/x/inc/b.part")}, 120 << 20, 263 << 20)}});
-        QVERIFY(t.details.contains(QStringLiteral("not finished")) && t.details.contains(QStringLiteral("120 of 263 MB")));
+        QVERIFY2(says(t.details, QStringLiteral("not finished: 1 file(S) taking 120 MB on the disk")), qPrintable(t.details));
+        QVERIFY(!t.details.contains(QStringLiteral("263")));
         QVERIFY(t.keepLine.contains(QStringLiteral("Load Incomplete")));
-        QVERIFY(t.deleteLine.contains(QStringLiteral("partial file (120 MB) is moved to the %1").arg(where)));
-        // no trash on that drive: "deleted for good" in the question, in bold, with the warning icon
-        t = removeTexts({{info(QStringLiteral("c"), QStringLiteral("debian.iso")),
-                          disk(false, {QStringLiteral("/net/inc/c.part")}, 50 << 20, 100 << 20, false)}});
-        QVERIFY(t.forGood);
-        QVERIFY(t.deleteLine.contains(QStringLiteral("deleted for good")));
-        QVERIFY(t.deleteLine.contains(QStringLiteral("cannot be restored")));
-        QVERIFY(t.warning.isEmpty());   // said once, in the bold delete line
+        QVERIFY2(says(t.deleteLine, QStringLiteral("its (1 )?partial file(S) \\(120 MB\\) (is|are) deleted permanently and cannot be brought back")),
+                 qPrintable(t.deleteLine));
         // nothing on the disk: the delete button is off
         t = removeTexts({{info(QStringLiteral("d"), QStringLiteral("x.mp3")), disk(false, {}, 0, 5 << 20)}});
         QVERIFY(!t.canDelete);
@@ -285,7 +320,7 @@ private slots:
         kept.keptWhy = QStringLiteral("it was on the disk before this download started");
         t = removeTexts({{info(QStringLiteral("f"), QStringLiteral("old.iso")), kept}});
         QVERIFY(t.keptNote.contains(QStringLiteral("old.iso")) && t.keptNote.contains(QStringLiteral("before this download")));
-        // several: one question, "these 5 downloads", their size on the disk, plural buttons
+        // several: one question, "these 5 downloads", their files and size on the disk, plural buttons
         QList<RemoveItem> five;
         for (int i = 0; i < 5; ++i)
             five << RemoveItem{info(QString::number(i), QStringLiteral("file %1.iso").arg(i)),
@@ -297,14 +332,44 @@ private slots:
         QVERIFY(t.details.contains(QStringLiteral("500 MB")));
         QVERIFY(t.details.contains(QStringLiteral("2 finished files")) && t.details.contains(QStringLiteral("partial data of 3 downloads")));
         QCOMPARE(t.list.split(QLatin1Char('\n')).size(), 5);
-        QVERIFY(t.deleteLine.contains(QStringLiteral("all of it (500 MB) is moved to the %1").arg(where)));
-        five[3].disk.trash = false;
-        t = removeTexts(five);
-        QVERIFY(t.forGood && t.deleteLine.contains(QStringLiteral("deleted for good")));
+        QVERIFY2(says(t.deleteLine, QStringLiteral("5 file(S)s? taking 500 MB are deleted permanently and cannot be brought back")),
+                 qPrintable(t.deleteLine));
+        QVERIFY(t.forGood);
         // more than six: "and 2 more"
         for (int i = 5; i < 8; ++i)
             five << RemoveItem{info(QString::number(i), QStringLiteral("more %1").arg(i)), disk(true, {QStringLiteral("/x/m%1").arg(i)}, 1, 1)};
         QVERIFY(removeTexts(five).list.endsWith(QStringLiteral("and 2 more")));
+    }
+
+    // [del-611] the question opens before the look at the disk has ended ("Counting ..."): nothing can be deleted until
+    // it says what goes; then it fills in
+    void questionFillsIn()
+    {
+        const QList<RemoveItem> bare{{info(QStringLiteral("a"), QStringLiteral("Big Buck Bunny.mp4")), DownloadDiskInfo{}}};
+        RemoveDownloadDialog dlg(bare, m_app.mw, true);
+        QVERIFY(dlg.counting());
+        QVERIFY2(dlg.texts().details.startsWith(QStringLiteral("Counting the files")), qPrintable(dlg.texts().details));
+        QVERIFY(dlg.texts().deleteLine.isEmpty());
+        QVERIFY(!dlg.deleteButton()->isEnabled() && dlg.keepButton()->isEnabled() && dlg.cancelButton()->isDefault());
+        QSignalSpy filled(&dlg, &RemoveDownloadDialog::filled);
+        dlg.setItems({{info(QStringLiteral("a"), QStringLiteral("Big Buck Bunny.mp4")),
+                       disk(true, {m_root + QStringLiteral("/none.mp4")}, 263 << 20, 263 << 20)}});
+        QCOMPARE(filled.count(), 1);
+        QVERIFY(!dlg.counting());
+        QVERIFY(dlg.deleteButton()->isEnabled() && dlg.cancelButton()->isDefault());
+        QVERIFY2(says(dlg.texts().deleteLine, QStringLiteral("\\(263 MB\\) (is|are) deleted permanently")), qPrintable(dlg.texts().deleteLine));
+        // the hook (tests) reads the filled texts: ask() waits for them
+        RemoveDownloadDialog later(bare, m_app.mw, true);
+        QTimer::singleShot(50, &later, [&later, this] {
+            later.setItems({{info(QStringLiteral("a"), QStringLiteral("Big Buck Bunny.mp4")),
+                             disk(false, {m_root + QStringLiteral("/none.part")}, 5 << 20, 263 << 20)}});
+        });
+        m_answer = RemoveDownloadDialog::Cancel;
+        const int before = int(m_asked.size());
+        QCOMPARE(later.ask(), RemoveDownloadDialog::Cancel);
+        QCOMPARE(int(m_asked.size()), before + 1);
+        QVERIFY2(says(m_asked.last().details, QStringLiteral("not finished: 1 file(S) taking 5")), qPrintable(m_asked.last().details));
+        m_asked.clear();
     }
 
     void dialogDefaultsToCancel()
@@ -356,7 +421,7 @@ private slots:
         QVERIFY(!hasRow(QStringLiteral("d5")));
         QVERIFY(QFileInfo::exists(file));
         QCOMPARE(listing(incoming()), before);
-        // again, now Del + "delete": the file goes to the trash, nothing else in the folder is touched
+        // again, now Del + "delete": the file is deleted for good, nothing else in the folder is touched
         freshApp();
         const QString file2 = demoFile(QStringLiteral("d5"));
         QVERIFY(QFileInfo::exists(file2));
@@ -367,17 +432,18 @@ private slots:
         m_answer = RemoveDownloadDialog::Delete;
         QTest::keyClick(transfers()->downloadList(), Qt::Key_Delete);
         QCOMPARE(m_asked.size(), 1);
-        QVERIFY(m_asked.first().deleteLine.contains(QStringLiteral("moved to the")));
+        QVERIFY(m_asked.first().deleteLine.contains(QStringLiteral("deleted permanently")));
         QVERIFY(!hasRow(QStringLiteral("d5")));
         QTRY_COMPARE(deleted.count(), 1);
-        QCOMPARE(deleted.first().at(2).toStringList(), QStringList{file2});   // trashed
+        QVERIFY(deleted.first().at(2).toStringList().isEmpty());
+        QCOMPARE(deleted.first().at(3).toStringList(), QStringList{file2});   // deleted for good
         QVERIFY(!QFileInfo::exists(file2));
         QVERIFY(QFileInfo::exists(file));   // the first profile's copy was kept above
-        QVERIFY(QFileInfo::exists(seamFiles() + QLatin1Char('/') + QFileInfo(file2).fileName()));
+        QVERIFY(!QFileInfo::exists(seamFiles() + QLatin1Char('/') + QFileInfo(file2).fileName()));
         QStringList rest = all;
         rest.removeAll(QFileInfo(file2).fileName());
         QCOMPARE(listing(incoming()), rest);
-        QTRY_VERIFY(transfers()->statusFields().join(QLatin1Char(' ')).contains(QStringLiteral("to the")));
+        QTRY_VERIFY(transfers()->statusFields().join(QLatin1Char(' ')).contains(QStringLiteral("for good")));
         // Cancel in the question leaves everything as it is
         freshApp();
         select({QStringLiteral("d5")});
@@ -386,6 +452,30 @@ private slots:
         QCOMPARE(m_asked.size(), 1);
         QVERIFY(hasRow(QStringLiteral("d5")));
         QVERIFY(QFileInfo::exists(demoFile(QStringLiteral("d5"))));
+    }
+
+    // [del-611] files OctoMX left alone on purpose come in a box of their own, never as "could not be deleted"; one box
+    // for each reason, the folders named; a failed delete keeps its own box
+    void leftAloneOwnBox()
+    {
+        freshApp();
+        m_messages.clear();
+        TransferService *ts = m_app.core->transfers();
+        const QString why = QStringLiteral("They were to be deleted after OctoMX was closed, but it is not certain any more that "
+                                           "they are the same files. Delete them yourself if you do not need them.");
+        emit ts->downloadFilesLeft(QStringLiteral("d1"), QStringLiteral("Sample One"), {QStringLiteral("/data/Sample One")}, why);
+        emit ts->downloadFilesLeft(QStringLiteral("d2"), QStringLiteral("Sample Two"), {QStringLiteral("/data/Sample Two")}, why);
+        QTRY_COMPARE(m_messages.size(), 1);
+        const QString box = m_messages.first();
+        QVERIFY2(box.startsWith(QStringLiteral("OctoMX did not delete these files:")), qPrintable(box));
+        QVERIFY2(!box.contains(QStringLiteral("could not be deleted")), qPrintable(box));
+        QVERIFY(box.contains(QDir::toNativeSeparators(QStringLiteral("/data/Sample One")))
+                && box.contains(QDir::toNativeSeparators(QStringLiteral("/data/Sample Two"))) && box.endsWith(why));
+        m_messages.clear();
+        emit ts->downloadFilesDeleted(QStringLiteral("d3"), QStringLiteral("Sample Three"), {}, {}, {QStringLiteral("/data/x.bin")},
+                                      {QStringLiteral("cannot delete /data/x.bin")});
+        QTRY_COMPARE(m_messages.size(), 1);
+        QVERIFY2(m_messages.first().startsWith(QStringLiteral("These files could not be deleted")), qPrintable(m_messages.first()));
     }
 
     void partialKeepAndDelete()
@@ -414,7 +504,37 @@ private slots:
         menuPick(QStringLiteral("d7"), QStringLiteral("Cancel"));
         QCOMPARE(m_asked.size(), 1);
         QTRY_VERIFY(!QFileInfo::exists(part));
-        QVERIFY(QFileInfo::exists(seamFiles() + QLatin1Char('/') + QFileInfo(part).fileName()));
+        QVERIFY(!QFileInfo::exists(seamFiles() + QLatin1Char('/') + QFileInfo(part).fileName()));   // [del-611] for good
+    }
+
+    // [del-611] (review) a download that finishes while the question is open: the question spoke of partial files, so
+    // nothing is deleted; it is asked again with the state of now (here answered Cancel: everything stays)
+    void finishedWhileAsked()
+    {
+        freshApp();
+        const QString part = QDir(m_app.core->transfers()->incompleteDir()).filePath(
+            QStringLiteral("__INCOMPLETE___") + m_app.core->transfers()->transfer(QStringLiteral("d7")).name);
+        writeFile(part, QByteArray(1234567, 'p'));
+        TransfersPage::s_stateNowHook = [this](const QString &id) {
+            TransferInfo t = m_app.core->transfers()->transfer(id);
+            if (!m_asked.isEmpty()) t.state = TransferState::Completed;   // it finished once the question was shown
+            return t;
+        };
+        auto back = qScopeGuard([] { TransfersPage::s_stateNowHook = nullptr; });
+        int answers = 0;
+        const auto hook = RemoveDownloadDialog::s_execHook;
+        RemoveDownloadDialog::s_execHook = [&](RemoveDownloadDialog *d) {
+            m_asked << d->texts();
+            return int(++answers == 1 ? RemoveDownloadDialog::Delete : RemoveDownloadDialog::Cancel);
+        };
+        auto back2 = qScopeGuard([&] { RemoveDownloadDialog::s_execHook = hook; });
+        select({QStringLiteral("d7")});
+        QTest::keyClick(transfers()->downloadList(), Qt::Key_Delete);
+        QCOMPARE(m_asked.size(), 2);   // asked again
+        QVERIFY(m_asked.first().details.contains(QStringLiteral("not finished")));
+        QTest::qWait(300);
+        QVERIFY(QFileInfo::exists(part));
+        QVERIFY(hasRow(QStringLiteral("d7")));
     }
 
     void multiSelectionOneQuestion()
@@ -476,7 +596,7 @@ private slots:
         auto *cb = d->findChild<QComboBox *>(QStringLiteral("set_transfers_removeAction"));
         QVERIFY(cb);
         QVERIFY(cb->isVisibleTo(d));
-        QVERIFY(cb->toolTip().contains(QStringLiteral("trash")));
+        QVERIFY(cb->toolTip().contains(QStringLiteral("permanently")));
         QCOMPARE(cb->count(), 3);
         QCOMPARE(cb->currentText(), QStringLiteral("Keep the file"));
         const int di = cb->findText(QStringLiteral("Delete the file too"));
@@ -486,26 +606,18 @@ private slots:
         QPointer<SettingsDialog> p(d);
         d->close();
         QTRY_VERIFY(p.isNull());
-        // remembered "delete": to the trash without a question
+        // remembered "delete": [del-611] every delete is for good, so it is never done without the question
         freshApp();
         st()->setValue(keys::transfers::RemoveAction, QStringLiteral("delete"));
         const QString file = demoFile(QStringLiteral("d5"));
         select({QStringLiteral("d5")});
-        click("dlClear");
-        QCOMPARE(m_asked.size(), 0);
-        QTRY_VERIFY(!QFileInfo::exists(file));
-        // ... but never "for good" without the question
-        freshApp();
-        st()->setValue(keys::transfers::RemoveAction, QStringLiteral("delete"));
-        qputenv("MX_TRASH", "none");
-        select({QStringLiteral("d5")});
         m_answer = RemoveDownloadDialog::Cancel;
         click("dlClear");
-        qunsetenv("MX_TRASH");
-        QCOMPARE(m_asked.size(), 1);
+        QTRY_COMPARE(m_asked.size(), 1);   // once the look at the disk (off the main thread) has found the file
         QVERIFY(m_asked.first().forGood);
         QVERIFY(hasRow(QStringLiteral("d5")));
-        QVERIFY(QFileInfo::exists(demoFile(QStringLiteral("d5"))));
+        QTest::qWait(100);
+        QVERIFY(QFileInfo::exists(file));
         // a profile that had the retired "Confirm cancel" off (no question, the partial file kept):
         // the question starts as "Keep the file"; with it on (the default) it asks
         st()->setValue(keys::transfers::RemoveAction, QVariant());
@@ -578,11 +690,19 @@ private slots:
         shdel::Plan p = shdel::plan({shdel::Item{share + QStringLiteral("/a.mp3"), false}}, ctx);
         QVERIFY(p.refusal.isEmpty());
         QCOMPARE(p.paths, QStringList{share + QStringLiteral("/a.mp3")});
-        p = shdel::plan({shdel::Item{share + QStringLiteral("/Album"), true}}, ctx);
+        // [del-611] a folder: only the files the list shows go; the others are counted and stay
+        p = shdel::plan({shdel::Item{share + QStringLiteral("/Album"), true, {share + QStringLiteral("/Album/b.mp3")}}}, ctx);
         QVERIFY(p.refusal.isEmpty());
-        QCOMPARE(p.files, 2);
-        QCOMPARE(p.bytes, qint64(8));
+        QCOMPARE(p.files, 1);
+        QCOMPARE(p.others, 1);
+        QCOMPARE(p.targets.size(), 1);
+        QCOMPARE(p.targets.first().path, share + QStringLiteral("/Album/b.mp3"));
+        QCOMPARE(p.targets.first().size, qint64(6));
+        QVERIFY(p.bytes > 0);   // what it takes on the disk (a whole block at least)
+        QCOMPARE(p.dirs, QStringList{share + QStringLiteral("/Album")});
         QVERIFY(p.roots.isEmpty());
+        QVERIFY(says(shdel::texts({shdel::Item{share + QStringLiteral("/Album"), true}}, p).details,
+                     QStringLiteral("1 other file(S) in it that the list does not show")));
         QVERIFY(shdel::plan({shdel::Item{share + QStringLiteral("/Incoming/done.iso"), false}}, ctx).refusal.isEmpty());
         // the selection: a folder and a file inside it count once
         p = shdel::plan({shdel::Item{share + QStringLiteral("/Album/b.mp3"), false}, shdel::Item{share + QStringLiteral("/Album"), true}}, ctx);
@@ -624,16 +744,156 @@ private slots:
         QCOMPARE(p.roots, QStringList{share});
         const DeleteTexts t = shdel::texts({shdel::Item{share, true}}, p);
         QVERIFY(t.boldTarget);
-        QVERIFY(t.details.contains(QStringLiteral("removes the share AND deletes its content")));
+        QVERIFY(t.details.contains(QStringLiteral("removes the share AND deletes its files")));
         QVERIFY(t.hint.contains(QStringLiteral("Unshare Folder")));
         QCOMPARE(t.button, QStringLiteral("Delete Folder"));
-        QVERIFY(t.effect.contains(QStringLiteral("moved to the %1").arg(trash::placeName())));
-        qputenv("MX_TRASH", "none");
-        const DeleteTexts g = shdel::texts({shdel::Item{share, true}}, shdel::plan({shdel::Item{share, true}}, ctx));
-        qunsetenv("MX_TRASH");
-        QVERIFY(g.forGood && g.effect.contains(QStringLiteral("deleted for good")) && g.warning.contains(QStringLiteral("cannot be undone")));
+        QVERIFY(t.forGood && t.effect.contains(QStringLiteral("deleted permanently and cannot be brought back")));
         // nothing was deleted by any of this
         QVERIFY(QFileInfo::exists(share + QStringLiteral("/a.mp3")) && QFileInfo::exists(share + QStringLiteral("/Up/sent.mp3")));
+    }
+
+    // [del-611] (review J and the empty folders) Delete Folder never goes into a link, a junction or a mount below the
+    // chosen folder: what is behind it stays, the link too. A folder on the way made a link after the question: its
+    // files stay. An empty folder the user made stays; only folders that held a deleted file go when empty. A file chosen
+    // by itself goes. wine cannot make a junction: the seam shdel::g_seamLinkedDir stands for one there (and here)
+    // [del-611] (review, replacedDuringQuestion) a file put in the place of a listed one while the question is open, with
+    // the same size and time: another file (its identity), it stays
+    void sharedDeleteReplacedDuringQuestion()
+    {
+        const QString base = m_root + QStringLiteral("/replaced");
+        QDir(base).removeRecursively();
+        const QString file = base + QStringLiteral("/Share/Pack/a.mp3");
+        writeFile(file, "aaaa");
+        shdel::Context ctx;
+        ctx.roots << base + QStringLiteral("/Share");
+        const shdel::Plan p = shdel::plan({shdel::Item{base + QStringLiteral("/Share/Pack"), true, {file}}}, ctx);
+        QVERIFY2(p.refusal.isEmpty() && p.files == 1, qPrintable(p.refusal));
+        const QDateTime m = QFileInfo(file).lastModified();
+        const QString other = base + QStringLiteral("/Share/Pack/.new");
+        writeFile(other, "MINE");
+        {
+            QFile f(other);
+            QVERIFY(f.open(QIODevice::ReadWrite) && f.setFileTime(m, QFileDevice::FileModificationTime));
+        }
+#ifdef Q_OS_WIN
+        QVERIFY(QFile::remove(file) && QFile::rename(other, file));
+#else
+        QVERIFY(::rename(QFile::encodeName(other).constData(), QFile::encodeName(file).constData()) == 0);
+#endif
+        QCOMPARE(QFileInfo(file).lastModified(), m);
+        const shdel::Outcome o = shdel::run(p);
+        QVERIFY(o.deleted.isEmpty());
+        QCOMPARE(o.changed, 1);
+        QCOMPARE(readFile(file), QByteArray("MINE"));
+    }
+
+    void sharedDeleteNeverThroughLinks()
+    {
+        const QString base = m_root + QStringLiteral("/links");
+        QDir(base).removeRecursively();
+        const QString share = base + QStringLiteral("/Share"), outside = base + QStringLiteral("/Outside");
+        writeFile(share + QStringLiteral("/Pack/a.mp3"), "aaaa");
+        writeFile(share + QStringLiteral("/Pack/Sub/b.mp3"), "bbbb");
+        QDir().mkpath(share + QStringLiteral("/Pack/Mine"));   // the user's empty folder
+        writeFile(share + QStringLiteral("/Pack/Junction/j.mp3"), "jjjj");   // the seam: a junction to elsewhere
+        writeFile(outside + QStringLiteral("/l.mp3"), "llll");
+        shdel::Context ctx;
+        ctx.roots << share;
+        QStringList shown{share + QStringLiteral("/Pack/a.mp3"), share + QStringLiteral("/Pack/Sub/b.mp3"),
+                          share + QStringLiteral("/Pack/Junction/j.mp3")};
+#ifndef Q_OS_WIN
+        QVERIFY(QFile::link(outside, share + QStringLiteral("/Pack/Linked")));
+        shown << share + QStringLiteral("/Pack/Linked/l.mp3");
+#endif
+        const QString junction = QDir::cleanPath(share + QStringLiteral("/Pack/Junction"));
+        shdel::g_seamLinkedDir = [junction](const QString &d) { return QDir::cleanPath(d) == junction; };
+        const auto unseam = qScopeGuard([] { shdel::g_seamLinkedDir = nullptr; });
+        const shdel::Plan p = shdel::plan({shdel::Item{share + QStringLiteral("/Pack"), true, shown}}, ctx);
+        QVERIFY2(p.refusal.isEmpty(), qPrintable(p.refusal));
+        QStringList targets;
+        for (const shdel::Target &t : p.targets) targets << QDir(share).relativeFilePath(t.path);
+        targets.sort();
+        QCOMPARE(targets, (QStringList{QStringLiteral("Pack/Sub/b.mp3"), QStringLiteral("Pack/a.mp3")}));
+#ifndef Q_OS_WIN
+        QCOMPARE(p.linked, 2);
+#else
+        QCOMPARE(p.linked, 1);
+#endif
+        // after the question a folder on the way becomes a link to the user's folder with a file of the same name, size
+        // and time: it stays
+        const QString sub = share + QStringLiteral("/Pack/Sub");
+        const QFileInfo bi(sub + QStringLiteral("/b.mp3"));
+        const QDateTime bt = bi.lastModified();
+#ifndef Q_OS_WIN
+        writeFile(base + QStringLiteral("/User/b.mp3"), "bbbb");
+        {
+            QFile f(base + QStringLiteral("/User/b.mp3"));
+            QVERIFY(f.open(QIODevice::ReadWrite) && f.setFileTime(bt, QFileDevice::FileModificationTime));
+        }
+        QVERIFY(QDir().rename(sub, base + QStringLiteral("/SubMoved")));
+        QVERIFY(QFile::link(base + QStringLiteral("/User"), sub));
+#endif
+        const shdel::Outcome o = shdel::run(p);
+        QVERIFY(QFileInfo::exists(share + QStringLiteral("/Pack/Junction/j.mp3")));   // behind the junction
+        QVERIFY(QFileInfo::exists(outside + QStringLiteral("/l.mp3")));                // behind the link
+        QVERIFY(QFileInfo::exists(share + QStringLiteral("/Pack/Mine")));              // the user's empty folder
+        QVERIFY(!QFileInfo::exists(share + QStringLiteral("/Pack/a.mp3")));
+#ifndef Q_OS_WIN
+        QVERIFY(QFileInfo(share + QStringLiteral("/Pack/Linked")).isSymLink());
+        QVERIFY2(QFileInfo::exists(base + QStringLiteral("/User/b.mp3")), "deleted through a folder made a link after the question");
+        QCOMPARE(o.changed, 1);
+#else
+        QVERIFY(!QFileInfo::exists(sub + QStringLiteral("/b.mp3")));
+        QVERIFY(!QFileInfo::exists(sub));   // it held a deleted file and is empty: it goes
+#endif
+        QVERIFY(QFileInfo::exists(share + QStringLiteral("/Pack")));   // not empty: it stays
+        // a file chosen by itself goes, also when it is a link (the link, never what it points to)
+#ifndef Q_OS_WIN
+        QVERIFY(QFile::link(outside + QStringLiteral("/l.mp3"), share + QStringLiteral("/chosen-link.mp3")));
+        const shdel::Plan one = shdel::plan({shdel::Item{share + QStringLiteral("/chosen-link.mp3"), false}}, ctx);
+        QVERIFY2(one.refusal.isEmpty(), qPrintable(one.refusal));
+        shdel::run(one);
+        QVERIFY(!QFileInfo(share + QStringLiteral("/chosen-link.mp3")).isSymLink() && QFileInfo::exists(outside + QStringLiteral("/l.mp3")));
+#endif
+    }
+
+    // [del-611] (review J) Linux: another drive mounted below the chosen folder, and a bind mount of a folder of the same
+    // drive: neither is entered. Needs a mount namespace of its own (MX_TEST_MOUNT=1 inside unshare -rmn)
+    void sharedDeleteNotIntoMounts()
+    {
+#ifndef Q_OS_LINUX
+        QSKIP("Linux only");
+#else
+        if (qEnvironmentVariableIsEmpty("MX_TEST_MOUNT")) QSKIP("needs MX_TEST_MOUNT=1 inside unshare -rmn");
+        const QString base = m_root + QStringLiteral("/mounts");
+        QDir(base).removeRecursively();
+        const QString share = base + QStringLiteral("/Share");
+        writeFile(share + QStringLiteral("/Pack/a.mp3"), "aaaa");
+        QDir().mkpath(share + QStringLiteral("/Pack/Drive"));
+        QDir().mkpath(share + QStringLiteral("/Pack/Bound"));
+        writeFile(base + QStringLiteral("/Elsewhere/e.mp3"), "eeee");
+        QCOMPARE(QProcess::execute(QStringLiteral("mount"), {QStringLiteral("-t"), QStringLiteral("tmpfs"), QStringLiteral("tmpfs"),
+                                                             share + QStringLiteral("/Pack/Drive")}), 0);
+        const auto unmount = qScopeGuard([&] {
+            QProcess::execute(QStringLiteral("umount"), {QStringLiteral("-l"), share + QStringLiteral("/Pack/Drive")});
+            QProcess::execute(QStringLiteral("umount"), {QStringLiteral("-l"), share + QStringLiteral("/Pack/Bound")});
+        });
+        writeFile(share + QStringLiteral("/Pack/Drive/d.mp3"), "dddd");
+        QCOMPARE(QProcess::execute(QStringLiteral("mount"), {QStringLiteral("--bind"), base + QStringLiteral("/Elsewhere"),
+                                                             share + QStringLiteral("/Pack/Bound")}), 0);
+        shdel::Context ctx;
+        ctx.roots << share;
+        const QStringList shown{share + QStringLiteral("/Pack/a.mp3"), share + QStringLiteral("/Pack/Drive/d.mp3"),
+                                share + QStringLiteral("/Pack/Bound/e.mp3")};
+        const shdel::Plan p = shdel::plan({shdel::Item{share + QStringLiteral("/Pack"), true, shown}}, ctx);
+        QVERIFY2(p.refusal.isEmpty(), qPrintable(p.refusal));
+        QCOMPARE(p.files, 1);
+        QCOMPARE(p.linked, 2);
+        shdel::run(p);
+        QVERIFY(!QFileInfo::exists(share + QStringLiteral("/Pack/a.mp3")));
+        QVERIFY(QFileInfo::exists(share + QStringLiteral("/Pack/Drive/d.mp3")));
+        QVERIFY(QFileInfo::exists(base + QStringLiteral("/Elsewhere/e.mp3")));
+#endif
     }
 
     void sharedDeleteOnThePage()
@@ -644,6 +904,7 @@ private slots:
         writeFile(share + QStringLiteral("/Moonlit Ferry.mp3"), QByteArray(4000, 'm'));
         writeFile(share + QStringLiteral("/Old Album/one.mp3"), QByteArray(3000, '1'));
         writeFile(share + QStringLiteral("/Old Album/two.mp3"), QByteArray(2000, '2'));
+        writeFile(share + QStringLiteral("/Old Album/.cover-cache"), "hidden: the list does not show it");   // [del-611]
         writeFile(share + QStringLiteral("/keep.mp3"), QByteArray(1000, 'k'));
         LibraryService *lib = m_app.core->library();
         lib->addFolder(share, true);
@@ -657,7 +918,7 @@ private slots:
             asked << d->texts();
             return d->cancelButton()->isDefault() ? answer : int(QDialog::Rejected);
         };
-        // a file: Cancel leaves it; Delete moves it to the trash and the library forgets it at once
+        // a file: Cancel leaves it; Delete deletes it for good and the library forgets it at once
         page->deleteSelected({share + QStringLiteral("/Moonlit Ferry.mp3")});
         QCOMPARE(asked.size(), 1);
         QCOMPARE(asked.first().question, QStringLiteral("Delete the file \"Moonlit Ferry.mp3\" from your disk?"));
@@ -666,15 +927,21 @@ private slots:
         answer = QDialog::Accepted;
         page->deleteSelected({share + QStringLiteral("/Moonlit Ferry.mp3")});
         QVERIFY(!QFileInfo::exists(share + QStringLiteral("/Moonlit Ferry.mp3")));
-        QVERIFY(QFileInfo::exists(seamFiles() + QStringLiteral("/Moonlit Ferry.mp3")));
+        QVERIFY(!QFileInfo::exists(seamFiles() + QStringLiteral("/Moonlit Ferry.mp3")));
         QCOMPARE(lib->files(share).size(), 3);
-        // a sub folder: number of files and their size
+        // a sub folder: the number of files the list shows and what they take; [del-611] only these go: the hidden
+        // file stays, and so does the folder, and the question and the notice say so
         page->deleteSelected({QDir::fromNativeSeparators(share + QStringLiteral("/Old Album"))});
         QCOMPARE(asked.last().target, QStringLiteral("Old Album"));
-        QVERIFY(asked.last().details.endsWith(QStringLiteral(": 2 files, %1.").arg(fmt::size(5000))));
-        QVERIFY(!QFileInfo::exists(share + QStringLiteral("/Old Album")));
+        QVERIFY2(asked.last().details.contains(QStringLiteral(": 2 files, ")), qPrintable(asked.last().details));
+        QVERIFY2(says(asked.last().details, QStringLiteral("1 other file(S) in it that the list does not show")), qPrintable(asked.last().details));
+        QVERIFY(!QFileInfo::exists(share + QStringLiteral("/Old Album/one.mp3")) && !QFileInfo::exists(share + QStringLiteral("/Old Album/two.mp3")));
+        QCOMPARE(listing(share + QStringLiteral("/Old Album")), QStringList{QStringLiteral(".cover-cache")});
+        QVERIFY2(says(m_app.mw->statusBar()->fields().join(QLatin1Char(' ')), QStringLiteral("1 other file(S) that the list did not show")),
+                 qPrintable(m_app.mw->statusBar()->fields().join(QLatin1Char(' '))));
         QCOMPARE(lib->files(share).size(), 1);
         QVERIFY(QFileInfo::exists(share + QStringLiteral("/keep.mp3")));
+        QVERIFY(QFile::remove(share + QStringLiteral("/Old Album/.cover-cache")));
         // a refusal is a message, nothing is asked or deleted: the incoming folder shared as a root
         const QString in = incoming();
         writeFile(in + QStringLiteral("/done.mp3"), "done");
@@ -688,7 +955,10 @@ private slots:
         // the shared root: the share goes and its content is deleted (bold name, Unshare hint)
         page->deleteSelected({QDir::fromNativeSeparators(share)});
         QVERIFY(asked.last().boldTarget);
-        QVERIFY(!QFileInfo::exists(share));
+        // [del-611] its file went; "Old Album", emptied by the user before (no file of it was deleted now), stays, and so
+        // does the folder that holds it
+        QVERIFY(!QFileInfo::exists(share + QStringLiteral("/keep.mp3")));
+        QVERIFY(listing(share).isEmpty() && QFileInfo(share + QStringLiteral("/Old Album")).isDir());
         bool stillShared = false;
         for (const SharedFolder &f : lib->folders())
             stillShared = stillShared || QDir::cleanPath(QDir::fromNativeSeparators(f.path)) == QDir::cleanPath(share);
@@ -705,9 +975,10 @@ private slots:
             if (l->model()->index(r, 0).data().toString().contains(QStringLiteral("share%12").arg(m_run)))
                 folderRow = l->model()->index(r, 0);
         QVERIFY(folderRow.isValid());
+        uib::armMenu();   // [win-604] waited for, not 10 ms
         page->showContextMenu(folderRow, QPoint(5, 5));
-        QTest::qWait(10);
-        QAction *df = uib::menuAction(uib::openMenu(), QStringLiteral("Delete Folder..."));
+        QAction *df = uib::menuAction(uib::waitMenu("sharedDeleteOnThePage"), QStringLiteral("Delete Folder..."));
+        QVERIFY2(df, "no Delete Folder... entry");
         QVERIFY(df && df->statusTip().contains(QStringLiteral("You are asked first")));
         uib::closeMenus();
         // the file row comes a moment later ([mac-1] a CI Mac), and on a busy machine the list can be

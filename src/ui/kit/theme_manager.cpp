@@ -693,7 +693,7 @@ void Manager::migrate()
     m_settings->setValue(QString(keys::ui::Theme), chosen);
     m_busy = false;
     qInfo("octomx: themes: profile set up (theme %s, colours made for %s, %d colours and fonts of your own kept)",
-          qPrintable(mx::userText(chosen)), qPrintable(baseId), int(own.size()));
+          qUtf8Printable(mx::userText(chosen)), qUtf8Printable(baseId), int(own.size()));
 }
 
 void Manager::attach(mx::Settings *s)
@@ -735,7 +735,7 @@ void Manager::attach(mx::Settings *s)
                 if (!m_override)
                     follow();
                 else if (chosenId() != m_trialChosen && !choose(chosenId(), &why))
-                    qWarning("octomx: themes: %s", qPrintable(mx::userText(why)));
+                    qWarning("octomx: themes: %s", qUtf8Printable(mx::userText(why)));
             });
         } else if (key == QLatin1String(keys::colors::ThemeApplied)) {
             // the colours were reset to their defaults (the bookkeeping of 5.x went with them): the
@@ -788,7 +788,7 @@ void Manager::attach(mx::Settings *s)
         QString why;
         if (startWith(start, &why))
             return;
-        qWarning("octomx: --theme %s: %s", qPrintable(mx::userText(start)), qPrintable(mx::userText(why)));
+        qWarning("octomx: --theme %s: %s", qUtf8Printable(mx::userText(start)), qUtf8Printable(mx::userText(why)));
     }
     follow();
 }
@@ -820,12 +820,12 @@ void Manager::follow()
     QString why;
     ThemePtr t = load(id, &why);
     if (!t) {
-        qWarning("octomx: themes: %s Classic is shown.", qPrintable(mx::userText(why)));
+        qWarning("octomx: themes: %s Classic is shown.", qUtf8Printable(mx::userText(why)));
         t = classicTheme();
     }
     const bool rewrite = m_settings && m_settings->s(QString(keys::ui::ThemeApplied)) != t->id;
     if (!applyTheme(t, rewrite, &why)) {
-        qWarning("octomx: themes: %s", qPrintable(mx::userText(why)));
+        qWarning("octomx: themes: %s", qUtf8Printable(mx::userText(why)));
         if (t != classicTheme())
             applyTheme(classicTheme(), rewrite, &why);
     }
@@ -948,10 +948,10 @@ bool Manager::applyTheme(const ThemePtr &t, bool rewrite, QString *error)
             m_settings->setValue(QString(keys::ui::ColorTheme), alias);
         Colors::instance()->setBatch(false);
         m_busy = false;
-        qInfo("octomx: themes: %s (%d colours and fonts from the theme, %d of your own kept)", qPrintable(mx::userText(t->id)),
+        qInfo("octomx: themes: %s (%d colours and fonts from the theme, %d of your own kept)", qUtf8Printable(mx::userText(t->id)),
               replaced, int(own.size()));
     } else if (!first) {
-        qInfo("octomx: themes: %s", qPrintable(mx::userText(t->id)));
+        qInfo("octomx: themes: %s", qUtf8Printable(mx::userText(t->id)));
     }
     if (!first)
         refreshApplication(oldShape != t->shape);
@@ -1037,7 +1037,7 @@ bool Manager::installData(const QByteArray &data, const ThemePtr &t, QString *id
     m_fullPath = target;   // the one theme kept read in full: "Use it now" applies it without a new read
     m_full = Cached{stamp, m, QString()};
     *id = newId;
-    qInfo("octomx: themes: installed %s", qPrintable(mx::userText(newId)));
+    qInfo("octomx: themes: installed %s", qUtf8Printable(mx::userText(newId)));
     emit listChanged();
     if (appliedId() == newId) {   // the theme on the screen was replaced by a newer copy: show it
         m_theme.reset();
@@ -1099,7 +1099,7 @@ bool Manager::remove(const QString &id, QString *error)
         m_fullPath.clear();
         m_full = Cached();
     }
-    qInfo("octomx: themes: removed %s", qPrintable(mx::userText(id)));
+    qInfo("octomx: themes: removed %s", qUtf8Printable(mx::userText(id)));
     emit listChanged();
     return true;
 }
@@ -1227,7 +1227,7 @@ void Manager::resetToTheme(bool coloursOnly)
     m_settings->setValue(QString(keys::colors::ThemeApplied), t.variant == QLatin1String("light") ? QStringLiteral("light") : QStringLiteral("dark"));
     Colors::instance()->setBatch(false);
     m_busy = false;
-    qInfo("octomx: themes: your own colours and fonts were reset to the theme %s", qPrintable(mx::userText(t.id)));
+    qInfo("octomx: themes: your own colours and fonts were reset to the theme %s", qUtf8Printable(mx::userText(t.id)));
     if (m_override) {
         lendValues();   // the screen keeps showing the trial theme
         Fonts::instance()->refresh();

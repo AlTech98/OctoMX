@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ui/kit/plain_text.h"
+#include "ui/kit/quit_guard.h"
 
 #include <QtCore/QRegularExpression>
 #include <QtCore/QUrl>
@@ -266,7 +267,7 @@ void forgetTrayBackend()
 
 void trayNotice(QSystemTrayIcon *icon, const QString &title, const QString &body, const QIcon &picture, int msecs)
 {
-    if (icon)
+    if (icon && !quit::begun())   // [freeze-611] no new message once the quit has begun
         icon->showMessage(title, trayNoticeBody(body), picture, msecs);
 }
 

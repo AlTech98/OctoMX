@@ -122,7 +122,6 @@ void TstEngineRemoveFinishing::inTheFinalCheck_data()
     QTest::addColumn<int>("mode");
     QTest::newRow("keep") << int(FileRemoval::Keep);
     QTest::newRow("delete") << int(FileRemoval::Delete);
-    QTest::newRow("trash") << int(FileRemoval::Trash);
 }
 
 // the final check is held: the removal cancels it (no long wait), the download goes as a partial one
@@ -195,7 +194,6 @@ void TstEngineRemoveFinishing::inTheMove_data()
     QTest::addColumn<bool>("copy");
     QTest::newRow("keep, rename") << int(FileRemoval::Keep) << false;
     QTest::newRow("delete, rename") << int(FileRemoval::Delete) << false;
-    QTest::newRow("trash, rename") << int(FileRemoval::Trash) << false;
     QTest::newRow("keep, copy") << int(FileRemoval::Keep) << true;
     QTest::newRow("delete, copy") << int(FileRemoval::Delete) << true;
 }

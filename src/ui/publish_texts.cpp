@@ -3,6 +3,7 @@
 #include "ui/publish_texts.h"
 
 #include <QtCore/QDateTime>
+#include <QtCore/QDir>
 #include <QtCore/QLocale>
 #include <QtCore/QStringList>
 
@@ -140,6 +141,7 @@ QString PublishTexts::detail(const PublishInfo &i, bool withSince)
 {
     QString s;
     const bool librarySeed = i.reason == PublishReason::BtLibrarySeed;
+    const bool keptTorrent = i.reason == PublishReason::BtKeptTorrent;   // [seed-611]
     switch (i.state) {
     case PublishState::Confirmed:
         if (i.net == Net::Kad && i.confirmedBy > 0)
@@ -151,6 +153,14 @@ QString PublishTexts::detail(const PublishInfo &i, bool withSince)
         else if (i.net == Net::Ed3k)
             //: Published tool tip, ed3k: the nodes responsible for the file stored its source record
             s = tr("source stored");
+        else if (i.net == Net::BitTorrent && keptTorrent)   // [seed-611]
+            s = withPeers(
+                //: Published tool tip, BitTorrent: the file goes on being seeded with the torrent it was downloaded
+                //: with, after the user removed that torrent's row from Transfers; %1 trackers of %2 answered its
+                //: announce
+                tr("seeding with the torrent it came from (its row was removed from Transfers), announced to %1 of %2 trackers")
+                    .arg(i.confirmedBy).arg(qMax(i.confirmedBy, i.outOf)),
+                i);
         else if (i.net == Net::BitTorrent)
             s = withPeers(librarySeed
                               //: Published tool tip, BitTorrent: a shared file seeded as its own torrent, which only
@@ -179,6 +189,11 @@ QString PublishTexts::detail(const PublishInfo &i, bool withSince)
                     ? tr("in the list sent to the server")
                     //: Published tool tip, eD2k: %1 is the server's name
                     : tr("in the list sent to %1").arg(i.where);
+        else if (i.net == Net::BitTorrent && keptTorrent)   // [seed-611]
+            s = withPeers(
+                //: Published tool tip, BitTorrent: seeded with the torrent it was downloaded with, whose row the user
+                //: removed from Transfers; announced to the DHT (the replies are not counted)
+                tr("seeding with the torrent it came from (its row was removed from Transfers), announced to the DHT"), i);
         else if (i.net == Net::BitTorrent)
             s = withPeers(librarySeed
                               //: Published tool tip, BitTorrent: a shared file seeded as its own torrent, announced
@@ -193,7 +208,12 @@ QString PublishTexts::detail(const PublishInfo &i, bool withSince)
             s = tr("sent, not confirmed by anyone");
         break;
     case PublishState::InOurList:
-        if (i.net == Net::BitTorrent)
+        if (i.net == Net::BitTorrent && keptTorrent)   // [seed-611]
+            s = withPeers(
+                //: Published tool tip, BitTorrent: seeded with the torrent it was downloaded with, whose row the user
+                //: removed from Transfers; no announce answered yet that the program counts
+                tr("seeding with the torrent it came from (its row was removed from Transfers), no announce answered yet"), i);
+        else if (i.net == Net::BitTorrent)
             s = withPeers(librarySeed
                               //: Published tool tip, BitTorrent: seeded as its own torrent, no announce answered
                               //: yet that the program counts
@@ -242,6 +262,18 @@ QString PublishTexts::detail(const PublishInfo &i, bool withSince)
         case PublishReason::Downloading: s = tr("not offered: a download still writes it"); break;
         //: Published tool tip: the shared folder of the file is not available (a disk not connected)
         case PublishReason::FolderNotAvailable: s = tr("not offered: the folder is not available"); break;
+        case PublishReason::FolderNetOff:   // [net-611]
+            //: Published tool tip: the network is switched off for this folder (or the folder %1 above it) in Shared
+            //: Files; %1 is a folder path
+            if (const QString other = i.args.value(1).toString(); !other.isEmpty())
+                //: Published tool tip: this copy's folder is switched off for the network, another copy of the same
+                //: file lies in a folder that is on and is offered (%1: the folder that was switched off, %2: the
+                //: other copy's path)
+                s = tr("not offered from here (switched off for the folder %1); the same file is offered from %2")
+                        .arg(QDir::toNativeSeparators(i.args.value(0).toString()), QDir::toNativeSeparators(other));
+            else
+                s = tr("not offered: switched off for the folder %1").arg(QDir::toNativeSeparators(i.args.value(0).toString()));
+            break;
         case PublishReason::Ed2kOfferQueue:
             s = i.where.isEmpty()
                     //: Published tool tip, eD2k: the list goes to the server in parts, one a minute
@@ -291,6 +323,40 @@ QString PublishTexts::detail(const PublishInfo &i, bool withSince)
         case PublishReason::BtQueued: s = tr("queued for seeding"); break;
         //: Published tool tip, BitTorrent: no tracker answered and the DHT knows no nodes yet
         case PublishReason::BtNoDhtNodes: s = tr("waiting: no tracker answered and the DHT has no nodes yet"); break;
+        case PublishReason::BtOtherFileUnshared:   // [seed-611]
+            //: Published tool tip, BitTorrent: this file is shared, but another file of the same torrent (%1, its
+            //: name) left the shared files (unshared, a folder or type rule, or its folder is not there now), and a
+            //: torrent is seeded with all of its shared files or not at all
+            s = tr("not seeding: its torrent also holds \"%1\", which is no longer shared, and a torrent is seeded with all "
+                   "of its shared files or not at all. Share \"%1\" again and this file is seeded too.")
+                    .arg(i.args.value(0).toString());
+            break;
+        case PublishReason::BtOtherFileFolderOff:   // [net-611] G4
+            //: Published tool tip, BitTorrent: this file is shared, but another file of the same torrent (%1, its name)
+            //: lies in a folder whose BitTorrent is switched off in Shared Files, and a torrent is seeded with all of its
+            //: files or not at all
+            s = tr("not seeding: its torrent also holds \"%1\", which is in a folder switched off for BitTorrent, and a "
+                   "torrent is seeded with all of its files or not at all.")
+                    .arg(i.args.value(0).toString());
+            break;
+        case PublishReason::BtEndedWithRow:   // [seed-611]
+            if (i.args.value(1).toBool())
+                //: Published tool tip, BitTorrent: the user removed the row of this file's torrent from Transfers; the
+                //: torrent did not go on seeding without its row because another file of it (%1, its name) lies in a
+                //: folder whose BitTorrent is switched off in Shared Files
+                s = tr("not seeding: its torrent ended when its row was removed from Transfers, because it also holds "
+                       "\"%1\", which is in a folder switched off for BitTorrent. A torrent goes on without its row only "
+                       "while all of its files are shared.")
+                        .arg(i.args.value(0).toString());
+            else
+                //: Published tool tip, BitTorrent: the user removed the row of this file's torrent from Transfers; the
+                //: torrent did not go on seeding without its row because another file of it (%1, its name) is not
+                //: shared (another folder, a type or name that is not shared)
+                s = tr("not seeding: its torrent ended when its row was removed from Transfers, because it also holds "
+                       "\"%1\", which is not shared. A torrent goes on without its row only while all of its files are "
+                       "shared.")
+                        .arg(i.args.value(0).toString());
+            break;
         //: Published tool tip, Gnutella: not connected to an ultrapeer (they hold the search tables)
         case PublishReason::GnutNoUltrapeer: s = tr("not connected to an ultrapeer"); break;
         case PublishReason::GnutNoPushProxy: s = noPushProxy(); break;   // its words: noPushProxy()

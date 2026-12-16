@@ -670,6 +670,52 @@ private slots:
         QVERIFY(wholeAs(fx, false).isEmpty());
     }
 
+    // [del-611] a portable OctoMX sits in any folder: without a journal only a folder the update provably made goes (noted
+    // when it was made, or of 6.10 with only what its manifest lists), and never through a link in it
+    void foldersOfTheUser()
+    {
+#ifdef Q_OS_MACOS
+        QSKIP("the program folder swap is not used on macOS");
+#endif
+        Fixture fx = makeFixture(m_dir.filePath(QStringLiteral("users")));
+        const QString prog = fx.prog;
+        // named like the update's, but the user's: no manifest, another name form, a file the manifest does not list
+        upd1::writeFile(QDir(prog).filePath(QStringLiteral(".new-9.9.9/Holiday/clip.mkv")), "the user's");
+        upd1::writeFile(QDir(prog).filePath(QStringLiteral(".old-photos/a.jpg")), "the user's");
+        upd1::writeFile(QDir(fx.stageTop).filePath(QStringLiteral("notes.txt")), "the user's, in a staged package");
+        QCOMPARE(int(recoverInstall(prog).what), int(Recovery::Nothing));
+        QCOMPARE(upd1::readFile(QDir(prog).filePath(QStringLiteral(".new-9.9.9/Holiday/clip.mkv"))), QByteArray("the user's"));
+        QCOMPARE(upd1::readFile(QDir(prog).filePath(QStringLiteral(".old-photos/a.jpg"))), QByteArray("the user's"));
+        QVERIFY(QFileInfo::exists(QDir(fx.stageTop).filePath(QStringLiteral("notes.txt"))));
+        // the staged package as 6.10 left it (only what its manifest lists): it goes
+        QVERIFY(QFile::remove(QDir(fx.stageTop).filePath(QStringLiteral("notes.txt"))));
+        QCOMPARE(int(recoverInstall(prog).what), int(Recovery::Cleaned));
+        QVERIFY(!QFileInfo::exists(stageDirFor(prog, kNew)));
+        QVERIFY(QFileInfo::exists(QDir(prog).filePath(QStringLiteral(".new-9.9.9/Holiday/clip.mkv"))));
+        // [del-611] a name that is no update folder's (a damaged journal: an empty "old" would be the program folder
+        // itself, or one above it): refused, nothing deleted
+        upd1::writeFile(QDir(prog).filePath(QStringLiteral("keep-me.txt")), "the program folder's");
+        upd1::writeFile(QDir(prog).filePath(QStringLiteral("photos/a.jpg")), "the user's");
+        for (const QString &bad : {QString(), QStringLiteral("."), QStringLiteral(".."), QStringLiteral("photos"), QStringLiteral(".old-"),
+                                   QStringLiteral(".old-x"), QStringLiteral("../") + QFileInfo(prog).fileName()})
+            QVERIFY2(!removeUpdateDir(prog, bad), qPrintable(bad));
+        QCOMPARE(upd1::readFile(QDir(prog).filePath(QStringLiteral("keep-me.txt"))), QByteArray("the program folder's"));
+        QCOMPARE(upd1::readFile(QDir(prog).filePath(QStringLiteral("photos/a.jpg"))), QByteArray("the user's"));
+#ifndef Q_OS_WIN
+        // a folder the update made (noted) with a link in it to a folder of the user's: the link stays, and what it leads to
+        const QString outside = m_dir.filePath(QStringLiteral("users-outside"));
+        upd1::writeFile(QDir(outside).filePath(QStringLiteral("keep.txt")), "keep");
+        const QString old = oldDirFor(prog, kOld);
+        upd1::writeFile(QDir(old).filePath(QStringLiteral("old-only.txt")), "old");
+        QVERIFY(QFile::link(outside, QDir(old).filePath(QStringLiteral("inner"))));
+        noteUpdateDir(prog, QFileInfo(old).fileName());
+        QCOMPARE(int(recoverInstall(prog).what), int(Recovery::Cleaned));
+        QCOMPARE(upd1::readFile(QDir(outside).filePath(QStringLiteral("keep.txt"))), QByteArray("keep"));
+        QVERIFY(QFileInfo(QDir(old).filePath(QStringLiteral("inner"))).isSymLink());
+        QVERIFY(!QFileInfo::exists(QDir(old).filePath(QStringLiteral("old-only.txt"))));
+#endif
+    }
+
     void cleanupTestCase()
     {
         delete m_srv;

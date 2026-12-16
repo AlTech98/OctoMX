@@ -587,6 +587,48 @@ private slots:
         QCOMPARE(m_app.core->transfers()->property("mockDropAsked").toString(), t.id);
     }
 
+    // [small-611] a file unticked before libtorrent wrote it, whose pieces all came for the files around it: complete
+    // in the torrent's numbers, but its data is in the hidden .parts file and no such file is on the disk. The tick box
+    // counts only the unticked files that are on the disk (here file 2), not file 1
+    void partsOnlyFileNotCounted()
+    {
+        m_app.mw->showPage(QStringLiteral("transfers"));
+        auto *tp = m_app.mw->findChild<TransfersPage *>();
+        QVERIFY(tp);
+        TransferInfo t;
+        t.id = QStringLiteral("bundle1-parts");
+        t.name = kTorrent;
+        t.isBundle = true;
+        t.hashes.btih = kBtih;
+        t.files = files();
+        for (BundleFile &f : t.files) {
+            f.wanted = f.index == 0;
+            f.done = f.size;
+        }
+        t.size = t.done = kSizes[0];
+        t.state = TransferState::Completed;
+        m_app.core->transfers()->setProperty("mockPartsOnly", QVariantList{1});
+        mockInsertDownload(m_app.core, t);
+        QTRY_VERIFY(transferRow(tp, t.id).isValid());
+        bool boxShown = false;
+        QString boxText;
+        TransfersPage::s_otherFilesHook = [&](BundleFilesDialog *d) {
+            auto *box = d->findChild<QCheckBox *>(QStringLiteral("bundleDropComplete"));
+            boxShown = box && !box->isHidden();
+            boxText = box ? box->text() : QString();
+            return false;   // Cancel
+        };
+        QMenu *m = menuOnTransfer(tp, t.id);
+        QAction *a = uib::menuAction(m, QStringLiteral("Select Files..."));
+        QVERIFY2(a && a->isEnabled(), "Select Files... on a completed row");
+        a->trigger();
+        uib::closeMenus();
+        m_app.core->transfers()->setProperty("mockPartsOnly", QVariant());
+        TransfersPage::s_otherFilesHook = nullptr;
+        QVERIFY(boxShown);
+        QCOMPARE(boxText, QStringLiteral("1 unticked file complete (%1): delete it from the disk").arg(fmt::size(kSizes[2])));
+    }
+
     // [after-files] Shared Files: a file (and its folder) that came from a torrent of several files gets "Other Files Of
     // This Torrent..."; with the torrent's row cleared it opens the stored list, the files here ticked, and OK downloads
     // what was added into the same folder. A file of no torrent has no such entry

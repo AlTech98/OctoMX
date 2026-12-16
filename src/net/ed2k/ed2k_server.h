@@ -110,7 +110,7 @@ public:
     ~ServerManager() override;
 
     void load();                 // dataDir/server.met (+ seed list)
-    void save();
+    void save(bool waitForDisk = false);   // [freeze-611] by the writer's thread; waitForDisk: on the disk when it returns
     void start();
     void stop();
 

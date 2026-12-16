@@ -157,6 +157,18 @@ bool foldersPlain(const QString &root, const QStringList &dirs, QString *why)
     return true;
 }
 
+// [frag-611] NTFS and ReFS never give a file ID to a second file: the NTFS file reference holds a sequence number
+// that changes when its record is used again, ReFS IDs are 128 bits. There the ID and the volume are the file. The
+// creation time is compared only elsewhere (FAT, exFAT: an ID there is the place of the entry and is used again).
+// (Wine reports NTFS and gives the inode's change time as the creation time, which moves with every write.)
+bool idsNeverReused(HANDLE h)
+{
+    wchar_t fs[MAX_PATH + 1] = {};
+    if (!GetVolumeInformationByHandleW(h, nullptr, 0, nullptr, nullptr, nullptr, fs, MAX_PATH + 1)) return false;
+    const QString name = QString::fromWCharArray(fs);
+    return name.compare(QLatin1String("NTFS"), Qt::CaseInsensitive) == 0 || name.compare(QLatin1String("ReFS"), Qt::CaseInsensitive) == 0;
+}
+
 // Named data streams: libtorrent never writes one, so a named stream is someone else's data (a program's metadata,
 // Zone.Identifier, a user's tool), and deleting the file would delete it too. Only the unnamed stream "::$DATA" may
 // be there. A volume that cannot hold named streams (FAT, exFAT) needs no look; any other failure: the file stays.
@@ -210,7 +222,8 @@ ProvenRemoveResult stays(const QString &why) { return ProvenRemoveResult{false, 
 
 }   // namespace
 
-ProvenRemoveResult removeIfProven(const QString &saveRoot, const QString &path, const ProvenCheck &check)
+ProvenRemoveResult removeIfProven(const QString &saveRoot, const QString &path, const ProvenCheck &check, const mx::FileIdentity *origin,
+                                  qint64 *changed)
 {
     if (!check) return stays(QStringLiteral("no check"));
     if (!QDir::isAbsolutePath(saveRoot) || !QDir::isAbsolutePath(path)) return stays(QStringLiteral("not an absolute path"));
@@ -247,6 +260,13 @@ ProvenRemoveResult removeIfProven(const QString &saveRoot, const QString &path, 
     if (before.attrs & FILE_ATTRIBUTE_DIRECTORY) return stays(QStringLiteral("a folder"));
     if (before.attrs & FILE_ATTRIBUTE_REPARSE_POINT) return stays(QStringLiteral("a link or reparse point"));
     if (before.links != 1) return stays(QStringLiteral("more than one hard link"));
+    if (origin) {   // [frag-611] the file libtorrent made (mx::fileIdentityOf takes the same facts)
+        QByteArray id = origin->id;
+        id.resize(int(sizeof before.id), '\0');
+        if (origin->volume != before.volume || std::memcmp(id.constData(), before.id, sizeof before.id) != 0
+            || (origin->birth != before.creation && !idsNeverReused(f.h)))
+            return stays(QStringLiteral("not the file libtorrent made"));
+    }
     if (before.attrs & FILE_ATTRIBUTE_READONLY) return stays(QStringLiteral("read-only"));
     if (GetFileType(f.h) != FILE_TYPE_DISK) return stays(QStringLiteral("not a disk file"));
     if (onNetworkDrive(f.h)) return stays(QStringLiteral("on a network drive"));
@@ -258,6 +278,10 @@ ProvenRemoveResult removeIfProven(const QString &saveRoot, const QString &path, 
         if (!below(fileFinal, rootFinal)) return stays(QStringLiteral("its resolved path is not below the save folder"));
     }
 
+    if (changed) *changed = idsNeverReused(f.h) ? before.change : -1;   // [frag-611] -1: no real change time (FAT, exFAT)
+#ifdef MX_FILE_IDENTITY_TEST_HOOKS
+    if (changed && mx::testUntrustedChangeTimes()) *changed = -1;
+#endif
     const HANDLE h = f.h;
     const ProvenReader read = [h](qint64 offset, char *buf, qint64 len) -> bool {
         if (offset < 0 || len < 0 || (len > 0 && !buf)) return false;

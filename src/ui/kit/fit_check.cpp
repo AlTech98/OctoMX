@@ -387,6 +387,16 @@ bool looksUntranslated(const QString &text)
     static const QRegularExpression inner(QStringLiteral("\\[[^\\[\\]]*\\]"));
     for (int i = 0; i < 6 && t.contains(inner); ++i)
         t.replace(inner, QStringLiteral(" "));
+    // [small-611] a path, also one with spaces in its names: from its start (a drive, two backslashes of a server, "/"
+    // or "~/" at the start of a word) to the end of the line or to a quotation mark or bracket around it; and a word with
+    // a slash or backslash inside (a relative path such as Music/Incoming)
+    static const QRegularExpression path(QStringLiteral(
+        "(?:\\b[A-Za-z]:[\\\\/]|\\\\\\\\|(?<![\\w.])~?/(?=[^\\s/]))[^\\n\"'()\\[\\]<>]*"));
+    static const QRegularExpression slashWord(QStringLiteral("\\S*\\w[\\\\/]\\w\\S*"));
+    static const QRegularExpression link(QStringLiteral("\\b[a-z][a-z0-9+.-]*://\\S+"));   // first: a link is no path
+    t.remove(link);
+    t.remove(path);
+    t.remove(slashWord);
     // links, file names, paths, addresses, versions: data, not texts
     static const QRegularExpression data(QStringLiteral("(\\b[a-z][a-z0-9+.-]*://\\S+|\\S+\\.[A-Za-z0-9]{2,4}\\b|[A-Za-z]:\\\\\\S*|/\\S+|\\S*\\d\\S*)"));
     t.remove(data);

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Net::Overlay: lifecycle, peers, hello, control dispatch, signed envelopes, presence, status.
 #include "overlay_plugin_impl.h"
+#include "mx/disk_writer.h"
 #include "i2p_node.h"
 
 #include "overlay_transfer.h"
@@ -163,6 +164,8 @@ void OverlayPlugin::updateDisplayName()
 // ------------------------------------------------------------------------------------- [i2p-1] I2P
 static QJsonObject identitiesUsed(const QString &dir)
 {
+    QByteArray asked;   // [freeze-611] the newest content asked for, before the writer has written it
+    if (diskwriter::pending(dir + QStringLiteral("/identities.json"), &asked)) return QJsonDocument::fromJson(asked.left(4096)).object();
     QFile f(dir + QStringLiteral("/identities.json"));
     return f.open(QIODevice::ReadOnly) ? QJsonDocument::fromJson(f.read(4096)).object() : QJsonObject();
 }
@@ -210,8 +213,7 @@ void OverlayPlugin::takeCoarseShift()
     if (m_openDir.isEmpty()) return;
     QJsonObject used = identitiesUsed(m_openDir);
     used.insert(QStringLiteral("hiddenClock"), QJsonObject{{QStringLiteral("user"), m_userId}, {QStringLiteral("shift"), static_cast<double>(m_coarseShiftMs)}});
-    QSaveFile f(m_openDir + QStringLiteral("/identities.json"));
-    if (f.open(QIODevice::WriteOnly) && f.write(QJsonDocument(used).toJson(QJsonDocument::Compact)) > 0) f.commit();
+    diskwriter::replace(m_openDir + QStringLiteral("/identities.json"), QJsonDocument(used).toJson(QJsonDocument::Compact));   // [freeze-611]
 }
 
 void OverlayPlugin::noteIdentityUsed()
@@ -220,8 +222,8 @@ void OverlayPlugin::noteIdentityUsed()
     m_usedNotedMs = nowMs();
     QJsonObject used = identitiesUsed(m_openDir);
     used.insert(hiddenMode() ? QStringLiteral("hidden") : QStringLiteral("open"), static_cast<double>(m_usedNotedMs));
-    QSaveFile f(m_openDir + QStringLiteral("/identities.json"));
-    if (f.open(QIODevice::WriteOnly) && f.write(QJsonDocument(used).toJson(QJsonDocument::Compact)) > 0) f.commit();
+    // [freeze-611] written by the writer's thread: on a busy disk its sync held the window up to 1.7 s (measured)
+    diskwriter::replace(m_openDir + QStringLiteral("/identities.json"), QJsonDocument(used).toJson(QJsonDocument::Compact));
 }
 
 // [i2p-1] the time in what is sent: hidden, in steps of 30 s, so a clock that is off by some seconds does

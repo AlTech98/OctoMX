@@ -26,6 +26,7 @@ class NetworkManager;
 class SearchManager;
 class UploadTracker;
 class DownloadEngine;
+class ProfileSweep;
 class UserManager;
 class ChatManager;
 class CoreBandwidth;
@@ -66,6 +67,7 @@ public:
     bool lastStopLostNothing() const override;   // [ui-k]
     QString lastStopRecord() const override { return m_lastRecord; }   // [iss-11]
     void sessionOver() override;
+    void setWritesWaitWhile(std::function<bool()> busy) override;   // [freeze-611]
     StreamApiState streamApiState() const override;   // [str-1]
 
     // internals for the app / tests
@@ -93,6 +95,7 @@ private:
     SearchManager *m_search = nullptr;
     UploadTracker *m_uploads = nullptr;
     DownloadEngine *m_engine = nullptr;
+    ProfileSweep *m_sweep = nullptr;          // [audit-611] what no longer means anything goes
     UserManager *m_users = nullptr;
     ChatManager *m_chat = nullptr;
     CoreBandwidth *m_bandwidth = nullptr;

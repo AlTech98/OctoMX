@@ -22,6 +22,7 @@
 #include "ui/kit/widgets.h"
 #include "ui/main_window.h"
 #include "ui/pages/page.h"
+#include "uib_helpers.h"   // [win-604] armMenu, waitMenu
 #include "ui/pages/search_page.h"
 #include "ui/script_driver.h"
 
@@ -66,6 +67,26 @@ private slots:
         QVERIFY(m_mw->pageButton(QStringLiteral("hotlist"))->isSelected());
         QVERIFY(m_mw->pageButton(MainWindow::pageIds().constLast())->isSelected());   // both selected at once
         m_mw->setHotlistVisible(false);
+    }
+
+    // [freeze-611] a tab change writes no setting: each write saved the settings file 500 ms later with two
+    // fdatasyncs on the window's thread (a busy disk held the window after a tab change); the page is
+    // stored when OctoMX closes (saveState, linksAndPersistence)
+    void pageChangeWritesNoSetting()
+    {
+        QStringList written;
+        const QMetaObject::Connection c = connect(m_core->settings(), &Settings::changed, this,
+                                                  [&written](const QString &key, const QVariant &) { written << key; });
+        const QStringList ids = MainWindow::pageIds();
+        for (int round = 0; round < 2; ++round)
+            for (const QString &id : ids) {
+                m_mw->showPage(id);
+                QCOMPARE(m_mw->currentPageId(), id);
+                QCoreApplication::processEvents();
+            }
+        disconnect(c);
+        QVERIFY2(!written.contains(QString(keys::ui::LastPage)), qPrintable(written.join(QLatin1Char(' '))));
+        QVERIFY2(written.isEmpty(), qPrintable(QStringLiteral("written by tab changes: ") + written.join(QLatin1Char(' '))));
     }
 
     // [iss-6] a burst of upload reports (one for each peer a torrent uploads to) builds the title once,
@@ -145,8 +166,36 @@ private slots:
         st->setValue(keys::internal::TermsAccepted, before);
     }
 
+    // [win-604] "arm-menu" before a context-menu line, "wait-menu <where>" after it: the open menu waited for (up to 5 s,
+    // polled by the driver every 300 ms when it is not open at once), how long it took printed
+    static bool menuVerbs(MainWindow *, const QString &verb, const QString &rest, const QStringList &, QString *error)
+    {
+        if (verb == QLatin1String("arm-menu")) {
+            uib::armMenu();
+            return true;
+        }
+        if (verb != QLatin1String("wait-menu"))
+            return false;
+        const QString where = rest.trimmed();
+        auto ready = [where] {
+            if (!uib::openMenu())
+                return false;
+            uib::waitMenu(qPrintable(QStringLiteral("scriptRun ") + where), 0);   // prints the time
+            return true;
+        };
+        if (!ready()) {
+            const uib::MenuWatch &w = uib::MenuWatch::get();
+            qInfo("[menu] scriptRun %s: not open at once (shows %d, hides %d): waiting", qPrintable(where), w.shows, w.hides);
+            ScriptDriver::current()->holdUntil(ready, 5000, QStringLiteral("the menu never opened in 5 s"));
+        }
+        Q_UNUSED(error);
+        return true;
+    }
+
     void scriptRun()
     {
+        static const bool once = [] { ScriptDriver::addCommandHandler(&TstSmoke::menuVerbs); return true; }();
+        Q_UNUSED(once);
         const QString shot = m_dir.filePath(QStringLiteral("smoke.png"));
         const int before = int(m_core->transfers()->downloads().size());
         ScriptDriver d(m_mw);
@@ -158,8 +207,9 @@ private slots:
             QStringLiteral("expect-rows searchResults 100"),
             QStringLiteral("expand-row searchResults 0"),
             QStringLiteral("select-row searchResults 1"),
+            QStringLiteral("arm-menu"),   // [win-604] the menu waited for, not 50 ms
             QStringLiteral("context-menu searchResults 12"),
-            QStringLiteral("wait 50"),
+            QStringLiteral("wait-menu searchResults"),
             QStringLiteral("menu-pick Add To Hotlist"),
             QStringLiteral("wait 50"),
             QStringLiteral("dblclick-row searchResults 12"),
@@ -170,8 +220,9 @@ private slots:
             QStringLiteral("close-menus"),
             QStringLiteral("hotlist on"),
             QStringLiteral("page transfers"),
+            QStringLiteral("arm-menu"),
             QStringLiteral("context-menu downloadList 0"),
-            QStringLiteral("wait 50"),
+            QStringLiteral("wait-menu downloadList"),
             QStringLiteral("menu-pick Pause"),
             QStringLiteral("hotlist off"),
             QStringLiteral("float transfers"),

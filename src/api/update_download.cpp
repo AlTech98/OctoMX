@@ -117,7 +117,7 @@ void UpdateDownloader::finish(Result r)
     }
     m_running = false;
     if (!r.ok)
-        qInfo("octomx: update download: %s", qPrintable(userPathsIn(r.error)));   // [iss-10] the folders marked
+        qInfo("octomx: update download: %s", qUtf8Printable(userPathsIn(r.error)));   // [iss-10] the folders marked
     emit finished(r);
 }
 
@@ -186,7 +186,7 @@ void UpdateDownloader::start(const ReleaseInfo &release, const QString &platform
                     finish(r);
                     return;
                 }
-                qInfo("octomx: update: SHA256SUMS of %s signed by key %s", qPrintable(m_release.tag), qPrintable(m_keyId));
+                qInfo("octomx: update: SHA256SUMS of %s signed by key %s", qUtf8Printable(m_release.tag), qUtf8Printable(m_keyId));
                 downloadArchive();
             });
         });
@@ -205,7 +205,7 @@ void UpdateDownloader::downloadArchive()
         if (sha256OfFile(final) == m_expected) {
             r.ok = true;
             r.archivePath = final;
-            qInfo("octomx: update: %s already downloaded and verified", qPrintable(m_asset->name));
+            qInfo("octomx: update: %s already downloaded and verified", qUtf8Printable(m_asset->name));
             finish(r);
             return;
         }
@@ -231,7 +231,7 @@ void UpdateDownloader::downloadArchive()
     const qint64 have = m_part->size();
     m_part->seek(have);
     if (have > 0)
-        qInfo("octomx: update: continuing %s at %lld bytes", qPrintable(m_asset->name), have);
+        qInfo("octomx: update: continuing %s at %lld bytes", qUtf8Printable(m_asset->name), have);
     fetch(QUrl(m_asset->url), limit, m_part, have, [this, final, part](bool ok, const QByteArray &, const QString &err) {
         Result r;
         r.archiveName = m_asset->name;
@@ -261,7 +261,7 @@ void UpdateDownloader::downloadArchive()
         }
         r.ok = true;
         r.archivePath = final;
-        qInfo("octomx: update: %s downloaded, SHA-256 matches the signed list", qPrintable(m_asset->name));
+        qInfo("octomx: update: %s downloaded, SHA-256 matches the signed list", qUtf8Printable(m_asset->name));
         finish(r);
     });
 }

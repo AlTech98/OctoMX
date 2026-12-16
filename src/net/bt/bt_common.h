@@ -7,6 +7,7 @@
 #include <QtCore/QDateTime>
 #include <QtCore/QLoggingCategory>
 #include <QtCore/QMap>
+#include <QtCore/QSet>
 #include <QtCore/QString>
 #include <QtCore/QStringList>
 #include <QtCore/QVariantMap>
@@ -135,10 +136,38 @@ struct Record {
     // fetches (empty: all). A record of an earlier version counts as decided; a record that is not repeats the
     // decision at the start (nothing of it was written)
     bool namesDecided = false;
+    // [del-611] a move of its files (Change Destination) that runs: the folder it goes to, written before libtorrent
+    // touches a file; a stop in the middle leaves it, the next start finds where the files are (Worker::settleCutMove)
+    QString movingTo;
+    // [net-611] with movingTo: when the move began (ms since 1970 on the system's clock: it is compared with the birth
+    // times the system gives the copies libtorrent makes) and the files that were not in the folder it goes to then,
+    // each with the identity of what is to arrive there (mx::FileIdentity::toVariant; empty when nothing was there to
+    // note): the file in the folder it leaves (a rename keeps it), or one an earlier move there put there already. Only
+    // such a file in the new folder is the move's own (Worker::movedHere)
+    qint64 movingSince = 0;
+    QMap<int, QVariantMap> movingOwn;
+    // [net-611] the drive of the folder it leaves (mx::storageRootOf): a later start takes the move as done only when that
+    // drive is there and the files are gone from it (mx::fileFate Deleted); a drive that is away decides nothing
+    QString movingFromRoot;
+    // [net-611] after a move a stop cut, settled at the new place: it counts as finished, seeds and is shared only after
+    // a full check of its files there (cleared when that check ended)
+    bool fullCheck = false;
     QList<int> wantFiles;
     // [iss-12] Pause or Resume while its resume data waits (the names not decided, or held for them): 2 runs (auto
     // managed), 3 paused by the user, 0 none; given back at the start, cleared once a resume data of it is written
     int namesRun = 0;
+    // [frag-611] the origin of the files libtorrent made. absent: files that were not on the disk when this torrent
+    // first wanted them, looked at before libtorrent could write a byte of them (a record of an earlier version has
+    // none: no file of it has an origin). origins: the identity (mx::FileIdentity) each of them had when the worker
+    // first saw it on the disk, made by libtorrent. Only such a file can go by its known blocks (Download::dropReleased)
+    QSet<int> absent;
+    QMap<int, QVariantMap> origins;
+    // [seed-611] without its row in Transfers: not a key of the record (6.10 writes records again with the keys it knows)
+    // but its note in <torrents>/rowless.json (bt_norow.cpp)
+    bool noRow = false;
+    // [frag-611] a drop of files that runs (bt_drop.cpp): what goes, the content the engine checks, the pieces written
+    // back from the sidecar <id>.dropedges and the mark its edited resume data carries. Empty: none (a sidecar is a stray)
+    QVariantMap drop;
     QVariantMap toVariant() const;
     static Record fromVariant(const QVariantMap &m);
 };
@@ -176,6 +205,12 @@ int pickListenPort(const QStringList &addresses, bool ipv6);
 // file. synced false: written plainly, for a file that is cheap to lose (a sync takes 10 ms and more on
 // a hard disk).
 bool writeFileAtomic(const QString &path, const QByteArray &data, QString *error = nullptr, bool synced = true);
+// [small-611] test seam (tst_bt_record): the next n writes of a file whose name ends with `suffix` (".json", ".fastresume",
+// ".torrent") fail as a file held open by another program makes them fail on Windows; n = 0 ends it
+void failWritesForTest(const QString &suffix, int n);
+// [seed-611] a record that only lets a file seed may end when its file was away (mx::fileFate) for longer than this; one
+// that keeps a file from being shared never ends by time while the library lists the file as offline
+inline constexpr qint64 kAwayMaxMs = 90LL * 24 * 3600 * 1000;
 QByteArray readFile(const QString &path, qint64 maxSize = 64 * 1024 * 1024);
 
 } // namespace bt

@@ -20,7 +20,6 @@
 
 #include "mx/services.h"
 #include "mx/settings_keys.h"
-#include "mx/trash.h"
 #include "ui/dialogs/publish_dialog.h"
 #include "ui/dialogs/remove_dialogs.h"
 #include "ui/dialogs/share_dialogs.h"
@@ -39,6 +38,7 @@
 #include "ui/models/shared_model.h"
 #include "ui/models/transfer_model.h"
 #include "ui/pages/shared_delete.h"
+#include "ui/pages/shared_nets.h"
 #include "ui/pages/transfers_page.h"
 #include "ui/dialogs/simple_dialogs.h"
 
@@ -116,6 +116,7 @@ SharedPage::SharedPage(mx::Core *core, MainWindow *mw, QWidget *parent)
     m_model->setPublishSource([lib](const QString &path) { return lib->publishInfo(path); },
                               [lib](const QString &folder) { return lib->folderPublishInfo(folder); });
     connect(lib, &LibraryService::publishTotalsReady, m_model, &SharedFilesModel::folderTotalsReady);
+    wireFolderNets();   // [net-611]
     m_publishTimer = new QTimer(this);
     m_publishTimer->setInterval(SharedFilesModel::kPublishFreshMs);
     connect(m_publishTimer, &QTimer::timeout, this, [this] {
@@ -316,6 +317,34 @@ void SharedPage::shareFolder()
     dlg->open();
 }
 
+// [net-611] networks switched off for folders (shared_nets.h): the Path column's marks, kept current with the choices
+// and with the networks that are on; the notice when a folder with choices is gone
+void SharedPage::wireFolderNets()
+{
+    struct Marks {
+        FolderNets nets;
+        quint32 bits = 0;
+    };
+    auto marks = std::make_shared<Marks>();
+    auto refresh = [this, marks] {
+        Marks now;
+        now.nets = core()->library()->folderNets();
+        for (Net n : SharedNets::shown(core(), now.nets))
+            now.bits |= FolderNets::bit(n);
+        if (now.nets == marks->nets && now.bits == marks->bits)
+            return;
+        *marks = now;
+        m_model->netMarksChanged();
+    };
+    m_model->setNetMarks([marks](const QString &key, const QString &shown) { return SharedNets::pathText(marks->nets, marks->bits, key, shown); },
+                         [marks](const QString &key) { return SharedNets::tipLines(marks->nets, marks->bits, key); });
+    refresh();
+    LibraryService *lib = core()->library();
+    connect(lib, &LibraryService::folderNetsChanged, this, refresh);
+    connect(core()->network(), &NetworkService::networkChanged, this, refresh);
+    connect(lib, &LibraryService::folderNetsForgotten, this, [this](const QString &f) { mainWindow()->showNotice(SharedNets::forgottenNotice(f)); });
+}
+
 void SharedPage::showUnshareMenu()
 {
     auto *menu = new QMenu(this);
@@ -327,7 +356,10 @@ void SharedPage::showUnshareMenu()
         QString label = shared::displayDir(key);
         if (!f.recursive)
             label += tr("  (no sub folders)");
-        menu->addAction(literalMenuText(label), this, [this, key] { unshareFolderKey(key); });
+        menu->addAction(literalMenuText(label), this, [this, key] {
+            if (SharedNets::confirmLeaving(this, core()->library(), {key}))   // [net-611]
+                unshareFolderKey(key);
+        });
     }
     if (folders.isEmpty())
         menu->addAction(tr("(no shared folders)"))->setEnabled(false);
@@ -421,6 +453,8 @@ void SharedPage::showContextMenu(const QModelIndex &vi, const QPoint &globalPos)
     all = folders + files;
     const int n = int(all.size());
     auto unshareAll = [this, folders, files] {
+        if (!SharedNets::confirmLeaving(this, core()->library(), folders))   // [net-611]
+            return;
         for (const QString &p : files)
             core()->library()->unshareFile(p);
         for (const QString &k : folders)
@@ -444,6 +478,7 @@ void SharedPage::showContextMenu(const QModelIndex &vi, const QPoint &globalPos)
         //: Shared Files, context menu of a folder: the tool tip of "Where Is This Shared?"
         where->setToolTip(tr("Show per network how many files of this folder other users can find there, and which ones not and why"));
         selmenu::oneRow(where, n);
+        SharedNets::addMenu(menu, core(), folders, [this](const QString &t) { mainWindow()->showNotice(t); });   // [net-611]
         addOtherTorrentFiles(menu, key, n);   // [after-files]
         menu->addSeparator();
         selmenu::targets(menu->addAction(n > 1 ? tr("Un-share %n Items", nullptr, n) : tr("Un-share Folder"), this, unshareAll), all);
@@ -451,8 +486,8 @@ void SharedPage::showContextMenu(const QModelIndex &vi, const QPoint &globalPos)
         QAction *del = menu->addAction(n > 1 ? tr("Delete %n Items...", nullptr, n) : tr("Delete Folder..."), this, [this, all] { deleteSelected(all); });
         del->setObjectName(QStringLiteral("actDeleteFolder"));
         selmenu::targets(del, all);
-        del->setToolTip(tr("Delete this folder and everything in it from the disk (to the trash or Recycle Bin where there is "
-                           "one); it also leaves the share. You are asked first."));
+        del->setToolTip(tr("Delete the files of this folder that the list shows from the disk, permanently, and the folder when "
+                           "it is empty then; it also leaves the share. You are asked first."));   // [del-611]
     } else if (const SharedFile *f = m_model->fileAt(si)) {
         const SharedFile file = *f;
         // [ui-e] Open File / Open Containing Folder (the file selected in the file manager)
@@ -527,8 +562,7 @@ void SharedPage::showContextMenu(const QModelIndex &vi, const QPoint &globalPos)
         QAction *del = menu->addAction(n > 1 ? tr("Delete %n Items...", nullptr, n) : tr("Delete File..."), this, [this, all] { deleteSelected(all); });
         del->setObjectName(QStringLiteral("actDeleteFile"));
         selmenu::targets(del, all);
-        del->setToolTip(tr("Delete the file from the disk (to the trash or Recycle Bin where there is one); it also leaves the "
-                           "share. You are asked first."));
+        del->setToolTip(tr("Delete the file from the disk, permanently; it also leaves the share. You are asked first."));   // [del-611]
     }
     tips::explainMenu(menu);   // [ui-g] tool tips + status bar text of the entries
     menu->popup(globalPos);
@@ -619,6 +653,23 @@ void SharedPage::deleteSelected(const QStringList &only)
     }
     if (items.isEmpty())
         return;
+    // [del-611] a folder: only the files the list shows in it and below it go (not what the filter leaves out)
+    for (shdel::Item &it : items) {
+        if (!it.folder)
+            continue;
+        const QString base = QDir::cleanPath(QDir::fromNativeSeparators(it.path));
+        for (int row = 0; row < m_model->rowCount(); ++row) {
+            const QModelIndex fi = m_model->index(row, 0);
+            const QString key = QDir::cleanPath(QDir::fromNativeSeparators(m_model->folderKey(fi)));
+            if (key != base && !key.startsWith(base.endsWith(QLatin1Char('/')) ? base : base + QLatin1Char('/')))
+                continue;
+            for (const QString &f : m_model->filesInFolder(m_model->folderKey(fi))) {
+                const QModelIndex view = m_list->mapFromSource(m_model->fileIndex(f));
+                if (view.isValid() && !m_list->isFilteredOut(view))
+                    it.shown << f;
+            }
+        }
+    }
     // what must never go, from the core
     shdel::Context ctx;
     LibraryService *lib = core()->library();
@@ -655,14 +706,16 @@ void SharedPage::deleteSelected(const QStringList &only)
     DeleteFilesDialog dlg(shdel::texts(items, plan), this);
     if (!dlg.ask())
         return;
-    const trash::Result r = trash::dispose(plan.paths, !plan.trash);
+    // [del-611] for good, file by file, each only as it was; then the folders that are empty
+    if (plan.linked > 0)
+        qInfo() << "Delete Folder: linked folders below the chosen folders, not entered and left as they are:" << plan.linked;
+    const shdel::Outcome r = shdel::run(plan);
     // the library, the page and what others browse: at once
-    const QStringList gone = r.trashed + r.deleted;
+    const QStringList gone = r.deleted;
     if (!gone.isEmpty())
-        lib->forgetPaths(gone);
-    for (const QString &root : plan.roots)
-        if (gone.contains(root))
-            lib->removeFolder(QDir::toNativeSeparators(root));
+        lib->forgetPaths(gone + r.removedDirs);
+    for (const QString &root : plan.roots)   // the user asked for the share to go with it (what stays is not shared)
+        lib->removeFolder(QDir::toNativeSeparators(root));
     reload();
     if (!r.failed.isEmpty()) {
         QStringList shown;
@@ -671,8 +724,14 @@ void SharedPage::deleteSelected(const QStringList &only)
         message(tr("Delete"), tr("These could not be deleted and are still on the disk:\n\n%1\n\n%2").arg(shown.join(QLatin1Char('\n')), coreText(r.errors.value(0))));   // [lang-1]
         return;
     }
-    const QString what = gone.size() == 1 ? QStringLiteral("\"%1\"").arg(QFileInfo(gone.first()).fileName()) : tr("%n items", nullptr, int(gone.size()));
-    mainWindow()->showNotice(r.deleted.isEmpty() ? tr("Moved %1 to the %2.").arg(what, coreText(trash::placeName())) : tr("Deleted %1 for good.").arg(what));
+    const QString what = gone.size() == 1 ? QStringLiteral("\"%1\"").arg(QFileInfo(gone.first()).fileName()) : tr("%n files", nullptr, int(gone.size()));
+    QString notice = gone.isEmpty() ? tr("Nothing was deleted.") : tr("Deleted %1 for good.").arg(what);
+    // [del-611] what stays: changed since the question, or not shown by the list
+    if (r.changed > 0)
+        notice += QLatin1Char(' ') + tr("%n file(s) changed after the question and were not deleted.", nullptr, r.changed);
+    if (plan.others > 0)
+        notice += QLatin1Char(' ') + tr("%n other file(s) that the list did not show stay on the disk.", nullptr, plan.others);
+    mainWindow()->showNotice(notice);
 }
 
 bool SharedPage::scriptCommand(const QString &verb, const QStringList &args, QString *error)

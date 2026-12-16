@@ -9,9 +9,11 @@
 #pragma once
 
 #include <QtCore/QObject>
+#include <functional>
 #include "mx/diagnostics.h"
 #include "mx/trackers.h"
 #include "mx/publish_info.h"
+#include "mx/folder_nets.h"   // [net-611]
 #include "mx/types.h"
 #include "mx/ui_text.h"
 
@@ -33,7 +35,9 @@ public:
     virtual QVariant defaultValue(const QString &key) const = 0;
     virtual QStringList keys(const QString &prefix = QString()) const = 0;
     virtual void resetToDefaults(const QString &prefix = QString()) = 0;
-    virtual void sync() = 0;                                          // flush to disk now
+    virtual void sync() = 0;                                          // flush to disk now, and wait until it is there
+    // [freeze-611] flush to disk now without waiting for the disk (the file is written by a thread of its own)
+    virtual void save() { sync(); }
     // convenience
     bool    b(const QString &k) const { return value(k).toBool(); }
     int     i(const QString &k) const { return value(k).toInt(); }
@@ -273,9 +277,14 @@ public:
     }
 
     // ---- [added by ui-j] removing a download from the list, keeping or deleting its file.
-    // What the download has on disk now (what FileRemoval::Trash would remove, what always stays).
+    // What the download has on disk now (what FileRemoval::Delete would remove, what always stays).
     // Default: nothing known (known = false), so an old core never deletes anything.
     virtual DownloadDiskInfo diskInfo(const QString &id) const { Q_UNUSED(id) return {}; }
+    // [del-611] diskInfo() of several downloads without holding the caller: the engine looks at the disk on a thread of
+    // its own (a torrent of 401 files on a slow disk took 590 ms) and calls done on the thread of context with one entry
+    // per id, in their order (a download that is gone meanwhile: known false); never when context is gone first. The
+    // default (cores that predate it) looks at once and calls done from the event loop
+    virtual void diskInfoLater(const QStringList &ids, QObject *context, std::function<void(const QList<DownloadDiskInfo> &)> done);
     // [iss-47] round 3: the info-hash of the torrent a shared file is seeded as now (bt/seedLibrary; not while that
     // torrent is paused, its file not shared or its folder away), for Shared Files' Copy Torrent Magnet Link. Empty: none
     virtual QByteArray librarySeedOf(const QString &path) const { Q_UNUSED(path) return {}; }
@@ -288,10 +297,11 @@ public:
     //   Keep: a finished file stays where it is; partial data stays on disk with what is known about
     //     it, so Load Incomplete (partialFiles(): kept = true), the "matches incomplete local file"
     //     mark of Search and downloading the same file again continue it.
-    //   Trash / TrashOrDelete: diskInfo(id).paths go to the trash / Recycle Bin (mx/trash.h), with
-    //     every trace in the profile (resume data, the kept record); what the download did not create
-    //     is never touched. TrashOrDelete deletes for good what cannot go to the trash.
-    //   Delete [api-2]: the same paths deleted for good, never to the trash (the local API's files=delete).
+    //   Delete [api-2]: diskInfo(id).paths deleted for good (mx/trash.h), with every trace in the profile (resume data,
+    //     the kept record); what the download did not create is never touched. [del-611] File by file, each only as it was
+    //     looked at, then the download's own folders that are empty; a file in use is tried again for some minutes, then
+    //     at the next start.
+    //   Trash / TrashOrDelete: [del-611] 6.10 only (OctoMX no longer uses the trash): taken as Keep, never as Delete.
     // The outcome of a delete arrives in downloadFilesDeleted (after the files were closed).
     // Default: cancel(id, mode != Keep).
     virtual void removeDownload(const QString &id, FileRemoval mode) { cancel(id, mode != FileRemoval::Keep); }
@@ -376,10 +386,13 @@ signals:
     // name; `reason` is human-readable ("Nothing to download: the index gave no link or hash", ...).
     // Emitted before the call returns its empty id.
     void downloadNotStarted(const QString &what, const QString &reason);
-    // [added by ui-j] the files of a removeDownload(id, Trash / TrashOrDelete): moved to the trash,
-    // deleted for good, and the ones still there with one reason per failed path
+    // [added by ui-j] the files of a removeDownload(id, Delete): deleted for good, and the ones still there with one reason
+    // per failed path. [del-611] trashed is always empty (nothing goes to the trash any more)
     void downloadFilesDeleted(const QString &id, const QString &name, const QStringList &trashed, const QStringList &deleted,
                               const QStringList &failed, const QStringList &errors);
+    // [del-611] files of a delete OctoMX left alone on purpose (not failed: it chose not to delete them), told once:
+    // the folder they are in and why, in one plain sentence (a core text)
+    void downloadFilesLeft(const QString &id, const QString &name, const QStringList &folders, const QString &reason);
     // [added by ver-1] the outcome of verifyDownload() / restartDownload() in one plain sentence
     // ("Verified: 'name' is intact."), for the Transfers page's notice
     void downloadNotice(const QString &id, const QString &text);
@@ -440,11 +453,23 @@ public:
     virtual QList<PublishTotals> folderPublishInfo(const QString &folder) const { Q_UNUSED(folder) return {}; }
     // [pubview] when the totals folderPublishInfo() gives now were counted (invalid: none yet)
     virtual QDateTime folderPublishCountedAt(const QString &folder) const { Q_UNUSED(folder) return {}; }
+    // [net-611] the networks switched off for folders (mx/folder_nets.h): the stored choices, and switching network n
+    // on or off for these folders (spelled as files() spells their paths; a folder of no shared folder is ignored).
+    // Off takes effect at once: every network stops offering the files, their uploads there end. Default: none.
+    virtual FolderNets folderNets() const { return {}; }
+    virtual void setFolderNet(const QStringList &folders, Net n, bool on) { Q_UNUSED(folders) Q_UNUSED(n) Q_UNUSED(on) }
+    // [net-611] removeFolder(folder) would forget something the user chose: networks switched off below it, or files
+    // and folders unshared below it (that no other shared folder holds). The interface asks first then
+    virtual bool forgetsWithFolder(const QString &folder) const { Q_UNUSED(folder) return false; }
 signals:
     void foldersChanged();
     void filesChanged();
     void scanProgress(int done, int total, const QString &currentFile);
     void publishTotalsReady(const QString &folder);   // [pubview] a count of folderPublishInfo() is complete
+    void folderNetsChanged();                          // [net-611] the choices changed
+    // [net-611] a folder with choices is gone from a drive that is there and was not found at another place: its
+    // choices were removed
+    void folderNetsForgotten(const QString &folder);
 };
 
 // ---------------------------------------------------------------- chat page
@@ -615,6 +640,9 @@ public:
     // [ui-k] after shutdown(): the process may be ended by the system at any moment from here on (the
     // session ends, the console closes); that is no unclean stop. Else the core's destructor says so.
     virtual void sessionOver() {}
+    // [freeze-611] the window's hook: while busy() is true (a menu or popup is open, which on X11 holds the pointer and
+    // keyboard of the whole desktop) the core's deferred database writes wait, each queue at most 10 s
+    virtual void setWritesWaitWhile(std::function<bool()> busy) { Q_UNUSED(busy) }
     virtual bool isMock() const { return false; }
     // [added by diag-1] the Connection Test service; nullptr = not available (old cores)
     virtual DiagnosticsService *diagnostics() { return nullptr; }

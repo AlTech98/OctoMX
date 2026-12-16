@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ui/kit/core_text.h"
 #include "ui/pages/transfers_page.h"
+
+#include <QtCore/QPointer>
 #include "ui/file_choice.h"
 #include "ui/dialogs/connection_test.h"
 
@@ -37,7 +39,6 @@
 #include "mx/download_order.h"
 #include "mx/services.h"
 #include "mx/settings_keys.h"
-#include "mx/trash.h"
 #include "ui/dialogs/file_download_dialog.h"
 #include "ui/dialogs/preview_dialog.h"
 #include "ui/dialogs/remove_dialogs.h"
@@ -314,6 +315,15 @@ TransfersPage::TransfersPage(mx::Core *core, MainWindow *mw, QWidget *parent)
     m_deleteReport->setInterval(300);
     connect(m_deleteReport, &QTimer::timeout, this, &TransfersPage::reportDeletes);
     connect(core->transfers(), &TransferService::downloadFilesDeleted, this, &TransfersPage::onFilesDeleted);
+    // [del-611] files OctoMX chose not to delete: a box of their own, not "could not be deleted"
+    connect(core->transfers(), &TransferService::downloadFilesLeft, this,
+            [this](const QString &, const QString &, const QStringList &folders, const QString &reason) {
+                for (const QString &f : folders) {
+                    m_leftFolders << f;
+                    m_leftReasons << reason;
+                }
+                m_deleteReport->start();
+            });
     // [ver-1] the outcome of Verify File / Restart Download; the answers for several downloads at once
     // arrive together and are shown together
     m_noticeBatchTimer = new QTimer(this);
@@ -834,34 +844,101 @@ void TransfersPage::removeDownloads(const QList<TransferInfo> &sel, RemoveWay wa
         return;
     TransferService *ts = core()->transfers();
     Settings *st = core()->settings();
-    QList<RemoveItem> items;
-    bool risky = false;   // something would be deleted for good, or a file the user chose is written into
-    for (const TransferInfo &t : sel) {
-        RemoveItem it{t, ts->diskInfo(t.id)};
-        if (!it.disk.paths.isEmpty() && (!it.disk.trash || !it.disk.inPlaceFile.isEmpty()))
-            risky = true;
-        items << it;
-    }
     const QString remembered = st->s(keys::transfers::RemoveAction);
-    bool askNow = way == RemoveWay::DeleteFile || (remembered != QLatin1String("keep") && remembered != QLatin1String("delete"));
-    if (remembered == QLatin1String("delete") && risky)
-        askNow = true;   // "deleted for good" is never done without the question
-    RemoveDownloadDialog::Choice choice = remembered == QLatin1String("delete") ? RemoveDownloadDialog::Delete : RemoveDownloadDialog::Keep;
-    if (askNow) {
-        RemoveDownloadDialog dlg(items, this);
-        choice = dlg.ask();
-        if (choice == RemoveDownloadDialog::Cancel)
-            return;
-        if (dlg.dontAskAgain())
-            st->setValue(keys::transfers::RemoveAction, choice == RemoveDownloadDialog::Delete ? QStringLiteral("delete") : QStringLiteral("keep"));
+    const bool askNow = way == RemoveWay::DeleteFile || (remembered != QLatin1String("keep") && remembered != QLatin1String("delete"));
+    QList<RemoveItem> items;
+    QStringList ids;
+    for (const TransferInfo &t : sel) {
+        items << RemoveItem{t, DownloadDiskInfo{}};
+        ids << t.id;
     }
+    // [del-611] the look at the disk (what the question shows: the files and what they take) runs off the main thread
+    // (a torrent of 401 files on a slow disk took 590 ms there); nothing waits for it that does not need it
+    if (!askNow && remembered == QLatin1String("keep")) {
+        finishRemoval(items, RemoveDownloadDialog::Keep);   // keep: nothing to look at
+        return;
+    }
+    if (!askNow) {   // a remembered "delete": asked only where something would be deleted, which the look tells
+        ts->diskInfoLater(ids, this, [this, items](const QList<DownloadDiskInfo> &infos) mutable {
+            bool risky = false;
+            for (int i = 0; i < items.size() && i < infos.size(); ++i) {
+                items[i].disk = infos.at(i);
+                items[i].t = stateNow(items.at(i).t);   // [del-611] the state the numbers are of
+                risky = risky || !infos.at(i).paths.isEmpty();
+            }
+            if (!risky) {
+                finishRemoval(items, RemoveDownloadDialog::Delete);   // nothing on the disk: nothing is deleted
+                return;
+            }
+            askRemoval(items, nullptr);
+        });
+        return;
+    }
+    askRemoval(items, &ids);
+}
+
+// [del-611] the question; ids: what it still has to look at (it opens at once, "Counting ...", and fills in)
+void TransfersPage::askRemoval(QList<RemoveItem> items, const QStringList *ids)
+{
+    RemoveDownloadDialog dlg(items, this, ids != nullptr);
+    if (ids) {
+        QPointer<RemoveDownloadDialog> guard(&dlg);
+        core()->transfers()->diskInfoLater(*ids, &dlg, [this, guard, &items](const QList<DownloadDiskInfo> &infos) {
+            if (!guard)
+                return;
+            for (int i = 0; i < items.size() && i < infos.size(); ++i) {
+                items[i].disk = infos.at(i);
+                items[i].t = stateNow(items.at(i).t);   // [del-611] the state the numbers are of
+            }
+            guard->setItems(items);
+        });
+    }
+    const RemoveDownloadDialog::Choice choice = dlg.ask();
+    if (choice == RemoveDownloadDialog::Cancel)
+        return;
+    if (choice == RemoveDownloadDialog::Delete && dlg.counting())
+        return;   // never: the delete button is off until the question says what goes
+    if (dlg.dontAskAgain())
+        core()->settings()->setValue(keys::transfers::RemoveAction, choice == RemoveDownloadDialog::Delete ? QStringLiteral("delete") : QStringLiteral("keep"));
+    finishRemoval(items, choice);
+}
+
+// [del-611] a download as it is now (its row's last state when the core no longer has it)
+TransferInfo TransfersPage::stateNow(const TransferInfo &was) const
+{
+    TransferInfo now = s_stateNowHook ? s_stateNowHook(was.id) : core()->transfers()->transfer(was.id);
+    return now.id.isEmpty() ? was : now;
+}
+
+void TransfersPage::finishRemoval(const QList<RemoveItem> &items, RemoveDownloadDialog::Choice choice)
+{
+    TransferService *ts = core()->transfers();
+    // [del-611] a chosen download that finished (or stopped being finished) since the question's numbers were taken: the
+    // question spoke of other files. Nothing is deleted: it is asked again with the state of now
+    if (choice == RemoveDownloadDialog::Delete) {
+        QList<RemoveItem> again;
+        QStringList ids;
+        bool changed = false;
+        for (const RemoveItem &it : items) {
+            const TransferInfo now = stateNow(it.t);
+            changed = changed || transfers::isFinished(now) != transfers::isFinished(it.t);
+            again << RemoveItem{now, DownloadDiskInfo{}};
+            ids << now.id;
+        }
+        if (changed) {
+            qInfo() << "remove: a chosen download finished while the question was open: asked again, nothing deleted";
+            askRemoval(again, &ids);
+            return;
+        }
+    }
+    Settings *st = core()->settings();
     // a manual resume used its file in place: the row is gone, so is the note about it
     QVariantMap resumed = st->value(QStringLiteral("ui/resumedFiles")).toMap();
     bool resumedChanged = false;
     for (const RemoveItem &it : std::as_const(items)) {
         FileRemoval mode = FileRemoval::Keep;
         if (choice == RemoveDownloadDialog::Delete && !it.disk.paths.isEmpty())
-            mode = it.disk.trash ? FileRemoval::Trash : (askNow ? FileRemoval::TrashOrDelete : FileRemoval::Trash);
+            mode = FileRemoval::Delete;   // [del-611] for good: the question said so
         ts->removeDownload(it.t.id, mode);
         resumedChanged = resumed.remove(it.t.id) > 0 || resumedChanged;
     }
@@ -876,8 +953,7 @@ void TransfersPage::onFilesDeleted(const QString &id, const QString &name, const
                                    const QStringList &failed, const QStringList &errors)
 {
     Q_UNUSED(id)
-    if (!trashed.isEmpty())
-        m_trashedNames << name;
+    Q_UNUSED(trashed)   // [del-611] nothing goes to the trash
     if (!deleted.isEmpty())
         m_deletedNames << name;
     m_failedPaths << failed;
@@ -887,21 +963,36 @@ void TransfersPage::onFilesDeleted(const QString &id, const QString &name, const
 
 void TransfersPage::reportDeletes()
 {
-    const QString where = coreText(trash::placeName());
     QStringList parts;
-    if (m_trashedNames.size() == 1)
-        parts << tr("Moved \"%1\" to the %2.").arg(m_trashedNames.first(), where);
-    else if (m_trashedNames.size() > 1)
-        parts << tr("Moved the files of %n downloads to the %1.", nullptr, int(m_trashedNames.size())).arg(where);
     if (m_deletedNames.size() == 1)
         parts << tr("Deleted \"%1\" for good.").arg(m_deletedNames.first());
     else if (m_deletedNames.size() > 1)
         parts << tr("Deleted the files of %n downloads for good.", nullptr, int(m_deletedNames.size()));
     const QStringList failed = m_failedPaths, errors = m_failedErrors;
-    m_trashedNames.clear();
+    const QStringList leftFolders = m_leftFolders, leftReasons = m_leftReasons;
     m_deletedNames.clear();
     m_failedPaths.clear();
     m_failedErrors.clear();
+    m_leftFolders.clear();
+    m_leftReasons.clear();
+    // [del-611] one box for each reason OctoMX left files alone
+    QStringList reasons;
+    for (const QString &r : leftReasons)
+        if (!reasons.contains(r))
+            reasons << r;
+    for (const QString &reason : std::as_const(reasons)) {
+        QStringList shown;
+        int n = 0;
+        for (int i = 0; i < leftFolders.size(); ++i) {
+            if (leftReasons.at(i) != reason)
+                continue;
+            if (n++ < 5)
+                shown << QDir::toNativeSeparators(leftFolders.at(i));
+        }
+        if (n > 5)
+            shown << tr("and %n more", nullptr, n - 5);
+        launchFailed(tr("OctoMX did not delete these files:\n\n%1\n\n%2").arg(shown.join(QLatin1Char('\n')), coreText(reason)));
+    }
     if (!failed.isEmpty()) {
         QStringList shown;
         for (int i = 0; i < failed.size() && i < 5; ++i)
@@ -1018,6 +1109,8 @@ void TransfersPage::selectFilesOf(QWidget *parent, Core *core, const TransferInf
             fc->ask(t.id, {}, true);
             return;
         }
+    // [after2] the files as the window shows them: a complete one goes only when it is still so
+    const QHash<int, QPair<qint64, qint64>> shown = core->transfers()->unwantedFileStamps(t.id);
     QList<int> wanted, here;
     QHash<int, qint64> complete;
     bool all = true;
@@ -1026,15 +1119,15 @@ void TransfersPage::selectFilesOf(QWidget *parent, Core *core, const TransferInf
         else all = false;
         if (f.size > 0 && f.done >= f.size) {   // complete: marked when wanted (the window ticks what it marks, and the
             if (f.wanted) here << f.index;        // choice is shown as it is), counted for the box while unticked
-            complete.insert(f.index, f.size);
+            // [small-611] a file unticked before libtorrent wrote it keeps its pieces in the torrent's hidden .parts
+            // file: complete there, but no such file on the disk to delete
+            if (f.wanted || shown.value(f.index, {-1, 0}).first == f.size) complete.insert(f.index, f.size);
         }
     }
     // every file wanted: empty; none: {-1} (nothing ticked; an empty list would tick every file)
     BundleFilesDialog dlg(t.name, t.files, all ? QList<int>() : (wanted.isEmpty() ? QList<int>{-1} : wanted), parent);
     dlg.setFilesHere(here);
     rename::addToFilesDialog(&dlg, core, t.id);   // [iss-12] its files and folders can be renamed there
-    // [after2] the files as the window shows them: a complete one goes only when it is still so
-    const QHash<int, QPair<qint64, qint64>> shown = core->transfers()->unwantedFileStamps(t.id);
     auto *drop = new QCheckBox(&dlg);
     drop->setObjectName(QStringLiteral("bundleDropComplete"));
     //: Select Files, the tool tip of the tick box that deletes the complete files that are unticked
@@ -1285,9 +1378,8 @@ void TransfersPage::addVerifyEntries(QMenu *menu, const QList<TransferInfo> &tar
     r->setEnabled(!canRestart.isEmpty());
     selmenu::targets(r, canRestart);
     r->setToolTip(canRestart.isEmpty() ? tr("Cannot be restarted now: %1").arg(whyNotRestart)
-                                       : tr("Throw away what was received (a finished file goes to the %1) and download the whole file "
-                                            "again from the beginning; you are asked first")
-                                             .arg(coreText(trash::placeName())));
+                                       : tr("Delete what was received (also a finished file, permanently) and download the whole file "
+                                            "again from the beginning; you are asked first"));   // [del-611]
 }
 
 // [trk-1] Edit Trackers... for every selected download with a torrent; [iss-3] the others are
@@ -1333,7 +1425,6 @@ void TransfersPage::verifyDownloads(const QStringList &ids)
 QString TransfersPage::restartQuestion(const QList<TransferInfo> &items) const
 {
     TransferService *ts = core()->transfers();
-    const QString where = coreText(trash::placeName());
     QStringList lines;
     for (const TransferInfo &t : items) {
         const DownloadDiskInfo di = ts->diskInfo(t.id);
@@ -1341,13 +1432,10 @@ QString TransfersPage::restartQuestion(const QList<TransferInfo> &items) const
         QString what;
         if (di.paths.isEmpty())
             what = finished ? tr("its file is not on the disk any more, nothing is deleted") : tr("nothing was received yet");
-        else if (finished)
-            what = di.trash ? tr("the finished file goes to the %1").arg(where)
-                            : tr("the finished file is deleted for good (there is no %1 for it)").arg(where);
+        else if (finished)   // [del-611] deleted permanently
+            what = tr("the finished file (%1) is deleted permanently").arg(QLocale::system().formattedDataSize(di.bytes));
         else
-            what = di.trash ? tr("the %1 received so far go to the %2").arg(QLocale::system().formattedDataSize(di.bytes), where)
-                            : tr("the %1 received so far are deleted for good (there is no %2 for them)")
-                                  .arg(QLocale::system().formattedDataSize(di.bytes), where);
+            what = tr("what was received so far (%1 on the disk) is deleted permanently").arg(QLocale::system().formattedDataSize(di.bytes));
         QString line = tr("\"%1\": %2").arg(t.name, what);
         if (!di.kept.isEmpty())
             line += tr("; %1 stays on the disk (%2)").arg(QDir::toNativeSeparators(di.kept.first()), coreText(di.keptWhy));
@@ -2026,6 +2114,7 @@ void TransfersPage::launchFailed(const QString &why)
 }
 
 std::function<void(const QString &)> TransfersPage::s_messageHook;
+std::function<TransferInfo(const QString &)> TransfersPage::s_stateNowHook;   // [del-611]
 
 void TransfersPage::showUploadMenu(const QModelIndex &viewIndex, const QPoint &globalPos)
 {

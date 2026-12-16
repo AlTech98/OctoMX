@@ -2,6 +2,7 @@
 #include "core/dao.h"
 #include "core/database.h"
 #include "core/log.h"
+#include "core/profile_sweep.h"
 
 #include <QtCore/QDir>
 #include <QtCore/QJsonArray>
@@ -237,28 +238,47 @@ bool DownloadsDao::findByHashes(const FileHashes &h, DownloadRecord *out) const
     return false;
 }
 
+namespace {
+// the columns after the first `first` ones of a row of download_sources: net,uri,user_id,user_name,address,extra,added,
+// last_seen,failures
+SourceRecord readSource(const QSqlQuery &q, const QString &downloadId, int first)
+{
+    SourceRecord r;
+    r.downloadId = downloadId;
+    r.source.net = Net(q.value(first).toInt());
+    r.source.uri = q.value(first + 1).toString();
+    r.source.user.net = r.source.net;
+    r.source.user.id = q.value(first + 2).toString();
+    r.source.user.name = q.value(first + 3).toString();
+    r.source.user.address = q.value(first + 4).toString();
+    QVariantMap extra = mapFromJson(q.value(first + 5).toString());
+    r.source.connection = extra.take(QStringLiteral("_connection")).toString();
+    r.source.extra = extra;
+    r.added = fromMs(q.value(first + 6));
+    r.lastSeen = fromMs(q.value(first + 7));
+    r.failures = q.value(first + 8).toInt();
+    return r;
+}
+} // namespace
+
 QList<SourceRecord> DownloadsDao::sources(const QString &downloadId) const
 {
     QList<SourceRecord> out;
     QSqlQuery q = m_db->exec(QStringLiteral("SELECT net,uri,user_id,user_name,address,extra,added,last_seen,failures"
                                             " FROM download_sources WHERE download_id=? ORDER BY id"),
                              {downloadId});
+    while (q.next()) out << readSource(q, downloadId, 0);
+    return out;
+}
+
+QHash<QString, QList<SourceRecord>> DownloadsDao::allSources() const
+{
+    QHash<QString, QList<SourceRecord>> out;
+    QSqlQuery q = m_db->exec(QStringLiteral("SELECT download_id,net,uri,user_id,user_name,address,extra,added,last_seen,failures"
+                                            " FROM download_sources ORDER BY id"));
     while (q.next()) {
-        SourceRecord r;
-        r.downloadId = downloadId;
-        r.source.net = Net(q.value(0).toInt());
-        r.source.uri = q.value(1).toString();
-        r.source.user.net = r.source.net;
-        r.source.user.id = q.value(2).toString();
-        r.source.user.name = q.value(3).toString();
-        r.source.user.address = q.value(4).toString();
-        QVariantMap extra = mapFromJson(q.value(5).toString());
-        r.source.connection = extra.take(QStringLiteral("_connection")).toString();
-        r.source.extra = extra;
-        r.added = fromMs(q.value(6));
-        r.lastSeen = fromMs(q.value(7));
-        r.failures = q.value(8).toInt();
-        out << r;
+        const QString id = q.value(0).toString();
+        out[id] << readSource(q, id, 1);
     }
     return out;
 }
@@ -289,6 +309,20 @@ bool DownloadsDao::addSources(const QString &downloadId, const QList<SearchSourc
                 qCWarning(lcDb) << "addSources:" << q.lastError().text();
                 return false;
             }
+        }
+        // [audit-611] at most sweep::kRunningSourcesCap of a row: past it the ones seen longest ago go, 100 at once;
+        // never BitTorrent's, HTTP mirrors, or the sources the row was made with (sweep::sourcesMayGoSql)
+        QSqlQuery c(db);
+        c.prepare(QStringLiteral("SELECT COUNT(*) FROM download_sources WHERE download_id=?"));
+        c.addBindValue(downloadId);
+        if (c.exec() && c.next() && c.value(0).toInt() > sweep::kRunningSourcesCap) {
+            QSqlQuery d(db);
+            d.prepare(QStringLiteral("DELETE FROM download_sources WHERE id IN (SELECT id FROM download_sources WHERE download_id=? AND %1"
+                                     " ORDER BY last_seen DESC, id DESC LIMIT -1 OFFSET ?)").arg(sweep::sourcesMayGoSql()));
+            d.addBindValue(downloadId);
+            d.addBindValue(downloadId);
+            d.addBindValue(sweep::kRunningSourcesCap - 100);
+            d.exec();
         }
         return true;
     });
@@ -361,6 +395,19 @@ bool LibraryDao::setExcluded(const QString &path, bool excluded)
     else
         m_db->exec(QStringLiteral("DELETE FROM library_excluded WHERE path=?"), {path}, &ok);
     return ok;
+}
+
+void LibraryDao::removeExcluded(const QStringList &paths)
+{
+    if (paths.isEmpty()) return;
+    m_db->deferWrite([paths](QSqlDatabase &db) {
+        QSqlQuery q(db);
+        q.prepare(QStringLiteral("DELETE FROM library_excluded WHERE path=?"));
+        for (const QString &p : paths) {
+            q.addBindValue(p);
+            q.exec();
+        }
+    });
 }
 
 static LibraryRecord readLibrary(const QSqlQuery &q)
@@ -439,6 +486,11 @@ void LibraryDao::removeFiles(const QStringList &paths)
             q.addBindValue(p);
             q.exec();
         }
+        q.prepare(QStringLiteral("DELETE FROM library_unshared WHERE path=?"));   // [audit-611]
+        for (const QString &p : paths) {
+            q.addBindValue(p);
+            q.exec();
+        }
     });
 }
 
@@ -467,12 +519,22 @@ QHash<QString, LibraryRecord> LibraryDao::loadAll(const QString &connectionName)
     QSqlDatabase db = QSqlDatabase::database(connectionName, false);
     if (!db.isOpen()) return out;
     QSqlQuery q(db);
-    q.setForwardOnly(true);
     if (!q.exec(QStringLiteral("SELECT * FROM library_files"))) return out;
     while (q.next()) {
         LibraryRecord r = readLibrary(q);
         out.insert(r.path, r);
     }
+    return out;
+}
+
+QHash<QString, LibraryDao::Unshared> LibraryDao::unsharedSince(const QString &connectionName)   // [audit-611]
+{
+    QHash<QString, Unshared> out;
+    QSqlDatabase db = QSqlDatabase::database(connectionName, false);
+    if (!db.isOpen()) return out;
+    QSqlQuery q(db);
+    if (!q.exec(QStringLiteral("SELECT path, since, root FROM library_unshared"))) return out;
+    while (q.next()) out.insert(q.value(0).toString(), {q.value(1).toLongLong(), q.value(2).toString()});
     return out;
 }
 
@@ -547,7 +609,7 @@ HashLinkRecord HashLinksDao::upsert(const FileHashes &h, qint64 size, const QStr
         if (merged.id == 0) merged.id = r.id;
         else obsolete << r.id;
     }
-    merged.updated = QDateTime::currentDateTime();
+    merged.updated = QDateTime::fromMSecsSinceEpoch(m_db->clock().now());   // [audit-611] only forward: ProfileSweep
     m_db->transaction([&](QSqlDatabase &db) {
         QSqlQuery q(db);
         for (qint64 id : obsolete) {
@@ -795,6 +857,10 @@ void LibraryDao::renameFiles(const QList<QPair<QString, QString>> &moves)
             up.addBindValue(m.second);
             up.addBindValue(m.first);
             up.exec();
+            QSqlQuery st(db);   // [audit-611] the stamp of the old name: the next complete scan stamps again if need be
+            st.prepare(QStringLiteral("DELETE FROM library_unshared WHERE path=?"));
+            st.addBindValue(m.first);
+            st.exec();
         }
     });
 }

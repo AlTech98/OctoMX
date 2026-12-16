@@ -117,6 +117,23 @@ void TstApiPublished::calls()
     const Reply b = env.api("GET", "/api/v1/shared/published/file?path=" + enc(share + QStringLiteral("/sub/b.bin")));
     QCOMPARE(network(b.json().value(QStringLiteral("networks")).toArray(), QStringLiteral("Gnutella")).value(QStringLiteral("state")).toString(),
              QStringLiteral("notKnown"));
+    // [net-611] Gnutella switched off for the sub folder, then eD2k and Kad (one switch, both named): the folder's and the
+    // file's networksOff, the file's reason and the folder it was chosen for; the other folder unchanged
+    QVERIFY(o.value(QStringLiteral("networksOff")).toArray().isEmpty());
+    lib->setFolderNet({share + QStringLiteral("/sub")}, Net::Gnutella, false);
+    const QJsonObject bOff = env.api("GET", "/api/v1/shared/published/file?path=" + enc(share + QStringLiteral("/sub/b.bin"))).json();
+    QCOMPARE(bOff.value(QStringLiteral("networksOff")).toArray(), QJsonArray{QStringLiteral("Gnutella")});
+    const QJsonObject bg = network(bOff.value(QStringLiteral("networks")).toArray(), QStringLiteral("Gnutella"));
+    QCOMPARE(bg.value(QStringLiteral("state")).toString(), QStringLiteral("off"));
+    QCOMPARE(bg.value(QStringLiteral("reason")).toString(), QStringLiteral("folderNetworkOff"));
+    QCOMPARE(bg.value(QStringLiteral("args")).toArray(), QJsonArray{share + QStringLiteral("/sub")});
+    lib->setFolderNet({share + QStringLiteral("/sub")}, Net::ED2K, false);
+    const QJsonObject subOff = env.api("GET", "/api/v1/shared/published?folder=" + enc(share + QStringLiteral("/sub"))).json();
+    QCOMPARE(subOff.value(QStringLiteral("networksOff")).toArray(),
+             (QJsonArray{QStringLiteral("eD2k"), QStringLiteral("Kad"), QStringLiteral("Gnutella")}));
+    const QJsonObject topNow = env.api("GET", "/api/v1/shared/published?folder=" + enc(share)).json();
+    QVERIFY(topNow.value(QStringLiteral("networksOff")).toArray().isEmpty());
+    QCOMPARE(env.api("GET", "/api/v1/shared/published/file?path=" + enc(a1)).json().value(QStringLiteral("networksOff")).toArray(), QJsonArray());
     // not a shared file (it exists, or it does not, or it is relative): 404 not_shared
     for (const QString &p : {env.root + QStringLiteral("/profile/octomx.db"), QStringLiteral("/nonexistent/x.bin"), QStringLiteral("a1.bin")}) {
         const Reply r = env.api("GET", "/api/v1/shared/published/file?path=" + enc(p));

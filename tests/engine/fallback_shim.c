@@ -7,6 +7,9 @@
 //   REVIEW_NO_HARDLINKS=1       link() fails with EPERM (FAT, some network disks): the placeholder path
 //   REVIEW_KILL_RENAME=<suffix> the first rename() to a path ending with <suffix> SIGKILLs the process before
 //                               it renames (the stop between the placeholder and the rename)
+//   REVIEW_SLOW_RENAME=<part>   [del-611] every rename() to a path that contains <part> waits REVIEW_SLOW_RENAME_MS
+//                               (default 3000) first: a move of a torrent's files that takes long (libtorrent's
+//                               move_storage renames file by file on one drive)
 #define _GNU_SOURCE
 #include <dlfcn.h>
 #include <errno.h>
@@ -64,6 +67,13 @@ int rename(const char *a, const char *b)
     if (ends(b, "REVIEW_KILL_RENAME")) {
         fprintf(stderr, "fallback_shim: SIGKILL before rename(%s)\n", b);
         kill(getpid(), SIGKILL);
+    }
+    const char *slow = getenv("REVIEW_SLOW_RENAME");   /* [del-611] */
+    if (slow && *slow && b && strstr(b, slow)) {
+        const char *ms = getenv("REVIEW_SLOW_RENAME_MS");
+        const long n = ms && *ms ? atol(ms) : 3000;
+        fprintf(stderr, "fallback_shim: rename(%s) waits %ld ms\n", b, n);
+        usleep((useconds_t)(n * 1000));
     }
     return real(a, b);
 }

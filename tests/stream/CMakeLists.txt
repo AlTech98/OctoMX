@@ -19,6 +19,7 @@ endfunction()
 
 mx_stream_test(tst_stream_api)      # the API: calls, errors, token, Host, methods, limits, on / off / port / LAN
 mx_stream_test(tst_stream_play)     # streams over every store and network mix, read like a player
+mx_stream_test(tst_stream_clean)    # [del-611] what the clean-ups at a start delete in the incomplete folder (the reviewer's proof first)
 if(TARGET mxnet_bt)
     mx_stream_test(tst_stream_bt ${CMAKE_SOURCE_DIR}/tests/engine/bt_node.h)   # a local libtorrent swarm
     find_package(LibtorrentRasterbar 2.1 CONFIG REQUIRED)
@@ -39,4 +40,9 @@ if(TARGET mxnet_bt)
     mx_stream_test(tst_api_downloads_bt ${CMAKE_SOURCE_DIR}/tests/engine/bt_node.h)   # a local libtorrent swarm: bundles, magnet links
     target_link_libraries(tst_api_downloads_bt PRIVATE mxnet_bt LibtorrentRasterbar::torrent-rasterbar)
     target_include_directories(tst_api_downloads_bt PRIVATE ${CMAKE_SOURCE_DIR}/src/net/bt)
+endif()
+if(TARGET mxnet_bt)   # [del-611] a rowless torrent below Streams: the clean-up of the stream caches leaves it (the reviewer's proof)
+    mx_stream_test(tst_stream_rowless ${CMAKE_SOURCE_DIR}/tests/engine/bt_node.h)
+    target_link_libraries(tst_stream_rowless PRIVATE mxnet_bt LibtorrentRasterbar::torrent-rasterbar)
+    target_include_directories(tst_stream_rowless PRIVATE ${CMAKE_SOURCE_DIR}/src/net/bt)
 endif()

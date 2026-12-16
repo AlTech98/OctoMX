@@ -112,7 +112,12 @@ DiagnosticsManager::DiagnosticsManager(Settings *settings, NetworkManager *netwo
     , m_profile(profileDir)
 {
     m_mapper = new diag::PortMapper(this);
-    if (m_settings) m_mapper->setCache(m_settings->value(keys::diag::IgdCache).toMap());
+    if (m_settings) {   // [audit-611] pruned at the start too (old routers of 6.10 and before, past the cap)
+        const QVariantMap had = m_settings->value(keys::diag::IgdCache).toMap();
+        const QVariantMap now = diag::PortMapper::prunedCache(had, QDateTime::currentMSecsSinceEpoch());
+        m_mapper->setCache(now);
+        if (now != had) m_settings->setValue(QString(keys::diag::IgdCache), now);
+    }
     connect(m_mapper, &diag::PortMapper::cacheUpdated, this, [this] {
         if (m_settings) m_settings->setValue(QString(keys::diag::IgdCache), m_mapper->cache());
     });

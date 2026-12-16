@@ -206,7 +206,7 @@ QString folderOf(const TransferInfo &t)
 void message(QWidget *parent, const QString &title, const QString &text)
 {
     if (s_takenHook) {   // a test drives it: no window
-        qInfo("rename: %s: %s", qPrintable(title), qPrintable(userText(text)));   // a test reads it: the text marked as a whole
+        qInfo("rename: %s: %s", qUtf8Printable(title), qUtf8Printable(userText(text)));   // a test reads it: the text marked as a whole
         return;
     }
     SettingsBinder::message(parent, title, text);   // [iss-13] the plain box (the text quotes names)

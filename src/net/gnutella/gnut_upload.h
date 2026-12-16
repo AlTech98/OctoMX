@@ -60,7 +60,9 @@ public:
     QString uploadId() const { return m_uploadId; }
     HostPort peer() const { return m_peer; }
     void cancel();                                      // abort (cancelUpload)
-    void stopNotShared();                               // [net-3] the file left the shares: stop, say why
+    // [net-3] the file left the shares: stop, say why ([net-611] folderOff: it is shared, only its folder is switched off
+    // for Gnutella)
+    void stopNotShared(bool folderOff = false);
     const mx::SharedFile &file() const { return m_file; }   // [net-3] the file of the last request
     bool transferring() const { return m_remaining > 0; }
     const mx::TransferInfo &transferInfo() const { return m_info; }   // [glue-3] for queue rows

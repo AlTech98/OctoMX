@@ -3,13 +3,14 @@
 #include "ui/dialogs/remove_dialogs.h"
 
 #include <QtCore/QDir>
+#include <QtCore/QEventLoop>
+#include <QtCore/QTimer>
 #include <QtCore/QFileInfo>
 #include <QtGui/QFontMetrics>
 #include <QtWidgets/QCheckBox>
 #include <QtWidgets/QLabel>
 #include <QtWidgets/QStyle>
 
-#include "mx/trash.h"
 #include "ui/kit/format.h"
 #include "ui/kit/icons.h"
 #include "ui/kit/scale.h"
@@ -30,9 +31,16 @@ QString native(const QString &p, bool bold = false)
     return fmt::elideMiddle(QDir::toNativeSeparators(p), QFontMetrics(bold ? boldFont() : normalFont()), S(340));
 }
 
-QString place()
+// [del-611] the files a delete would remove, as the user knows them (libtorrent's own .parts file not counted)
+int fileCount(const DownloadDiskInfo &d)
 {
-    return coreText(trash::placeName());   // [lang-1]
+    int n = 0;
+    for (const QString &p : d.paths) {
+        const QString name = QFileInfo(p).fileName();
+        if (!(name.startsWith(QLatin1Char('.')) && name.endsWith(QLatin1String(".parts"))))
+            ++n;
+    }
+    return qMax(n, d.paths.isEmpty() ? 0 : 1);
 }
 
 // one line of the multi-selection list
@@ -44,9 +52,7 @@ QString itemLine(const RemoveItem &it)
         state = QObject::tr("nothing on the disk yet");
     else if (d.finished)
         state = QObject::tr("finished, %1").arg(fmt::size(d.bytes));
-    else if (d.total > 0)
-        state = QObject::tr("partial, %1").arg(fmt::sizeOf(d.bytes, d.total));
-    else
+    else   // [del-611] what it takes on the disk, not a part of the whole download
         state = QObject::tr("partial, %1").arg(fmt::size(d.bytes));
     return QStringLiteral("%1   (%2)").arg(it.t.name, state);
 }
@@ -115,22 +121,42 @@ QLabel *iconLabel(QDialog *dlg, bool warn)
 
 // ================================================================================= downloads
 
-RemoveTexts removeTexts(const QList<RemoveItem> &items)
+RemoveTexts removeTexts(const QList<RemoveItem> &items, bool counting)
 {
     RemoveTexts r;
     const int n = int(items.size());
-    int finished = 0, partial = 0;
+    if (counting && n > 0) {   // [del-611] the look at the disk has not ended yet: names only, nothing to delete yet
+        r.title = n == 1 ? QObject::tr("Remove Download") : QObject::tr("Remove Downloads");
+        r.question = n == 1 ? QObject::tr("Remove %1 from the download list?").arg(q(items.first().t.name))
+                            : QObject::tr("Remove these %n downloads from the download list?", nullptr, n);
+        r.keepButton = n == 1 ? QObject::tr("Remove from the list, keep the file") : QObject::tr("Remove from the list, keep the files");
+        r.deleteButton = n == 1 ? QObject::tr("Remove from the list and delete the file") : QObject::tr("Remove from the list and delete the files");
+        if (n > 1) {
+            QStringList lines;
+            for (int i = 0; i < n && i < 6; ++i)
+                lines << items.at(i).t.name;
+            if (n > 6)
+                lines << QObject::tr("and %n more", nullptr, int(n - 6));
+            r.list = lines.join(QLatin1Char('\n'));
+        }
+        r.details = QObject::tr("Counting the files and their size...");
+        r.canDelete = false;
+        r.forGood = true;
+        return r;
+    }
+    int finished = 0, partial = 0, files = 0, finishedTorrents = 0;
     qint64 bytes = 0;
-    bool forGood = false, inPlace = false;
+    bool inPlace = false;
     QStringList keptFiles;
     QString keptWhy;
     for (const RemoveItem &it : items) {
         const DownloadDiskInfo &d = it.disk;
         if (!d.paths.isEmpty())
             ++(d.finished ? finished : partial);
+        if (d.finished && d.torrent && !d.paths.isEmpty())
+            ++finishedTorrents;   // [seed-611] its torrent goes on without the row (Engine::removeNow, keepWithoutRow)
         bytes += d.bytes;
-        if (!d.paths.isEmpty() && !d.trash)
-            forGood = true;
+        files += fileCount(d);
         if (!d.inPlaceFile.isEmpty())
             inPlace = true;
         for (const QString &k : d.kept)
@@ -140,8 +166,7 @@ RemoveTexts removeTexts(const QList<RemoveItem> &items)
     }
     r.bytes = bytes;
     r.canDelete = finished + partial > 0;
-    r.forGood = forGood;
-    const QString where = place();
+    r.forGood = r.canDelete;   // [del-611] every delete is for good
     if (n == 1) {
         const RemoveItem &it = items.first();
         const DownloadDiskInfo &d = it.disk;
@@ -152,21 +177,23 @@ RemoveTexts removeTexts(const QList<RemoveItem> &items)
         if (d.paths.isEmpty()) {
             r.details = QObject::tr("Nothing of this download is on the disk yet, so there is no file to keep or delete.");
         } else if (d.finished) {
-            r.details = QObject::tr("The download is finished. The file (%1) is in %2.").arg(fmt::size(d.bytes), native(d.folder));
+            // [del-611] the number of files and what they take on the disk; deleted permanently
+            r.details = QObject::tr("The download is finished: %n file(s) taking %1 on the disk, in %2.", nullptr, fileCount(d))
+                            .arg(fmt::size(d.bytes), native(d.folder));
             r.keepLine = QObject::tr("Keep the file: only the row goes, the file stays where it is.");
-            r.deleteLine = d.trash ? QObject::tr("Delete the file: the file is moved to the %1, where you can restore it.").arg(where)
-                                   : QObject::tr("Delete the file: the file is deleted for good. It is on a drive without a %1 and "
-                                                 "cannot be restored.").arg(where);
+            if (d.torrent)   // [seed-611] the user asked "it's seeding how?": the torrent goes on without its row
+                r.keepLine += QLatin1Char(' ') + QObject::tr("It keeps seeding while its files are shared.");
+            r.deleteLine = QObject::tr("Delete the file: its %n file(s) (%1) are deleted permanently and cannot be brought back.", nullptr,
+                                       fileCount(d))
+                               .arg(fmt::size(d.bytes));
         } else {
-            r.details = d.total > 0 ? QObject::tr("The download is not finished: %1 are on the disk, in %2.")
-                                          .arg(fmt::sizeOf(d.bytes, d.total), native(d.folder))
-                                    : QObject::tr("The download is not finished: %1 are on the disk, in %2.").arg(fmt::size(d.bytes), native(d.folder));
+            r.details = QObject::tr("The download is not finished: %n file(s) taking %1 on the disk, in %2.", nullptr, fileCount(d))
+                            .arg(fmt::size(d.bytes), native(d.folder));
             r.keepLine = QObject::tr("Keep the file: the partial file stays on the disk. Load Incomplete, or downloading the same "
                                      "file again, continues it.");
-            r.deleteLine = d.trash ? QObject::tr("Delete the file: the partial file (%1) is moved to the %2, and OctoMX forgets "
-                                                 "the download.").arg(fmt::size(d.bytes), where)
-                                   : QObject::tr("Delete the file: the partial file (%1) is deleted for good. It is on a drive "
-                                                 "without a %2 and cannot be restored.").arg(fmt::size(d.bytes), where);
+            r.deleteLine = QObject::tr("Delete the file: its %n partial file(s) (%1) are deleted permanently and cannot be brought "
+                                       "back, and OctoMX forgets the download.", nullptr, fileCount(d))
+                               .arg(fmt::size(d.bytes));
         }
         if (!d.inPlaceFile.isEmpty())
             r.warning = QObject::tr("This download was resumed from a file you chose and writes into it: deleting deletes "
@@ -195,11 +222,11 @@ RemoveTexts removeTexts(const QList<RemoveItem> &items)
         if (r.canDelete) {
             r.keepLine = QObject::tr("Keep the files: only the rows go. Finished files stay where they are; partial downloads can "
                                      "be continued later with Load Incomplete or by downloading them again.");
-            r.deleteLine = forGood ? QObject::tr("Delete the files: all of it (%1) goes. Some of it is on a drive without a %2: "
-                                                 "that part is deleted for good and cannot be restored; the rest is moved to the %2.")
-                                         .arg(fmt::size(bytes), where)
-                                   : QObject::tr("Delete the files: all of it (%1) is moved to the %2, where you can restore it.")
-                                         .arg(fmt::size(bytes), where);
+            if (finishedTorrents > 0)   // [seed-611] as for one download
+                r.keepLine += QLatin1Char(' ') + QObject::tr("Finished torrents keep seeding while their files are shared.");
+            r.deleteLine = QObject::tr("Delete the files: %n file(s) taking %1 are deleted permanently and cannot be brought back.",
+                                       nullptr, files)
+                               .arg(fmt::size(bytes));   // [del-611]
         }
         if (inPlace)
             r.warning = QObject::tr("One of them was resumed from a file you chose and writes into it: deleting deletes that file too.");
@@ -216,35 +243,24 @@ RemoveTexts removeTexts(const QList<RemoveItem> &items)
 
 std::function<int(RemoveDownloadDialog *)> RemoveDownloadDialog::s_execHook;
 
-RemoveDownloadDialog::RemoveDownloadDialog(const QList<RemoveItem> &items, QWidget *parent) : QDialog(parent), m_texts(removeTexts(items))
+RemoveDownloadDialog::RemoveDownloadDialog(const QList<RemoveItem> &items, QWidget *parent, bool counting)
+    : QDialog(parent), m_texts(removeTexts(items, counting)), m_counting(counting), m_count(int(items.size()))
 {
     setObjectName(QStringLiteral("removeDownloadDialog"));
-    setWindowTitle(m_texts.title);
     setWindowIcon(appIcon());
     setWindowFlag(Qt::WindowContextHelpButtonHint, false);
-    const bool warn = m_texts.forGood || !m_texts.warning.isEmpty();
-    QLabel *icon = iconLabel(this, warn);
-    BoxBuilder b{this};
-    QList<WrapLabel *> labels;
-    labels << b.add(m_texts.question, false, "removeQuestion") << b.add(m_texts.list, false, "removeList")
-           << b.add(m_texts.details, false, "removeDetails") << b.add(m_texts.keepLine, false, "removeKeepLine")
-           << b.add(m_texts.deleteLine, true, "removeDeleteLine") << b.add(m_texts.warning, true, "removeWarning")
-           << b.add(m_texts.keptNote, false, "removeKeptNote");
     m_dont = new QCheckBox(tr("Do not ask again"), this);
     m_dont->setObjectName(QStringLiteral("removeDontAsk"));
     m_dont->setToolTip(tr("Use the button you click now every time a download leaves the list, without this question. "
-                          "Settings, File Transfers, \"Removing a download\" changes it back. Where a file would be deleted "
-                          "for good you are still asked."));
+                          "Settings, File Transfers, \"Removing a download\" changes it back. Where files would be deleted, "
+                          "you are still asked."));
     m_keep = new PushButton(m_texts.keepButton, this);
     m_keep->setObjectName(QStringLiteral("removeKeep"));
     m_keep->setToolTip(items.size() == 1 ? tr("The row leaves the Transfers list; the file, finished or partial, stays on the disk.")
                                          : tr("The rows leave the Transfers list; the files, finished or partial, stay on the disk."));
     m_delete = new PushButton(m_texts.deleteButton, this);
     m_delete->setObjectName(QStringLiteral("removeDelete"));
-    m_delete->setToolTip(m_texts.forGood ? tr("The rows leave the list and their files are deleted; what cannot go to the %1 is deleted for good.")
-                                               .arg(coreText(trash::placeName()))
-                                         : tr("The rows leave the list and their files are moved to the %1.").arg(coreText(trash::placeName())));
-    m_delete->setEnabled(m_texts.canDelete);
+    m_delete->setToolTip(tr("The rows leave the list and their files are deleted permanently: they cannot be brought back."));   // [del-611]
     m_cancel = new PushButton(tr("Cancel"), this);
     m_cancel->setObjectName(QStringLiteral("removeCancel"));
     m_cancel->setToolTip(tr("Leave everything as it is: the downloads stay in the list, nothing is deleted."));
@@ -258,6 +274,8 @@ RemoveDownloadDialog::RemoveDownloadDialog(const QList<RemoveItem> &items, QWidg
         accept();
     });
     connect(m_delete, &QPushButton::clicked, this, [this] {
+        if (m_counting || !m_texts.canDelete)
+            return;   // [del-611] never before the question says what goes
         m_choice = Delete;
         accept();
     });
@@ -265,8 +283,43 @@ RemoveDownloadDialog::RemoveDownloadDialog(const QList<RemoveItem> &items, QWidg
         m_choice = Cancel;
         reject();
     });
-    layoutBox(this, icon, labels, m_dont, {m_keep, m_delete, m_cancel});
+    build();
     m_cancel->setFocus();
+}
+
+// [del-611] the texts as they are now: at first while counting, again when setItems() brings what is on the disk
+void RemoveDownloadDialog::build()
+{
+    setWindowTitle(m_texts.title);
+    const bool warn = m_texts.forGood || !m_texts.warning.isEmpty();
+    delete m_icon;
+    m_icon = iconLabel(this, warn);
+    qDeleteAll(m_labels);
+    m_labels.clear();
+    BoxBuilder b{this};
+    m_labels << b.add(m_texts.question, false, "removeQuestion") << b.add(m_texts.list, false, "removeList")
+             << b.add(m_texts.details, false, "removeDetails") << b.add(m_texts.keepLine, false, "removeKeepLine")
+             << b.add(m_texts.deleteLine, true, "removeDeleteLine") << b.add(m_texts.warning, true, "removeWarning")
+             << b.add(m_texts.keptNote, false, "removeKeptNote");
+    m_labels.removeAll(nullptr);
+    m_keep->setText(m_texts.keepButton);
+    m_delete->setText(m_texts.deleteButton);
+    m_delete->setEnabled(!m_counting && m_texts.canDelete);
+    layoutBox(this, m_icon, m_labels, m_dont, {m_keep, m_delete, m_cancel});
+    if (isVisible()) {
+        m_icon->show();
+        for (WrapLabel *l : std::as_const(m_labels))
+            l->show();
+    }
+}
+
+void RemoveDownloadDialog::setItems(const QList<RemoveItem> &items)
+{
+    m_counting = false;
+    m_count = int(items.size());
+    m_texts = removeTexts(items);
+    build();
+    emit filled();
 }
 
 bool RemoveDownloadDialog::dontAskAgain() const
@@ -277,6 +330,12 @@ bool RemoveDownloadDialog::dontAskAgain() const
 RemoveDownloadDialog::Choice RemoveDownloadDialog::ask()
 {
     if (s_execHook) {
+        if (m_counting) {   // [del-611] the hook reads the texts the user reads once the dialog is filled in
+            QEventLoop loop;
+            connect(this, &RemoveDownloadDialog::filled, &loop, &QEventLoop::quit);
+            QTimer::singleShot(60000, &loop, &QEventLoop::quit);
+            loop.exec();
+        }
         m_choice = Choice(s_execHook(this));
         return m_choice;
     }
@@ -303,8 +362,7 @@ DeleteFilesDialog::DeleteFilesDialog(const DeleteTexts &t, QWidget *parent) : QD
            << b.add(t.warning, true, "deleteWarning") << b.add(t.hint, false, "deleteHint");
     m_delete = new PushButton(t.button, this);
     m_delete->setObjectName(QStringLiteral("deleteConfirm"));
-    m_delete->setToolTip(t.forGood ? tr("Delete it from the disk for good and stop sharing it.")
-                                   : tr("Move it to the %1 and stop sharing it.").arg(coreText(trash::placeName())));
+    m_delete->setToolTip(tr("Delete it from the disk for good and stop sharing it."));   // [del-611] always for good
     m_cancel = new PushButton(tr("Cancel"), this);
     m_cancel->setObjectName(QStringLiteral("deleteCancel"));
     m_cancel->setToolTip(tr("Delete nothing: the files stay on the disk and shared."));

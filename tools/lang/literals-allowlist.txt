@@ -435,3 +435,7 @@ src/ui/kit/theme_manager.cpp	OctoMX
 src/ui/kit/theme_manager.cpp	Sans Serif
 src/ui/kit/theme_manager.cpp	Classic
 src/app/main.cpp	Use a theme: its id (classic = the classic look), or an .octotheme file or theme folder to try without installing it.
+# [del-611] shared_page.cpp: a log line (Delete Folder left linked folders alone), English like the log
+src/ui/pages/shared_page.cpp	Delete Folder: linked folders below the chosen folders, not entered and left as they are:
+# [del-611] transfers_page.cpp: a log line (a download finished while the remove question was open), English like the log
+src/ui/pages/transfers_page.cpp	remove: a chosen download finished while the question was open: asked again, nothing deleted

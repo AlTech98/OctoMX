@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "core/memory_watch.h"
+#include "mx/disk_writer.h"
 
 #include "core/log.h"
 #include "mx/child_process.h"
@@ -7,7 +8,6 @@
 #include <QtCore/QDir>
 #include <QtCore/QFile>
 #include <QtCore/QLocale>
-#include <QtCore/QSaveFile>
 #include <QtCore/QSet>
 
 #include <algorithm>
@@ -131,6 +131,16 @@ QString ProcessMemory::raiseFileLimit()
     return QStringLiteral("open file limit %1 (enough, or the most allowed)").arg(before == RLIM_INFINITY ? QStringLiteral("none") : QString::number(qulonglong(before)));
 #else
     return QString();   // Windows: no such limit (handles run into the millions)
+#endif
+}
+
+int ProcessMemory::limitAllocatorArenas()
+{
+#if defined(Q_OS_LINUX) && defined(__GLIBC__)
+    if (qEnvironmentVariableIsSet("MALLOC_ARENA_MAX") || qgetenv("GLIBC_TUNABLES").contains("arena_max")) return 0;
+    return mallopt(M_ARENA_MAX, kMallocArenas) == 1 ? kMallocArenas : 0;
+#else
+    return 0;
 #endif
 }
 
@@ -289,7 +299,11 @@ QString MemoryWatch::recordPath(const QString &profileDir)
 
 QString MemoryWatch::readRecord(const QString &profileDir)
 {
-    QFile f(recordPath(profileDir));
+    const QString path = recordPath(profileDir);
+    if (path.isEmpty()) return QString();
+    QByteArray asked;   // [freeze-611] a record of this process that the writer has not written yet
+    if (diskwriter::pending(path, &asked)) return QString::fromUtf8(asked.left(16 * 1024));
+    QFile f(path);
     if (!f.open(QIODevice::ReadOnly)) return QString();
     return QString::fromUtf8(f.read(16 * 1024));
 }
@@ -492,10 +506,8 @@ void MemoryWatch::writeRecord(const QString &reason)
     if (!m_lastWork.isEmpty()) t += QStringLiteral("last heavy work started: %1\n").arg(m_lastWork);
     for (const QString &l : std::as_const(m_lines)) t += QStringLiteral("log: %1\n").arg(l.left(600));
     // [iss-11] L1 written beside and put in place: a stop while writing leaves the last whole record
-    QSaveFile f(path);
-    if (!f.open(QIODevice::WriteOnly)) return;
-    f.write(t.toUtf8());
-    f.commit();
+    // [freeze-611] by the writer's thread (mx/disk_writer.h): every minute the main thread waited for its sync
+    diskwriter::replace(path, t.toUtf8());
 }
 
 } // namespace mx

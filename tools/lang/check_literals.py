@@ -32,7 +32,7 @@ NEVER = re.compile(r'\b(?:qInfo|qWarning|qDebug|qCritical|qFatal|qCInfo|qCWarnin
                    r'QKeySequence|QSettings|QJsonObject|insert|remove|section|split|replace|mimeData|hasFormat|setData|'
                    r'QCommandLineOption|addOption|addPositionalArgument|setApplicationDescription|log|logLine|expect\w*|'
                    r'error\s*=|\*error\s*=|setMimeData|QStandardPaths|QLatin1Char)\s*[\(<]?')
-STATEMENT_NEVER = re.compile(r'(?:\*\s*error|\berr|\bwhy|\bfailMessage|\bm_holdFail|\bm_errors)\s*(?:=|<<|\+=)|\bholdUntil\s*\(|\bfail\s*\(|\bqPrintable\s*\('
+STATEMENT_NEVER = re.compile(r'(?:\*\s*error|\berr|\bwhy|\bfailMessage|\bm_holdFail|\bm_errors)\s*(?:=|<<|\+=)|\bholdUntil\s*\(|\bfail\s*\(|\bq(?:Utf8)?Printable\s*\('
                             r'|\bkLegacy\w*(?:\[\])?\s*=')   # identifiers of older copies (tools/names-allowlist.txt, class L)
 LETTERS = re.compile(r"[A-Za-z]")
 WORD = re.compile(r"[A-Za-z]{2,}")

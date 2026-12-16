@@ -87,6 +87,19 @@ if(TARGET mxcore AND TARGET mxnet_ed2k AND TARGET mxnet_gnutella AND TARGET mxne
     add_test(NAME netpolicy_unshare COMMAND tst_unshare)
     set_tests_properties(netpolicy_unshare PROPERTIES TIMEOUT 900 ENVIRONMENT "MX_OVERLAY_DISCOVERY=0")
 
+    # [net-611] a network switched off for a folder: the same walk per network, only that network stops
+    if(TARGET mxnet_soulseek AND TARGET gnutella_test_support)
+        add_executable(tst_folder_off tst_folder_off.cpp net_test_servers.h ${CMAKE_SOURCE_DIR}/tests/soulseek/fake_server.h)
+        target_include_directories(tst_folder_off PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_SOURCE_DIR}/src ${CMAKE_SOURCE_DIR}/tests/overlay
+                                   ${CMAKE_SOURCE_DIR}/src/net/ed2k ${CMAKE_SOURCE_DIR}/src/net/ed2k/kad ${CMAKE_SOURCE_DIR}/src/net/gnutella
+                                   ${CMAKE_SOURCE_DIR}/src/net/overlay ${CMAKE_SOURCE_DIR}/src/net/soulseek ${CMAKE_SOURCE_DIR}/tests/soulseek)
+        target_link_libraries(tst_folder_off PRIVATE mxcore mxnet_ed2k mxnet_gnutella mxnet_overlay mxnet_soulseek mxapi ed2k_test_support
+                              gnutella_test_support Qt6::Test Qt6::Network)
+        target_compile_definitions(tst_folder_off PRIVATE MX_TEST_TMP="${MX_NET3_TMP}")
+        add_test(NAME netpolicy_folder_off COMMAND tst_folder_off)
+        set_tests_properties(netpolicy_folder_off PROPERTIES TIMEOUT 900 ENVIRONMENT "MX_OVERLAY_DISCOVERY=0")
+    endif()
+
     add_executable(tst_upload_pool tst_upload_pool.cpp)
     target_include_directories(tst_upload_pool PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_SOURCE_DIR}/src ${CMAKE_SOURCE_DIR}/tests/overlay
                                ${CMAKE_SOURCE_DIR}/src/net/ed2k ${CMAKE_SOURCE_DIR}/src/net/ed2k/kad ${CMAKE_SOURCE_DIR}/src/net/gnutella

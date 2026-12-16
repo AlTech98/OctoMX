@@ -3,7 +3,7 @@
 // in the macOS build, against the real system: the program and portable folders of an app bundle,
 // the package names and the update layout of the macOS package, the LaunchAgent and the Launch
 // Services seam of the macOS OsIntegration backend, links and .torrent files from QFileOpenEvent,
-// .app players and the trash's name. Never touches the real HOME, LaunchAgents or Launch Services
+// .app players ([del-611] the trash's name went with the trash). Never touches the real HOME, LaunchAgents or Launch Services
 // (MX_OS_ROOT and folders under the build tree).
 #include <QtCore/QDir>
 #include <QtCore/QFile>
@@ -15,7 +15,6 @@
 #include <QtTest/QtTest>
 
 #include "mx/app_paths.h"
-#include "mx/trash.h"
 #include "mx/update_install.h"
 #include "ui/kit/launcher.h"
 #include "ui/kit/list_view.h"
@@ -280,7 +279,7 @@ private slots:
     void playersAndTrash()
     {
 #ifdef Q_OS_MACOS
-        QCOMPARE(trash::placeName(), QStringLiteral("Trash"));
+        // ([del-611] no trash any more: OctoMX deletes for good)
         // QuickTime Player comes with macOS: it is found as an application bundle
         QVERIFY(launcher::isAppBundle(QStringLiteral("/System/Applications/QuickTime Player.app")));
         QVERIFY(!launcher::isAppBundle(QStringLiteral("/bin/ls")));
@@ -292,7 +291,6 @@ private slots:
         QVERIFY(qt);
 #else
         QVERIFY(!launcher::isAppBundle(QStringLiteral("/usr/bin")));
-        QVERIFY(trash::placeName() != QLatin1String("Trash"));
 #endif
     }
 

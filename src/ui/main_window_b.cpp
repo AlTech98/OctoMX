@@ -222,11 +222,11 @@ bool uibVerbs(MainWindow *mw, const QString &verb, const QString &rest, const QS
         const QString failText = QStringLiteral("CHECK FAIL %1: %2 after %3 s").arg(label, what).arg(secs);
         d->holdUntil([ready, label, clock, limitMs, failText] {
             if (ready()) {
-                qInfo("CHECK PASS %s (%lld ms)", qPrintable(label), clock->elapsed());
+                qInfo("CHECK PASS %s (%lld ms)", qUtf8Printable(label), clock->elapsed());
                 return true;
             }
             if (clock->elapsed() < limitMs) return false;
-            qWarning("%s", qPrintable(failText));
+            qWarning("%s", qUtf8Printable(failText));
             return true;
         }, int(limitMs) + 5000, failText);
         return true;

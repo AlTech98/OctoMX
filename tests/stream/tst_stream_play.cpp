@@ -589,7 +589,8 @@ void TstStreamPlay::quitInTheMiddle()
         f.write(QByteArray(1000, 'z'));
     }
     env.up();
-    QVERIFY(!QFileInfo::exists(stale));
+    // ([audit-611] on a thread of its own, each cache looked at again on the main thread right before)
+    QVERIFY(QTest::qWaitFor([&] { return !QFileInfo::exists(stale); }, 10000));
     const QJsonObject so = env.streamOf(QStringLiteral("bunny"), name);
     Player p(env.port, StreamEnv::pathOf(so), 0, size, 1000 * 1000);
     QVERIFY(QTest::qWaitFor([&] { return p.data().size() > 2 * MiB; }, 20000));
