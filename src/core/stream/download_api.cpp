@@ -767,6 +767,20 @@ void StreamService::startDownload(HttpResponse &resp, const QJsonObject &body)
             return;
         }
     }
+    // [ask-612] a new torrent whose files have the names of files in its folder: nobody is asked here. "newName" (the
+    // default) saves it beside them under free names, "useMine" checks them and downloads what is missing into them
+    int ifExists = int(IfExists::NewName);
+    if (body.contains(QStringLiteral("ifExists"))) {
+        const QString v = body.value(QStringLiteral("ifExists")).toString();
+        if (v == QLatin1String("newName")) {
+            ifExists = int(IfExists::NewName);
+        } else if (v == QLatin1String("useMine")) {
+            ifExists = int(IfExists::UseMine);
+        } else {
+            error(resp, 400, QStringLiteral("ifExists"), QStringLiteral("\"ifExists\" is \"newName\" or \"useMine\"."));
+            return;
+        }
+    }
     QSet<QString> before, kept;
     for (const TransferInfo &t : m_engine->downloadsBrief()) before.insert(t.id);
     for (const TransferInfo &t : m_engine->keptDownloads()) kept.insert(t.id);
@@ -853,7 +867,11 @@ void StreamService::startDownload(HttpResponse &resp, const QJsonObject &body)
     QString notStarted;
     const QMetaObject::Connection c = connect(m_engine, &TransferService::downloadNotStarted, this,
                                               [&notStarted](const QString &, const QString &why) { notStarted = why; });
+    // [ask-612] the file is here already (the library, a finished download): it starts as before, and the answer says so
+    const QList<HereFile> here = viaHit ? m_engine->hereForHit(hit) : m_engine->hereFor(req);
+    m_engine->setStartMode(ifExists, false);
     const QString id = viaHit ? m_engine->downloadHit(hit) : m_engine->download(req);
+    m_engine->clearStartMode();
     disconnect(c);
     Download *d = id.isEmpty() ? nullptr : m_engine->downloadObject(id);
     if (!d) {
@@ -884,6 +902,12 @@ void StreamService::startDownload(HttpResponse &resp, const QJsonObject &body)
     if (!fromStream.isEmpty()) o.insert(QStringLiteral("fromStream"), fromStream);
     const QString warning = downloadWarning(name.isEmpty() ? t.name : name, suspect);
     if (!warning.isEmpty()) o.insert(QStringLiteral("warning"), warning);
+    if (!existed && !here.isEmpty()) {   // [ask-612]
+        QJsonArray a;
+        for (const HereFile &h : here) a.append(QDir::toNativeSeparators(h.path));
+        o.insert(QStringLiteral("alreadyHere"), a);
+        o.insert(QStringLiteral("message"), QStringLiteral("You already have this file (\"alreadyHere\"): it is downloaded again all the same."));
+    }
     if (existed) o.insert(QStringLiteral("message"), QStringLiteral("This file is in the list already: nothing was changed (POST /api/v1/downloads/%1 changes it).").arg(id));
     qCInfo(lcCore).noquote() << "streaming API: download" << id << userText(t.name) << (existed ? "(in the list already)" : "started");
     json(resp, existed ? 200 : 201, o);

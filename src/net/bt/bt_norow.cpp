@@ -483,6 +483,52 @@ QList<int> Worker::foreignFiles(const QString &id, const QList<int> &indexes)
     return out;
 }
 
+// [own2-612] TorrentBackend::fileOrigins: the pieces it has and the blocks being written or written (writtenProgress:
+// a block only asked of a peer may never come, and nothing of it is in the file), and the noted origins
+TorrentBackend::FileOrigins Worker::fileOrigins(const QString &id)
+{
+    TorrentBackend::FileOrigins out;
+    Torrent *t = find(id);
+    if (!t || t->removing || !t->ti || !t->ti->is_valid() || !t->h.is_valid())
+        return out;
+    out.known = true;
+    out.origins = t->rec.origins;
+    std::vector<std::int64_t> fp;
+    writtenProgress(*t, fp);
+    out.written.reserve(qsizetype(fp.size()));
+    for (std::int64_t v : fp) out.written << qint64(v);
+    return out;
+}
+
+void Worker::wantLeftWord(const QString &id)
+{
+    if (Torrent *t = find(id))
+        t->wantWord = true;
+}
+
+// [own2-612] TorrentBackend::leftWord, as removeTorrent takes the torrent out of the session: paused first, so no peer
+// sends it a block any more (the handle's calls run in order on libtorrent's thread: the count below comes after the
+// pause), then counted as fileOrigins counts (blocks being written are on the disk before its files are let go). Of a
+// file it does not want what it wrote is in its .parts file: 0
+void Worker::takeLeftWord(Torrent &t)
+{
+    TorrentBackend::FileOrigins out;
+    if (t.ti && t.ti->is_valid() && t.h.is_valid()) {
+        t.h.unset_flags(lt::torrent_flags::auto_managed);
+        t.h.pause();
+        std::vector<std::int64_t> fp;
+        writtenProgress(t, fp);
+        const std::vector<lt::download_priority_t> prio = t.h.get_file_priorities();
+        out.known = true;
+        out.origins = t.rec.origins;
+        out.savePath = QString::fromStdString(t.h.status(lt::torrent_handle::query_save_path).save_path);
+        out.written.reserve(qsizetype(fp.size()));
+        for (std::size_t i = 0; i < fp.size(); ++i)
+            out.written << (i < prio.size() && prio[i] == lt::dont_download ? 0 : qint64(fp[i]));
+    }
+    post([sink = m_sink, id = t.id, out] { sink->wLeftWord(id, out); });
+}
+
 void Worker::takeRowBack(const QString &id)
 {
     Torrent *t = find(id);
@@ -800,6 +846,36 @@ QList<int> BtPlugin::foreignFiles(const QString &id, const QList<int> &indexes)
     else if (w && !indexes.isEmpty())
         QMetaObject::invokeMethod(w, [w, id, indexes, &out] { out = w->foreignFiles(id, indexes); }, Qt::BlockingQueuedConnection);
     return out;
+}
+
+// [own2-612] TorrentBackend::fileOrigins: as foreignFiles, from the session's thread (no look at the disk there)
+TorrentBackend::FileOrigins BtPlugin::fileOrigins(const QString &id)
+{
+    if (BtPlugin *h = hiddenSide(id))   // [i2p-1]
+        return h->fileOrigins(id);
+    FileOrigins out;
+    Worker *w = m_worker;
+    if (w && w->thread() == QThread::currentThread())
+        out = w->fileOrigins(id);
+    else if (w)
+        QMetaObject::invokeMethod(w, [w, id, &out] { out = w->fileOrigins(id); }, Qt::BlockingQueuedConnection);
+    return out;
+}
+
+// [own2-612] TorrentBackend::wantLeftWord: before removeTorrent's own post to the worker (they run in order)
+void BtPlugin::wantLeftWord(const QString &id)
+{
+    if (BtPlugin *h = hiddenSide(id))   // [i2p-1]
+        return h->wantLeftWord(id);
+    if (Worker *w = m_worker)
+        toWorker([w, id] { w->wantLeftWord(id); });
+}
+
+TorrentBackend::FileOrigins BtPlugin::leftWord(const QString &id)
+{
+    if (m_leftWords.contains(id))
+        return m_leftWords.take(id);
+    return m_hidden ? m_hidden->leftWord(id) : FileOrigins();   // [i2p-1] it left that session
 }
 
 // THE question "is this file offered on BitTorrent", asked where a row is removed with its files kept and wherever a

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // [i2p-1] A torrent that is "only over I2P" in the download engine: no other network hears of it.
 #include <QtTest/QTest>
+#include <QtCore/QDir>
 
 #include "engine_env.h"
 #include "mx/i2p.h"
@@ -22,7 +23,21 @@ struct I2pBackend : FakeTorrentBackend {
     QString addTorrent(const QString &uri, const QByteArray &file, const QString &dir, bool paused, const QList<int> &wanted, QString *error) override
     { return addTorrentI2p(uri, file, dir, paused, wanted, I2pMode::Off, error); }
     I2pMode torrentI2pMode(const QString &id) const override { return modes.value(id); }
-    bool setTorrentI2pMode(const QString &id, I2pMode m) override { modes.insert(id, m); return true; }
+    bool setTorrentI2pMode(const QString &id, I2pMode m) override { modes.insert(id, m); ++switches; return true; }
+    int switches = 0;
+    // [net-612] a move of its files: taken, its end told only by moveDone() (a move that runs, or that the session put off)
+    QStringList moves;
+    bool moveStorage(const QString &id, const QString &dir) override
+    {
+        if (!active.contains(id)) return false;
+        moves << dir;
+        return true;
+    }
+    void moveDone(const QString &id, const QString &dir)
+    {
+        active[id].savePath = dir;
+        emit events->torrentStorageMoved(id, dir, true, QString());
+    }
     QSet<QString> ran;   // ran openly
     TorrentSnapshot snapshot(const QString &id) const override
     {
@@ -40,6 +55,8 @@ private slots:
     void defaultModeAndNoOtherNetwork();
     void refusesTheWeb();
     void changingTheMode();
+    void noSwitchWhileItsFilesMove();
+    void moveAskedAgainAfterAStop();
 };
 
 void TstEngineI2p::defaultModeAndNoOtherNetwork()
@@ -142,6 +159,58 @@ void TstEngineI2p::changingTheMode()
     QCOMPARE(be.modes.value(tid), I2pMode::Off);
     QTRY_VERIFY(env.info(id).i2pOnlyClosed);
     QVERIFY(!env.engine->setI2pMode(QStringLiteral("nothing"), 1));
+}
+
+// [net-612] a move of its files that runs, or that its session put off (a drop, its names, an add that waits): the torrent
+// does not go to the other session meanwhile (the move would be lost there, or run on files that session uses); after the
+// move it may
+void TstEngineI2p::noSwitchWhileItsFilesMove()
+{
+    Env env(QStringLiteral("i2p-moving"), true);
+    const QByteArray data = randomBytes(300000, 13);
+    I2pBackend be;
+    const QString tid = be.makeTorrent(QStringLiteral("b.bin"), {{QStringLiteral("b.bin"), data}}, 32768);
+    env.engineUp(&be);
+    const QString id = env.engine->downloadUri(QStringLiteral("magnet:?xt=urn:btih:") + tid);
+    QTRY_VERIFY(be.active.value(tid).metadata);
+    QTRY_VERIFY(!env.info(id).savePath.isEmpty());
+    const QString to = env.root + QStringLiteral("/elsewhere");
+    QVERIFY(env.engine->setDownloadTarget(id, to, QString()));
+    QCOMPARE(be.moves, QStringList{QDir::cleanPath(to)});
+    QVERIFY(!env.engine->setI2pMode(id, int(I2pMode::Only)));
+    QVERIFY(!env.engine->setI2pMode(id, int(I2pMode::Also)));
+    QCOMPARE(be.switches, 0);
+    QCOMPARE(be.modes.value(tid), I2pMode::Off);
+    be.moveDone(tid, QDir::cleanPath(to));
+    QTRY_COMPARE(QDir::cleanPath(env.engine->debugInfo(id).value(QStringLiteral("saveDir")).toString()), QDir::cleanPath(to));
+    QVERIFY(env.engine->setI2pMode(id, int(I2pMode::Only)));
+    QCOMPARE(be.modes.value(tid), I2pMode::Only);
+}
+
+// [net-612] Change Destination that the session put off (it carries it out later) and then OctoMX is stopped: the session
+// forgot it, the row knows where it was to go. The next start asks for the move again, and the files go there
+void TstEngineI2p::moveAskedAgainAfterAStop()
+{
+    Env env(QStringLiteral("move-put-off"), true);
+    const QByteArray data = randomBytes(300000, 14);
+    I2pBackend be;
+    const QString tid = be.makeTorrent(QStringLiteral("c.bin"), {{QStringLiteral("c.bin"), data}}, 32768);
+    env.engineUp(&be);
+    const QString id = env.engine->downloadUri(QStringLiteral("magnet:?xt=urn:btih:") + tid);
+    QTRY_VERIFY(be.active.value(tid).metadata);
+    QTRY_VERIFY(!env.info(id).savePath.isEmpty());
+    const QString from = QDir::cleanPath(be.active.value(tid).savePath);
+    const QString to = QDir::cleanPath(env.root + QStringLiteral("/elsewhere"));
+    QVERIFY(env.engine->setDownloadTarget(id, to, QString()));
+    QCOMPARE(be.moves, QStringList{to});
+    env.engineDown(true);                                     // the session's put-off move goes with the stop
+    be.moves.clear();
+    QCOMPARE(QDir::cleanPath(be.active.value(tid).savePath), from);
+    env.engineUp(&be);
+    QTRY_COMPARE(be.moves, QStringList{to});
+    be.moveDone(tid, to);
+    QTRY_COMPARE(QDir::cleanPath(env.engine->debugInfo(id).value(QStringLiteral("saveDir")).toString()), to);
+    QVERIFY(env.engine->debugInfo(id).value(QStringLiteral("moveError")).toString().isEmpty());
 }
 
 QTEST_GUILESS_MAIN(TstEngineI2p)

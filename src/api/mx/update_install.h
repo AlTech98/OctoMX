@@ -45,6 +45,8 @@ void clearTestTrustedKeys();
 // tests: a throwaway key pair (32-byte seed -> public key) and a signature with it
 QByteArray testPublicKeyFromSeed(const QByteArray &seed32);
 QByteArray testSign(const QByteArray &seed32, const QByteArray &message);
+// [own2-612] tests: the folders' identities of the update carry no birth time (ext4 made without one, NFS) from now on
+void setTestNoDirBirthTimes(bool on);
 #endif
 
 bool ed25519Verify(const QByteArray &publicKey32, const QByteArray &message, const QByteArray &signature64);
@@ -180,9 +182,15 @@ QString oldDirFor(const QString &programDir, const QString &version);     // <pr
 // [del-611] the update's own folders in the program folder (which can be any folder, a portable OctoMX's): noted when they
 // are made (<programDir>/.update-made), deleted by the safe walk (mx/trash.h: never through a link, a junction or a
 // mount). removeUpdateDir: true when it is gone; provablyUpdates: a folder of that name that the update made (or one of
-// 6.10 that holds only what its manifest lists), else *why says why it stays
+// 6.10 that holds only what its manifest lists), else *why says why it stays. [small-612] Noted with the identity of the
+// folder (drive, inode or file ID, birth time): a name noted, then the folder gone and one of the user's made under that
+// name, or a line of .update-made cut short, proves nothing. removeUpdateDir deletes only a folder that provablyUpdates
+// takes, and in it a link to a folder or a junction itself (never what it leads to). makeUpdateDir makes a new folder of
+// the update's, <name> or the next free <name>-2 ... -9 when a folder there is not provably the update's; it returns the
+// name made and noted, empty when none
 void noteUpdateDir(const QString &programDir, const QString &dir);
 bool removeUpdateDir(const QString &programDir, const QString &dir);
+QString makeUpdateDir(const QString &programDir, const QString &name, QString *error = nullptr);
 bool provablyUpdates(const QString &programDir, const QString &name, QString *why = nullptr);
 
 // ------------------------------------------------------------------------------------ swap

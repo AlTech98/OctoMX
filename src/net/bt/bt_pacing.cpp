@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "bt_pacing.h"
+#include "bt_common.h"
 
 #include <algorithm>
 
@@ -92,43 +93,102 @@ private:
     std::shared_ptr<PacingState> m_st;
 };
 
+// [find-612] A torrent held for its names that has its metadata and wants no file yet: libtorrent takes it for finished only
+// because of the hold (not a seed, every file at priority 0). A torrent that is finished for real, or kept for a stream or
+// for pieces of other networks, has a file it wants or every piece: it is never this
+bool onlyHeldForNames(const lt::aux::torrent &t)
+{
+    if (!t.valid_metadata() || t.is_seed())
+        return false;
+    lt::aux::vector<lt::download_priority_t, lt::file_index_t> prio;
+    t.file_priorities(&prio);
+    return std::none_of(prio.begin(), prio.end(), [](lt::download_priority_t p) { return p > lt::dont_download; });
+}
+
+// [find-612] the fresh fast reconnects of one torrent in NamesWait (NamesWaitTorrent; libtorrent's network thread only)
+struct NamesRenewals {
+    int left = kNamesRenewals;
+    // the peer and its address: looked up in the torrent's list of peers by the address before use, never dereferenced as is
+    std::vector<std::pair<lt::aux::torrent_peer *, lt::address>> pending;
+};
+
 // [iss-12] see NamesWait
 class NamesWaitPeer final : public lt::peer_plugin {
 public:
-    NamesWaitPeer(lt::peer_connection_handle h, std::shared_ptr<NamesWait> w) : m_h(std::move(h)), m_w(std::move(w)) {}
+    NamesWaitPeer(lt::peer_connection_handle h, std::shared_ptr<NamesWait> w, std::shared_ptr<NamesRenewals> r)
+        : m_h(std::move(h)), m_w(std::move(w)), m_r(std::move(r)) {}
     void on_disconnect(lt::error_code const &) override
     {
         const auto pc = m_h.native_handle();
         if (!pc) return;
         const auto t = pc->associated_torrent().lock();
-        if (t && m_w->has(t->info_hash()))
-            pc->fast_reconnect(true);   // before libtorrent notes the end of the connection
+        if (!t || !m_w->has(t->info_hash()))
+            return;
+        // [find-612] libtorrent's two fast reconnects of the peer are spent (an encrypted handshake of ours takes one): a
+        // connection that came this far and ended while the torrent only waits for its names gets a fresh one, by the
+        // torrent's next tick (NamesWaitTorrent::tick)
+        lt::aux::torrent_peer *pi = pc->peer_info_struct();
+        if (pi && pi->fast_reconnects > 1 && m_r->left > 0 && !pc->is_connecting() && !pc->in_handshake() && onlyHeldForNames(*t)) {
+            if (std::none_of(m_r->pending.begin(), m_r->pending.end(), [pi](const auto &p) { return p.first == pi; }))
+                m_r->pending.emplace_back(pi, pi->address());
+            return;
+        }
+        pc->fast_reconnect(true);   // before libtorrent notes the end of the connection
     }
 
 private:
     lt::peer_connection_handle m_h;
     std::shared_ptr<NamesWait> m_w;
+    std::shared_ptr<NamesRenewals> m_r;
 };
 
 class NamesWaitTorrent final : public lt::torrent_plugin {
 public:
-    explicit NamesWaitTorrent(std::shared_ptr<NamesWait> w) : m_w(std::move(w)) {}
+    NamesWaitTorrent(std::weak_ptr<lt::aux::torrent> t, std::shared_ptr<NamesWait> w) : m_t(std::move(t)), m_w(std::move(w)) {}
     std::shared_ptr<lt::peer_plugin> new_connection(lt::peer_connection_handle const &h) override
     {
         if (h.type() != lt::connection_type::bittorrent) return {};
-        return std::make_shared<NamesWaitPeer>(h, m_w);
+        return std::make_shared<NamesWaitPeer>(h, m_w, m_r);
+    }
+    // [find-612] once a second: each peer noted by on_disconnect may be dialled again at once (libtorrent's own mark is
+    // used up: its time since the last connection is forgotten), kNamesRenewals in all for the torrent, then libtorrent's
+    // rule holds again (min_reconnect_time)
+    void tick() override
+    {
+        if (m_r->pending.empty())
+            return;
+        auto pending = std::move(m_r->pending);
+        m_r->pending.clear();
+        const auto t = m_t.lock();
+        if (!t || !m_w->has(t->info_hash()))
+            return;
+        for (const auto &[want, addr] : pending) {
+            if (m_r->left <= 0)
+                break;
+            const auto range = t->find_peers(addr);
+            for (auto it = range.first; it != range.second; ++it) {
+                if (*it != want || (*it)->connection)
+                    continue;
+                (*it)->last_connected = 0;
+                --m_r->left;
+                qCInfo(lcBt) << "torrent waits for its names: a source that closed may be dialled again at once,"
+                             << int(kNamesRenewals - m_r->left) << "of" << int(kNamesRenewals);
+            }
+        }
     }
 
 private:
+    std::weak_ptr<lt::aux::torrent> m_t;
     std::shared_ptr<NamesWait> m_w;
+    std::shared_ptr<NamesRenewals> m_r = std::make_shared<NamesRenewals>();
 };
 
 class NamesWaitPlugin final : public lt::plugin {
 public:
     explicit NamesWaitPlugin(std::shared_ptr<NamesWait> w) : m_w(std::move(w)) {}
-    std::shared_ptr<lt::torrent_plugin> new_torrent(lt::torrent_handle const &, lt::client_data_t) override
+    std::shared_ptr<lt::torrent_plugin> new_torrent(lt::torrent_handle const &h, lt::client_data_t) override
     {
-        return std::make_shared<NamesWaitTorrent>(m_w);
+        return std::make_shared<NamesWaitTorrent>(h.native_handle(), m_w);
     }
 
 private:

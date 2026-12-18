@@ -21,6 +21,9 @@
 
 #ifndef Q_OS_WIN
 #include <unistd.h>
+#else
+#include <windows.h>
+#include <winioctl.h>
 #endif
 
 Q_DECLARE_METATYPE(mx::upd::UpdateDownloader::Result)
@@ -108,6 +111,46 @@ bool machineryGone(const QString &prog)
         qWarning("left: %s", qPrintable(left.join(QLatin1Char(' '))));
     return left.isEmpty();
 }
+
+#ifdef Q_OS_WIN
+// [small-612] a junction at `at` (a new folder) to the folder `target`, as mklink /J makes it (FSCTL_SET_REPARSE_POINT, no
+// rights needed). Empty: made; else why not (wine 10 has no such control: error 50)
+QString makeJunction(const QString &target, const QString &at)
+{
+    const std::wstring atW = QDir::toNativeSeparators(at).toStdWString();
+    const std::wstring targetW = QDir::toNativeSeparators(QFileInfo(target).absoluteFilePath()).toStdWString();
+    if (!CreateDirectoryW(atW.c_str(), nullptr)) return QStringLiteral("CreateDirectoryW: error %1").arg(GetLastError());
+    HANDLE h = CreateFileW(atW.c_str(), GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    if (h == INVALID_HANDLE_VALUE) {
+        const DWORD e = GetLastError();
+        RemoveDirectoryW(atW.c_str());
+        return QStringLiteral("CreateFileW: error %1").arg(e);
+    }
+    const std::wstring sub = L"\\??\\" + targetW;
+    const WORD subBytes = WORD(sub.size() * sizeof(wchar_t)), printBytes = WORD(targetW.size() * sizeof(wchar_t));
+    // the REPARSE_DATA_BUFFER of a mount point: tag, length, reserved, then four offsets and lengths and the two names
+    QByteArray b(8 + 8 + subBytes + 2 + printBytes + 2, '\0');
+    const auto put16 = [&b](int at, WORD v) { memcpy(b.data() + at, &v, 2); };
+    const DWORD tag = IO_REPARSE_TAG_MOUNT_POINT;
+    memcpy(b.data(), &tag, 4);
+    put16(4, WORD(b.size() - 8));
+    put16(8, 0);
+    put16(10, subBytes);
+    put16(12, WORD(subBytes + 2));
+    put16(14, printBytes);
+    memcpy(b.data() + 16, sub.data(), subBytes);
+    memcpy(b.data() + 16 + subBytes + 2, targetW.data(), printBytes);
+    DWORD got = 0;
+    const BOOL ok = DeviceIoControl(h, FSCTL_SET_REPARSE_POINT, b.data(), DWORD(b.size()), nullptr, 0, &got, nullptr);
+    const DWORD e = GetLastError();
+    CloseHandle(h);
+    if (!ok) {
+        RemoveDirectoryW(atW.c_str());
+        return QStringLiteral("FSCTL_SET_REPARSE_POINT: error %1").arg(e);
+    }
+    return QFileInfo(at).isJunction() ? QString() : QStringLiteral("made, but not seen as a junction");
+}
+#endif
 
 } // namespace
 
@@ -702,7 +745,8 @@ private slots:
         QCOMPARE(upd1::readFile(QDir(prog).filePath(QStringLiteral("keep-me.txt"))), QByteArray("the program folder's"));
         QCOMPARE(upd1::readFile(QDir(prog).filePath(QStringLiteral("photos/a.jpg"))), QByteArray("the user's"));
 #ifndef Q_OS_WIN
-        // a folder the update made (noted) with a link in it to a folder of the user's: the link stays, and what it leads to
+        // a folder the update made (noted) with a link in it to a folder of the user's: what the link leads to stays.
+        // [small-612] R1: the link itself goes, and with it the folder (6.11 kept both)
         const QString outside = m_dir.filePath(QStringLiteral("users-outside"));
         upd1::writeFile(QDir(outside).filePath(QStringLiteral("keep.txt")), "keep");
         const QString old = oldDirFor(prog, kOld);
@@ -711,8 +755,334 @@ private slots:
         noteUpdateDir(prog, QFileInfo(old).fileName());
         QCOMPARE(int(recoverInstall(prog).what), int(Recovery::Cleaned));
         QCOMPARE(upd1::readFile(QDir(outside).filePath(QStringLiteral("keep.txt"))), QByteArray("keep"));
-        QVERIFY(QFileInfo(QDir(old).filePath(QStringLiteral("inner"))).isSymLink());
-        QVERIFY(!QFileInfo::exists(QDir(old).filePath(QStringLiteral("old-only.txt"))));
+        QVERIFY(!QFileInfo(QDir(old).filePath(QStringLiteral("inner"))).isSymLink());
+        QVERIFY(!QFileInfo::exists(old));
+#endif
+    }
+
+    // [small-612] U1: a journal changed after it was written (one line added naming a file of the user's beside the program,
+    // or its "old" folder named as one of the user's) is not read: nothing is moved or deleted by it
+    void journalChangedIsNotRead()
+    {
+#ifdef Q_OS_MACOS
+        QSKIP("the program folder swap is not used on macOS");
+#endif
+        const auto edit = [](const QString &prog, const std::function<QByteArray(QByteArray)> &how) {
+            const QString jp = QDir(prog).filePath(QString::fromLatin1(kJournalName));
+            upd1::writeFile(jp, how(upd1::readFile(jp)));
+        };
+        {   // a swap cut before its first move, then "o <the user's file>" added: the recovery would move it to the old files
+            Fixture fx = makeFixture(m_dir.filePath(QStringLiteral("jo")));
+            const QString letter = QDir(fx.prog).filePath(QStringLiteral("Letters/to-a-friend.txt"));
+            upd1::writeFile(letter, "the user's letter");
+            QString why;
+            QVERIFY(!swapInstall(planOf(fx), &why, 0));
+            edit(fx.prog, [](QByteArray j) { return j + "o Letters/to-a-friend.txt\n"; });
+            const Recovery r = recoverInstall(fx.prog);
+            QCOMPARE(int(r.what), int(Recovery::Failed));
+            QCOMPARE(upd1::readFile(letter), QByteArray("the user's letter"));
+            QVERIFY(wholeAs(fx, false).isEmpty());
+        }
+        {   // a finished swap, then its "old" folder named as a folder of the user's that looks like one of the update's
+            Fixture fx = makeFixture(m_dir.filePath(QStringLiteral("jn")));
+            QString why;
+            QVERIFY2(swapInstall(planOf(fx), &why), qPrintable(why));
+            const QString photo = QDir(fx.prog).filePath(QStringLiteral(".old-2024.08/photo.jpg"));
+            upd1::writeFile(photo, "the user's photo");
+            edit(fx.prog, [](QByteArray j) {
+                QList<QByteArray> lines = j.split('\n');
+                for (QByteArray &l : lines)
+                    if (l.startsWith("old ")) l = "old .old-2024.08";
+                return lines.join('\n');
+            });
+            QCOMPARE(int(recoverInstall(fx.prog).what), int(Recovery::Failed));
+            QCOMPARE(upd1::readFile(photo), QByteArray("the user's photo"));
+        }
+        {   // the journal as written is read (with its checksum line), and one of an earlier version (without it) too
+            Fixture fx = makeFixture(m_dir.filePath(QStringLiteral("js")));
+            QString why;
+            QVERIFY2(swapInstall(planOf(fx), &why), qPrintable(why));
+            const QByteArray j = upd1::readFile(QDir(fx.prog).filePath(QString::fromLatin1(kJournalName)));
+            QVERIFY2(j.contains("\nsum "), j.constData());
+            edit(fx.prog, [](QByteArray j) { return j.left(j.lastIndexOf("\nsum ") + 1); });
+            // [own2-612] F3: its folders as 6.11 noted them (the names; the staging folder was noted by the update window)
+            upd1::writeFile(QDir(fx.prog).filePath(QStringLiteral(".update-made")), ".old-4.3.0\n.new-4.4.0\n");
+            QCOMPARE(int(recoverInstall(fx.prog).what), int(Recovery::Cleaned));
+            QVERIFY(machineryGone(fx.prog));
+            QVERIFY(wholeAs(fx, true).isEmpty());
+        }
+    }
+
+    // [own2-612] F3 (review of own-612): a journal without its checksum line (6.11 and older, or edited) that names a folder
+    // of the user's as its "old" folder: that folder is not provably the update's and stays
+    void journalWithoutSumNamesUsersFolder()
+    {
+#ifdef Q_OS_MACOS
+        QSKIP("the program folder swap is not used on macOS");
+#endif
+        const auto edit = [](const QString &prog, const std::function<QByteArray(QByteArray)> &how) {
+            const QString jp = QDir(prog).filePath(QString::fromLatin1(kJournalName));
+            upd1::writeFile(jp, how(upd1::readFile(jp)));
+        };
+        Fixture fx = makeFixture(m_dir.filePath(QStringLiteral("rv")));
+        QString why;
+        QVERIFY2(swapInstall(planOf(fx), &why), qPrintable(why));
+        const QString photo = QDir(fx.prog).filePath(QStringLiteral(".old-2024.08/photo.jpg"));
+        upd1::writeFile(photo, "the user's photo");
+        edit(fx.prog, [](QByteArray j) {
+            j = j.left(j.lastIndexOf("\nsum ") + 1);
+            QList<QByteArray> lines = j.split('\n');
+            for (QByteArray &l : lines)
+                if (l.startsWith("old ")) l = "old .old-2024.08";
+            return lines.join('\n');
+        });
+        const Recovery r = recoverInstall(fx.prog);
+        qInfo() << "recovery" << int(r.what) << "photo there:" << QFileInfo::exists(photo);
+        QCOMPARE(upd1::readFile(photo), QByteArray("the user's photo"));
+    }
+
+    // [own2-612] the second review (Q5, taken over): the same edited journal, and the user's file in that folder carries the
+    // name of a file the journal lists ("o" line): the folder holds only what the journal says the swap moved there
+    // (journalHolds) and goes with it. Known and accepted (the owner's decision): only an edited journal does this
+    void journalListsUsersFileByName()
+    {
+#ifdef Q_OS_MACOS
+        QSKIP("the program folder swap is not used on macOS");
+#endif
+        const auto edit = [](const QString &prog, const std::function<QByteArray(QByteArray)> &how) {
+            const QString jp = QDir(prog).filePath(QString::fromLatin1(kJournalName));
+            upd1::writeFile(jp, how(upd1::readFile(jp)));
+        };
+        Fixture fx = makeFixture(m_dir.filePath(QStringLiteral("rvh")));
+        QString why;
+        QVERIFY2(swapInstall(planOf(fx), &why), qPrintable(why));
+        QByteArray firstO;
+        for (const QByteArray &l : upd1::readFile(QDir(fx.prog).filePath(QString::fromLatin1(kJournalName))).split('\n'))
+            if (l.startsWith("o ") && firstO.isEmpty()) firstO = l.mid(2);
+        QVERIFY(!firstO.isEmpty());
+        const QString mine = QDir(fx.prog).filePath(QStringLiteral(".old-2024.08/") + QString::fromUtf8(firstO));
+        upd1::writeFile(mine, "the user's own file, named as a file of the program");
+        edit(fx.prog, [](QByteArray j) {
+            j = j.left(j.lastIndexOf("\nsum ") + 1);
+            QList<QByteArray> lines = j.split('\n');
+            for (QByteArray &l : lines)
+                if (l.startsWith("old ")) l = "old .old-2024.08";
+            return lines.join('\n');
+        });
+        const Recovery r = recoverInstall(fx.prog);
+        qInfo() << "recovery" << int(r.what) << "named" << firstO << "the user's file there:" << QFileInfo::exists(mine);
+        QEXPECT_FAIL("", "known and accepted (Q5): an edited journal that names the user's file by a file of the program", Continue);
+        QVERIFY(QFileInfo::exists(mine));
+    }
+
+    // [own2-612] F3: a real update of 6.11 cut after every few file operations (its journal without the checksum line,
+    // .update-made with the names only, as 6.11 wrote both): the next start finishes it and cleans up as before; and one
+    // whose staged files went meanwhile is rolled back and cleaned up
+    void interrupted611UpdateRecovers()
+    {
+#ifdef Q_OS_MACOS
+        QSKIP("the program folder swap is not used on macOS");
+#endif
+        const auto as611 = [](const QString &prog) {
+            const QString jp = QDir(prog).filePath(QString::fromLatin1(kJournalName));
+            const QByteArray j = upd1::readFile(jp);
+            if (j.isEmpty()) return false;
+            upd1::writeFile(jp, j.left(j.lastIndexOf("\nsum ") + 1));
+            upd1::writeFile(QDir(prog).filePath(QStringLiteral(".update-made")), ".old-4.3.0\n.new-4.4.0\n");
+            return true;
+        };
+        int cut = 0;
+        for (int crash = 0; crash < 200; crash += 3) {
+            const Fixture fx = makeFixture(m_dir.filePath(QStringLiteral("u611")));
+            QString why;
+            const bool whole = swapInstall(planOf(fx), &why, crash);
+            if (!as611(fx.prog)) continue;   // (cut before its journal: nothing was moved)
+            const Recovery rec = recoverInstall(fx.prog);
+            QVERIFY2(rec.what == (whole ? Recovery::Cleaned : Recovery::Finished),
+                     qPrintable(QStringLiteral("crash %1: %2 %3").arg(crash).arg(int(rec.what)).arg(rec.error)));
+            QVERIFY2(wholeAs(fx, true).isEmpty(), qPrintable(QStringLiteral("crash %1: %2").arg(crash).arg(wholeAs(fx, true))));
+            QVERIFY2(machineryGone(fx.prog), qPrintable(QString::number(crash)));
+            ++cut;
+            if (whole) break;
+        }
+        QVERIFY(cut > 5);
+        {   // rolled back: a staged file of the new version only went after the cut
+            const Fixture fx = makeFixture(m_dir.filePath(QStringLiteral("u611back")));
+            QString why;
+            QVERIFY(!swapInstall(planOf(fx), &why, 3));
+            QVERIFY(as611(fx.prog));
+            QVERIFY(QFile::remove(QDir(fx.stageTop).filePath(QStringLiteral("translations/octomx_de.qm"))));
+            const Recovery rec = recoverInstall(fx.prog);
+            QCOMPARE(int(rec.what), int(Recovery::RolledBack));
+            QVERIFY2(wholeAs(fx, false).isEmpty(), qPrintable(wholeAs(fx, false)));
+            QVERIFY(machineryGone(fx.prog));
+        }
+    }
+
+    // [own2-612] F4: without birth times (ext4 made without them, ext3, NFS) the identity of a folder is its inode number,
+    // which the next folder made may get: a noted folder is the update's only by its content (the manifest); the update
+    // still makes and notes its folders there
+    void identityWithoutBirthTime()
+    {
+#if defined(Q_OS_MACOS) || defined(Q_OS_WIN)
+        QSKIP("POSIX file systems without birth times (Windows: NTFS and ReFS never give an ID to a second folder)");
+#else
+        setTestNoDirBirthTimes(true);
+        struct Reset { ~Reset() { setTestNoDirBirthTimes(false); } } reset;
+        const QString prog = m_dir.filePath(QStringLiteral("nobirth/OctoMX"));
+        const QString name = QStringLiteral(".new-6.12.0");
+        QCOMPARE(makeUpdateDir(prog, name), name);
+        const QString stage = QDir(prog).filePath(name);
+        // what the identity cannot tell apart: the update's folder deleted and one of the user's made at its inode, or the
+        // user's things put into it
+        const QString clip = QDir(stage).filePath(QStringLiteral("Holiday/clip.mkv"));
+        upd1::writeFile(clip, "the user's");
+        QVERIFY(!provablyUpdates(prog, name));
+        QVERIFY(!removeUpdateDir(prog, name));
+        QCOMPARE(int(recoverInstall(prog).what), int(Recovery::Nothing));
+        QCOMPARE(upd1::readFile(clip), QByteArray("the user's"));
+        // its content: the one package folder with its manifest, nothing else: the update's
+        QVERIFY(QDir(QDir(stage).filePath(QStringLiteral("Holiday"))).removeRecursively());
+        upd1::writePackage(QDir(stage).filePath(packageDirName(kNew)), kNew, upd1::packageFiles(kNew));
+        QVERIFY(provablyUpdates(prog, name));
+        QCOMPARE(int(recoverInstall(prog).what), int(Recovery::Cleaned));
+        QVERIFY(!QFileInfo::exists(stage));
+#endif
+    }
+
+    // [small-612] U2/U3: a folder counts as the update's only while it is the folder that was noted (its identity), not
+    // one of the user's that has the name now; removeUpdateDir (the update window's call for its staging folder) takes
+    // only a folder that is provably the update's
+    void madeFoldersByIdentity()
+    {
+#ifdef Q_OS_MACOS
+        QSKIP("the program folder swap is not used on macOS");
+#endif
+        const QString prog = m_dir.filePath(QStringLiteral("made/OctoMX"));
+        const QString stage = QDir(prog).filePath(QStringLiteral(".new-6.12.0"));
+        const QString made = QDir(prog).filePath(QStringLiteral(".update-made"));
+        // the update's staging folder is noted, then deleted by hand, and the user makes a folder of that name
+        QVERIFY(QDir().mkpath(stage));
+        noteUpdateDir(prog, QStringLiteral(".new-6.12.0"));
+        QVERIFY(provablyUpdates(prog, QStringLiteral(".new-6.12.0")));
+        QVERIFY(QDir(stage).removeRecursively());
+        // (another folder first: wine gives the inode number as the file ID, and on ext4 the number of a folder just
+        // deleted goes to the next one made; NTFS keeps a sequence number in the ID, and Linux has the birth time)
+        QVERIFY(QDir().mkpath(QDir(prog).filePath(QStringLiteral("photos"))));
+        upd1::writeFile(QDir(stage).filePath(QStringLiteral("Holiday/clip.mkv")), "the user's");
+        QVERIFY(!provablyUpdates(prog, QStringLiteral(".new-6.12.0")));
+        QCOMPARE(int(recoverInstall(prog).what), int(Recovery::Nothing));
+        QCOMPARE(upd1::readFile(QDir(stage).filePath(QStringLiteral("Holiday/clip.mkv"))), QByteArray("the user's"));
+        // the call the update window makes before it unpacks a package, and at Skip Version
+        QVERIFY(!removeUpdateDir(prog, QStringLiteral(".new-6.12.0")));
+        QCOMPARE(upd1::readFile(QDir(stage).filePath(QStringLiteral("Holiday/clip.mkv"))), QByteArray("the user's"));
+        // .update-made cut short: the line left names a folder of the user's (".new-6.1")
+        const QString users = QDir(prog).filePath(QStringLiteral(".new-6.1"));
+        upd1::writeFile(QDir(users).filePath(QStringLiteral("Holiday/clip.mkv")), "the user's");
+        QVERIFY(QDir().mkpath(QDir(prog).filePath(QStringLiteral(".new-6.13.0"))));
+        noteUpdateDir(prog, QStringLiteral(".new-6.13.0"));
+        const QByteArray b = upd1::readFile(made);
+        const qsizetype at = b.indexOf(".new-6.13.0");
+        QVERIFY2(at > 0, b.constData());
+        for (const qsizetype cut : {at + 8, at + 12, at + 14}) {   // ".new-6.1", the name and its space, a part of the identity
+            upd1::writeFile(made, b.left(cut));
+            QVERIFY2(!provablyUpdates(prog, QStringLiteral(".new-6.1")), b.left(cut).constData());
+            QVERIFY2(!removeUpdateDir(prog, QStringLiteral(".new-6.1")), b.left(cut).constData());
+            QVERIFY2(!provablyUpdates(prog, QStringLiteral(".new-6.13.0")), b.left(cut).constData());   // nor the cut line's own
+        }
+        QCOMPARE(int(recoverInstall(prog).what), int(Recovery::Nothing));
+        QCOMPARE(upd1::readFile(QDir(users).filePath(QStringLiteral("Holiday/clip.mkv"))), QByteArray("the user's"));
+        // what 6.11 noted (the names only) is still the update's: its folder goes, and the user's stay
+        upd1::writeFile(made, ".new-6.13.0\n");
+        QVERIFY(provablyUpdates(prog, QStringLiteral(".new-6.13.0")));
+        QCOMPARE(int(recoverInstall(prog).what), int(Recovery::Cleaned));
+        QVERIFY(!QFileInfo::exists(QDir(prog).filePath(QStringLiteral(".new-6.13.0"))));
+        QCOMPARE(upd1::readFile(QDir(stage).filePath(QStringLiteral("Holiday/clip.mkv"))), QByteArray("the user's"));
+        QCOMPARE(upd1::readFile(QDir(users).filePath(QStringLiteral("Holiday/clip.mkv"))), QByteArray("the user's"));
+    }
+
+    // [small-612] makeUpdateDir: a folder of the user's under the name stays and the update takes the next free name; one
+    // the update left behind is deleted and made again; the made one is noted
+    void makeUpdateDirTakesAFreeName()
+    {
+#ifdef Q_OS_MACOS
+        QSKIP("the program folder swap is not used on macOS");
+#endif
+        const QString prog = m_dir.filePath(QStringLiteral("mk/OctoMX"));
+        upd1::writeFile(QDir(prog).filePath(QStringLiteral(".new-6.12.0/Holiday/clip.mkv")), "the user's");
+        QString why;
+        QCOMPARE(makeUpdateDir(prog, QStringLiteral(".new-6.12.0"), &why), QStringLiteral(".new-6.12.0-2"));
+        QCOMPARE(upd1::readFile(QDir(prog).filePath(QStringLiteral(".new-6.12.0/Holiday/clip.mkv"))), QByteArray("the user's"));
+        QVERIFY(provablyUpdates(prog, QStringLiteral(".new-6.12.0-2")));
+        upd1::writeFile(QDir(prog).filePath(QStringLiteral(".new-6.12.0-2/left.bin")), "left by an update cut short");
+        QCOMPARE(makeUpdateDir(prog, QStringLiteral(".new-6.12.0"), &why), QStringLiteral(".new-6.12.0-2"));
+        QVERIFY(QDir(QDir(prog).filePath(QStringLiteral(".new-6.12.0-2"))).isEmpty());
+        QVERIFY(makeUpdateDir(prog, QStringLiteral("photos"), &why).isEmpty());   // no name of the update's
+        QVERIFY(!why.isEmpty());
+        QCOMPARE(int(recoverInstall(prog).what), int(Recovery::Cleaned));
+        QVERIFY(!QFileInfo::exists(QDir(prog).filePath(QStringLiteral(".new-6.12.0-2"))));
+        QCOMPARE(upd1::readFile(QDir(prog).filePath(QStringLiteral(".new-6.12.0/Holiday/clip.mkv"))), QByteArray("the user's"));
+    }
+
+    // [small-612] R1: an old folder of an earlier update holding a link to a folder of the user's no longer stops the
+    // update for good: noted (6.11), the link itself goes (never what it leads to); left by 6.10 (not noted, so not
+    // provably the update's with the link in it), it stays and the old files go to the next free name
+    void oldFolderWithLinkLeftBehind()
+    {
+#ifndef Q_OS_LINUX
+        QSKIP("links: Linux here (macOS does not swap; Windows: a junction needs rights the test may not have)");
+#endif
+        for (const bool noted : {true, false}) {
+            Fixture fx = makeFixture(m_dir.filePath(noted ? QStringLiteral("l611") : QStringLiteral("l610")));
+            const QString outside = m_dir.filePath(noted ? QStringLiteral("l611-outside") : QStringLiteral("l610-outside"));
+            upd1::writeFile(QDir(outside).filePath(QStringLiteral("keep.txt")), "keep");
+            const QString old = oldDirFor(fx.prog, kOld);
+            upd1::writeFile(QDir(old).filePath(QStringLiteral("stale.txt")), "stale");
+            QVERIFY(QFile::link(outside, QDir(old).filePath(QStringLiteral("inner"))));
+            if (noted) upd1::writeFile(QDir(fx.prog).filePath(QStringLiteral(".update-made")), QFileInfo(old).fileName().toUtf8() + '\n');
+            QString why;
+            QVERIFY2(swapInstall(planOf(fx), &why), qPrintable(why));
+            QVERIFY2(wholeAs(fx, true).isEmpty(), qPrintable(wholeAs(fx, true)));
+            QCOMPARE(int(recoverInstall(fx.prog).what), int(Recovery::Cleaned));
+            QCOMPARE(upd1::readFile(QDir(outside).filePath(QStringLiteral("keep.txt"))), QByteArray("keep"));
+            QCOMPARE(QFileInfo::exists(old), !noted);
+            if (!noted) QVERIFY(QFileInfo(QDir(old).filePath(QStringLiteral("inner"))).isSymLink());
+            QVERIFY(!QFileInfo::exists(old + QStringLiteral("-2")));
+            QVERIFY(wholeAs(fx, true).isEmpty());
+        }
+    }
+
+    // [small-612] R1 on Windows: a real junction in the old folder of an earlier update. Noted (6.11): the junction itself
+    // goes, then the folder, and the files of the folder it leads to stay; left by 6.10 (not noted): the folder stays with
+    // its junction and the old files go to .old-<version>-2
+    void junctionInOldFolder()
+    {
+#ifndef Q_OS_WIN
+        QSKIP("junctions: Windows (Linux: oldFolderWithLinkLeftBehind)");
+#else
+        for (const bool noted : {true, false}) {
+            Fixture fx = makeFixture(m_dir.filePath(noted ? QStringLiteral("j611") : QStringLiteral("j610")));
+            const QString outside = m_dir.filePath(noted ? QStringLiteral("j611-outside") : QStringLiteral("j610-outside"));
+            upd1::writeFile(QDir(outside).filePath(QStringLiteral("keep.txt")), "keep");
+            upd1::writeFile(QDir(outside).filePath(QStringLiteral("sub/deeper.txt")), "keep too");
+            const QString old = oldDirFor(fx.prog, kOld);
+            upd1::writeFile(QDir(old).filePath(QStringLiteral("stale.txt")), "stale");
+            const QString inner = QDir(old).filePath(QStringLiteral("inner"));
+            if (const QString why = makeJunction(outside, inner); !why.isEmpty())
+                QSKIP(qPrintable(QStringLiteral("no junction can be made here: ") + why));
+            QCOMPARE(upd1::readFile(QDir(inner).filePath(QStringLiteral("keep.txt"))), QByteArray("keep"));   // it leads there
+            if (noted) upd1::writeFile(QDir(fx.prog).filePath(QStringLiteral(".update-made")), QFileInfo(old).fileName().toUtf8() + '\n');
+            QString why;
+            QVERIFY2(swapInstall(planOf(fx), &why), qPrintable(why));
+            QVERIFY2(wholeAs(fx, true).isEmpty(), qPrintable(wholeAs(fx, true)));
+            QCOMPARE(int(recoverInstall(fx.prog).what), int(Recovery::Cleaned));
+            QCOMPARE(upd1::readFile(QDir(outside).filePath(QStringLiteral("keep.txt"))), QByteArray("keep"));
+            QCOMPARE(upd1::readFile(QDir(outside).filePath(QStringLiteral("sub/deeper.txt"))), QByteArray("keep too"));
+            QCOMPARE(QFileInfo::exists(old), !noted);
+            if (!noted) QVERIFY(QFileInfo(inner).isJunction());
+            QVERIFY(!QFileInfo::exists(old + QStringLiteral("-2")));
+            QVERIFY(wholeAs(fx, true).isEmpty());
+        }
 #endif
     }
 

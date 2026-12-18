@@ -293,6 +293,56 @@ private slots:
         QVERIFY2(most <= window * 1000, qPrintable(QString::number(most)));
         if (files >= 25) QVERIFY2(most > window * 1000 / 2, qPrintable(QString::number(most)));
     }
+
+    // [net-612] a store that failed (here: its only node is full and says BUSY) is not "waiting for its turn": its own reason,
+    // with the next try as `due`
+    void failedStoreSaysSo()
+    {
+        Profile u;
+        u.add("busy store.bin", randomBytes(5000));
+        IndexNode index;
+        index.n->kad()->answerHookForTests = [](const KadRequestMsg &m, KadAnswerMsg *a) {
+            if (m.store && m.kind == int(Kind::Source)) a->results = {quint64(BusyResult)};   // full: no store taken
+        };
+        u.start(freePort(), index.contact, u.files);
+        QVERIFY2(QTest::qWaitFor([&] { return u.pub()->lookupsForTests() > 0; }, 30000), "no store begun");
+        QVERIFY(QTest::qWaitFor([&] { return u.pub()->sourceDueIn(u.roots.first()) > 5 * 60 * 1000; }, 60000));
+        const PublishInfo i = u.p->publishInfo(u.files.first());
+        QCOMPARE(int(i.state), int(PublishState::Waiting));
+        QCOMPARE(publishReasonName(i.reason), publishReasonName(PublishReason::Ed3kStoreFailed));
+        QVERIFY(i.due.isValid());
+        QVERIFY(qAbs(QDateTime::currentDateTime().secsTo(i.due) - 600) < 30);   // tried again in 10 min
+    }
+
+    // [net-612] issue 61: the files of a large library whose trees are read late in a start take first deadlines within
+    // the start's 4 h too; before, the window of 4 h began when each tree was read (3 h 50 min after the start: up to
+    // 7 h 50 min). Here the library gives its 1,000 files 3 h 50 min after the start
+    void spreadEndsWithTheStart()
+    {
+        Publisher::s_startSpread = 4 * 3600 * 1000;
+        const auto back = qScopeGuard([] {
+            Publisher::s_startSpread = 0;
+            Node::s_nowShift = 0;
+        });
+        Profile u;
+        for (int i = 0; i < 1000; ++i) u.add(QString("late reading %1.bin").arg(i), randomBytes(100 + i % 50));
+        IndexNode index;
+        u.start(freePort(), index.contact, {});
+        Node::s_nowShift += (3 * 60 + 50) * 60 * 1000;
+        u.p->setSharedFiles(u.files);
+        QTRY_VERIFY_WITH_TIMEOUT(u.pub()->sourceRecord(u.roots.last()).known, 20000);
+        qint64 most = 0;
+        int waiting = 0;
+        for (const QByteArray &r : std::as_const(u.roots)) {
+            const Publisher::SourceRecord s = u.pub()->sourceRecord(r);
+            if (s.storedAt) continue;                          // stored already (out of turn, `also`)
+            QVERIFY(s.spread);
+            ++waiting;
+            most = qMax(most, u.pub()->sourceDueIn(r));
+        }
+        qInfo("not stored yet: %d, the last due in %lld s", waiting, most / 1000);
+        QVERIFY2(most <= 10 * 60 * 1000, qPrintable(QString::number(most / 1000)));
+    }
 };
 
 QTEST_MAIN(TstEd3kPublish)

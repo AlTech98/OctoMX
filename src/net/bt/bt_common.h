@@ -136,6 +136,9 @@ struct Record {
     // fetches (empty: all). A record of an earlier version counts as decided; a record that is not repeats the
     // decision at the start (nothing of it was written)
     bool namesDecided = false;
+    // [ask-612] its names are the engine's to decide (TorrentBackend::setNamesGate held it at the add): after a restart
+    // the session waits for the engine again (never decides them by itself before the engine's rows are read)
+    bool engineNames = false;
     // [del-611] a move of its files (Change Destination) that runs: the folder it goes to, written before libtorrent
     // touches a file; a stop in the middle leaves it, the next start finds where the files are (Worker::settleCutMove)
     QString movingTo;

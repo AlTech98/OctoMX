@@ -277,6 +277,9 @@ void TstEngineTorrent::promotionPartToTorrent()
     ed->emitHashes(id, more);   // e.g. learned through a hash link
     QTRY_COMPARE_WITH_TIMEOUT(env.engine->debugInfo(id).value(QStringLiteral("store")).toString(), QStringLiteral("torrent"), 10000);
     QVERIFY(be.rechecks.contains(tid));
+    // [own-612] the file moved there is its own (6.11: kept as not known)
+    QCOMPARE(env.engine->diskInfo(id).paths, QStringList{env.root + QStringLiteral("/incoming/promo.bin")});
+    QVERIFY(env.engine->diskInfo(id).kept.isEmpty());
     QVERIFY2(env.waitDone(id, 60000), qPrintable(env.info(id).statusText));
     QCOMPARE(readFile(env.root + QStringLiteral("/incoming/promo.bin")), data);
     QVERIFY(!QFile::exists(env.engine->incompleteDir() + QLatin1Char('/') + id + QStringLiteral(".part")));

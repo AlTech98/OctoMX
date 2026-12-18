@@ -216,7 +216,7 @@ that contradicts the type.
 | colour theme Dark (classic) / Light / Follow system (ui/colorTheme): the light table, conversion that keeps customised colours (colors/themeApplied), QStyleHints::colorScheme() live | `kit/colors.*` (`Colors::applyTheme`, `themeDefault`, `wantedTheme`, `setSystemSchemeOverride`, `contrast`), `mx::colorSchemePreset(true)` in `src/api/settings_schema.cpp` |
 | theme switch in Settings ▸ Appearance, `Theme ▸` in the tray menu and the Settings button's right-click menu | `dialogs/settings_appearance.cpp`, `createColorThemeMenu()` (`tray.h`), `MainWindow::settingsButtonMenu()` |
 | [theme-1] themes: .octotheme reader / writer and limits, the theme on the screen, Settings ▸ Appearance ▸ Themes | `kit/theme_file.*`, `kit/theme_manager.*`, `dialogs/settings_themes.*`, built-in themes `res/themes/`, docs/THEMES.md |
-| Help button menu (About OctoMX... / Check for Updates...), About box button, update box, automatic check at most once a day | `update_ui.*` (`UpdateController`), `MainWindow::helpMenu()` / `checkForUpdates()`, `dialogs/about_dialog.*`; network part `mx::UpdateChecker` (`src/api/mx/update_check.h`) |
+| Help button menu (About OctoMX... / Check for Updates...), About box button, update box, automatic check once a day (a failed one again after 5 minutes, 30 minutes, then every 2 hours) | `update_ui.*` (`UpdateController`), `MainWindow::helpMenu()` / `checkForUpdates()`, `dialogs/about_dialog.*`; network part `mx::UpdateChecker` (`src/api/mx/update_check.h`) |
 
 Never hard-code a list colour: anything drawn on a list, chat view or graph takes `color(...)` and
 repaints on `Colors::changed` (the Light theme turns the backgrounds white). Elide with
@@ -280,7 +280,7 @@ Test hooks: `sound::setHook`, `MainWindow::s_flashHook`. Tests: `tests/ui/tst_ui
 
 | what | where |
 |---|---|
-| cells to pixel columns, the partly-there tone, the bar over the whole cell, inverted text, tool tip line | `kit/piece_bar.*` (`piecebar::`), drawn by `MxItemDelegate` for every `ProgressRole` cell |
+| cells to pixel columns, the partly-there tone, the bar over the whole cell, the outlined text, tool tip line | `kit/piece_bar.*` (`piecebar::`), drawn by `MxItemDelegate` for every `ProgressRole` cell |
 | which download rows show a bar (transferring; paused / queued / waiting / checked with data), map roles, tool tip | `models/transfer_model.cpp` (`transfers::showsBar`) |
 | the core's map: wanted bytes end to end, 512 cells, state + verified share; "in progress" = requested now | `TransferInfo::pieceMap` / `pieceFill` (`mx/types.h`), `src/core/engine/store.h` (`condensePieceMap`), `PartStore::pieceMap`, `TorrentStore::pieceMap` / `mapOf`, `Download::pieceMapOf`; libtorrent's download queue in `TorrentSnapshot::downloading` (`bt_worker.cpp`, `refreshQueue`) |
 | demo maps (sequential, scattered eD2k parts, first and last, paused, nearly complete) | `src/mock/mock_data.cpp` (`PieceSim`, `demoPieces`), ticked by the demo core |

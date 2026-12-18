@@ -45,6 +45,7 @@
 #include <cstring>
 
 #include "bt_node.h"
+#include "bt_pacing.h"   // [find-612] kNamesRenewals
 #include "torrent_files.h"   // [iss-12] the files in one order on every system
 #include "engine_env.h"
 
@@ -289,6 +290,10 @@ private slots:
     void otherIncompleteSameSize();
     void flagsKept();
     void idleSeedsOnlyWhileHeld();
+    void seedBackWhenPrioritiesLate_data();
+    void seedBackWhenPrioritiesLate();
+    void seedBackWhenMetadataLate_data();
+    void seedBackWhenMetadataLate();
     void stageFailsThenResume_data();
     void stageFailsThenResume();
     void pauseWhileHeld_data();
@@ -711,6 +716,146 @@ void TstEngineNames::idleSeedsOnlyWhileHeld()
     // held for a moment with its metadata: kept then, closed again after, the dead one still waiting
     QVERIFY(QTest::qWaitFor([&] { return !logLines(QStringLiteral("redundant connections are closed again")).isEmpty(); }, 5000));
     QVERIFY(!e.be->snapshot(dead).id.isEmpty());
+}
+
+// [frag-611] a magnet link with one source that lacks a piece (not a seed: a finished torrent dials it), whose
+// priorities libtorrent applies 3 s after the names are in effect (a disk job that waits: the Linux runner beside other
+// suites). Until then the torrent is finished for libtorrent and tells the source it is upload-only; the source closes
+// each connection (its close_redundant_connections: "uninteresting upload-only peer"), and libtorrent dials a peer
+// whose connection ended only 60 s later unless the torrent is still in NamesWait. The file the source has whole comes
+// at once. [late-612] 35 s: later than the 30 s after which NamesWait was left whatever libtorrent had
+// (engine_widen_files runningDrop(nameTaken) beside three suites: nothing for 60 s after "finished torrents dial peers
+// again")
+void TstEngineNames::seedBackWhenPrioritiesLate_data()
+{
+    QTest::addColumn<int>("lateMs");
+    QTest::newRow("3 s") << 3000;
+    QTest::newRow("35 s") << 35000;
+}
+
+void TstEngineNames::seedBackWhenPrioritiesLate()
+{
+    QFETCH(int, lateMs);
+    const QString root = testRoot() + QStringLiteral("/names-late");
+    QDir(root).removeRecursively();
+    const Pair p = makePair(root);
+    const QString inc = root + QStringLiteral("/incoming");
+    // the source's b.bin differs in 100 bytes in its middle: after its check it has every piece but that one (a.bin whole)
+    QByteArray b = p.b;
+    b.replace(1000 * 1000, 100, QByteArray(100, char(0x5a)));
+    writeFile(root + QStringLiteral("/source/Pair/a.bin"), p.a);
+    writeFile(root + QStringLiteral("/source/Pair/b.bin"), b);
+    BtNode s(root + QStringLiteral("/nodeS"));
+    QVERIFY(startNode(s));
+    QString err;
+    QVERIFY2(!s.be->addTorrent(QString(), p.tor, root + QStringLiteral("/source"), false, {}, &err).isEmpty(), qPrintable(err));
+    QVERIFY(QTest::qWaitFor([&] {
+        const TorrentSnapshot sn = s.be->snapshot(p.tid);
+        return sn.numPieces > 0 && sn.checkPpm < 0 && sn.have.count(true) == sn.numPieces - 1;
+    }, 60000));
+    BtNode e(root + QStringLiteral("/nodeE"));
+    QVERIFY(startNode(e));
+    clearLog();
+    qputenv("MX_TEST_NAMES_LATE", QByteArray::number(lateMs));
+    struct Unset {
+        ~Unset() { qunsetenv("MX_TEST_NAMES_LATE"); }
+    } unset;
+    QElapsedTimer clock;
+    clock.start();
+    QCOMPARE(e.be->addTorrent(QStringLiteral("magnet:?xt=urn:btih:%1&dn=Pair").arg(p.tid), QByteArray(), inc, false, {}, &err), p.tid);
+    e.ctl->addPeer(p.tid, s.endpoint());
+    QVERIFY(QTest::qWaitFor([&] { return !logLines(QStringLiteral("MX_TEST_NAMES_LATE")).isEmpty(); }, 30000));
+    const qint64 named = clock.elapsed();
+    const bool done = QTest::qWaitFor([&] { return e.be->snapshot(p.tid).files.value(0).done == p.a.size(); }, lateMs + 75000);
+    qInfo("names in effect after %lld ms, a.bin complete %d after %lld ms; setting lines: %s", named, int(done), clock.elapsed(),
+          qPrintable(logLines(QStringLiteral("connections")).join(QStringLiteral(" | "))));
+    QVERIFY2(done && clock.elapsed() - named < lateMs + 30000, "the magnet link waited for its source");
+    // [wine-612] libtorrent counts a piece as had once its hash passed, from its write cache (pread_disk_io); its disk
+    // threads write the cache to the file afterwards: the file holds the content a little later (under wine it was still
+    // zeros when the progress said complete)
+    QElapsedTimer onDisk;
+    onDisk.start();
+    const bool written = QTest::qWaitFor([&] { return readFile(inc + QStringLiteral("/Pair/a.bin")) == p.a; }, 30000);
+    qInfo("a.bin's content on the disk %lld ms after its progress said complete", onDisk.elapsed());
+    QVERIFY2(written, "a.bin does not hold the content 30 s after its progress said complete");
+}
+
+// [find-612] a magnet link with one source that lacks a piece (a whole seed is no candidate of a finished torrent in
+// libtorrent), on a loaded computer: libtorrent has the metadata and takes the torrent for finished (every file at
+// priority 0) before the worker has taken the metadata alert, the seam holds the worker that long. Meanwhile the source
+// closes the upload-only connection, the torrent dials it again (finished torrents still dial then) and the source
+// closes again: libtorrent's two fast reconnects were spent (one by our encrypted handshake), and the next dial came
+// after min_reconnect_time, 60 s (engine_widen_files untickedFragmentsGo beside a full suite: "a part of file 0
+// arrived: LIMIT after 60014 ms"). "20 s": the fresh reconnects are bounded, one a second and kNamesRenewals in all,
+// however long the worker is late
+void TstEngineNames::seedBackWhenMetadataLate_data()
+{
+    QTest::addColumn<int>("lateMs");
+    QTest::newRow("3 s") << 3000;
+    QTest::newRow("20 s") << 20000;
+}
+
+void TstEngineNames::seedBackWhenMetadataLate()
+{
+    QFETCH(int, lateMs);
+    const QString root = testRoot() + QStringLiteral("/names-metadata-late");
+    QDir(root).removeRecursively();
+    const Pair p = makePair(root);
+    const QString inc = root + QStringLiteral("/incoming");
+    // the source's b.bin differs in 100 bytes in its middle: after its check it has every piece but that one (a.bin whole)
+    QByteArray b = p.b;
+    b.replace(1000 * 1000, 100, QByteArray(100, char(0x5a)));
+    writeFile(root + QStringLiteral("/source/Pair/a.bin"), p.a);
+    writeFile(root + QStringLiteral("/source/Pair/b.bin"), b);
+    BtNode s(root + QStringLiteral("/nodeS"));
+    QVERIFY(startNode(s));
+    QString err;
+    QVERIFY2(!s.be->addTorrent(QString(), p.tor, root + QStringLiteral("/source"), false, {}, &err).isEmpty(), qPrintable(err));
+    QVERIFY(QTest::qWaitFor([&] {
+        const TorrentSnapshot sn = s.be->snapshot(p.tid);
+        return sn.numPieces > 0 && sn.checkPpm < 0 && sn.have.count(true) == sn.numPieces - 1;
+    }, 60000));
+    BtNode e(root + QStringLiteral("/nodeE"));
+    QVERIFY(startNode(e));
+    clearLog();
+    qputenv("MX_TEST_METADATA_LATE", QByteArray::number(lateMs));
+    struct Unset {
+        ~Unset() { qunsetenv("MX_TEST_METADATA_LATE"); }
+    } unset;
+    const QString renewed = QStringLiteral("a source that closed may be dialled again at once");
+    QElapsedTimer clock;
+    clock.start();
+    QCOMPARE(e.be->addTorrent(QStringLiteral("magnet:?xt=urn:btih:%1&dn=Pair").arg(p.tid), QByteArray(), inc, false, {}, &err), p.tid);
+    e.ctl->addPeer(p.tid, s.endpoint());
+    // when each fresh reconnect came (the worker's log lines are written by libtorrent's thread: they come while it sleeps)
+    QList<qint64> at;
+    auto look = [&] {
+        while (at.size() < logLines(renewed).size())
+            at << clock.elapsed();
+    };
+    QVERIFY(QTest::qWaitFor([&] { look(); return !logLines(QStringLiteral("names decided,")).isEmpty(); }, lateMs + 30000));
+    const qint64 named = clock.elapsed();
+    QStringList gaps;
+    for (int i = 1; i < at.size(); ++i)
+        gaps << QString::number(at.at(i) - at.at(i - 1));
+    if (lateMs >= 20000) {
+        // longer than kNamesRenewals seconds: all of them were used, one a second (20 ms of polling: 900 ms at least)
+        QTest::qWait(3000);
+        look();
+        qInfo("worker %d ms late: %lld fresh reconnects, %s ms apart; names in effect after %lld ms", lateMs, qint64(at.size()),
+              qPrintable(gaps.join(QLatin1Char(' '))), named);
+        QCOMPARE(int(at.size()), bt::kNamesRenewals);
+        for (int i = 1; i < at.size(); ++i)
+            QVERIFY2(at.at(i) - at.at(i - 1) >= 900, qPrintable(gaps.join(QLatin1Char(' '))));
+        return;
+    }
+    const bool done = QTest::qWaitFor([&] { look(); return e.be->snapshot(p.tid).files.value(0).done == p.a.size(); }, 75000);
+    qInfo("worker %d ms late: names in effect after %lld ms, a.bin complete %d after %lld ms; %lld fresh reconnects (%s ms apart)", lateMs, named,
+          int(done), clock.elapsed(), qint64(at.size()), qPrintable(gaps.join(QLatin1Char(' '))));
+    QVERIFY2(done && clock.elapsed() - named < 30000, "the magnet link waited for its source");
+    // [wine-612] the content is on the disk a little after the progress said complete (seedBackWhenPrioritiesLate)
+    QVERIFY2(QTest::qWaitFor([&] { return readFile(inc + QStringLiteral("/Pair/a.bin")) == p.a; }, 30000),
+             "a.bin does not hold the content 30 s after its progress said complete");
 }
 
 void TstEngineNames::stageFailsThenResume_data()

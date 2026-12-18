@@ -76,6 +76,7 @@ struct Library::HashResult {
     bool read = false;          // [hash-1] by a job (not from the hash cache)
     bool prompt = false;        // ... of m_promptPool
     bool busy = false;          // not read: a download is writing the file
+    bool changed = false;       // [net-612] its size or time changed while it was read
     qint64 startedMs = 0;
     qint64 size = 0;
     qint64 mtimeMs = 0;
@@ -294,7 +295,8 @@ Library::Library(Settings *settings, Database *db, QObject *parent)
         } else if (key == keys::library::HashThreads) {
             applyHashSettings();
             pumpHashQueue();
-        } else if (key == keys::library::HashPaused || key == keys::library::HashGiveWay || key == keys::library::HashLimit) {
+        } else if (key == keys::library::HashPaused || key == keys::library::HashGiveWay || key == keys::library::HashLimit
+                   || key == keys::library::HashByDisk) {
             applyHashSettings();
             m_lastProgressMs = 0;
             emitProgress(m_current);
@@ -313,6 +315,7 @@ void Library::applyHashSettings()
     m_gate->setPaused(m_settings->b(keys::library::HashPaused));
     m_gate->setLimit(qint64(m_settings->i(keys::library::HashLimit)) << 20);
     m_gate->setLoad(m_settings->b(keys::library::HashGiveWay) ? m_load : HashGate::Load::None);
+    m_gate->setByDisk(m_settings->b(keys::library::HashByDisk));   // [hash-612c] off by default: as 6.11
 }
 
 void Library::setEngineLoad(HashGate::Load load)
@@ -326,9 +329,11 @@ QString Library::hashingNote() const
 {
     if (!m_bulkRunning && m_hashQueue.isEmpty()) return QString();
     if (m_settings->b(keys::library::HashPaused)) return MX_TR("paused");
-    if (!m_settings->b(keys::library::HashGiveWay)) return QString();
-    if (m_load == HashGate::Load::Check) return MX_TR("slower while a download is checked");
-    if (m_load == HashGate::Load::Downloads) return MX_TR("slower while downloads run");
+    const bool giveWay = m_settings->b(keys::library::HashGiveWay);
+    if (giveWay && m_load == HashGate::Load::Check) return MX_TR("slower while a download is checked");
+    if (giveWay && m_load == HashGate::Load::Downloads) return MX_TR("slower while downloads run");
+    // [hash-612] other programs use the disk, or memory is short; [hash-612c] only with library/hashByDisk
+    if (m_settings->b(keys::library::HashByDisk) && m_gate->diskBusy()) return MX_TR("slower while the disk is busy");
     return QString();
 }
 
@@ -413,6 +418,7 @@ void Library::stop(int waitMs)
     m_hashQueue.clear();
     m_promptQueue.clear();
     m_queued.clear();
+    m_changedTries.clear();   // [net-612]
     m_hashPool.clear();
     m_promptPool.clear();
     m_rescanTimer.stop();
@@ -1445,6 +1451,7 @@ Library::HashResult Library::hashNow(const QString &path, const HashGate::Job &j
         r.error = in.errorString();
         return r;
     }
+    m_gate->onFile(job, path);   // [hash-612] the disk below it decides how fast too
     for (;;) {
         if (m_cancel.load(std::memory_order_relaxed)) return r;
         if (m_gate->mustWait(job)) {   // paused for a while: the file is not held open meanwhile
@@ -1473,6 +1480,7 @@ Library::HashResult Library::hashNow(const QString &path, const HashGate::Job &j
     const QFileInfo after(path);
     if (after.size() != r.size || after.lastModified().toMSecsSinceEpoch() != r.mtimeMs) {
         r.error = MX_TR("file changed while hashing");
+        r.changed = true;
         return r;
     }
     // every file costs the main thread a moment (its row in the database, the progress): thousands of small
@@ -1530,6 +1538,8 @@ void Library::onHashed(const HashResult &result)
         m_hashQueue << r.path;
         ++m_hashTotal;
     }
+    if (r.ok) m_changedTries.remove(r.path);
+    else if (r.changed && !m_stopped && !r.busy && !m_queued.contains(r.path)) queueChangedLater(r.path);   // [net-612]
     if (r.busy || (r.ok && !priority && isBusy(r.path))) {
         // [up-1] queued before a download started writing it: hashes of a changing file are worthless
         qCInfo(lcLibrary) << "not sharing" << userText(r.path) << ": a download is still writing it";
@@ -1599,6 +1609,42 @@ void Library::onHashed(const HashResult &result)
         emitProgress(m_current);
     }
     pumpHashQueue();
+}
+
+// [net-612] a shared file that changed while it was read is read again once it has been still for a while: before, it
+// stayed unhashed (not offered) until the next scan, an hour by default (a folder watch does not see a file written in
+// place). A file that keeps changing (a log, another program's download) is tried after half a minute, then after
+// twice the wait each time, at most an hour: never more often than the scans would
+void Library::queueChangedLater(const QString &path)
+{
+    const int tries = ++m_changedTries[path];
+    const qint64 waitMs = qMin(qint64(minuteMs()) / 2 << qMin(tries - 1, 7), qint64(minuteMs()) * 60);
+    QTimer::singleShot(waitMs, this, [this, path] {
+        if (m_stopped || m_queued.contains(path) || m_running.contains(path) || !m_changedTries.contains(path)) return;
+        {
+            QReadLocker l(&m_lock);
+            const auto it = m_entries.constFind(path);
+            if (it == m_entries.constEnd() || !it->shared || it->offline || it->file.hashed) {
+                m_changedTries.remove(path);   // gone, unshared, or read meanwhile (a scan)
+                return;
+            }
+        }
+        const QFileInfo fi(path);
+        if (!fi.exists()) {
+            m_changedTries.remove(path);
+            return;
+        }
+        if (fi.lastModified().msecsTo(QDateTime::currentDateTime()) < minuteMs() / 6) {   // still being written
+            queueChangedLater(path);
+            return;
+        }
+        qCInfo(lcLibrary) << "hashing again (it changed while it was read):" << userText(path);
+        m_queued.insert(path);
+        m_hashQueue << path;
+        ++m_hashTotal;
+        pumpHashQueue();
+        emitProgress(m_current);
+    });
 }
 
 void Library::emitProgress(const QString &current)

@@ -48,6 +48,12 @@ public:
     qint64 bufferedGlobal() const override { return m_real->bufferedGlobal(); }
     void changed(Download *d, bool important) override { m_real->changed(d, important); }
     void finished(Download *d) override { m_real->finished(d); }
+    // [ask-612] an "only over I2P" download takes up no file that was there (Download::foreignDataStops): no claims
+    QHash<QString, OwnClaim> ownClaims(const QString &tid, const QString &save, bool *pending = nullptr) const override
+    {
+        if (pending) *pending = false;
+        return hidden ? QHash<QString, OwnClaim>() : m_real->ownClaims(tid, save, pending);
+    }
     void completedFile(Download *d) override { m_real->completedFile(d); }
     void notice(Download *d, const QString &text) override { m_real->notice(d, text); }
     void sharingChanged() override { m_real->sharingChanged(); }
@@ -61,6 +67,7 @@ public:
     void restartWithSize(Download *d, qint64 size, const Sentence &text) override { m_real->restartWithSize(d, size, text); }
     void disposeFiles(const DisposeJob &job, std::function<void(const DisposeDone &)> done) override { m_real->disposeFiles(job, std::move(done)); }   // [del-1]
     void filesToChoose(Download *d, const QList<int> &proposed) override { m_real->filesToChoose(d, proposed); }   // [ask-files]
+    void existingFiles(Download *d) override { m_real->existingFiles(d); }   // [ask-612]
     void withholdFiles(Download *d, const QStringList &paths) override { m_real->withholdFiles(d, paths); }   // [net-611] files, of no side
     void releaseWithheld(Download *d, const QString &dir) override { m_real->releaseWithheld(d, dir); }
 
@@ -98,7 +105,11 @@ private:
     bool keepWithoutRow(const QString &id) override { return sees(id) && be()->keepWithoutRow(id); }
     bool takeRowBack(const QString &id) override { return sees(id) && be()->takeRowBack(id); }
     QList<int> foreignFiles(const QString &id, const QList<int> &indexes) override { return sees(id) ? be()->foreignFiles(id, indexes) : indexes; }
+    FileOrigins fileOrigins(const QString &id) override { return sees(id) ? be()->fileOrigins(id) : FileOrigins(); }   // [own2-612]
     bool holdsTorrent(const QString &id) const override { return sees(id) && be()->holdsTorrent(id); }
+    bool hasNamesGate() const override { return be()->hasNamesGate(); }   // [ask-612]
+    bool namesWait(const QString &id) const override { return sees(id) && be()->namesWait(id); }   // [ask-612]
+    bool decideNames(const QString &id, const QMap<int, QString> &names) override { return sees(id) && be()->decideNames(id, names); }
     void removeLeftPartFiles(const QStringList &folders, const QStringList &ids) override { if (!hidden) be()->removeLeftPartFiles(folders, ids); }
     void pauseTorrent(const QString &id) override { if (sees(id)) be()->pauseTorrent(id); }
     void resumeTorrent(const QString &id) override { if (sees(id)) be()->resumeTorrent(id); }

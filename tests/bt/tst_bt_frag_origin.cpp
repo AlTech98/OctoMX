@@ -9,6 +9,7 @@
 #include "mx/file_identity.h"
 
 #include <QtCore/QElapsedTimer>
+#include <QtCore/QScopeGuard>
 #include <QtCore/QJsonDocument>
 #include <QtCore/QJsonObject>
 
@@ -290,6 +291,30 @@ private slots:
         const QVariantMap o1 = originOf(s.prof, s.pack.id, 1);
         QVERIFY2(!o1.isEmpty(), "an unchanged file lost its origin");
         QCOMPARE(o1.value(QStringLiteral("still")).toString(), QStringLiteral("1"));
+    }
+
+    // [stay-612] libtorrent's count of file 0 goes down by a block right after a note (MX_TEST_ORIGIN_DIP: as when it asks
+    // for blocks again that it had counted as written, seen at an untick) while it goes on writing the file: its writes
+    // are its own, the origin stays (before, the file lost it: "changed by another program")
+    void countTakenBack()
+    {
+        Setup s = make(QStringLiteral("frag-dip"));
+        auto seed = seedOf(s);
+        QVERIFY(seed);
+        Node a(s.prof, /*limitLan*/ true);
+        QVERIFY2(begin(a, s, *seed), "file 0 did not begin, or no origin");
+        qputenv("MX_TEST_ORIGIN_DIP", "0");
+        const auto unset = qScopeGuard([] { qunsetenv("MX_TEST_ORIGIN_DIP"); });
+        const qint64 done0 = a.snap(s.pack.id).files.value(0).done;
+        QVERIFY2(QTest::qWaitFor([&] { return a.snap(s.pack.id).files.value(0).done > done0 + 600 * 1000; }, 60000), "no more of file 0");
+        a.be->pauseTorrent(s.pack.id);
+        QVERIFY(QTest::qWaitFor([&] { return a.snap(s.pack.id).paused; }, 10000));
+        QTest::qWait(3000);
+        a.plugin->stop();
+        const QVariantMap o = originOf(s.prof, s.pack.id, 0);
+        qInfo() << "after the count went down:" << QJsonDocument::fromVariant(o).toJson(QJsonDocument::Compact);
+        QVERIFY2(!o.isEmpty(), "libtorrent's writes after its count went down were taken for another program's");
+        QCOMPARE(o.value(QStringLiteral("changed")).toString().toLongLong(), changedOf(s.f0));
     }
 
     // the file systems whose change time counts (mx::FileIdentity::ctimeTrusted): the test folder's, and the seam

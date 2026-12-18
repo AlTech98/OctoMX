@@ -5,11 +5,12 @@
 # built. A new log line with an argument that is none of these fails the test: mark it, or list it here.
 # Format: [file] then one argument per line, exactly as written in the code, "  # " and the reason.
 
+[src/api/hash_gate.cpp]
+one  # program: [hash-612] a line about a disk (its kind, scheduler and rates; no names, no paths)
+
 [src/api/i2p_router.cpp]
 text.logged()  # marked where built: a typed text (mx/typed_text.h logged()), the values of others marked
 t.samOptions()  # program: the numbers of the tunnel settings
-text  # program: a status text without values (I2p::setStatus logs logText when it has values)
-logText  # marked where built: a Sentence (mx/log_text.h) of I2p::update, I2p::readRouter, the values marked
 
 [src/api/net_policy.cpp]
 what  # program: the listener's name ("TCP listener", "streaming API")
@@ -30,6 +31,7 @@ userPathsIn(r.error)  # program: an update error, the home and program folders i
 keyIdOf(raw32)  # id
 names.join(QLatin1Char(' '))  # program (starter files of the program folder)
 o.kept  # number: [del-611] entries of an update folder that stay
+links  # number: [small-612] links removed from an update folder
 why  # program: [del-611] why a .new-/.old- folder is not provably the updater's (fixed texts)
 
 [src/app/main.cpp]
@@ -65,8 +67,6 @@ db.lastError().text()  # error
 schemaVersion()  # number
 v.lastError().text()  # error
 have  # number
-m_pending.size()  # number
-m_waitingSince.elapsed()  # number
 v  # number
 q.lastError().text()  # error
 sql  # program: a migration statement of the schema
@@ -75,7 +75,6 @@ d.lastError().text()  # error
 [src/core/diag/diagnostics_manager.cpp]
 x.proto  # program
 x.port  # number
-reachText(x.reach)  # program
 l  # marked: built in DiagnosticsManager::startupBlock
 f.id  # id
 f.active  # number
@@ -105,7 +104,6 @@ m_firewall.error  # error
 m_firewall.profiles  # program (firewall profile names)
 m_firewall.allowRules  # number
 m_firewall.blockRules  # number
-port  # number
 r.error  # error
 helperLog(x.helper)  # program: "OctoMX user" and the user name, the name marked
 error  # program: the probe's own words, or the helper's answer marked (DiagnosticsManager::onProbe)
@@ -137,10 +135,8 @@ e.m.externalPort  # number
 who  # network names
 e.m.expires.toString(QStringLiteral("HH:mm:ss"))  # time
 ext  # number
-e.tryExternal  # number
 removed  # count
 failures.join(QStringLiteral(", "))  # protocols, ports and errors
-userValuesIn(why, routerValues())  # program: the port mapping verdict, the routers' names, addresses and links marked
 userValuesIn(why.logged(), routerValues())  # marked where built: a typed text, the router's answers marked, and the router's values
 
 [src/core/engine/download_rename.cpp]
@@ -155,6 +151,7 @@ m_rec.id  # id: the download's id (random)
 realFiles  # number: the files of the torrent's list
 
 [src/core/engine/download.cpp]
+missing  # numbers: [part-612] indexes of the files the torrent does not want and the row wants
 foreign  # number: indexes of files in the torrent [seed-611]
 want  # number: the indexes of the files a row takes up from a torrent that went on without its row [seed-611; small-611]
 checkFirstWhy()  # program: why its files are checked first, a text of the program (small-611)
@@ -240,6 +237,9 @@ why.logged()  # marked where built: a typed text (mx/typed_text.h logged()), the
 d->m_rec.id  # id: [iss-47] round 3, a download checked against its finished file
 p  # number: [iss-47] round 3, a piece index
 
+[src/core/engine/download_exist.cpp]
+m_rec.id  # id
+
 [src/core/engine/download_order.cpp]
 o.kept  # number: entries a preview folder still holds [del-611; small-611]
 m_rec.id  # id
@@ -249,6 +249,7 @@ o.kept  # number: [del-611] files of a preview folder that stay
 m_rec.id  # id
 
 [src/core/engine/engine.cpp]
+unproven  # number: [own2-612] the files of a delete that nothing proved at the click
 v  # number: the version of the list of withheld files
 tune.withheldFilledSettleMs / 60000  # number (minutes)
 engine::verdictName(a.verdict)  # program: the verdict of a look at a withheld file's samples (withheld_samples.cpp)
@@ -282,7 +283,6 @@ k.held  # number
 n  # number: the files a removed row left withheld [hot-603b]
 d->id()  # id
 p.id  # id
-errorsFirst  # error: [del-1] the first three of a delete (system)
 si.bytesAvailable() / (1 << 20)  # number
 err  # error
 x->id()  # id
@@ -324,8 +324,6 @@ r->expired  # number
 why  # program: [small-611] the reason forgetExcluded() is given, a fixed text of the callers
 
 [src/core/memory_watch.cpp]
-m.openFiles  # number
-m.fileLimit  # number
 text  # program: the memory line, numbers and the parts' own table names (NetworkPlugin::memoryUse), no file or user names
 memText(m.machineFree)  # number
 memText(m.machineTotal)  # number
@@ -394,13 +392,9 @@ QFileInfo(p).fileName()  # id: [del-611] a stream cache that goes is named by it
 o.kept  # number: [del-611] entries of a cache that stay
 s->error  # program: built in the stream reader from numbers
 tid.left(8)  # id
-fi.fileName()  # id: a stream cache is named by its download id
 m_error  # error
 m_http.port()  # number
 lost.total()  # number
-s->file  # number
-span.second - span.first  # number
-s->size  # number
 s->endReason  # program
 s->served  # number
 se->api  # id
@@ -415,12 +409,10 @@ id.left(8)  # id
 
 [src/net/bt/bt_plugin.cpp]
 hexId(atp->info_hashes).left(8)  # hash prefix: the torrent's info hash, 8 hex digits ([parent-files] metadata kept from a fetch of its file list)
-why.logged()  # marked where built: a typed text, the values of others marked
 reason.logged()  # marked where built: a typed text ([net-611] G4 why a library seed stops), the values of others marked
 want  # number
 m.internalPort  # number
 m.externalPort  # number
-why  # program
 err  # error
 id.left(8)  # id
 error  # error
@@ -439,6 +431,7 @@ rec.id.left(8)  # id
 t.id.left(8)  # id
 id.left(8)  # id
 userValuesIn(why, values)  # program: why a torrent is not renamed, every path and name of the rename marked
+late  # number (milliseconds of a test seam, MX_TEST_NAMES_LATE)
 userValuesIn(err, r.logValues)  # program and system error: why a file is not renamed, the names of the files and folders marked
 userValuesIn(text, r->logValues)  # program and system error: how a rename ended, the names of the files and folders marked
 t.rec.heldRun  # number: the run state held for a rename
@@ -447,8 +440,16 @@ userValuesIn(text, values)  # program: the free names the files of a torrent get
 userPathsIn(reason)  # system error: why the names step failed, the home and program folders in it marked
 next  # number: the seconds until the names step is tried again
 sharedWith  # program: "torrent " and an id, or a fixed text (whose file a torrent takes as its data)
+in  # number: [ask-612] files of the names of a torrent no download holds that are in its folder
 
 [src/net/bt/bt_drop.cpp]
+late  # number: [drop-612] milliseconds of a test seam (MX_TEST_DROP_PAUSE_LATE)
+ms  # number: [part-612] milliseconds of a test seam (MX_TEST_DROP_SLOW_SYNC_MS)
+blocks  # number: [part-612] blocks that came after the resume data of a drop
+pieces  # number: [part-612] whole pieces among them
+lateTest  # number: [drop-612] a piece index of a test seam (MX_TEST_DROP_LATE_PIECE)
+s.lateTest  # number: [drop-612] likewise
+added  # number: [drop-612] late pieces taken into the content of files that go
 # [frag-611] unticked files that go while the download runs; the paths in these lines are marked with userText() there
 id.left(8)  # id: the start of a torrent's id
 t.id.left(8)  # id: the start of a torrent's id
@@ -478,7 +479,6 @@ id  # id: a torrent's id (its info hash)
 kv.first  # id: a torrent's id
 sn.id  # id: a torrent's id
 fi.lastModified().toString(Qt::ISODate)  # program: the time a record of ours was last written
-kept  # number: records kept
 gone  # number: records or files gone
 err  # error: what the system said about a write (writeFileAtomic, QFile::errorString), no names in it
 # the lines seed-611 is changing (unused until it is merged: a note only)
@@ -486,9 +486,11 @@ starts  # number: starts in a row a record could not be restored at
 ranMs / 3600000  # number: hours of running
 err.errorString()  # error: QJsonParseError, no names in it
 followed  # number: files of private torrents shared under another name
-(state == ReadState::Unreadable ? "cannot be read now" : !doc.isObject() ? "are damaged" : "are of a later version")  # program: fixed texts
 
 [src/net/bt/bt_worker.cpp]
+kTries  # number: [part-612] the repairs of a part file that are tried
+t.partPadTries  # number: [part-612] the try that runs
+added  # number: [part-612] bytes of zeros added at the end of a part file
 no  # program: fixed texts (why unticked files wait for the completion) [frag-611]
 name  # program: fixed texts (record, resume data, .torrent) [small-611]
 it->failed  # number: failed writes [small-611]
@@ -549,18 +551,14 @@ own  # number: [iss-47] round 3, own torrents on the DHT
 [src/net/ed2k/ed2k_core.cpp]
 what  # program: a literal naming the connection ("server callback request", "upload slot", ...)
 line  # program: a refusal line made in logDropped's callers, its addresses already marked with userText()
-l.more  # number
 l.last  # program: such a refusal line, kept for the count line
 t  # program: the keepAccepting line (mx/net_policy.h), a listener name and a system error
-why  # program: why connectPeerNow refused (the bound reached, stopped, already being made)
 want  # number
 m_tcpPort  # number
 m_listener->errorString()  # error
 m_udpPort  # number
 toHex(m_userHash)  # id
 text  # marked: built by the callers of Ed2kCore::log()
-d.port  # number
-port  # number
 toHex(fileHash)  # id
 origin  # program (server, udp server, Kad, source exchange)
 mx::netpolicy::forLog(m_cfg.s, why)  # program: why it does not listen, the adapter's name and the proxy marked
@@ -579,12 +577,10 @@ err  # program (server.met and search expression parser)
 m_servers.size() - before  # number
 reply->errorString()  # error
 reason  # program or a socket error
-c->connectedForMs() / 1000  # number
 failureText(c, reason, true).logged()  # marked where built: a Sentence, the server's message marked (ServerManager::failureText)
 note.logged()  # marked where built: a Sentence, the server's name and message marked
 
 [src/net/ed2k/ed2k_source.cpp]
-n  # number
 rc  # number
 b.start  # number
 why  # program, with a socket error
@@ -606,26 +602,18 @@ why  # program: why a buddy connect failed (KadPlugin: a close reason or a socke
 c.publishRefused - m.publishRefused  # number [share-kad]
 target.toHex().left(8)  # id: the first 8 characters of a buddy search target [share-kad]
 contacts()  # number
-n  # number
-nd.version  # number
 opcode  # number
-c.port  # number
-added  # number
 port  # number
 m_host->kadUdpPort()  # number
 m.port  # number
-k.tcpPort  # number
 l->answers()  # number
-it->hits  # number
 toHex(d.hash)  # id
-l->responses()  # number
 
 [src/net/ed2k/kad/kad_plugin.cpp]
 why  # program: why connectPeerNow refused (the bound reached, stopped, already being made)
 t  # marked: built by the callers of Ed2kCore::log()
 r->errorString()  # error
 err  # program (Kad search)
-tcp  # number
 v.logReason  # marked where built: netpolicy::verdictFor, the adapter's name marked
 reason  # program: a peer connection close reason (an opcode at most) or a socket error
 check.toHex().left(8)  # id: the first bytes of the buddy ID a relayed callback named
@@ -639,7 +627,6 @@ text  # marked: built by the callers of kadLog() in KadNode
 [src/net/gnutella/gnut_net.cpp]
 m_answeredSinceLog  # number
 m_hitsSinceLog  # number
-qMax<qint64>(1, nowSecs() - m_answeredLogSecs)  # number
 code  # number
 added  # number
 c->handshakeMs()  # number
@@ -647,8 +634,6 @@ tlsNote  # TLS cipher or TLS library error
 tls  # number
 tlsModeName(tlsMode())  # program
 c->connectedMs() / 1000  # number
-m_qrp.nslots()  # number
-m_qrp.filled()  # number
 r->errorString().left(60)  # error
 hosts  # number
 caches  # number
@@ -671,7 +656,6 @@ countNoun(closed, MX_TR("ultrapeer link"))  # number
 mx::netpolicy::forLog(m_ctx.settings, why)  # program: why it does not listen, the adapter's name and the proxy marked
 
 [src/net/gnutella/gnut_search.cpp]
-q.id  # id
 err  # program (query hit parser)
 it.key()  # id
 s.hits  # number
@@ -685,7 +669,6 @@ qMin(3, int(d.proxies.size()))  # number
 how  # program
 t->cipherName()  # TLS cipher name
 t->tlsError()  # error
-m.hops  # number
 sha1Urn(q.sha1s.first())  # id
 sent  # number
 p.index  # number
@@ -696,8 +679,6 @@ d->file  # id: "file " and the first 8 characters of the SHA-1, or "index N"
 
 [src/net/gnutella/gnut_source.cpp]
 t->tlsError()  # error
-t.depth  # number
-t.unitSize  # number
 err  # program (THEX parser)
 userValuesIn(why, {m_desc.addr.toString()})  # program: why the source failed, its address marked
 
@@ -718,7 +699,6 @@ q->offset  # number
 q->delivered  # number
 transferring  # number
 m_adaptiveLimit  # number
-userValuesIn(why, {m_finalUrl.toString(), m_origUrl.toString(), m_finalUrl.host(), m_origUrl.host()})  # program or a network error, the links and hosts in it marked
 userValuesIn(why.logged(), {m_finalUrl.toString(), m_origUrl.toString(), m_finalUrl.host(), m_origUrl.host()})  # marked where built: a typed text, and the addresses
 
 [src/net/overlay/i2p_node.cpp]
@@ -742,9 +722,6 @@ t  # program: a message kind we speak (checked)
 topic  # program
 m_t.linkDeadMs / 1000  # number
 dialled  # number
-m_startedAt.elapsed() / 1000  # number
-m_node->dhtPort()  # number
-m_node->dhtNodes()  # number
 logWhy  # marked where built: netpolicy::bindAddressFor, the adapter's name marked
 v.logReason  # marked where built: netpolicy::verdictFor, the adapter's name marked
 
@@ -786,7 +763,6 @@ v.logReason  # marked where built: netpolicy::verdictFor, the adapter's name mar
 [src/net/soulseek/slsk_plugin.cpp]
 t  # marked: built by the callers of log()
 why  # program or a socket error
-(ms + 999) / 1000  # number
 
 [src/net/soulseek/slsk_search.cpp]
 why  # program text of finishWait ("the user cannot be reached", "the user did not answer")
@@ -804,7 +780,6 @@ j->searchId  # id
 j->total  # number
 j->delivered  # number
 j->pagesDone  # number
-err  # error
 res.error  # error
 res.skipped  # number
 res.rawItems  # number
@@ -835,11 +810,6 @@ url.toString(QUrl::FullyEncoded)  # program (OctoMX's own issue link with fixed 
 [src/ui/dialogs/settings_binding.cpp]
 c->metaObject()->className()  # program
 key  # setting name
-
-[src/ui/kit/colors.cpp]
-themeId(to)  # program (theme id)
-replaced  # count
-kept  # count
 
 [src/ui/kit/list_view.cpp]
 objectName()  # program (widget name)
@@ -916,6 +886,8 @@ m_clock->elapsed()  # number
 rest  # script driver (a test tool): the echo line of the script itself
 
 [src/ui/update_ui.cpp]
+failures  # number (update checks that failed in a row)
+wait / 60  # number (minutes)
 pid  # number
 mode()  # setting value, a choice
 r.release.tag  # version

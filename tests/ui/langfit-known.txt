@@ -1,5 +1,5 @@
 # tests/ui/langfit-known.txt: findings of the fit detector (mx_langfit) that do not fail the strict runs
-# (ctest ui_langfit_it_*, ui_langfit_pseudo). One per line: window<TAB>KIND<TAB>part of the finding.
+# (ctest ui_langfit_en_*, ui_langfit_it_*, ui_langfit_pseudo). One per line: window<TAB>KIND<TAB>part of the finding.
 # Keep it short: a new entry needs a reason in the comment above its group.
 
 # the same place is cut or overlaps in English too (the classic layout; not made worse by a translation)
@@ -9,6 +9,11 @@ settings-other	OVERLAP	settingsPage_other/mx::ui::StaticText
 settings-advanced	CUT	advancedList/mx::ui::StaticText
 dlg-about	OVERLAP	aboutUpdateStatus
 dlg-file-download	OVERLAP	QLabel QLabel
+# macOS only (a fourth field "macos"): its combo boxes need 2 to 3 px more than the classic layout gives these three
+# in English at 100 % (found by the first English run on a Mac, 6.12; the same in 6.11). To widen them: later
+settings-appearance-interface	CUT	set_ui_smoothFonts	macos
+settings-throttle	CUT	set_bandwidth_graphAverageSec	macos
+wizard-welcome	CUT	wizLanguage	macos
 # long temporary paths of the test profile (their length depends on the machine)
 wizard-wizFinishPage	CUT	wizFinishPage/wizSummary
 dlg-delete-files	CUT	deleteTarget
@@ -18,6 +23,7 @@ dlg-delete-files	CUT	deleteTarget
 # File Launching entries as stored (the menus show them translated), a connection type name
 dlg-remove-downloads	UNTRANSLATED	removeList
 dlg-remove-downloads-torrent	UNTRANSLATED	removeList
+dlg-exist-many	UNTRANSLATED	existList
 dlg-shared-file-types	UNTRANSLATED	QCheckBox type_
 main-search	UNTRANSLATED	tool tip "[
 main-search-results	UNTRANSLATED	searchTabs/searchTab

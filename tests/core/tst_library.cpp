@@ -495,6 +495,36 @@ private slots:
         lib.stop();
     }
 
+    // [hash-612c] library/hashByDisk: off by default (no controller is made, nothing asked of the system: the
+    // hashing of 6.11), switched on and off again while the library runs
+    void hashByDiskSwitch()
+    {
+        writeFile(m_outside + QStringLiteral("/d1.bin"), randomBytes(3000000, 21));
+        writeFile(m_outside + QStringLiteral("/d2.bin"), randomBytes(3000000, 22));
+        writeFile(m_outside + QStringLiteral("/d3.bin"), randomBytes(3000000, 23));
+        QVERIFY(!m_settings.b(keys::library::HashByDisk));   // the default
+        Library lib(&m_settings, &m_db);
+        lib.start();
+        QVERIFY(lib.waitIdle(30000));
+        QSignalSpy hashed(&lib, &Library::fileHashed);
+        lib.requestHash(m_outside + QStringLiteral("/d1.bin"));
+        QTRY_COMPARE_WITH_TIMEOUT(hashed.count(), 1, 10000);
+        QVERIFY(!lib.hashGate()->byDisk());
+        QCOMPARE(lib.hashGate()->diskCount(), 0);
+        m_settings.setValue(keys::library::HashByDisk, true);
+        QVERIFY(lib.hashGate()->byDisk());
+        lib.requestHash(m_outside + QStringLiteral("/d2.bin"));
+        QTRY_COMPARE_WITH_TIMEOUT(hashed.count(), 2, 10000);
+        QCOMPARE(lib.hashGate()->diskCount(), 1);
+        m_settings.setValue(keys::library::HashByDisk, false);
+        QVERIFY(!lib.hashGate()->byDisk());
+        lib.requestHash(m_outside + QStringLiteral("/d3.bin"));
+        QTRY_COMPARE_WITH_TIMEOUT(hashed.count(), 3, 10000);
+        QVERIFY(hashed.at(2).at(0).value<SharedFile>().hashed);
+        lib.stop();
+        m_settings.setValue(keys::library::HashByDisk, QVariant());
+    }
+
     void watcherPicksUpNewFiles()
     {
         Library lib(&m_settings, &m_db);

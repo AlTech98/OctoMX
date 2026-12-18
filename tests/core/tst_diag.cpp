@@ -179,6 +179,28 @@ public:
     void portMappingChanged(const PortMapping &m) override { told << m; }
 };
 
+// [small-612] an ed3k-like plugin that no node answers yet: its routing table is empty, and it says so in its own row
+class Ed3kDiagPlugin : public mx::test::FakePlugin {
+public:
+    Ed3kDiagPlugin() : FakePlugin(Net::Ed3k, NetworkPlugin::CanSearch) {}
+    PluginDiagnostics diagnostics() const override
+    {
+        PluginDiagnostics d;
+        d.valid = true;
+        PortBinding u;
+        u.proto = QStringLiteral("UDP");
+        u.port = 4662;
+        u.ok = true;
+        u.purpose = QStringLiteral("ed3k (QUIC)");
+        d.bindings << u;
+        d.dhtNodes = 0;
+        d.items << DiagItem{QStringLiteral("ed3k.nodes"), mx::ShownText::untyped(QStringLiteral("Nodes")), DiagLevel::Limited,
+                            mx::ShownText::untyped(QStringLiteral("None yet")), mx::ShownText::untyped(QStringLiteral("3 nodes tried")),
+                            mx::ShownText::untyped(QStringLiteral("None of them has answered yet."))};
+        return d;
+    }
+};
+
 } // namespace
 
 class TstDiag : public QObject {
@@ -203,6 +225,7 @@ private slots:
     void shutdownAsksAgainAfterAClosedConnection();   // [res-1]
     void mapperOff();
     void managerReport();
+    void ed3kGroupWithoutNodes();   // [small-612]
     // [diag-1 follow-up] discovery
     void searchAnswerOnSecondAdapter();
     void passiveAnnouncement();
@@ -937,6 +960,40 @@ void TstDiag::managerReport()
     c->diagnostics()->startTest();
     c->diagnostics()->cancelTest();
     QVERIFY(!c->diagnostics()->isTesting());
+    c->shutdown();
+    delete c;
+}
+
+// [small-612] ed3k with no node answering: its group is headed by its own row ("Nodes: None yet", the ed3k words), not
+// by the BitTorrent DHT row and advice ("DHT: 0 nodes", "No DHT node answers ... Magnet links ...") that the routing
+// table's size made before
+void TstDiag::ed3kGroupWithoutNodes()
+{
+    QTemporaryDir dir;
+    auto *fp = new Ed3kDiagPlugin;
+    Core *c = createRealCore(dir.path(), QList<NetworkPlugin *>{fp});
+    c->settings()->setValue(QString(keys::connection::Upnp), false);
+    c->settings()->setValue(QString(keys::connection::NatPmp), false);
+    c->settings()->setValue(keys::enabledKey(Net::Ed3k), true);
+    if (mx::netpolicy::loopbackOnly())
+        QTest::ignoreMessage(QtWarningMsg, QRegularExpression(QStringLiteral("restricted to this computer by MX_LOOPBACK_ONLY=1")));
+    c->start();
+    QTRY_COMPARE(fp->st.state, ConnState::Connected);
+    const DiagReport r = c->diagnostics()->report();
+    const DiagGroup *g = nullptr;
+    for (const DiagGroup &x : r.groups)
+        if (x.net == Net::Ed3k) g = &x;
+    QVERIFY(g);
+    QStringList rows;
+    for (const DiagItem &i : g->items) {
+        rows << i.id + QStringLiteral(": ") + QString(i.check) + QStringLiteral(" = ") + QString(i.result);
+        QVERIFY2(!i.id.endsWith(QLatin1String(".dht")), qPrintable(rows.join(QLatin1String(" | "))));
+        QVERIFY2(!QString(i.explain).contains(QLatin1String("Magnet")), qPrintable(QString(i.explain)));
+    }
+    QVERIFY2(QString(g->result).startsWith(QLatin1String("Nodes: None yet")), qPrintable(QString(g->result) + QStringLiteral(" / ") + rows.join(QLatin1String(" | "))));
+    QVERIFY(!QString(g->result).contains(QLatin1String("DHT")));
+    QCOMPARE(g->level, DiagLevel::Limited);
+    QVERIFY(!QString(r.summary).contains(QLatin1String("DHT")));
     c->shutdown();
     delete c;
 }

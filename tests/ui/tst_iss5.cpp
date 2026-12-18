@@ -13,6 +13,7 @@
 #include <QtWidgets/QMessageBox>
 
 #include "uib_helpers.h"
+#include "ui/dialogs/exist_dialogs.h"   // [clear-612]
 #include "ui/dialogs/remove_dialogs.h"
 #include "ui/kit/list_view.h"
 #include "ui/kit/selection_menu.h"
@@ -363,7 +364,14 @@ private slots:
         page()->filterRow()->edit()->setText(QStringLiteral("debian"));
         QTRY_VERIFY(!downs()->filterPending());
         QVERIFY(downs()->isRowHidden(rowOf(bunny().name).row(), QModelIndex()));
+        int asked = 0;   // [clear-612] the question counts the hidden row too, and the answer clears it
+        ClearCompleteDialog::s_execHook = [&](ClearCompleteDialog *) {
+            ++asked;
+            return int(QDialog::Accepted);
+        };
         m_app.mw->findChild<QPushButton *>(QStringLiteral("dlClearComplete"))->click();
+        ClearCompleteDialog::s_execHook = nullptr;
+        QCOMPARE(asked, 1);
         QTRY_VERIFY(bunny().id.isEmpty());
         page()->filterRow()->edit()->clear();
     }

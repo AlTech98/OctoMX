@@ -652,8 +652,12 @@ QList<Contact> Node::relays() const
 {
     QList<Contact> l;
     for (const Session &s : m_sessions)
-        if (s.relayForUs && s.conn && s.conn->isReady() && l.size() < 2) l << Contact{s.conn->peerId(), s.conn->remote()};
-    return l;
+        if (s.relayForUs && s.conn && s.conn->isReady()) l << Contact{s.conn->peerId(), s.conn->remote()};
+    // [net-612] issue 61: the same two in the same order while they hold our reservations, whatever other connections
+    // come and go (the order of m_sessions changes with them): our source records name them, and another list is
+    // another address to the publisher, which stores every record again
+    std::sort(l.begin(), l.end(), [](const Contact &a, const Contact &b) { return a.id < b.id; });
+    return l.mid(0, 2);
 }
 
 PeerAddr Node::ownAddr() const

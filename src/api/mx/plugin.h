@@ -642,6 +642,24 @@ public:
     // on without its row never writes into such a file (Download::startTorrent). Unknown torrent: all that are there.
     // Asks the session's thread and waits for it: only for files that are there
     virtual QList<int> foreignFiles(const QString &id, const QList<int> &indexes) { Q_UNUSED(id) Q_UNUSED(indexes) return {}; }
+    // [own2-612] what proves which files of torrent `id` libtorrent wrote, for a delete (Download::diskPlan): per file the
+    // bytes it wrote or is writing (pieces it has, blocks being written or written; not blocks only asked of a peer),
+    // and the identities noted when it had made a file (Record::origins, mx::FileIdentity::toVariant). Nothing read from
+    // the disk. Asks the session's thread and waits for it. known false: not answered (nothing proven by it)
+    struct FileOrigins {
+        bool known = false;
+        QList<qint64> written;
+        QMap<int, QVariantMap> origins;
+        QString savePath;   // [own2-612] leftWord: the folder it was in as it left (the plan's must be the same)
+    };
+    virtual FileOrigins fileOrigins(const QString &id) { Q_UNUSED(id) return {}; }
+    // [own2-612] a delete: the backend takes what fileOrigins says of torrent `id` at the last moment it can, as removeTorrent
+    // takes it out of the session (no peer sends it a block after that; the blocks being written are counted; only the
+    // files it wants, of the others what it wrote is in its .parts file), with the origins noted until then. Asked right
+    // before removeTorrent; leftWord gives it (once) when torrentRemoved came. known false: none (not asked, never in the
+    // session, no metadata): the delete goes by what it knew at the click
+    virtual void wantLeftWord(const QString &id) { Q_UNUSED(id) }
+    virtual FileOrigins leftWord(const QString &id) { Q_UNUSED(id) return {}; }
     // [seed-611] THE question for what is kept per torrent (upload totals, audit-611): the torrent is in the session,
     // held out of it (one without its row whose files are not shared, one waiting for its folder), or still to come
     // at the start. false: nothing of it is left here
@@ -767,6 +785,26 @@ public:
     // count). Called on the main thread while a torrent is added or gets its metadata.
     using KnownFiles = std::function<QList<qint64>(const QString &torrentId, const QStringList &absPaths)>;
     virtual void setKnownFiles(KnownFiles knownFiles) { Q_UNUSED(knownFiles) }
+    // [ask-612] A new torrent whose names are not decided yet can be held by the engine until the user has answered what
+    // happens with the files of the same name that are in its folder (Download::lookExisting). namesGate is asked on the
+    // main thread when the names would be decided (the add of a .torrent, the metadata of a magnet link, both again
+    // after a restart while it is not decided): true holds the decision. While it is held nothing of the torrent can be
+    // written (every file at priority 0, Record::namesDecided false, also over a restart). namesWait: it is held now.
+    // decideNames: the engine's names (index -> path relative to the save folder, '/'; empty: the torrent's own), the
+    // free names of other rows' and torrents' files on top as before; given before the session asks, they are used when
+    // it does. false: the torrent is not held (its names were decided before). hasNamesGate: the backend holds names when
+    // asked (a backend without it decides them as before, and the engine never waits for it).
+    // The gate answers 1 (held), 0 (no download holds it) or -1 (the engine does not know yet: not started, its rows not
+    // read, or going). fromUrl: the http(s) address a .torrent was fetched from, while it is added (the download that
+    // asked for that address holds it before it knows the torrent's id); empty otherwise. A torrent whose names wait
+    // while the gate answers 0 for a while is decided by the backend itself: a file of its names that is on the disk gets
+    // a free name beside it, never written into (nobody can be asked)
+    using NamesGate = std::function<int(const QString &torrentId, const QString &fromUrl)>;
+    virtual void setNamesGate(NamesGate gate) { Q_UNUSED(gate) }
+    virtual bool hasNamesGate() const { return false; }
+    virtual bool namesWait(const QString &id) const { Q_UNUSED(id) return false; }
+    virtual bool decideNames(const QString &id, const QMap<int, QString> &names) { Q_UNUSED(id) Q_UNUSED(names) return false; }
+#define MX_BT_NAMES_GATE 2   // [ask-612] the calls above exist (2: the gate answers 1/0/-1 and is given the address)
 };
 // The QObject returned by TorrentBackend::torrentEvents() has these signals:
 class TorrentEvents : public QObject {

@@ -6,6 +6,7 @@
 #include <QtTest/QTest>
 
 #include "core/library.h"
+#include "core/publish_view.h"
 #include "stream_support.h"
 
 using namespace mx;
@@ -37,6 +38,7 @@ class TstApiPublished : public QObject {
     Q_OBJECT
 private slots:
     void calls();
+    void freshAfterAQuietWhile();   // [small-612]
     void coreGoesDuringCount();
 };
 
@@ -156,6 +158,56 @@ void TstApiPublished::calls()
     // the token is needed as for every call
     QCOMPARE(rawExchange(env.port, "GET /api/v1/shared/published HTTP/1.1\r\nHost: 127.0.0.1:" + QByteArray::number(env.port)
                                        + "\r\nConnection: close\r\n\r\n").status, 401);
+}
+
+// [small-612] the first request after a quiet while answers a count made for it, not the one before the while (which
+// only started a new count: the next request had it). Every file changes its state in between; the request waits
+// for the new count (a few steps, then a few seconds at most) and gives it
+void TstApiPublished::freshAfterAQuietWhile()
+{
+    StreamEnv env(QStringLiteral("published-fresh"));
+    TestPlugin *gnut = env.addPlugin(Net::Gnutella, NetworkPlugin::CanServe);
+    bool offerAll = false;
+    gnut->offered = [&offerAll](const SharedFile &) { return offerAll; };
+    env.configure = [](Settings *s) {
+        s->setValue(keys::enabledKey(Net::Gnutella), true);
+        s->setValue(keys::library::WatchFolders, false);
+        s->setValue(keys::library::ShareUnlistedTypes, true);
+    };
+    const QString share = QDir::cleanPath(env.root + QStringLiteral("/share"));
+    for (int i = 0; i < 3; ++i)
+        write(share + QStringLiteral("/c%1.bin").arg(i), randomBytes(2000 + i, 10 + i));
+    env.up();
+    Library *lib = env.core->libraryImpl();
+    lib->addFolder(share, true);
+    QTRY_VERIFY_WITH_TIMEOUT(lib->fileCount() == 3 && !lib->isScanning(), 30000);
+    auto inList = [](const QJsonObject &o) {
+        return network(o.value(QStringLiteral("networks")).toArray(), QStringLiteral("Gnutella")).value(QStringLiteral("states")).toObject()
+            .value(QStringLiteral("inOurList")).toInt(-1);
+    };
+    // the first request ever: counted for it
+    const QJsonObject first = env.api("GET", "/api/v1/shared/published").json();
+    QVERIFY(first.value(QStringLiteral("ready")).toBool());
+    QCOMPARE(inList(first), 0);
+    // a quiet while, in which every file comes into the list
+    offerAll = true;
+    QTest::qWait(PublishView::kFreshMs + 300);
+    QElapsedTimer t;
+    t.start();
+    const QJsonObject after = env.api("GET", "/api/v1/shared/published").json();
+    qInfo("the request after the quiet while took %lld ms", t.elapsed());
+    QCOMPARE(inList(after), 3);
+    QVERIFY(QDateTime::fromString(after.value(QStringLiteral("countedAt")).toString(), Qt::ISODate)
+            > QDateTime::fromString(first.value(QStringLiteral("countedAt")).toString(), Qt::ISODate));
+    // within the fresh time: the same count, at once
+    t.restart();
+    const QJsonObject again = env.api("GET", "/api/v1/shared/published").json();
+    QCOMPARE(again.value(QStringLiteral("countedAt")), after.value(QStringLiteral("countedAt")));
+    QVERIFY2(t.elapsed() < 1000, qPrintable(QString::number(t.elapsed())));
+    // a folder below the shared one: the same
+    offerAll = false;
+    QTest::qWait(PublishView::kFreshMs + 300);
+    QCOMPARE(inList(env.api("GET", "/api/v1/shared/published?folder=" + enc(share)).json()), 0);
 }
 
 // the count of every shared file runs (its list read on a worker thread, then steps) when the core goes

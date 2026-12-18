@@ -953,7 +953,9 @@ DiagGroup DiagnosticsManager::networkGroup(const NetFacts &n) const
                             /*: Connection Test, a network's Name lookups (DNS). %n: host names of servers and trackers that do not resolve; %1: all host names tested */ MX_TN("%n of %1 do not resolve", "%n of %1 do not resolve", bad.size()).num(good + bad.size()), TypedText::outside(bad.mid(0, 6).join(QStringLiteral(", "))),
                             MX_TT("These names do not resolve: %1. If they work elsewhere, your provider's DNS may block them: use another DNS server (Settings, Internet Connection, or your router).").user(bad.join(QStringLiteral(", "))));
     }
-    if (n.d.dhtNodes >= 0) {
+    // [small-612] not for ed3k: its own row (ed3k.nodes) tells about its nodes in its words; this one, with the DHT's
+    // advice (magnet links), headed the ed3k group when no node answered
+    if (n.d.dhtNodes >= 0 && net != Net::Ed3k) {
         const bool replies = n.d.dhtReplies != 0;
         const DiagLevel lv = n.d.dhtNodes > 0 ? DiagLevel::Ok : (n.st.state == ConnState::Connected || m_started.secsTo(QDateTime::currentDateTime()) > 60 ? DiagLevel::Broken : DiagLevel::Unknown);
         const TypedText det = n.d.dhtReplies >= 0 ? MX_TN("%n answer received", "%n answers received", n.d.dhtReplies) : TypedText();

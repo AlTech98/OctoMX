@@ -4,7 +4,8 @@
 // the torrent's name and size, the finished file kept and not fetched again); a request that asks for nothing new is
 // "here already". The real BitTorrent plugin on 127.0.0.1: node A seeds a generated folder torrent of three files,
 // the engine (node B) downloads from it. Generated content, invented names.
-//   insideThenWhole (listed / cleared / removed keeping the file / partial removed keeping its data)
+//   insideThenWhole (listed / cleared / removed keeping the file / partial removed keeping its data, also cut short as
+//                   Windows leaves it [wine-612])
 //                         one file from Search through its "BT (inside ...)" source, finished; then the whole torrent
 //   insideRunningThenWhole the same while the first download still runs
 //   insideThenOtherInside one file, then another file of the same torrent from Search
@@ -562,13 +563,34 @@ void TstEngineWiden::insideThenWhole_data()
     QTest::newRow("cleared") << QStringLiteral("cleared");
     QTest::newRow("removedKeep") << QStringLiteral("removedKeep");
     QTest::newRow("partialKept") << QStringLiteral("partialKept");
+    // [wine-612] the partial as Windows leaves it: libtorrent gives a sparse file no length there, so it is only as long
+    // as its last written block (on Linux it has the torrent's length): here it is cut after its last written block
+    // while the download is paused (libtorrent has let go of it), before it is removed with its data kept
+    QTest::newRow("partialKeptShort") << QStringLiteral("partialKeptShort");
+}
+
+// [wine-612] the length a file of the torrent has on Windows: up to the end of its last 16 KiB block with data (the
+// test's data has no zero block); when that is the file's last block, before it (a block fetched again: the download
+// of the whole torrent fetches every file anew in this row)
+qint64 cutAfterLastBlock(const QString &path)
+{
+    QFile f(path);
+    if (!f.open(QIODevice::ReadWrite)) return -1;
+    const QByteArray all = f.readAll();
+    qint64 end = 0;
+    for (qint64 at = 0; at < all.size(); at += kPiece) {
+        const QByteArray block = all.mid(at, kPiece);
+        if (block.count('\0') != block.size()) end = qMin<qint64>(all.size(), at + kPiece);
+    }
+    end = qMin(end, (all.size() - 1) / kPiece * kPiece);
+    return f.resize(end) ? end : -1;
 }
 
 // one file finished (or, partialKept: half of it, removed keeping its data); then the whole torrent from Search
 void TstEngineWiden::insideThenWhole()
 {
     QFETCH(QString, first);
-    const bool partial = first == QLatin1String("partialKept");
+    const bool partial = first.startsWith(QLatin1String("partialKept"));
     Rig r(QStringLiteral("widen-") + first, partial);
     QVERIFY(r.up());
     QString id1;
@@ -577,6 +599,15 @@ void TstEngineWiden::insideThenWhole()
         id1 = r.env.engine->downloadHit(insideHit(r.f, 0));
         QVERIFY(r.peer());
         QVERIFY2(QTest::qWaitFor([&] { return r.env.engine->transfer(id1).done > kSizes.at(0) / 3; }, 60000), qPrintable(describe(r.env, r.f)));
+        if (first == QLatin1String("partialKeptShort")) {
+            r.env.engine->pause(id1);
+            QVERIFY(QTest::qWaitFor([&] { return r.b.be->snapshot(r.f.tid).paused; }, 20000));
+            QTest::qWait(500);
+            const QString part = r.inc + QLatin1Char('/') + kTorrentName + QLatin1Char('/') + kFiles.at(0);
+            const qint64 cut = cutAfterLastBlock(part);
+            qInfo("the partial cut after its last written block: %lld of %lld bytes", cut, kSizes.at(0));
+            QVERIFY(cut > 0 && cut < kSizes.at(0));
+        }
         r.env.engine->removeDownload(id1, FileRemoval::Keep);
         QVERIFY(QTest::qWaitFor([&] { return r.env.engine->transfer(id1).id.isEmpty(); }, 10000));
         r.b.ctl->setRateLimits(0, 0);
@@ -1335,9 +1366,17 @@ void TstEngineWiden::untickedFragmentsGo()
     const bool held = is("hold") || is("changed") || is("link") || is("larger");
     r.env.tuning.dropUnwanted = !old602;
     r.env.tuning.dropHold = held;
+    // [drop3-612] held: the delete at the completion, recorded and held (what the row is about). With the drop while it
+    // runs (2 s after the untick; it won the race on a busy machine) the torrent that comes back claims nothing of file 0
+    // any more, and the fragment the hold kept stays at the next start ("data where the torrent has none")
+    r.env.tuning.dropWhileRunning = !held;
     r.env.tuning.dropLateLooks = is("late") ? 2 : 0;   // the backend says "finished" only after the completion: nothing went
     const QString frag = r.fileOnDisk(0);
     const int stays0 = logwait::count(QStringLiteral("unwanted files stay"));   // [frag-611] the decision lines before it
+    // [drop3-612] the drop while it runs (2 s after the untick) and the completion race: on a busy machine the drop came
+    // first, took the fragment, and needs no check of the whole torrent (the edited resume data); only a drop at the
+    // completion is followed by one. Either is what a user gets
+    const int runDrops0 = logwait::count(QStringLiteral("drop of unwanted files done"));
     // the user's: a file of the torrent's name and size that was there before (libtorrent takes it and writes into it), and
     // a file of the user's in the torrent's folder
     const QString notes = r.inc + QLatin1Char('/') + kTorrentName + QStringLiteral("/Sample Show notes.txt");
@@ -1353,7 +1392,10 @@ void TstEngineWiden::untickedFragmentsGo()
     if (lacking0) QVERIFY(r.upLacking({kLacking0}, kPiece));
     else QVERIFY(r.up());
     r.b.ctl->setRateLimits(300 * 1000, 0);
+    // [ask-612] userFile: the file there is taken up (the window asks; a new name beside it is what a start without one gets)
+    if (is("userFile")) r.env.engine->setStartMode(int(IfExists::UseMine), false);
     const QString id = r.env.engine->downloadHit(bundleHit(r.f), QString(), is("chosen") || is("chosenSome"));
+    r.env.engine->clearStartMode();
     QVERIFY(!id.isEmpty());
     QVERIFY(r.peer());
     // the files chosen in the question window, as every torrent of several files starts, and only unticked after it (a file
@@ -1451,7 +1493,10 @@ void TstEngineWiden::untickedFragmentsGo()
         QVERIFY2(waitEvent(QStringLiteral("the fragment gone"), [&] { return !QFileInfo::exists(frag); }, 30000),
                  qPrintable(filesUnder(folder).join(QStringLiteral(", "))));
         // the check that follows the removal ended, and the shared pieces are back
-        QVERIFY2(waitEvent(QStringLiteral("the wanted files seeded whole again"), [&] { return r.b.be->snapshot(r.f.tid).checksDone > checks0 && seedOfWanted(); }, 60000),
+        auto checked = [&] {
+            return r.b.be->snapshot(r.f.tid).checksDone > checks0 || (!held && logwait::count(QStringLiteral("drop of unwanted files done")) > runDrops0);
+        };
+        QVERIFY2(waitEvent(QStringLiteral("the wanted files seeded whole again"), [&] { return checked() && seedOfWanted(); }, 60000),
                  qPrintable(describe(r.env, r.f)));
         QCOMPARE(filesUnder(folder), onlyWanted);
         QVERIFY(wantedWhole());
@@ -1644,6 +1689,9 @@ void TstEngineWiden::leftoversByContent()
     const bool held = is("unfinished") || is("byteChanged");
     const bool never = is("widenAfter") || is("zeroNeverWanted");
     r.env.tuning.dropHold = held;
+    // [drop3-612] held: a recorded fragment with pieces the torrent has (the delete at the completion). The drop while it
+    // runs won the race on a busy machine: the torrent that came back had no piece of file 0 ("hadPiece >= 0" failed)
+    r.env.tuning.dropWhileRunning = !held;
     const QString frag = r.fileOnDisk(0);
     const QString folder = r.inc + QLatin1Char('/') + kTorrentName;
     // the user's file put at a path as a copy does (a new file renamed over it; libtorrent keeps what it has open)
@@ -1691,6 +1739,22 @@ void TstEngineWiden::leftoversByContent()
         if (is("copySame")) user = randomBytes(kSizes.at(0), 9002);
         if (is("copySmaller")) user = randomBytes(100 * 1000, 9003);
         if (is("copySame") || is("copySmaller") || is("zeroEdgeHad")) {
+            // [drop5-612] the blocks of file 0 asked for before the untick are in first: libtorrent writes such a block into
+            // whatever file is at the path then (the flush the untick asks closes its handle, the block opens the path
+            // again). Under wine the put once came before one: the user's 100,000 bytes grew to 1,589,248 (piece 96 written
+            // into it). A known limit of a file put at the path of a file of a running torrent, not what this row is about
+            qint64 last = -1;
+            QElapsedTimer still, all;
+            still.start();
+            all.start();
+            while (still.elapsed() < 2000 && all.elapsed() < 60000) {
+                QTest::qWait(100);
+                if (const qint64 d = r.b.be->snapshot(r.f.tid).files.value(0).done; d != last) {
+                    last = d;
+                    still.restart();
+                }
+            }
+            QVERIFY2(still.elapsed() >= 2000, "file 0 still grows 60 s after its untick");
             const bool put = putUserFile(user);
 #ifdef Q_OS_WIN
             // [win-604] libtorrent may hold the fragment open (the edge piece it shares with file 1) without sharing
@@ -1842,7 +1906,9 @@ void TstEngineWiden::beganFilesGo()
     }
     QSignalSpy failed(r.b.ev, &TorrentEvents::torrentPieceFailed);
     r.b.ctl->setRateLimits(200 * 1000, 0);
+    if (is("before")) r.env.engine->setStartMode(int(IfExists::UseMine), false);   // [ask-612] the user's file is taken up
     const QString id = r.env.engine->downloadHit(bundleHit(r.f));
+    r.env.engine->clearStartMode();
     QVERIFY(!id.isEmpty());
     // [frag-611] file 0 first: its pieces come before any other (libtorrent picks among pieces of one priority at random:
     // file 0 began after 24 s once, when file 1 was complete; the row then completed while it was paused). The rest is
@@ -2136,7 +2202,7 @@ void TstEngineWiden::beganFilesGo()
 //   private     a private torrent: nothing goes while it runs ("at the completion"), file 0 goes at the completion
 //   twice       file 0 unticked, then file 2 at once after that drop: the second drop runs 30 s after the first or later
 //   tracker     what an HTTP tracker hears around a drop: the torrent leaves the session and comes back (a "stopped"
-//               and a "started", in either order); B's own counts of the download do not jump
+//               and a "started", the stop first [drop-612]); B's own counts of the download do not jump
 namespace {
 class DropTracker : public QTcpServer {
 public:
@@ -2388,6 +2454,12 @@ void runningDropOnce(const QString &mode, int attempt, bool *raced)
     QVERIFY2(dropDone, qPrintable(describe(r.env, r.f)));
     if (is("nameTaken")) {
         QCOMPARE(readFile(frag), QByteArray("the user's new file"));
+        if (keptByTheRace(id)) {   // [frag-611] the known race: file 0 stays under its hidden name (incomplete, never shared)
+            qWarning("nameTaken: file 0 stayed under its hidden name, \"data where the torrent has none\" (the known race); the row "
+                     "starts again with a fresh rig");
+            *raced = true;
+            return;
+        }
         for (const QString &n : QDir(QFileInfo(frag).absolutePath()).entryList(QDir::Files | QDir::Hidden))
             QVERIFY2(!n.contains(QStringLiteral(".octomx-")), qPrintable(QStringLiteral("left: ") + n));
         QVERIFY(r.freshSeed());   // [frag-611] every piece: the row completes
@@ -2456,9 +2528,9 @@ void runningDropOnce(const QString &mode, int attempt, bool *raced)
     QVERIFY(!QFileInfo::exists(frag));
     if (is("tracker")) {
         // [frag-611] the "stopped" of the torrent that left and the "started" of the one that came back are two
-        // requests on two connections: libtorrent sends the stop while it takes the torrent out and the worker adds it
-        // again on the removal's alert, so they may reach the tracker either way round (the Mac runner: the start first,
-        // both tries). Both are wanted; the order is said
+        // requests on two connections. [drop-612] The worker pauses the torrent first and takes it out when the tracker
+        // has answered the stop (bt_drop.cpp swapStopTrackers): the stop comes first (before, the Mac runner had the
+        // start first in both tries)
         int stoppedAt = -1, startedAt = -1;
         waitEvent(QStringLiteral("the tracker heard a stop and a start again"), [&] {
             stoppedAt = startedAt = -1;
@@ -2471,15 +2543,20 @@ void runningDropOnce(const QString &mode, int attempt, bool *raced)
         qInfo("tracker: %s; %s", qPrintable(tracker.text()),
               stoppedAt < 0 || startedAt < 0 ? "not both" : stoppedAt < startedAt ? "stop first" : "start first (the stop came later)");
         QVERIFY2(stoppedAt >= 0 && startedAt >= 0, qPrintable(tracker.text()));
+        QVERIFY2(stoppedAt < startedAt, qPrintable(QStringLiteral("the start came first: ") + tracker.text()));   // [drop-612]
         // the stop is the torrent that left (what it had come), the start the one that came back
         QVERIFY2(tracker.asks.at(stoppedAt).downloaded > 0, qPrintable(tracker.text()));
     }
-    if (twoGone)   // file 2 went at the completion: the check after that delete takes its pieces (20 to 24 lie in it)
+    // file 2 went at the completion: the check after that delete takes its pieces (20 to 24 lie in it). [stay-612] Piece 19
+    // holds the end of file 1 and the start of file 2: it is written again (add_piece) when that check has ended and is
+    // had again when libtorrent has hashed it, a moment later (once in 45 runs the snapshot came between: the recheck
+    // then had piece 19 and the snapshot did not)
+    if (twoGone)
         QVERIFY(waitEvent(QStringLiteral("the check after file 2 went"), [&] {
             const TorrentSnapshot sn = r.b.be->snapshot(r.f.tid);
             for (int p = 20; p <= 24; ++p)
                 if (hasPiece(sn, p)) return false;
-            return sn.checkPpm < 0;
+            return sn.checkPpm < 0 && hasPiece(sn, 19);
         }, 30000));
     // B's own check agrees with what the drop left
     const TorrentSnapshot fin = r.b.be->snapshot(r.f.tid);

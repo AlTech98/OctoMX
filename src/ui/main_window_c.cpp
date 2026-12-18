@@ -33,6 +33,7 @@
 #include "ui/kit/quit_guard.h"
 #include "ui/dialogs/close_prompt.h"
 #include "ui/file_choice.h"
+#include "ui/exist_ask.h"
 #include "ui/dialogs/settings_binding.h"
 #include "ui/dialogs/settings_dialog.h"
 #include "ui/dialogs/settings_themes.h"
@@ -224,6 +225,7 @@ void MainWindow::setupTray()
 {
     new TrayController(this);
     new FileChoice(this);   // [ask-files] after the tray: it uses its notifications
+    new ExistAsk(this);   // [ask-612] after the tray
 }
 
 bool MainWindow::handleCloseRequest()

@@ -309,6 +309,7 @@ inline const Proof kProofs[] = {
     {"library/hashPaused", "test", "tests/core/tst_hashing.cpp", "pauseAndResume", ""},
     {"library/hashGiveWay", "test", "tests/core/tst_hashing.cpp", "givesWayToDownloads", ""},
     {"library/hashLimit", "test", "tests/core/tst_hashing.cpp", "gateSpeedLimit", ""},
+    {"library/hashByDisk", "test", "tests/core/tst_library.cpp", "hashByDiskSwitch", ""},   // [hash-612c]
     {"library/watchFolders", "test", "tests/core/tst_set1_core.cpp", "watchAndRescan", ""},
     {"library/shareHidden", "test", "tests/core/tst_set1_core.cpp", "sharingRulesOnEveryPath", ""},
     {"library/excludePatterns", "test", "tests/core/tst_set1_core.cpp", "sharingRulesOnEveryPath", ""},

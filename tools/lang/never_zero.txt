@@ -9,3 +9,5 @@ Remove these %n servers?	networks_page.cpp: returns on no server selected, 1 has
 The destination of these %n downloads cannot be changed (finished downloads and running torrents keep their place):	transfers_page.cpp: returns when none failed, 1 has its own text: 2 or more
 Restart these %n downloads from the beginning?	transfers_page.cpp restartQuestion(): returns on no download, 1 has its own text: 2 or more
 Your %n running downloads continue after the restart.	update_ui.cpp: only when downloads run, 1 has its own text: 2 or more
+Remove the %n finished downloads from the list?	exist_dialogs.cpp clearTexts(): 1 has its own text; Transfers, Clear Complete asks only when a finished download leaves the list: 2 or more
+%n of them are torrents: each goes on seeding while its files are shared, and is in the list again when you add it again.	exist_dialogs.cpp clearTexts(): no torrent has no text, 1 has its own text: 2 or more

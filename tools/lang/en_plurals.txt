@@ -51,3 +51,9 @@ Delete the files: %n file(s) taking %1 are deleted permanently and cannot be bro
 %n file(s) changed after the question and were not deleted.	%n file changed after the question and was not deleted.	%n files changed after the question and were not deleted.
 %n other file(s) that the list did not show stay on the disk.	%n other file that the list did not show stays on the disk.	%n other files that the list did not show stay on the disk.
 %n files	%n files	%n files
+%n files of %1 are already in %2:	%n file of %1 is already in %2:	%n files of %1 are already in %2:
+%n of them have the same size as the files of the download.	%n of them has the same size as the files of the download.	%n of them have the same size as the files of the download.
+You already have these %n files. Download them again?	You already have %n file. Download it again?	You already have these %n files. Download them again?
+%n of them are torrents in the download list: they are there once and are not downloaded again.	%n of them is a torrent in the download list: it is there once and is not downloaded again.	%n of them are torrents in the download list: they are there once and are not downloaded again.
+Remove the %n finished downloads from the list?	Remove the %n finished downloads from the list?	Remove the %n finished downloads from the list?
+%n of them are torrents: each goes on seeding while its files are shared, and is in the list again when you add it again.	%n of them are torrents: each goes on seeding while its files are shared, and is in the list again when you add it again.	%n of them are torrents: each goes on seeding while its files are shared, and is in the list again when you add it again.

@@ -547,6 +547,9 @@ inline constexpr K HashThreads{"library/hashThreads"};
 inline constexpr K HashPaused{"library/hashPaused"};         // [hash-1] the user's pause (button on the Shared Files page)
 inline constexpr K HashGiveWay{"library/hashGiveWay"};       // [hash-1] slower while downloads run or a torrent is checked
 inline constexpr K HashLimit{"library/hashLimit"};           // [hash-1] MB/s read for hashing the shares, 0 = no limit
+// [hash-612c] hashing (and Verify File) slower while other programs use the same disk, from the system's disk
+// counters (mx/disk_load.h). A test in 6.12: off by default until a real Windows has shown it right
+inline constexpr K HashByDisk{"library/hashByDisk"};
 inline constexpr K WatchFolders{"library/watchFolders"};
 inline constexpr K ShareHidden{"library/shareHidden"};
 inline constexpr K ExcludePatterns{"library/excludePatterns"}; // wildcard patterns on file names
@@ -747,6 +750,11 @@ namespace updates {
 inline constexpr K CheckAtStart{"updates/checkAtStart"};
 inline constexpr K Url{"updates/url"};                     // hidden: the releases/latest endpoint (tests use a local server)
 inline constexpr K LastCheck{"updates/lastCheck"};         // hidden: time of the last automatic check (ISO 8601, UTC)
+// [next-small] since 6.12 LastCheck is the last automatic check that got an answer; after a failed one (no internet
+// yet at the start) the next try waits 5 minutes, then 30 minutes, then 2 hours each time, at least an hour after
+// GitHub's limit (HTTP 403 or 429), across restarts too
+inline constexpr K NextTry{"updates/nextTry"};             // hidden: no automatic check before this time (ISO 8601, UTC)
+inline constexpr K Failures{"updates/failures"};           // hidden: automatic checks that failed in a row
 inline constexpr K SkipVersion{"updates/skipVersion"};     // hidden: "Skip This Version" (e.g. "4.2.0")
 // [upd-1] what a newer signed release does: auto (download quietly, ask to restart), ask (offer
 // Update Now), notify (tell, open the download page), off (no check at start). CheckAtStart above

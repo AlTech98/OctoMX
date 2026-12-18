@@ -58,7 +58,8 @@ bool isPrereleaseTag(const QString &tag);
 // parse the releases/latest JSON object; false + *error for anything malformed
 bool parseLatestRelease(const QByteArray &json, ReleaseInfo *out, QString *error = nullptr);
 // the first lines of Markdown release notes as plain text: headings, emphasis, links and list
-// markers reduced to their text, at most `maxLines` non-empty lines and `maxChars` characters
+// markers reduced to their text, at most `maxLines` non-empty lines and `maxChars` characters.
+// [small-612] A paragraph or list item that the file breaks over lines is one line, as GitHub shows it
 QString releaseNotesExcerpt(const QString &markdown, int maxLines = 8, int maxChars = 600);
 // the page "Open Download Page" opens: the release's own page when it is on github.com,
 // otherwise the project's releases page

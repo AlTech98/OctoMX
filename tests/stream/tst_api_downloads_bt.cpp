@@ -270,7 +270,8 @@ void TstApiDownloadsBt::fileThatWasThereStays()
     sw.slow(false);   // nothing to watch here
     // the first file is in the incoming folder already, before the download
     writeFile(sw.target(0), f0);
-    const Reply r = env.api("POST", "/api/v1/downloads", QJsonObject{{QStringLiteral("link"), sw.magnet()}});
+    // [ask-612] taken up only when asked for ("ifExists": "useMine"; a new name beside it is the default)
+    const Reply r = env.api("POST", "/api/v1/downloads", QJsonObject{{QStringLiteral("link"), sw.magnet()}, {QStringLiteral("ifExists"), QStringLiteral("useMine")}});
     QCOMPARE(r.status, 201);
     const QString id = r.json().value(QStringLiteral("id")).toString();
     QVERIFY(QTest::qWaitFor([&] { return QStringList{QStringLiteral("completed"), QStringLiteral("seeding")}.contains(getDl(env, id).value(QStringLiteral("state")).toString()); }, 120000));

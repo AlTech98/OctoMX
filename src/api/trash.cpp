@@ -314,24 +314,38 @@ Outcome removeFile(const QString &path, const Expect *expect, QString *error, bo
 #endif
 }
 
-bool removeEmptyDir(const QString &dir, bool *notEmpty)
+bool removeEmptyDir(const QString &dir, bool *notEmpty, bool *held)
 {
     if (notEmpty) *notEmpty = false;
+    if (held) *held = false;
     if (refused(dir)) return false;
     const QString abs = QDir::cleanPath(QFileInfo(dir).absoluteFilePath());
 #ifdef Q_OS_WIN
+    if (!seamReason(abs).isEmpty()) {   // [own2-612] tests
+        if (held) *held = true;
+        return false;
+    }
     Handle h(openForDelete(abs));
-    if (!h.valid()) return false;
+    if (!h.valid()) {
+        // [own2-612] open elsewhere without FILE_SHARE_DELETE (wine's FindFirstFile, a command prompt in it): not now
+        if (held) *held = GetLastError() == ERROR_SHARING_VIOLATION;
+        return false;
+    }
     BY_HANDLE_FILE_INFORMATION bi;
     if (!GetFileInformationByHandle(h.h, &bi)) return false;
     if (!(bi.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || (bi.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)) return false;
     const DWORD e = deleteThrough(h.h);   // a folder with anything in it is refused by the system
     if (e == ERROR_DIR_NOT_EMPTY && notEmpty) *notEmpty = true;
+    if (e == ERROR_SHARING_VIOLATION && held) *held = true;   // [own2-612]
     return e == 0;
 #else
     const QByteArray native = QFile::encodeName(abs);
     struct stat st {};
     if (::lstat(native.constData(), &st) != 0 || !S_ISDIR(st.st_mode)) return false;
+    if (!seamReason(abs).isEmpty()) {   // [own2-612] tests (as a folder open without FILE_SHARE_DELETE on Windows)
+        if (held) *held = true;
+        return false;
+    }
     if (::rmdir(native.constData()) == 0) return true;
     if ((errno == ENOTEMPTY || errno == EEXIST) && notEmpty) *notEmpty = true;
     return false;

@@ -218,6 +218,7 @@ void ShareIndex::setFiles(const QList<SharedFile> &files)
 {
     m_files.clear();
     m_queue.clear();
+    m_queuedPaths.clear();
     m_listedKeys.clear();   // [audit-611]
     const qint64 now = sweepNow();
     for (const SharedFile &f : files)
@@ -231,7 +232,10 @@ void ShareIndex::setFiles(const QList<SharedFile> &files)
         if (key.isEmpty() || f.size <= 0) continue;            // not hashed by the library yet
         const QByteArray root = m_roots.value(key);
         if (m_busy && !keyOf(m_reading).isEmpty() && key == keyOf(m_reading) && f.path == m_reading.path) reading = true;   // not read twice
-        else if (root.isEmpty() || (f.size > kBlock && !QFile::exists(treeFile(root)))) m_queue << f;
+        else if (root.isEmpty() || (f.size > kBlock && !QFile::exists(treeFile(root)))) {
+            m_queue << f;
+            m_queuedPaths.insert(f.path);
+        }
         else m_files.insert(root, {root, f});
     }
     // review 2, Medium 1: a file no longer shared (unshared, or its torrent now only over I2P) is not read to its
@@ -264,10 +268,8 @@ QByteArray ShareIndex::rootOf(const SharedFile &f) const
 
 bool ShareIndex::waitsForTree(const SharedFile &f) const
 {
-    if (m_busy && m_reading.path == f.path) return true;
-    for (const SharedFile &q : m_queue)
-        if (q.path == f.path) return true;
-    return false;
+    // [net-612] by key: the Shared Files page asks for every file (a pass over 10,000 went through the queue each time)
+    return (m_busy && m_reading.path == f.path) || m_queuedPaths.contains(f.path);
 }
 
 const SharedRoot *ShareIndex::find(const QByteArray &root) const
@@ -281,6 +283,7 @@ void ShareIndex::next()
     if (m_busy || m_queue.isEmpty() || !m_lib) return;
     m_busy = true;
     const SharedFile f = m_reading = m_queue.takeFirst();
+    m_queuedPaths.remove(f.path);
     const QPointer<ShareIndex> self(this);
     const quint64 mine = *m_readGen;
     m_hashPool.start([self, f, lib = m_lib, stop = m_stop, gate = m_gate, job = m_job, gen = m_readGen, mine] {
@@ -302,6 +305,7 @@ void ShareIndex::next()
             QByteArray buf(kBlock, Qt::Uninitialized), pending;
             QElapsedTimer clock;
             ok = in.open(path);
+            if (ok && gate) gate->onFile(*job, path);   // [hash-612] the disk below it decides how fast too
             clock.start();
             qint64 at = 0;
             hash::Blake3 one;
@@ -518,6 +522,7 @@ void Publisher::filesChanged()
     int storedBefore = 0, takenNow = 0;                        // [small-611] items stored; taken from publish.dat now
     for (const Item &i : std::as_const(had)) storedBefore += i.storedAt > 0;
     m_sources.clear();
+    m_sourceAt.clear();
     m_words.clear();
     QHash<QString, int> words;
     QHash<QByteArray, QStringList> wordsOf;
@@ -532,7 +537,9 @@ void Publisher::filesChanged()
             const auto h = had.constFind(target);
             unsaved += h == had.cend() ? !m_savedSources.contains(target) : (h->spread && !h->storedAt);
         }
-    const qint64 window = qMin(s_startSpread, unsaved * s_spreadEach);
+    // [net-612] issue 61: within the start's 4 h, also for files whose trees are read late in it (a large library): before,
+    // the window began at each change, so that such a file could wait up to 4 h after its tree was read
+    const qint64 window = spreading ? qMin(m_start + s_startSpread - nowMs, unsaved * s_spreadEach) : 0;
     for (const SharedRoot &f : m_share->files()) {
         const QByteArray target = fileTarget(f.root);
         Item i = had.value(target);
@@ -583,6 +590,7 @@ void Publisher::filesChanged()
         }
     }
     std::sort(m_sources.begin(), m_sources.end(), [](const Item &a, const Item &b) { return a.target < b.target; });
+    for (qsizetype k = 0; k < m_sources.size(); ++k) m_sourceAt.insert(m_sources.at(k).root, k);   // [net-612] after the sort
     // [small-611] what was kept for a file or word that is not shared now goes (a folder switched off for ed3k, a
     // file unshared while the program was off); not while the list is empty (before the library gave its files)
     const bool dropped = !m_share->files().isEmpty() && (!m_savedSources.isEmpty() || !m_savedWords.isEmpty());
@@ -642,14 +650,16 @@ qint64 Publisher::keywordDueIn(const QString &word) const
 
 Publisher::SourceRecord Publisher::sourceRecord(const QByteArray &root) const
 {
-    for (const Item &i : m_sources) {
-        if (i.root != root) continue;
+    // [net-612] by key: asked for every file by the Shared Files page (before, a pass over 10,000 files took 349 ms)
+    if (const auto at = m_sourceAt.constFind(root); at != m_sourceAt.cend()) {
+        const Item &i = m_sources.at(*at);
         SourceRecord r;
         r.known = true;
         r.stored = i.storedAt > 0 && i.addr == m_addr && unixNow() < i.storedAt + kSourceLifeSec;   // [small-611] our address
         r.storedAt = i.storedAt;
         r.due = i.due;
         r.spread = i.spread;
+        r.failed = i.failed;
         return r;
     }
     return {};
@@ -657,9 +667,8 @@ Publisher::SourceRecord Publisher::sourceRecord(const QByteArray &root) const
 
 qint64 Publisher::sourceDueIn(const QByteArray &root) const
 {
-    for (const Item &i : m_sources)
-        if (i.root == root) return i.due - Node::now();
-    return -1;
+    const auto at = m_sourceAt.constFind(root);
+    return at == m_sourceAt.cend() ? -1 : m_sources.at(*at).due - Node::now();
 }
 
 QList<QByteArray> Publisher::rootsFor(const QString &word, int part) const
@@ -757,6 +766,7 @@ void Publisher::storeSource(int i)
             if (x.target != t) continue;
             x.due = Node::now() + (ok ? 4 * kHour - 10 * kMin : 10 * kMin);
             x.out = x.out || ok;
+            x.failed = !ok;
             if (ok) {
                 x.storedAt = unixNow();
                 x.addr = addr;

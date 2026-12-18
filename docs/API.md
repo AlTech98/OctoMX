@@ -422,7 +422,7 @@ where an answer is long (`...`); the profile folder of that run is shown as
 
 | Call | What it does |
 |---|---|
-| `POST /api/v1/downloads` | Start a download: `{"search": id, "result": key}` (a search result, any file type; for a bundle optionally `"files": [indexes]`) or `{"link": "magnet:... / ed2k://... / http(s)://..."}`. Optional `"paused": true`, `"priority": -1 / 0 / 1`. `201` with the download; the same file in the list already: `200` with that download and `"existing": true` |
+| `POST /api/v1/downloads` | Start a download: `{"search": id, "result": key}` (a search result, any file type; for a bundle optionally `"files": [indexes]`) or `{"link": "magnet:... / ed2k://... / http(s)://..."}`. Optional `"paused": true`, `"priority": -1 / 0 / 1`, `"ifExists": "newName" / "useMine"`. `201` with the download (`"alreadyHere"`: the file is here already); the same file in the list already: `200` with that download and `"existing": true` |
 | `GET /api/v1/downloads` | Every download of the list in a short form; `offset`, `limit` (at most 500, default 100), `state` (one or more [state words](#state-words), comma separated); `totals` (count per state, speeds) |
 | `GET /api/v1/downloads/<id>` | One download in full; `?sources=1` adds its sources |
 | `POST /api/v1/downloads/<id>` | Change it: `priority`, `files` (the wanted files of a bundle), `sequential`, `firstLastFirst` |
@@ -514,6 +514,18 @@ Fields:
   `"state": "queued"` and its status text; setting its wanted files here is the choice.
 * `paused`: `true` = it is added paused (nothing is fetched until `resume`).
 * `priority`: `-1` low, `0` normal (default), `1` high.
+* [ask-612] `ifExists`: what a new torrent does when files of its names are in its folder already (files
+  that are not this download's own). Nothing there is written to, cut or renamed before this is decided,
+  and the folder is looked at again right before the first write.
+  * `"newName"` (the default): it is saved beside them under free names: `Name (2).ext`, or for a torrent
+    of several files the top folder `Folder (2)`. The files there stay as they are; the download's
+    `files` show the names it took.
+  * `"useMine"`: those files are checked, their good parts are kept and the rest is downloaded into them.
+    A file that is not the same is changed. They are noted as files that were there before the download,
+    so a later delete with `deleteFiles` keeps them.
+  The window asks the user instead (UI_SPEC "A new torrent meets a file in its folder"). A download
+  started in the window that waits for that answer shows `"state": "queued"` and its status text; the API
+  does not answer for the user. An unknown value: `400 ifExists`.
 * A field that names a place (`saveDir`, `path`, `folder`, `dir`, `directory`, `target`, `name`,
   `fileName`) is refused (`400 not_allowed`): the API does not choose folders or file names.
 
@@ -523,6 +535,10 @@ The answer is the download in full (as `GET /api/v1/downloads/<id>`) and:
   (not resumed, not re-prioritised); a finished one says `completed`.
 * `continued`: `true` when the file was removed from the list earlier with its data kept: the
   download continues from that data, as in the window.
+* [ask-612] `alreadyHere`: the same file (by its hash) is here already: a file of the library or of a
+  finished download that is still on the disk (its places, as a list). The API downloads it again all the
+  same (the window asks first: "You already have this file. Download it again?"), and `message` says so.
+  The same name and size without a common hash is not the same file.
 * `warning`: when the window would warn: a program or script, or a file that can hide one (exe, scr,
   com, bat, pif, vbs, cmd, msi, zip, rar, js, ps1, lnk, jar, sh), and when the result looks like a fake
   (the reason). The API downloads it all the same (a program asked for exactly this file) and never
@@ -1288,9 +1304,10 @@ digits.
         ]
     }
 
-The totals are counted when asked, a few hundred files at a time, and kept a few seconds: the answer holds
-the last count (`countedAt`) and a newer one starts when it is older than 5 seconds. `"ready": false` with
-an empty `networks` means the first count runs: ask again a second later. `networks` lists every network
+The totals are counted when asked, a few hundred files at a time, and kept 5 seconds: a count that is older
+(or none yet) is made again before the answer is sent (6.12; before, the first request after a quiet while got
+the old count and only the next one the new). `countedAt` says when the count was made. `"ready": false` with
+an empty `networks` means a count was not finished within 10 seconds: ask again a little later. `networks` lists every network
 that serves files, switched on or not, in a fixed order; `states` always names all seven states.
 `networksOff` (6.11) names the networks switched off for the folder in Shared Files (its own choice or one of a
 folder above it; for a file: for the folder it is in), by the names of `network`; eD2k and Kad are one switch and
@@ -1341,7 +1358,8 @@ copy of the same content in a folder that is on, which is offered on that networ
 `bt.notInSession`, `bt.librarySeed`, `bt.ownTorrent`, `bt.notSeeding`, `bt.torrentPaused`, `bt.queued`,
 `bt.noDhtNodes`, `bt.keptTorrent`, `bt.otherFileUnshared`, `bt.otherFileFolderOff`, `bt.endedWithRow`, `gnutella.noUltrapeer`, `gnutella.noPushProxy`, `gnutella.tableNotSent`, `soulseek.notLoggedIn`,
 `soulseek.sameVirtualPath`, `overlay.overLimit`, `ed3k.treeNotDone`, `ed3k.notReachable`,
-`ed3k.firstStores`, `ed3k.storeQueue`. A program should show an unknown reason as it is: new ones come.
+`ed3k.firstStores`, `ed3k.storeQueue`, `ed3k.storeFailed` (new in 6.12, `waiting`: the last try to store the file's
+source record failed; `due` is the next try). A program should show an unknown reason as it is: new ones come.
 `bt.keptTorrent` (new in 6.11) is a kind of entry, as `bt.ownTorrent`: the file is seeded with the torrent it was
 downloaded with, whose download was removed from the list with its files kept (`args`: the peers connected now).
 Such a torrent seeds while all of its files are shared; one of them unshared stops it (`bt.otherFileUnshared` on the

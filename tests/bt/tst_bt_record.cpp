@@ -20,12 +20,15 @@ namespace {
 QMutex g_logMutex;
 QStringList g_log;
 QtMessageHandler g_previous = nullptr;
+QElapsedTimer g_clock;              // [drop3-612] since the start of the test case
+qint64 g_firstUnwrittenMs = -1;     // when the first "cannot write the" came (g_clock), -1: not yet
 
 void keepLog(QtMsgType type, const QMessageLogContext &ctx, const QString &msg)
 {
     {
         QMutexLocker l(&g_logMutex);
         g_log << msg;
+        if (g_firstUnwrittenMs < 0 && msg.contains(QLatin1String("cannot write the"))) g_firstUnwrittenMs = g_clock.elapsed();
     }
     if (g_previous)
         g_previous(type, ctx, msg);
@@ -72,12 +75,17 @@ class TstBtRecord : public QObject {
     }
 
 private slots:
-    void initTestCase() { g_previous = qInstallMessageHandler(keepLog); }
+    void initTestCase()
+    {
+        g_clock.start();
+        g_previous = qInstallMessageHandler(keepLog);
+    }
     void init()
     {
         bt::failWritesForTest(QString(), 0);
         QMutexLocker l(&g_logMutex);
         g_log.clear();
+        g_firstUnwrittenMs = -1;
     }
     void cleanup() { bt::failWritesForTest(QString(), 0); }
 
@@ -87,15 +95,19 @@ private slots:
         bt::failWritesForTest(QStringLiteral(".json"), 1000);
         Rig r;
         rig(r, QStringLiteral("record-add"), false);
-        QElapsedTimer t;
-        t.start();
-        QTest::qWait(3000);   // the first try and the one at 1 s failed
+        // [drop3-612] counted from the first try that failed, not from the return of the add: on a busy machine the add
+        // returned 2.5 s after that try, and the try at 6 s came 3.5 s after the return ("t.elapsed() >= 4000" failed)
+        QVERIFY(QTest::qWaitFor([&] { QMutexLocker l(&g_logMutex); return g_firstUnwrittenMs >= 0; }, 10000));
+        const qint64 first = [] { QMutexLocker l(&g_logMutex); return g_firstUnwrittenMs; }();
+        QTest::qWait(int(qMax<qint64>(0, first + 3000 - g_clock.elapsed())));   // the first try and the one at 1 s failed
+        QVERIFY2(g_clock.elapsed() - first < 5500, "the test looked too late (the try at 6 s may have come)");
         QVERIFY(!QFileInfo::exists(r.record));
         QCOMPARE(logCount(QStringLiteral("cannot write the record of \"%1\"").arg(r.id)), 1);   // once, though every write failed
         bt::failWritesForTest(QString(), 0);
         QVERIFY(QTest::qWaitFor([&] { return QFileInfo::exists(r.record); }, 10000));
-        qInfo("written %lld ms after the add", t.elapsed());
-        QVERIFY(t.elapsed() >= 4000);   // at the try 6 s after the first, not at once
+        const qint64 after = g_clock.elapsed() - first;
+        qInfo("written %lld ms after the first try", after);
+        QVERIFY(after >= 5000);   // at the try 6 s after the first, not at once
         QVERIFY(QTest::qWaitFor([&] { return logCount(QStringLiteral("is written now")) == 1; }, 2000));
         QCOMPARE(logCount(QStringLiteral("cannot write the record")), 1);
     }
@@ -109,6 +121,8 @@ private slots:
         r.n->be->setTorrentPriority(r.id, 1);
         QTest::qWait(300);
         r.n->be->setTorrentPriority(r.id, -1);
+        // the failed write is said once; on a busy machine the first try came after a fixed 1.5 s (seen: the line 0 times)
+        QVERIFY(QTest::qWaitFor([&] { return logCount(QStringLiteral("cannot write the record")) >= 1; }, 15000));
         QTest::qWait(1500);
         QCOMPARE(logCount(QStringLiteral("cannot write the record")), 1);
         bt::failWritesForTest(QString(), 0);

@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // RatsNode: see rats_node.h. The only translation unit (with nothing else) that includes librats.
 #include "rats_node.h"
+#include "mx/net_policy.h"
 #include "mx/ui_text.h"
+#include "ovl_util.h"
 
 #include <QtCore/QCoreApplication>
 #include <QtCore/QDir>
@@ -104,6 +106,31 @@ bool splitHostPort(const QString &hp, QString *host, quint16 *port)
     *host = h;
     *port = static_cast<quint16>(p);
     return true;
+}
+
+// [small-612] MX_LOOPBACK_ONLY=1 (every ctest test has it, mx/net_policy.h): a node that reaches only this computer.
+// Without a private network namespace (wine, a Mac) a test node on every interface was dialled by outside peers that
+// knew this computer's address and the default port, and it sent them its searches. Every interface becomes the
+// loopback of its family; an address the caller chose (an adapter of a test's own network namespace) stays. No port
+// mapping, no LAN multicast, no STUN servers, and the DHT only with routers on this computer (none: librats' routers
+// on the internet, so no DHT)
+RatsNodeConfig keptToLoopback(RatsNodeConfig c)
+{
+    const QString b = c.bindAddress.trimmed();
+    if (b.isEmpty() || b == QLatin1String("0.0.0.0")) c.bindAddress = QStringLiteral("127.0.0.1");
+    else if (b == QLatin1String("::")) c.bindAddress = QStringLiteral("::1");
+    c.portMapping = false;
+    c.mdns = false;
+    c.stun = false;
+    QStringList routers;
+    for (const QString &r : std::as_const(c.dhtBootstrap)) {
+        QString h;
+        quint16 p = 0;
+        if (splitHostPort(r, &h, &p) && mx::netpolicy::isLoopbackHost(h)) routers << r;
+    }
+    c.dhtBootstrap = routers;
+    if (routers.isEmpty()) c.dht = false;
+    return c;
 }
 
 RatsPeer toPeer(const librats::PeerInfo &info)
@@ -340,7 +367,9 @@ bool RatsNode::start(const RatsNodeConfig &cfg, QString *error)
     ensureLogInit();
     if (d && d->running) stop();
     auto s = std::make_shared<Shared>();
-    s->cfg = cfg;
+    s->cfg = mx::netpolicy::loopbackOnly() ? keptToLoopback(cfg) : cfg;   // [small-612]
+    if (mx::netpolicy::loopbackOnly())
+        qCInfo(lcRats) << "MX_LOOPBACK_ONLY: this node keeps to the loopback (no port mapping, no LAN or STUN discovery)";
     if (!cfg.dataDir.isEmpty()) QDir().mkpath(cfg.dataDir);
     {
         std::lock_guard<std::mutex> l(s->ownerMu);

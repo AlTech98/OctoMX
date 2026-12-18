@@ -61,6 +61,7 @@
 #include "ui/pages/shared_page.h"      // [ui-b]
 #include "ui/speed_limits.h"
 #include "ui/kit/sound.h"   // [ui-h]
+#include "ui/exist_ask.h"   // [ask-612]
 
 namespace mx::ui {
 
@@ -928,9 +929,10 @@ void MainWindow::notifyHotlistOnline(const QString &name)
                 trayNotice(icon, tr("Hotlist"), tr("%1 is online").arg(name), appIcon(), 6000);
 }
 
-void MainWindow::addLinks(const QStringList &uris, const QString &saveDir, int i2pMode)
+void MainWindow::addLinks(const QStringList &uris, const QString &saveDir, int i2pMode, bool ask)
 {
     QStringList ids, accepted, skipped;
+    QList<CheckedStart> starts;   // [ask-612]
     for (const QString &raw : uris) {
         QString u = raw.trimmed();
         if (u.isEmpty())
@@ -963,12 +965,30 @@ void MainWindow::addLinks(const QStringList &uris, const QString &saveDir, int i
         req.saveDir = saveDir;
         req.i2pMode = i2pMode;
         req.askFiles = true;
-        const QString id = m_core->transfers()->download(req);
-        if (!id.isEmpty()) {
-            ids << id;
-            accepted << u;
+        // [ask-612] a file that is here already is asked about first (one question for all of them); a new torrent that
+        // meets files in its folder waits for the user (WindowStart)
+        TransferService *ts = m_core->transfers();
+        if (!ask)
+            req.ifExists = int(IfExists::NewName);
+        starts << CheckedStart{ask ? ts->hereFor(req) : QList<HereFile>(), [ts, req](bool again) {
+                                   DownloadRequest r = req;
+                                   r.again = again;
+                                   return ts->download(r);   // empty: the core said why (downloadNotStarted)
+                               },
+                               u, ask};
+    }
+    const StartedList now = startChecked(this, m_core, starts, [this](const StartedList &later) {
+        QStringList l, i;
+        for (const auto &p : later) {
+            l << p.first;
+            i << p.second;
         }
-        // an empty id: the core said why (downloadNotStarted -> reportDownloadProblem)
+        showPage(QStringLiteral("transfers"));
+        emit linksAdded(l, i);
+    });
+    for (const auto &p : now) {
+        accepted << p.first;
+        ids << p.second;
     }
     if (!ids.isEmpty()) {
         showPage(QStringLiteral("transfers"));

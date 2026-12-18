@@ -428,9 +428,15 @@ void TorrentStore::mapOf(const TorrentSnapshot &sn, const QSet<int> &moving, int
 
 void TorrentStore::syncFiles(const QStringList &paths, std::function<void()> done)
 {
-    m_io.run([this, paths, done] {
-        for (const QString &p : paths) durable::syncPath(p);
-        IoQueue::post(this, [done] { done(); });
+    // [own2-612] stopped with the store: the destructor waits 3 s for the running task only (10,000 files take longer),
+    // and `this` is not touched after it
+    const std::atomic<bool> *stop = m_io.cancelFlag();
+    m_io.run([this, paths, done, stop] {
+        for (const QString &p : paths) {
+            if (stop->load()) return;
+            durable::syncPath(p);
+        }
+        if (!stop->load()) IoQueue::post(this, [done] { done(); });
     });
 }
 

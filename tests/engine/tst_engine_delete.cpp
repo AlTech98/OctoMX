@@ -246,6 +246,16 @@ struct Rig {
     {
         return QStringLiteral("%1/Disc %2/Part %3/Sample Show %2x%3 note %4.txt").arg(top).arg(disc, 2, 10, QLatin1Char('0')).arg(part).arg(k, 2, 10, QLatin1Char('0'));
     }
+    // [own2-612] a file libtorrent has written into by now (the backend's count): "libtorrent's late file" of a test is
+    // one of those (a file it makes it writes into: TorrentBackend::leftWord)
+    QString writtenFile() const
+    {
+        const TorrentBackend::FileOrigins fo = b.be->fileOrigins(f.tid);
+        const TorrentSnapshot sn = b.be->snapshot(f.tid);
+        for (int i = int(fo.written.size()) - 1; i >= 0; --i)
+            if (fo.written.at(i) > 0 && i < sn.files.size()) return QDir(sn.savePath).filePath(sn.files.at(i).path);
+        return {};
+    }
     bool waitLeft(int ms)   // the torrent left B's session
     {
         return QTest::qWaitFor([&] { return !b.be->torrents().contains(f.tid); }, ms);
@@ -362,7 +372,8 @@ private slots:
     }
 
     // the fallback timer before the torrent's removal (the test seam hears of it 4 s later): what is there goes at once,
-    // and what is made after that (a file planted here, as libtorrent's last writes would) goes when it has left
+    // and what is made after that (a file planted here, as libtorrent's last writes would: one it was writing) goes when
+    // it has left
     void fallbackFirstThenLookAgain()
     {
         Rig r(QStringLiteral("del-fallback"));
@@ -371,11 +382,12 @@ private slots:
         QVERIFY(r.up(2 * 1000 * 1000));
         QVERIFY(r.add(0));   // its file list (without it, it has no file a later look could take)
         QTest::qWait(1000);
+        const QString late = r.writtenFile();   // [own2-612]
+        QVERIFY2(!late.isEmpty(), "nothing written yet");
         QSignalSpy deleted(r.env.engine.get(), &TransferService::downloadFilesDeleted);
         r.env.engine->removeDownload(r.id, FileRemoval::Delete);
         QVERIFY2(QTest::qWaitFor([&] { return !deleted.isEmpty(); }, 30000), "no outcome of the first delete");
         QVERIFY2(r.waitLeft(10000), "the torrent did not leave the session");
-        const QString late = r.file(8, 5, 10);
         writeFile(late, "made after the first delete");
         QVERIFY(QFileInfo::exists(late));
         // [del2] waits for the delete to be done, not by listing the folder: on Windows a folder being listed cannot
@@ -483,7 +495,11 @@ private slots:
         writeFile(other, "not of the torrent");
         QVERIFY(r.up(2 * 1000 * 1000));
         Watchdog dog;
-        QVERIFY(r.add(5000));
+        // [small-612] until the download has made at least 300 files beside the two that were there (before: 5 s, and on
+        // a loaded machine the file list had not come in that time: nothing was there to delete, and the test failed)
+        QVERIFY(r.add(0));
+        QVERIFY2(QTest::qWaitFor([&] { return filesOnly(entriesUnder(r.inc)).size() >= 302; }, 180000),
+                 qPrintable(QStringLiteral("%1 files after 180 s").arg(filesOnly(entriesUnder(r.inc)).size())));
         QSignalSpy deleted(r.env.engine.get(), &TransferService::downloadFilesDeleted);
         const qint64 clickAt = dog.now();
         r.env.engine->removeDownload(r.id, FileRemoval::Delete);
@@ -1329,7 +1345,8 @@ private slots:
     }
 
     // [del-611] (review) pending-deletes.json of a newer OctoMX ("v" above 2): nothing is carried out, the file stays as it
-    // is (also when this session writes deletes of its own), and the incomplete files its entries name are not shared
+    // is (also when this session writes deletes of its own), and the incomplete files its entries name are not shared.
+    // [own2-612] 6.12 writes "v" 3 (unproven files: 6.11 does this with it), so "newer" is above 3 here
     void resumeNewerVersion()
     {
         const QString machine = QString::fromLatin1(QSysInfo::machineUniqueId().toHex());
@@ -1350,7 +1367,7 @@ private slots:
                       {QStringLiteral("drive"), storageRootOf(save + QStringLiteral("/."))},
                       {QStringLiteral("something new"), QStringLiteral("a rule of a later version")}};
         const QString journal = env.root + QStringLiteral("/pending-deletes.json");
-        const QByteArray written = QJsonDocument::fromVariant(QVariantMap{{QStringLiteral("v"), 3}, {QStringLiteral("deletes"), QVariantList{e}}})
+        const QByteArray written = QJsonDocument::fromVariant(QVariantMap{{QStringLiteral("v"), 4}, {QStringLiteral("deletes"), QVariantList{e}}})
                                        .toJson(QJsonDocument::Compact);
         writeFile(journal, written);
         env.engineUp();
@@ -1574,13 +1591,14 @@ private slots:
         QVERIFY(r.up(2 * 1000 * 1000));
         QVERIFY(r.add(0));
         QTest::qWait(1000);
+        const QString late = r.writtenFile();   // [own2-612]
+        QVERIFY2(!late.isEmpty(), "nothing written yet");
         QSignalSpy deleted(r.env.engine.get(), &TransferService::downloadFilesDeleted);
         r.env.engine->removeDownload(r.id, FileRemoval::Delete);
         QVERIFY2(QTest::qWaitFor([&] { return !deleted.isEmpty(); }, 30000), "no outcome of the first delete");
         QVERIFY2(r.waitLeft(10000), "the torrent did not leave the session");
-        const QString late = r.file(8, 5, 10);
         writeFile(late, "made after the first delete");
-        const QString mine = r.file(8, 5, 9);
+        const QString mine = late == r.file(8, 5, 9) ? r.file(8, 5, 8) : r.file(8, 5, 9);
         const QByteArray data = randomBytes(9000, 81);
         writeFile(mine, data);
         setMtime(mine, QDateTime::currentMSecsSinceEpoch() + 120000);

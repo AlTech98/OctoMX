@@ -353,6 +353,14 @@ struct TransferInfo {
     // no file data), 2 = the list is there and it waits for the user's choice (TransferService::setWantedFiles); it
     // downloads nothing, creates nothing on the disk and holds no place in the queue. 0 = none of this
     int       chooseFiles = 0;
+    // [ask-612] a new torrent met files of the same names in its folder (DownloadRequest::ifExists): 1 = it looks whether
+    // they are there (nothing of it is written), 2 = they are there and it waits for the answer
+    // (TransferService::answerExisting). While 2: existFiles = the wanted files in the way (paths relative to
+    // existFolder, '/'), existSameSize = how many of them have the size the torrent gives them
+    int       existWait = 0;
+    QStringList existFiles;
+    QString   existFolder;
+    int       existSameSize = 0;
     // [iss-10] issue #41: the torrent is there over I2P now (also / only over I2P, and I2P is ready): the Network
     // column then names I2P beside, or instead of, the open BitTorrent network
     bool      i2pNow = false;
@@ -424,6 +432,33 @@ struct DownloadRequest {           // "download this", from a search hit or a pa
     // file list, then waits for the user's choice (TransferService::filesToChoose) while transfers/askTorrentFiles
     // is on. The local API leaves it false: such a torrent downloads every file at once, as before
     bool      askFiles = false;
+    // [ask-612] a new torrent whose files are in its folder already under the same names (a user's file, not one this
+    // download made): IfExists::NewName (the default: the local API, the command line, every start with nobody to ask)
+    // saves the download beside them ("Name (2).ext"; a torrent of several files: its top folder "Folder (2)"); Ask (the
+    // window) holds it, writing nothing, until the user answers (TransferService::existingFilesFound, answerExisting);
+    // UseMine checks the files against the torrent and downloads the rest into them
+    int       ifExists = 0;
+    // [ask-612] the user chose "Download again" although the file is here already (TransferService::hereFor): no join
+    // with the finished row or the library's file; its torrent's files that are in the way get new names
+    bool      again = false;
+    // [ask-612] files of the torrent (indexes) that are taken up as they are whatever ifExists says: Shared Files > Other
+    // Files Of This Torrent... gives the ones the library lists for it (shown there as here); any other file in the way
+    // goes by ifExists
+    QList<int> mineFiles;
+#define MX_REQUEST_MINE_FILES 1
+};
+
+// [ask-612] new torrents and files that are there already (DownloadRequest::ifExists, TransferService::answerExisting)
+enum class IfExists : int { NewName = 0, Ask = 1, UseMine = 2, Cancel = -1 };
+
+// [ask-612] a file that is here already for a request (TransferService::hereFor): in the library or the file of a
+// finished download, the same file by a hash they share (the same name and size is not the same file). The window
+// checks that path is still there, off its thread, before it asks
+struct HereFile {
+    QString path;                  // absolute
+    QString name;                  // what the request asks for
+    QString rowId;                 // the finished download that has it (empty: the library)
+    bool    torrentRow = false;    // that row is a torrent: downloading it again needs its row to go first
 };
 
 // ---------------------------------------------------------------- library (shared files)

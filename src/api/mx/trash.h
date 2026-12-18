@@ -52,8 +52,10 @@ enum class Outcome {
 };
 // One file or link, for good. expect null: whatever file or link is there (never a folder). Any thread
 Outcome removeFile(const QString &path, const Expect *expect, QString *error = nullptr, bool *again = nullptr);
-// An empty folder, never a link to one. false: not removed; *notEmpty: because something is (still) in it
-bool removeEmptyDir(const QString &dir, bool *notEmpty = nullptr);
+// An empty folder, never a link to one. false: not removed; *notEmpty: because something is (still) in it; *held:
+// [own2-612] because another program has it open so that it cannot go now (Windows: a listing or a current folder
+// opened without FILE_SHARE_DELETE; with MX_OS_ROOT also g_seamHeld): a later try may take it
+bool removeEmptyDir(const QString &dir, bool *notEmpty = nullptr, bool *held = nullptr);
 
 struct Result {
     QStringList deleted;     // deleted for good

@@ -977,7 +977,10 @@ private slots:
     // of block n-1 changes each time) do not restart the 20 s: the bound is per download
     void hostileHoldersKeepAppearing()
     {
-        Node::setSecondForTests(100);
+        // [small-612] 200 ms a protocol second (was 100): the frames and handshakes of the fetchers that come and go
+        // take about the same time on any scale, and at 100 ms they made the 2 s window too narrow on a loaded Mac
+        // (asked at 2641 ms of at most 2622: "the last change 793 ms before, timers up to 161 ms late")
+        Node::setSecondForTests(200);
         const qint64 n = 20;
         const QByteArray content = randomBytes(int(n * kBlock));
         FakeUp part(content);
@@ -2564,6 +2567,13 @@ private slots:
         QVERIFY(d.connectTo(a.p->node()));
         d.open(root);
         QTRY_COMPARE_WITH_TIMEOUT(d.lastRank(), 0, 10000);
+        // [small-612] the counts are per minute of the code's clock: it stands still while they are asked (before, a
+        // minute that ended between two asks emptied the count, and "8 > 5" was answered: seen on a Mac). The clock is
+        // set 40 ms before the end of a minute first, the worst place for a clock that would run on
+        const qint64 minuteLen = 60 * Node::second();
+        const qint64 toEnd = minuteLen - Node::now() % minuteLen - 40;
+        Node::s_nowShift += toEnd >= 0 ? toEnd : toEnd + minuteLen;   // forward only
+        std::optional<Node::Frozen> minute(std::in_place);
         const auto hashes = [&](quint32 count) {
             const int answers = d.of(Msg::HashAnswer), busy = d.errors(Err::Busy);
             HashRequestMsg m;
@@ -2588,10 +2598,13 @@ private slots:
         QCOMPARE(hashes(4), 1);
         // fifth fix round: a host takes at most a quarter of the overall cap (never below the floor), a site half
         up->valuesAll = 40;                             // a host 10, a site 20 (the floor lowered for the test)
+        minute.reset();
         Node::s_nowShift += 60000;                      // a new minute
+        minute.emplace();
         QCOMPARE(hashes(8), 1);
         QCOMPARE(hashes(4), 0);                         // 12 > 10 from the host, though 40 over all
         QCOMPARE(hashes(2), 1);
+        minute.reset();
         Node::s_nowShift = 0;
     }
 

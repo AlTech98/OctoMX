@@ -381,6 +381,9 @@ QString PublishTexts::detail(const PublishInfo &i, bool withSince)
         case PublishReason::Ed3kFirstStores: s = tr("waiting: the first stores after a start are spread over 4 hours"); break;
         //: Published tool tip, ed3k: its source record is stored (again) at the time given after it
         case PublishReason::Ed3kStoreQueue: s = tr("waiting for its turn to be stored"); break;
+        //: Published tool tip, ed3k: the last try to store its source record failed (no node took it); it is tried
+        //: again at the time given after it
+        case PublishReason::Ed3kStoreFailed: s = tr("waiting: the last try to store it failed"); break;
         default:
             if (i.state == PublishState::Waiting)
                 //: Published tool tip: it will be done (no reason known)

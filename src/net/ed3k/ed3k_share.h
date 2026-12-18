@@ -69,6 +69,7 @@ private:
     QHash<QByteArray, QByteArray> m_roots;                      // key of a file -> root (saved)
     QHash<QByteArray, SharedRoot> m_files;                      // root -> file shared now
     QList<SharedFile> m_queue;
+    QSet<QString> m_queuedPaths;                                // [net-612] the paths of m_queue (waitsForTree)
     QHash<QByteArray, std::shared_ptr<HashTree>> m_trees;
     std::shared_ptr<std::atomic_bool> m_stop;
     // [ed3k-12] the library's own rules for reading the shares (mx/hash_gate.h): after the library has read
@@ -109,7 +110,7 @@ class Publisher : public QObject {
 public:
     Publisher(Node *n, ShareIndex *s, QObject *parent = nullptr);
     ~Publisher() override;
-    void start() { m_timer.start(1000); }
+    void start() { m_timer.start(s_tickMs); }
     void stop() { m_timer.stop(); }
     void filesChanged();
     void addressChanged();
@@ -134,6 +135,7 @@ public:
         return n;
     }
     static inline qint64 s_clockShift = 0;                      // tests: seconds added to the wall clock
+    static inline int s_tickMs = 1000;                          // [net-612] tests whose clock runs faster: as often in it
     // 10.4 "Storing many source records" (spec 334c62b): the files of a start whose store time was never kept take
     // first deadlines spread over its first 4 h (ms; the tests' helpers set 0); [small-611] fewer files over less: 20 s
     // a file, so 720 files and more take the 4 h
@@ -144,13 +146,14 @@ public:
     qint64 sourceDueIn(const QByteArray &root) const;           // tests: likewise the file's source record
     // [pubview] a file's source record as this run knows it: stored (a responsible node took it) at storedAt (Unix
     // seconds) for our address of that time; due again at `due` (Node::now() ms); spread: a first deadline of a start
-    struct SourceRecord { bool known = false, stored = false, spread = false; qint64 storedAt = 0, due = 0; };
+    struct SourceRecord { bool known = false, stored = false, spread = false, failed = false; qint64 storedAt = 0, due = 0; };
     SourceRecord sourceRecord(const QByteArray &root) const;
     static constexpr qint64 kSourceLifeSec = 5 * 3600;         // how long a node keeps a source record (ed3k_kad.cpp)
     SignedMsg recordForTests(const QByteArray &root, const QByteArray &target) const { return recordFor(root, target); }
 private:
     // a keyword with more than 256 files goes in several Stores of 256 records (10.3): one item per part
     struct Item { QByteArray target; QByteArray root; QString word; qint64 due = 0; int part = 0; bool out = false, spread = false;
+                  bool failed = false;                          // [net-612] its last store failed (tried again at `due`)
                   qint64 storedAt = 0;                          // [pubview] Unix seconds of the last store taken
                   QByteArray addr;                              // [small-611] a source: the address it named (addrKey)
                   qint64 expires = 0;                           // [small-611] a keyword part: the `expires` signed
@@ -184,6 +187,7 @@ private:
     Node *m_node;
     ShareIndex *m_share;
     QList<Item> m_sources, m_words;
+    QHash<QByteArray, qsizetype> m_sourceAt;                    // [net-612] root -> its index in m_sources
     QHash<QByteArray, QStringList> m_wordsOf;                   // [ed3k-12] root and name -> its keywords, made once
     static QByteArray wordsKey(const SharedRoot &f) { return f.root + f.file.name.toUtf8(); }
     QHash<QString, int> m_levels;                              // word and root -> level at the index node

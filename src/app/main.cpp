@@ -774,10 +774,10 @@ int main(int argc, char **argv)
     });
     QObject::disconnect(earlyConn);
     QObject::disconnect(earlyOpenConn);
-    QObject::connect(&openEvents, &mx::ui::OpenEventFilter::linksReceived, mw, [mw](const QStringList &l) { mw->addLinks(l); });
+    QObject::connect(&openEvents, &mx::ui::OpenEventFilter::linksReceived, mw, [mw](const QStringList &l) { mw->addLinks(l, {}, -1, false); });   // [ask-612] nobody asked
     QObject::connect(&single, &mx::app::SingleInstance::linksReceived, mw, [mw](const QStringList &l) {
         qInfo("octomx: %d link(s) forwarded by a second instance", int(l.size()));
-        mw->addLinks(l);
+        mw->addLinks(l, {}, -1, false);   // [ask-612] nobody to ask
     });
     QObject::connect(&single, &mx::app::SingleInstance::activateRequested, mw, [mw, tray] {
         if (mx::ui::quit::begun())   // [freeze-611] closing: no window comes back
@@ -841,7 +841,7 @@ int main(int argc, char **argv)
     if (!earlyLinks.isEmpty())
         qInfo("octomx: %d link(s) forwarded by a second instance during start-up", int(earlyLinks.size()));
     if (!links.isEmpty() || !earlyLinks.isEmpty())
-        QTimer::singleShot(0, mw, [mw, all = links + earlyLinks] { mw->addLinks(all); });
+        QTimer::singleShot(0, mw, [mw, all = links + earlyLinks] { mw->addLinks(all, {}, -1, false); });   // [ask-612] the command line: nobody to ask
 
     mx::ui::ScriptDriver *driver = nullptr;
     if (cl.isSet(oScript)) {

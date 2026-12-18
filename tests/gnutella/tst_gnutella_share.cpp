@@ -128,6 +128,7 @@ private slots:
     void answeredCountsOnlySentHits();
     void fileTraceAndSearchTable();
     void reachabilityGoesAway();
+    void noConnectBackIsSaid();   // [net-612]
     void pushProxiesFollowTheLinks();
     void selfNeverASource();   // [share-gnut] round 2 (last: its GIV makes B reachable)
     void cleanupTestCase();
@@ -519,6 +520,28 @@ void TstGnutellaShare::reachabilityGoesAway()
     QVERIFY(a.plugin->status().firewalled);
     m_up->connectBackOn = true;
     QVERIFY2(QTest::qWaitFor([&] { return !a.plugin->firewalled(); }, 20000), "the connect-back did not make it reachable again");
+    a.plugin->stop();
+}
+
+// [net-612] the TCP connect-backs asked for at the start do not arrive: the log said nothing (it says "not firewalled"
+// when one arrives, and "firewalled again" only when reachability is lost later). Now said once, after the wait
+void TstGnutellaShare::noConnectBackIsSaid()
+{
+    ShareLeaf a;
+    a.setup(m_dir->filePath(QStringLiteral("nocb")), m_up->port(), QStringLiteral("auto"));
+    a.plugin->timing.reachableEvidenceMs = 1500;   // the checks that follow ask again: still one line
+    a.plugin->timing.connectBackWaitMs = 1000;
+    m_up->connectBackOn = false;
+    a.plugin->start();
+    QTRY_COMPARE_WITH_TIMEOUT(a.plugin->connectedCount(), 1, 20000);
+    const auto said = [&] { return a.log.filter(QStringLiteral("no TCP connect-back arrived within 1 s")).size(); };
+    QVERIFY2(QTest::qWaitFor([&] { return said() > 0; }, 10000), qPrintable(a.log.join(QLatin1Char('\n'))));
+    QTest::qWait(4000);
+    QCOMPARE(said(), 1);
+    QVERIFY(a.plugin->firewalled());
+    qInfo().noquote() << a.log.filter(QStringLiteral("no TCP connect-back")).first();
+    m_up->connectBackOn = true;
+    QVERIFY2(QTest::qWaitFor([&] { return !a.plugin->firewalled(); }, 20000), "a later connect-back did not make it reachable");
     a.plugin->stop();
 }
 

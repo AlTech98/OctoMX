@@ -34,7 +34,7 @@ done
 
 SEARCH=("$QT_WIN_DIR/bin" "$LLVM_MINGW_ROOT/x86_64-w64-mingw32/bin" "$TP_WIN/bin")
 # Windows 10/11 system DLLs (plus the UCRT API sets): never shipped
-SYSTEM_RE='^(api-ms-win-.*|ext-ms-.*|advapi32|authz|bcrypt|comctl32|comdlg32|crypt32|d3d11|d3d12|d3d9|dcomp|dnsapi|dwmapi|dwrite|dxgi|gdi32|imm32|iphlpapi|kernel32|mpr|msvcrt|mswsock|ncrypt|netapi32|ntdll|ole32|oleaut32|opengl32|secur32|setupapi|shcore|shell32|shlwapi|user32|userenv|usp10|uxtheme|version|winhttp|winmm|winspool\.drv|wintrust|wtsapi32|ws2_32|dbghelp|mscms|d2d1|msimg32|oleacc|uiautomationcore|dxcore|bcryptprimitives|wevtapi|hid|xinput1_4|cfgmgr32|powrprof|propsys|rpcrt4|sspicli|wldap32|normaliz|runtimeobject|dxva2|mf|mfplat|mfreadwrite|wininet|urlmon)(\.dll)?$'
+SYSTEM_RE='^(api-ms-win-.*|ext-ms-.*|advapi32|authz|bcrypt|comctl32|comdlg32|crypt32|d3d11|d3d12|d3d9|dcomp|dnsapi|dwmapi|dwrite|dxgi|gdi32|imm32|iphlpapi|kernel32|mpr|msvcrt|mswsock|ncrypt|netapi32|ntdll|ole32|oleaut32|opengl32|pdh|secur32|setupapi|shcore|shell32|shlwapi|user32|userenv|usp10|uxtheme|version|winhttp|winmm|winspool\.drv|wintrust|wtsapi32|ws2_32|dbghelp|mscms|d2d1|msimg32|oleacc|uiautomationcore|dxcore|bcryptprimitives|wevtapi|hid|xinput1_4|cfgmgr32|powrprof|propsys|rpcrt4|sspicli|wldap32|normaliz|runtimeobject|dxva2|mf|mfplat|mfreadwrite|wininet|urlmon)(\.dll)?$'
 imports_of() { llvm-readobj --coff-imports "$1" | sed -n 's/^ *Name: \(.*\.[dD][lL][lL]\)$/\1/p'; }
 find_dll() { local d; for d in "${SEARCH[@]}"; do
   local f; f=$(find "$d" -maxdepth 1 -iname "$1" | head -n1); [ -n "$f" ] && { echo "$f"; return 0; }; done; return 1; }

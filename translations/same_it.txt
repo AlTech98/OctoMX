@@ -173,3 +173,5 @@ VDSL
 %n handshake
 %n ok
 (%n complete)
+# [ask-612] "name" in "folder": the same word in this language
+%1 in %2

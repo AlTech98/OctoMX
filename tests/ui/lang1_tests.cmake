@@ -55,6 +55,15 @@ foreach(scale 100 125 150)
         ENVIRONMENT "LC_ALL=C.UTF-8;MX_DEMO_FROZEN=1;MX_PORT_MAPPING=0;MX_OVERLAY_DISCOVERY=0;MX_OS_ROOT=${CMAKE_BINARY_DIR}/os-root"
         TIMEOUT 300)
 endforeach()
+# [small-612] the same in English, the program's own words: a text that the translations shortened can still be
+# cut in English (and on the Mac, where the English is the first language seen)
+foreach(scale 100 125 150)
+    add_test(NAME ui_langfit_en_${scale} COMMAND mx_langfit --lang en --scale ${scale} --strict
+             --known ${CMAKE_CURRENT_SOURCE_DIR}/langfit-known.txt)
+    set_tests_properties(ui_langfit_en_${scale} PROPERTIES
+        ENVIRONMENT "LC_ALL=C.UTF-8;MX_DEMO_FROZEN=1;MX_PORT_MAPPING=0;MX_OVERLAY_DISCOVERY=0;MX_OS_ROOT=${CMAKE_BINARY_DIR}/os-root"
+        TIMEOUT 300)
+endforeach()
 # the pseudo-language (texts 40 % longer, accents, brackets): a report, not a failure (what is left is listed
 # in docs/status/lang-1.md); untranslated texts fail it
 # [lang-1, iss-13] a translation is data too: every translation replaced by markup that names a picture, a link and

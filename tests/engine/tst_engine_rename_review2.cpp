@@ -954,6 +954,7 @@ void TstEngineRenameReview2::torrentSeedsWhatIsThere()
     struct Down { Env &x; ~Down() { x.engineDown(true); } } down{env};
     DownloadRequest r;
     r.uri = env.root + QStringLiteral("/G.torrent");
+    r.ifExists = int(IfExists::UseMine);   // [ask-612] to seed what is there (a new name is the default; the window asks)
     const QString id = env.engine->download(r);
     QVERIFY2(env.waitDone(id, 60000), qPrintable(env.info(id).statusText));
     QTest::qWait(2000);

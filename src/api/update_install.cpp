@@ -34,8 +34,13 @@
 #include <cerrno>
 #include <cstdio>
 #include <cstring>
+#include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#if defined(__linux__)
+#include <linux/stat.h>
+#include <sys/syscall.h>
+#endif
 #endif
 
 namespace mx::upd {
@@ -957,30 +962,149 @@ bool checkStagedTree(const QString &stageDir, const QString &version, const QStr
 // ======================================================================================== [del-611] the update's folders
 namespace {
 constexpr const char *kMadeName = ".update-made";   // the folders the update made in the program folder, one a line
+// [small-612] the first line of .update-made since 6.12: every line after it is "<name> <identity>", the identity of the
+// folder the update made (dirIdentity). A line without one (cut short) names nothing. Without this line: the names
+// only, one a line (6.11)
+const QByteArray kMadeHeader = QByteArrayLiteral("octomx-update-made 2");
 
-QStringList madeDirs(const QString &prog)
+struct Made {
+    QString name;
+    QByteArray id;   // empty: noted by 6.11, the name only
+};
+
+// [small-612] what makes a folder this folder and no other one of the same name: its drive, its inode (file ID) and its
+// birth time, as text; empty when there is none (nothing there, a link, a junction, not a folder)
+#ifdef MX_UPDATE_TEST_HOOKS
+bool g_noDirBirth = false;   // [own2-612] tests: a file system without birth times (setTestNoDirBirthTimes)
+#endif
+
+QByteArray dirIdentity(const QString &path)
+{
+#ifdef Q_OS_WIN
+    QString p = QDir::toNativeSeparators(QDir::cleanPath(QFileInfo(path).absoluteFilePath()));
+    if (!p.startsWith(QLatin1String("\\\\"))) p.prepend(QLatin1String("\\\\?\\"));
+    HANDLE h = CreateFileW(reinterpret_cast<LPCWSTR>(p.utf16()), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                           nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return {};
+    QByteArray out;
+    BY_HANDLE_FILE_INFORMATION bi;
+    if (GetFileInformationByHandle(h, &bi) && (bi.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && !(bi.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)) {
+        quint64 volume = bi.dwVolumeSerialNumber;
+        QByteArray id = QByteArray::number((quint64(bi.nFileIndexHigh) << 32) | bi.nFileIndexLow, 16);
+        FILE_ID_INFO idInfo;
+        if (GetFileInformationByHandleEx(h, FileIdInfo, &idInfo, sizeof idInfo)) {
+            volume = idInfo.VolumeSerialNumber;
+            id = QByteArray(reinterpret_cast<const char *>(&idInfo.FileId), int(sizeof idInfo.FileId)).toHex();
+        }
+        quint64 birth = (quint64(bi.ftCreationTime.dwHighDateTime) << 32) | bi.ftCreationTime.dwLowDateTime;
+        // as mx/file_identity.h: NTFS and ReFS never give an ID to a second folder, so the creation time is not part of
+        // it there (wine gives the change time of the inode as the creation time: a file written in the folder moved it)
+        wchar_t fs[MAX_PATH + 1] = {};
+        if (GetVolumeInformationByHandleW(h, nullptr, 0, nullptr, nullptr, nullptr, fs, MAX_PATH + 1)) {
+            const QString name = QString::fromWCharArray(fs);
+            if (name.compare(QLatin1String("NTFS"), Qt::CaseInsensitive) == 0 || name.compare(QLatin1String("ReFS"), Qt::CaseInsensitive) == 0) birth = 0;
+        }
+        out = QByteArray::number(volume, 16) + ':' + id + ':' + QByteArray::number(birth, 16);
+    }
+    CloseHandle(h);
+    return out;
+#else
+    const QByteArray native = QFile::encodeName(path);
+    struct stat s {};
+    if (::lstat(native.constData(), &s) != 0 || !S_ISDIR(s.st_mode)) return {};
+    qint64 birth = 0;
+#if defined(Q_OS_MACOS) || defined(Q_OS_DARWIN)
+    birth = qint64(s.st_birthtimespec.tv_sec) * 1000000000LL + s.st_birthtimespec.tv_nsec;
+#elif defined(__linux__) && defined(SYS_statx) && defined(STATX_BTIME)
+    struct statx sx {};
+    if (::syscall(SYS_statx, AT_FDCWD, native.constData(), AT_SYMLINK_NOFOLLOW, STATX_BTIME | STATX_INO, &sx) == 0 && (sx.stx_mask & STATX_BTIME)
+        && quint64(sx.stx_ino) == quint64(s.st_ino))
+        birth = qint64(sx.stx_btime.tv_sec) * 1000000000LL + sx.stx_btime.tv_nsec;
+#endif
+#ifdef MX_UPDATE_TEST_HOOKS
+    if (g_noDirBirth) birth = 0;
+#endif
+    return QByteArray::number(quint64(s.st_dev), 16) + ':' + QByteArray::number(quint64(s.st_ino), 16) + ':' + QByteArray::number(birth, 16);
+#endif
+}
+
+QList<Made> readMade(const QString &prog)
 {
     QFile f(QDir(prog).filePath(QString::fromLatin1(kMadeName)));
     if (!f.open(QIODevice::ReadOnly) || f.size() > 64 * 1024) return {};
-    QStringList out;
-    for (const QByteArray &l : f.readAll().split('\n'))
-        if (!l.trimmed().isEmpty()) out << QString::fromUtf8(l.trimmed());
+    const QList<QByteArray> lines = f.readAll().split('\n');
+    const bool withIds = !lines.isEmpty() && lines.first().trimmed() == kMadeHeader;
+    QList<Made> out;
+    for (qsizetype i = withIds ? 1 : 0; i < lines.size(); ++i) {
+        const QByteArray l = lines.at(i).trimmed();
+        if (l.isEmpty()) continue;
+        if (!withIds) {
+            out << Made{QString::fromUtf8(l), {}};
+            continue;
+        }
+        const qsizetype sp = l.indexOf(' ');   // (a folder name of the update's has no space)
+        if (sp > 0 && sp + 1 < l.size()) out << Made{QString::fromUtf8(l.left(sp)), l.mid(sp + 1)};
+    }
     return out;
 }
 
-void writeMade(const QString &prog, QStringList dirs)
+// [small-612] always with the identities: a name noted by 6.11 takes the identity of the folder there now (the one 6.11
+// made, as far as anything tells), or goes when there is none
+void writeMade(const QString &prog, const QList<Made> &dirs)
 {
-    dirs.removeDuplicates();
     const QString path = QDir(prog).filePath(QString::fromLatin1(kMadeName));
-    if (dirs.isEmpty()) {
+    QByteArray t;
+    QSet<QString> seen;
+    for (const Made &m : dirs) {
+        if (seen.contains(m.name)) continue;
+        const QByteArray id = m.id.isEmpty() ? dirIdentity(QDir(prog).filePath(m.name)) : m.id;
+        if (id.isEmpty()) continue;
+        seen.insert(m.name);
+        t += m.name.toUtf8() + ' ' + id + '\n';
+    }
+    if (t.isEmpty()) {
         QFile::remove(path);
         return;
     }
     QSaveFile f(path);
     if (f.open(QIODevice::WriteOnly)) {
-        f.write(dirs.join(QLatin1Char('\n')).toUtf8() + '\n');
+        f.write(kMadeHeader + '\n' + t);
         f.commit();
     }
+}
+
+void forgetMade(const QString &prog, const QString &name)
+{
+    QList<Made> dirs = readMade(prog);
+    const qsizetype before = dirs.size();
+    dirs.removeIf([&](const Made &m) { return m.name == name; });
+    if (dirs.size() != before) writeMade(prog, dirs);
+}
+
+// [own2-612] F4: an identity tells this folder from any later one only with a birth time (Linux, macOS) or on NTFS and
+// ReFS, whose IDs are never given to a second folder (dirIdentity leaves the creation time out there). Without a birth time
+// (ext4 made without one, ext3, NFS) the inode number of a folder deleted goes to the next one made: the identity proves
+// nothing, only the folder's content by its manifest (provablyUpdates)
+bool identityProves(const QByteArray &id)
+{
+#ifdef Q_OS_WIN
+    return !id.isEmpty();
+#else
+    const QList<QByteArray> parts = id.split(':');
+    return parts.size() == 3 && !parts.at(2).isEmpty() && parts.at(2) != "0";
+#endif
+}
+
+// [small-612] the folder of that name is the one the update made: noted with the identity it has now (6.11: by the name).
+// [own2-612] proving: and that identity tells it from any other folder (identityProves); false: noted is enough (the
+// update's own check right after it made the folder)
+bool madeHere(const QString &prog, const QString &name, bool proving = true)
+{
+    const QByteArray now = dirIdentity(QDir(prog).filePath(name));
+    if (now.isEmpty()) return false;
+    for (const Made &m : readMade(prog))
+        if (m.name == name && (m.id.isEmpty() || (m.id == now && (!proving || identityProves(now))))) return true;
+    return false;
 }
 
 // .new-<version> or .old-<version>, a version as OctoMX writes it
@@ -989,20 +1113,67 @@ bool updateDirName(const QString &name)
     static const QRegularExpression re(QStringLiteral("^\\.(new|old)-[0-9]+(\\.[0-9]+){0,3}([.+-][0-9A-Za-z.+-]{1,40})?$"));
     return re.match(name).hasMatch();
 }
+
+// [del-611] a folder of the update's, deleted by the safe walk (mx/trash.h): what a link, a junction or a mount in it
+// leads to is never entered. The caller knows it is the update's (the journal names it, or provablyUpdates). true: gone
+bool removeOwnDir(const QString &programDir, const QString &name)
+{
+    const QString path = QDir(programDir).filePath(name);
+    const QFileInfo fi(path);
+    if (!fi.exists() && !fi.isSymLink()) {
+        forgetMade(programDir, name);
+        return true;
+    }
+    trash::TreeOutcome o = trash::removeTree(path, {}, true, true);
+    const auto gone = [&] { return o.topRemoved || (!QFileInfo::exists(path) && !QFileInfo(path).isSymLink()); };
+    if (!gone()) {
+        // [small-612] R1: a link to a folder or a junction in it (6.10 removed it, 6.11 kept it and with it the folder, and
+        // a folder of the old version that stays blocked the next update): the link itself goes, never what it leads to,
+        // while the folder it is in still lies below this one
+        const QString canonTop = QFileInfo(path).canonicalFilePath();
+        int links = 0;
+        for (const trash::TreeEntry &e : trash::listTree(path).entries) {
+            if (!e.link || !e.foreign) continue;
+            const QString at = path + QLatin1Char('/') + e.rel;
+            const QString parent = QFileInfo(QFileInfo(at).absolutePath()).canonicalFilePath();
+            if (canonTop.isEmpty() || (parent != canonTop && !parent.startsWith(canonTop + QLatin1Char('/')))) continue;
+            trash::Expect x;
+            x.link = true;
+            if (trash::removeFile(at, &x) == trash::Outcome::Removed) ++links;
+        }
+        if (links) {
+            qInfo("octomx: update: %d links in %s removed (what they lead to stays)", links, qUtf8Printable(mx::userText(QDir::toNativeSeparators(path))));
+            o = trash::removeTree(path, {}, true, true);
+        }
+    }
+    if (gone()) {
+        forgetMade(programDir, name);
+        return true;
+    }
+    qWarning("octomx: update: %s stays: %d entries in it were not deleted (a link, a junction, a mount or a file in use)%s%s",
+             qUtf8Printable(mx::userText(QDir::toNativeSeparators(path))), o.kept, o.errors.isEmpty() ? "" : ": ",
+             qUtf8Printable(mx::userText(o.errors.join(QStringLiteral("; ")))));
+    return false;
+}
 } // namespace
 
+// [small-612] noted with the identity of the folder that is there now (nothing is noted when there is none): a folder of
+// the user's that takes the name later is not taken for it
 void noteUpdateDir(const QString &programDir, const QString &dir)
 {
     const QString name = dir.section(QLatin1Char('/'), 0, 0);
     if (!updateDirName(name)) return;
-    QStringList dirs = madeDirs(programDir);
-    if (dirs.contains(name)) return;
-    writeMade(programDir, dirs << name);
+    const QByteArray id = dirIdentity(QDir(programDir).filePath(name));
+    if (id.isEmpty()) return;
+    QList<Made> dirs = readMade(programDir);
+    for (const Made &m : std::as_const(dirs))
+        if (m.name == name && m.id == id) return;
+    dirs.removeIf([&](const Made &m) { return m.name == name; });
+    writeMade(programDir, dirs << Made{name, id});
 }
 
-// [del-611] a folder of the update's in the program folder, deleted by the safe walk (mx/trash.h): a link, a junction or a
-// mount in it is never followed (QDir::removeRecursively() empties what a junction leads to on Windows) and stays, and
-// so does the folder then (named in the log). true: it is gone
+// [del-611] a folder of the update's in the program folder, deleted by the safe walk. [small-612] Only one that is
+// provably the update's (provablyUpdates): any other stays, named in the log
 bool removeUpdateDir(const QString &programDir, const QString &dir)
 {
     const QString name = dir.section(QLatin1Char('/'), 0, 0);
@@ -1012,21 +1183,32 @@ bool removeUpdateDir(const QString &programDir, const QString &dir)
     }
     const QString path = QDir(programDir).filePath(name);
     const QFileInfo fi(path);
-    if (!fi.exists() && !fi.isSymLink()) {
-        QStringList dirs = madeDirs(programDir);
-        if (dirs.removeAll(name)) writeMade(programDir, dirs);
-        return true;
+    QString why;
+    if ((fi.exists() || fi.isSymLink()) && !provablyUpdates(programDir, name, &why)) {
+        qInfo("octomx: update: %s stays: %s", qUtf8Printable(mx::userText(QDir::toNativeSeparators(path))), qUtf8Printable(why));
+        return false;
     }
-    const trash::TreeOutcome o = trash::removeTree(path, {}, true, true);
-    if (o.topRemoved || (!QFileInfo::exists(path) && !QFileInfo(path).isSymLink())) {
-        QStringList dirs = madeDirs(programDir);
-        if (dirs.removeAll(name)) writeMade(programDir, dirs);
-        return true;
+    return removeOwnDir(programDir, name);
+}
+
+// [small-612] a new folder of the update's: <name>, or when a folder that is not provably the update's (or not all of
+// it could be deleted) has that name, <name>-2 ... <name>-9; made, then noted with its identity. Empty: none
+QString makeUpdateDir(const QString &programDir, const QString &name, QString *error)
+{
+    if (updateDirName(name)) {
+        for (int i = 1; i <= 9; ++i) {
+            const QString n = i == 1 ? name : name + QLatin1Char('-') + QString::number(i);
+            const QFileInfo fi(QDir(programDir).filePath(n));
+            if ((fi.exists() || fi.isSymLink()) && !removeUpdateDir(programDir, n)) continue;
+            if (!QDir().mkpath(programDir) || !QDir(programDir).mkdir(n)) continue;   // (made by another meanwhile)
+            noteUpdateDir(programDir, n);
+            if (madeHere(programDir, n, false)) return n;
+            trash::removeEmptyDir(QDir(programDir).filePath(n));   // not noted: it would stay for good
+            break;
+        }
     }
-    qWarning("octomx: update: %s stays: %d entries in it were not deleted (a link, a junction, a mount or a file in use)%s%s",
-             qUtf8Printable(mx::userText(QDir::toNativeSeparators(path))), o.kept, o.errors.isEmpty() ? "" : ": ",
-             qUtf8Printable(mx::userText(o.errors.join(QStringLiteral("; ")))));
-    return false;
+    if (error) *error = MX_TR("no folder for the update can be made in %1").arg(QDir::toNativeSeparators(programDir));
+    return {};
 }
 
 // [del-611] a folder named like the update's that the update provably made: noted in .update-made when it was made, or
@@ -1042,7 +1224,7 @@ bool provablyUpdates(const QString &programDir, const QString &name, QString *wh
     const QString dir = QDir(programDir).filePath(name);
     const QFileInfo fi(dir);
     if (fi.isSymLink() || fi.isJunction() || !fi.isDir()) return no("it is a link or a junction, not a folder of the update's");
-    if (madeDirs(programDir).contains(name)) return true;
+    if (madeHere(programDir, name)) return true;   // [small-612] noted, and still the folder it was
     const trash::TreeListing l = trash::listTree(dir);
     if (!l.ok) return no("it cannot be read as a folder of its own");
     QString prefix;
@@ -1064,6 +1246,10 @@ bool provablyUpdates(const QString &programDir, const QString &name, QString *wh
     }
     return true;
 }
+
+#ifdef MX_UPDATE_TEST_HOOKS
+void setTestNoDirBirthTimes(bool on) { g_noDirBirth = on; }   // [own2-612]
+#endif
 
 // ======================================================================================== swap
 
@@ -1153,6 +1339,8 @@ struct Journal {
     QString old;     // relative to the program dir
     QStringList oldFiles, newFiles;
     QStringList kept;   // [upd-2] legacy starter files the swap keeps in place (never moved, only recorded)
+    bool summed = false;   // [own2-612] F3: read with its checksum line (6.12 on); without it (6.11, or edited) its folders
+                           // are deleted only where provablyUpdates says they are the update's
 };
 
 bool writeJournal(const QString &programDir, const Journal &j, QString *error)
@@ -1172,6 +1360,9 @@ bool writeJournal(const QString &programDir, const Journal &j, QString *error)
         t += "n " + p.toUtf8() + '\n';
     for (const QString &p : j.kept)   // [upd-2] ignored by earlier versions and by this code's swap and roll-back
         t += "k " + p.toUtf8() + '\n';
+    // [small-612] U1: the checksum of all above, the last line (earlier versions ignore it): a journal changed since names
+    // no file and no folder to move or delete
+    t += "sum " + QCryptographicHash::hash(t, QCryptographicHash::Sha256).toHex() + '\n';
     f.write(t);
     if (!f.commit()) {
         if (error)
@@ -1186,9 +1377,21 @@ bool loadJournal(const QString &programDir, Journal *j)
     QFile f(QDir(programDir).filePath(QString::fromLatin1(kJournalName)));
     if (!f.open(QIODevice::ReadOnly) || f.size() > 8 * 1024 * 1024)
         return false;
-    const QList<QByteArray> lines = f.readAll().split('\n');
+    const QByteArray all = f.readAll();
+    QList<QByteArray> lines = all.split('\n');
     if (lines.isEmpty() || lines.first().trimmed() != kJournalHeader)
         return false;
+    // [small-612] U1: a journal written since 6.12 ends with "sum <SHA-256 of all before it>"; any change (a line added, an
+    // "o" line naming a file of the user's, another "old" folder) and it is not read. Without that line: an earlier
+    // version's journal, read as before
+    const qsizetype sumAt = all.lastIndexOf("\nsum ");
+    if (sumAt >= 0) {
+        const QByteArray tail = all.mid(sumAt + 5);
+        if (tail != QCryptographicHash::hash(all.left(sumAt + 1), QCryptographicHash::Sha256).toHex() + '\n')
+            return false;
+        lines = all.left(sumAt + 1).split('\n');
+        j->summed = true;
+    }
     auto okPath = [](const QString &p) { return p == QLatin1String(kManifestName) || isSafeManifestPath(p); };
     auto okDir = [](const QString &p, const char *prefix) {
         return p.startsWith(QLatin1String(prefix)) && !p.contains(QLatin1String("..")) && !p.startsWith(QLatin1Char('/')) &&
@@ -1352,11 +1555,53 @@ Swapper makeSwapper(const QString &prog, const Journal &j, int crashAfter)
     return s;
 }
 
+// [own2-612] F3: the folder holds nothing but what the journal says the swap put there: its old folder only files of its
+// "o" lines, its staging folder only the package folder with files of its "n" lines (empty folders: any), no link,
+// junction or mount (what 4.5 to 6.11 left after a swap, also without a note in .update-made)
+bool journalHolds(const QString &prog, const Journal &j, const QString &name)
+{
+    const QString dir = QDir(prog).filePath(name);
+    const QFileInfo fi(dir);
+    if (!updateDirName(name) || fi.isSymLink() || fi.isJunction() || !fi.isDir()) return false;
+    const trash::TreeListing l = trash::listTree(dir);
+    if (!l.ok) return false;
+    const bool old = name == j.old;
+    QString prefix;
+    if (!old) {
+        prefix = j.stage.section(QLatin1Char('/'), 1);
+        if (!prefix.isEmpty()) prefix += QLatin1Char('/');
+    }
+    const QSet<QString> listed = old ? QSet<QString>(j.oldFiles.cbegin(), j.oldFiles.cend()) : QSet<QString>(j.newFiles.cbegin(), j.newFiles.cend());
+    for (const trash::TreeEntry &e : l.entries) {
+        if (e.link || e.foreign || e.special) return false;
+        if (e.dir) continue;
+        if (!e.rel.startsWith(prefix) || !listed.contains(e.rel.mid(prefix.size()))) return false;
+    }
+    return true;
+}
+
+// [small-612] the journal names the folders: they are the update's (a journal written since 6.12 carries its checksum).
+// [own2-612] F3: one without the checksum (6.11 and older, or edited) names them, nothing proves it: each goes only where
+// provablyUpdates says it is the update's (6.11 noted both by name in .update-made) or it holds nothing but what the
+// journal moved there (journalHolds); any other stays, named in the log
+void removeJournalDir(const QString &prog, const Journal &j, const QString &dir)
+{
+    const QString name = dir.section(QLatin1Char('/'), 0, 0);
+    const QFileInfo fi(QDir(prog).filePath(name));
+    QString why;
+    if (j.summed || (!fi.exists() && !fi.isSymLink()) || journalHolds(prog, j, name) || provablyUpdates(prog, name, &why)) {
+        removeOwnDir(prog, name);
+        return;
+    }
+    qInfo("octomx: update: %s stays: an update journal without its checksum names it, and %s",
+              qUtf8Printable(mx::userText(QDir::toNativeSeparators(QDir(prog).filePath(name)))), qUtf8Printable(why));
+}
+
 void cleanupAfter(const QString &prog, const Journal &j)
 {
-    removeUpdateDir(prog, j.old);
+    removeJournalDir(prog, j, j.old);
     // the staging folder (.new-<version>), not only the package folder inside it
-    removeUpdateDir(prog, j.stage.section(QLatin1Char('/'), 0, 0));
+    removeJournalDir(prog, j, j.stage.section(QLatin1Char('/'), 0, 0));
 }
 
 } // namespace
@@ -1419,11 +1664,13 @@ bool swapInstall(const SwapPlan &plan, QString *error, int crashAfterOps)
     }
     if (exists(QDir(prog).filePath(QString::fromLatin1(kJournalName))))
         return fail(MX_TR("an earlier update of this folder is not finished"));
-    const QString oldDir = QDir(prog).filePath(j.old);
-    if (exists(oldDir) && !removeUpdateDir(prog, j.old))   // [del-611] the safe walk
-        return fail(MX_TR("cannot remove the old files of an earlier update (%1)").arg(QDir::toNativeSeparators(oldDir)));
-    noteUpdateDir(prog, j.old);   // [del-611] the update's own folder from now on
     QString why;
+    // [small-612] made here and noted with its identity. A folder of that name left by an earlier update goes (the safe
+    // walk); one that is not provably the update's stays, and the old files go to the next free name (6.11: the update
+    // stopped here for good when the folder could not be deleted)
+    j.old = makeUpdateDir(prog, j.old, &why);
+    if (j.old.isEmpty())
+        return fail(why);
     if (!keptEntries.isEmpty()) {
         // the new MANIFEST.txt (still staged) goes on listing the kept starter files: "what the installed
         // package owns" stays true for the next update and for --verify-manifest
@@ -1461,7 +1708,7 @@ bool swapInstall(const SwapPlan &plan, QString *error, int crashAfterOps)
         s.crashAfter = -1;
         if (s.backward()) {
             QFile::remove(QDir(prog).filePath(QString::fromLatin1(kJournalName)));
-            removeUpdateDir(prog, j.old);
+            removeOwnDir(prog, j.old);
             return fail(MX_TR("%1; the update was undone, the installed version is unchanged").arg(programText(first)));
         }
         return fail(MX_TR("%1; undoing it failed too (%2): OctoMX finishes or undoes it at the next start").arg(programText(first), programText(s.error)));
@@ -1510,7 +1757,7 @@ Recovery recoverInstall(const QString &programDir, int crashAfterOps)
                 r.what = Recovery::Busy;
                 return r;
             }
-            removeUpdateDir(prog, d);
+            removeOwnDir(prog, d);
             any = true;
         }
         r.what = any ? Recovery::Cleaned : Recovery::Nothing;
@@ -1556,9 +1803,9 @@ Recovery recoverInstall(const QString &programDir, int crashAfterOps)
     s.error.clear();
     if (s.backward()) {
         r.moved = s.ops;
-        removeUpdateDir(prog, j.old);
+        removeJournalDir(prog, j, j.old);   // [own2-612] F3
         QFile::remove(journalPath);
-        removeUpdateDir(prog, j.stage.section(QLatin1Char('/'), 0, 0));
+        removeJournalDir(prog, j, j.stage.section(QLatin1Char('/'), 0, 0));
         r.what = Recovery::RolledBack;
         r.error = why;
         return r;

@@ -31,6 +31,7 @@
 
 #include <QtCore/QProcess>
 #include <QtCore/QElapsedTimer>
+#include <QtCore/QCborValue>
 
 #include <libtorrent/bencode.hpp>
 #include <libtorrent/create_torrent.hpp>
@@ -187,10 +188,11 @@ int childRemove(const QString &mode)
     qunsetenv("REV2_SLOW_COPY_MS");
     int failed = 0;
     CHILD_CHECK(gone, "the row did not go");
-    QTest::qWaitFor([&] { return !e->be->torrents().contains(tid) || e->be->snapshot(tid).noRow; }, 30000);
+    CHILD_CHECK(QTest::qWaitFor([&] { return !e->be->torrents().contains(tid) || e->be->snapshot(tid).noRow; }, 60000),   // [small-612] was not looked at
+                "the torrent neither left the session nor went on without its row");
     QTest::qWait(3000);   // a delete runs when the torrent has left
     env.library->rescan();
-    QTest::qWaitFor([&] { return !env.library->isScanning(); }, 30000);
+    CHILD_CHECK(QTest::qWaitFor([&] { return !env.library->isScanning(); }, 30000), "the library's scan did not end");
     env.library->waitIdle(30000);
     QTest::qWait(2000);
     const QString o1 = env.root + QStringLiteral("/incoming/Pack/one.bin"), o2 = env.root + QStringLiteral("/incoming/Pack/two.bin");
@@ -278,6 +280,8 @@ private slots:
         // and Remove is the way out when the drive never comes back (the copies of the move stay, withheld)
         QTest::newRow("old drive away, paused by the user before") << away << false << false << QString() << QStringLiteral("pausedBefore");
         QTest::newRow("old drive away, paused by the user while it waits") << away << false << false << QString() << QStringLiteral("pausedDuring");
+        // [net-612] paused by the program before (with its reason): not the user's Pause, paused for that reason after the wait
+        QTest::newRow("old drive away, paused by the program before") << away << false << false << QString() << QStringLiteral("programPausedBefore");
         QTest::newRow("old drive away, Change Destination while it waits") << away << false << false << QString() << QStringLiteral("changeDest");
         QTest::newRow("old drive away, removed while it waits, kept") << away << false << false << QString() << QStringLiteral("removeKeep");
         QTest::newRow("old drive away, removed while it waits, deleted") << away << false << false << QString() << QStringLiteral("removeDelete");
@@ -343,6 +347,17 @@ private slots:
         LibraryDao(env.db.get()).addFolder(env.root + QStringLiteral("/otherdrive"), true);
         const QString id = QString::fromUtf8(readFile(env.root + QStringLiteral("/ids.txt")));
         const QString tid = idOf(readFile(env.root + QStringLiteral("/C.torrent")));
+        if (during == QLatin1String("programPausedBefore")) {   // the program had paused it with its reason before the stop
+            DownloadsDao dao(env.db.get());
+            DownloadRecord r;
+            QVERIFY(dao.get(id, &r));
+            r.state = int(TransferState::Paused);
+            r.errorText = ShownText::untyped(QStringLiteral("Disk full"));
+            QVariantMap m = QCborValue::fromCbor(r.engineState).toVariant().toMap();
+            m.insert(QStringLiteral("errorPaused"), true);
+            r.engineState = QCborValue::fromVariant(m).toCbor();
+            QVERIFY(dao.upsert(r));
+        }
         auto e = std::make_unique<BtNode>(env.root + QStringLiteral("/nodeE"));
         QVERIFY(e->startWithin(60000));
         env.engineUp(e->be, e->plugin.get());
@@ -362,7 +377,7 @@ private slots:
         qInfo() << "after the start: backend folder" << sn.savePath << "finished" << sn.finished << "done" << sn.totalDone << "of" << sn.totalSize
                 << "check ppm" << sn.checkPpm << "row state" << int(t.state) << t.statusText << "row path" << t.savePath;
         env.library->rescan();
-        QTest::qWaitFor([&] { return !env.library->isScanning(); }, 30000);
+        QVERIFY2(QTest::qWaitFor([&] { return !env.library->isScanning(); }, 30000), "the library's scan did not end");   // [small-612]
         QTest::qWait(5000);
         env.library->waitIdle(30000);
         qInfo() << "files now: old" << sizes(oldTop) << "new" << sizes(newTop);
@@ -395,7 +410,7 @@ private slots:
             removedGone = QTest::qWaitFor([&] { return env.engine->transfer(id).id.isEmpty(); }, 60000);
             QTest::qWait(3000);
             env.library->rescan();
-            QTest::qWaitFor([&] { return !env.library->isScanning(); }, 30000);
+            QVERIFY2(QTest::qWaitFor([&] { return !env.library->isScanning(); }, 30000), "the library's scan did not end");   // [small-612]
             QTest::qWait(3000);
             env.library->waitIdle(30000);
             for (const SharedFile &f : env.library->sharedFiles())
@@ -453,6 +468,16 @@ private slots:
                     QVERIFY2(!ranByItself, "a row the user paused started by itself when the wait ended");
                     QCOMPARE(int(tp.state), int(TransferState::Paused));
                     QVERIFY2(tp.errorText.isEmpty(), "the reason of the wait stays on the row");
+                    env.engine->resume(id);
+                }
+                if (during == QLatin1String("programPausedBefore")) {   // the program's Pause holds, with its reason again
+                    const bool ranByItself = env.waitDone(id, 20000);
+                    const TransferInfo tp = env.info(id);
+                    qInfo() << "the drive back, paused by the program before: completed" << ranByItself << "state" << int(tp.state)
+                            << tp.statusText << "error" << tp.errorText << "(while it waited:" << errorWhileWaiting << ")";
+                    QVERIFY2(!ranByItself, "a row the program had paused started by itself when the wait ended");
+                    QCOMPARE(int(tp.state), int(TransferState::Paused));
+                    QCOMPARE(QString(tp.errorText), QStringLiteral("Disk full"));
                     env.engine->resume(id);
                 }
                 const bool doneLater = env.waitDone(id, 90000);

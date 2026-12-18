@@ -98,7 +98,7 @@ Reader::Reader(qint64 blockSize)
 
 Reader::~Reader() { close(); }
 
-bool Reader::open(const QString &path, qint64 offset)
+bool Reader::open(const QString &path, qint64 offset, qint64 end)
 {
     close();
     m_file.setFileName(path);
@@ -108,6 +108,7 @@ bool Reader::open(const QString &path, qint64 offset)
         return false;
     }
     m_pos = offset;
+    m_end = end;
     m_nextFrom = -1;
 #if defined(Q_OS_MACOS)
     fcntl(m_file.handle(), F_NOCACHE, 1);
@@ -185,9 +186,10 @@ qint64 Reader::read(char *buf)
     m_nextFrom = -1;
     m_dropFrom = m_pos;
 #endif
+    const qint64 want = m_end >= 0 ? qBound<qint64>(0, m_end - m_pos, m_block) : m_block;
     qint64 got = 0;
-    while (got < m_block) {
-        const qint64 n = m_file.read(buf + got, m_block - got);
+    while (got < want) {
+        const qint64 n = m_file.read(buf + got, want - got);
         if (n < 0) {
             m_error = m_file.errorString();
             return -1;
@@ -197,11 +199,14 @@ qint64 Reader::read(char *buf)
     }
     m_pos += got;
 #if defined(Q_OS_LINUX)
-    if (got == m_block) {   // the disk works while the caller hashes
+    if (got == m_block && (m_end < 0 || m_pos < m_end)) {   // the disk works while the caller hashes
         look(m_pos, &m_next);
         if (!m_next.empty()) {
             m_nextFrom = m_pos;
-            posix_fadvise(m_file.handle(), off_t(m_pos), off_t(m_block), POSIX_FADV_WILLNEED);
+            const qint64 ahead = m_end >= 0 ? qMin(m_block, m_end - m_pos) : m_block;
+            const qint64 page = sysconf(_SC_PAGESIZE);   // only the pages asked for are waited for in close()
+            m_next.resize(qMin(m_next.size(), size_t((ahead + page - 1) / page)));
+            posix_fadvise(m_file.handle(), off_t(m_pos), off_t(ahead), POSIX_FADV_WILLNEED);
         }
     }
 #endif

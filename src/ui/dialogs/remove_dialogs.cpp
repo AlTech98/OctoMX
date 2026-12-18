@@ -48,7 +48,9 @@ QString itemLine(const RemoveItem &it)
 {
     const DownloadDiskInfo &d = it.disk;
     QString state;
-    if (d.paths.isEmpty())
+    if (d.paths.isEmpty() && !d.kept.isEmpty())   // [own-612] on the disk, but nothing of it to delete
+        state = QObject::tr("its files stay, nothing to delete");
+    else if (d.paths.isEmpty())
         state = QObject::tr("nothing on the disk yet");
     else if (d.finished)
         state = QObject::tr("finished, %1").arg(fmt::size(d.bytes));
@@ -174,7 +176,9 @@ RemoveTexts removeTexts(const QList<RemoveItem> &items, bool counting)
         r.question = QObject::tr("Remove %1 from the download list?").arg(q(it.t.name));
         r.keepButton = QObject::tr("Remove from the list, keep the file");
         r.deleteButton = QObject::tr("Remove from the list and delete the file");
-        if (d.paths.isEmpty()) {
+        if (d.paths.isEmpty() && !d.kept.isEmpty()) {   // [own-612] never "nothing on the disk" when something is
+            r.details = QObject::tr("The files of this download that are on the disk stay in any case, so there is nothing to delete.");
+        } else if (d.paths.isEmpty()) {
             r.details = QObject::tr("Nothing of this download is on the disk yet, so there is no file to keep or delete.");
         } else if (d.finished) {
             // [del-611] the number of files and what they take on the disk; deleted permanently
@@ -215,7 +219,9 @@ RemoveTexts removeTexts(const QList<RemoveItem> &items, bool counting)
             parts << (QObject::tr("%n finished file(s)", nullptr, finished));
         if (partial)
             parts << (QObject::tr("the partial data of %n download(s)", nullptr, partial));
-        if (!r.canDelete)
+        if (!r.canDelete && !keptFiles.isEmpty())   // [own-612] as for one download
+            r.details = QObject::tr("The files of these downloads that are on the disk stay in any case, so there is nothing to delete.");
+        else if (!r.canDelete)
             r.details = QObject::tr("Nothing of these downloads is on the disk yet, so there are no files to keep or delete.");
         else
             r.details = QObject::tr("On the disk: %1 in %2.").arg(fmt::size(bytes), parts.join(QObject::tr(" and ")));

@@ -70,6 +70,8 @@ BtPlugin::BtPlugin(QObject *parent) : NetworkPlugin(parent)
     connect(&m_cfgTimer, &QTimer::timeout, this, &BtPlugin::reloadConfig);
     m_rateTimer.setInterval(200);   // [bw-2] the budget moves every 100 ms (was polled once a second)
     connect(&m_rateTimer, &QTimer::timeout, this, &BtPlugin::pollRates);
+    m_orphanTimer.setInterval(1000);   // [ask-612] names held while no download holds them
+    connect(&m_orphanTimer, &QTimer::timeout, this, &BtPlugin::checkOrphans);
 }
 
 BtPlugin::~BtPlugin()
@@ -788,6 +790,12 @@ QString BtPlugin::addParams(std::shared_ptr<lt::add_torrent_params> atp, Record 
     QString namesText;
     if (!rec.seededPath.isEmpty()) {
         rec.namesDecided = true;
+    } else if (!rec.namesDecided && gateAnswer(id, m_addingFromUrl) == 1) {
+        // [ask-612] the engine decides first (a .torrent now, a magnet link at its metadata): held from the add
+        // (Worker::holdForNames), also over a restart (Record::engineNames)
+        rec.engineNames = true;
+        m_namesGated.insert(id, false);
+        gateNoted();
     } else if (!rec.namesDecided && atp->ti && atp->ti->is_valid()) {
         const lt::file_storage &fs = atp->ti->layout();
         QMap<int, QPair<QString, qint64>> files;
@@ -894,7 +902,9 @@ void BtPlugin::fetchUrl(const QString &url, const QString &saveDir, bool paused,
             err = reply->errorString();
         } else {
             const QByteArray data = reply->readAll();
+            m_addingFromUrl = url;   // [ask-612] the download that asked for this address holds its names
             const QString id = addTorrent(QString(), data, saveDir, paused, wanted, &err);
+            m_addingFromUrl.clear();
             if (!id.isEmpty()) {
                 emit m_events->urlTorrentAdded(url, id);
                 return;
@@ -933,6 +943,9 @@ void BtPlugin::removeTorrent(const QString &id, bool deleteFiles)
     m_pausedHere.remove(id);   // [i2p-2]
     m_prioritySent.remove(id);
     m_wantedSent.remove(id);
+    m_namesGated.remove(id);   // [ask-612]
+    m_namesGiven.remove(id);
+    m_orphanSince.remove(id);
     Worker *w = m_worker;
     const bool quiet = m_moving.contains(id);   // [i2p-1] to the other session: nobody is told that it stopped
     if (afterNote)
@@ -1330,6 +1343,8 @@ bool BtPlugin::startSeed(const QString &path, QString *error, bool background)
             mx::background::Reader in(Block);
             if (!in.open(c))
                 throw std::runtime_error(in.errorString().toStdString());
+            if (gate)
+                gate->onFile(*job, c);   // [hash-612] the disk below it decides how fast too
             std::vector<lt::create_file_entry> files;
             files.emplace_back(name.toStdString(), size);
             lt::create_torrent ct(std::move(files), 0, lt::create_torrent::v1_only);
@@ -1593,10 +1608,26 @@ void BtPlugin::forgetQuietly(const QString &id)
 }
 
 void BtPlugin::wTorrentMetadata(const QString &id, const QByteArray &pieceHashes, const TorrentSnapshot &snapIn,
-                                const std::shared_ptr<const lt::torrent_info> &ti, bool decide)
+                                const std::shared_ptr<const lt::torrent_info> &ti, bool decide, bool engine)
 {
     TorrentSnapshot snap = snapIn;
     std::function<void()> decideNow;
+    if (decide && !m_namesGiven.contains(id) && (engine || m_namesGated.contains(id) || gateAnswer(id) == 1)) {
+        // [ask-612] the engine decides (decideNames): the worker holds it until then. engine: held at its add (a restart
+        // since): the engine's rows may not be read yet, the session never decides it before them (checkOrphans)
+        m_namesGated.insert(id, true);
+        gateNoted();
+        decide = false;
+    } else if (decide && m_namesGiven.contains(id)) {   // [ask-612] the engine decided before the session asked
+        const QMap<int, QString> given = m_namesGiven.take(id);
+        if (m_snap.contains(id)) {
+            m_snap[id] = snap;
+            m_namesGated.insert(id, true);
+            decideNames(id, given);
+            snap = m_snap.value(id);
+        }
+        decide = false;
+    }
     if (decide) {   // [iss-12] its names now, before it can write (the worker holds it until decideNames)
         QMap<int, QPair<QString, qint64>> files;
         for (int i = 0; i < snap.files.size(); ++i) {

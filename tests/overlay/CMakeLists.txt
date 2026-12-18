@@ -24,6 +24,14 @@ function(mx_overlay_test name)
 endfunction()
 
 mx_overlay_test(tst_rats_node)
+target_link_libraries(tst_rats_node PRIVATE rats)   # [net-612] a row speaks librats's gossip itself
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    # [small-612] the rows about every interface: MX_LOOPBACK_ONLY=1 (every other test) keeps a node to the loopback.
+    # They skip themselves where any other network is up (run ctest in a private network namespace: unshare -rn)
+    add_test(NAME overlay_tst_rats_node_every_interface COMMAND tst_rats_node dhtKeepsToTheAddress dialsKeepToTheFamily)
+    set_tests_properties(overlay_tst_rats_node_every_interface PROPERTIES TIMEOUT 300 LABELS overlay
+                         ENVIRONMENT "QT_QPA_PLATFORM=offscreen;MX_LOOPBACK_ONLY=0")
+endif()
 mx_overlay_test(tst_overlay_chat)
 mx_overlay_test(tst_overlay_users)
 mx_overlay_test(tst_overlay_search)

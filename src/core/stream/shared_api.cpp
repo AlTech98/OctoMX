@@ -14,6 +14,7 @@
 #include "core/stream/stream_service.h"
 
 #include "core/library.h"
+#include "core/publish_view.h"
 #include "mx/log_text.h"
 #include "mx/publish_info.h"
 
@@ -21,6 +22,7 @@
 #include <QtCore/QFileInfo>
 #include <QtCore/QJsonArray>
 #include <QtCore/QJsonDocument>
+#include <QtCore/QPointer>
 #include <QtCore/QUrlQuery>
 
 namespace mx::stream {
@@ -46,6 +48,9 @@ QJsonValue timeJson(const QDateTime &t)
 {
     return t.isValid() ? QJsonValue(t.toUTC().toString(Qt::ISODate)) : QJsonValue(QJsonValue::Null);
 }
+
+// [small-612] how long a request for totals waits for a count it started (then it answers what there is)
+constexpr qint64 kCountWaitMs = 10000;
 
 QJsonValue countJson(qint64 n) { return n >= 0 ? QJsonValue(n) : QJsonValue(QJsonValue::Null); }
 
@@ -177,17 +182,37 @@ void StreamService::sharedCall(const HttpRequest &req, HttpResponse &resp, const
         if (!ok)
             return notShared(QStringLiteral("folder"));
     }
-    const QList<PublishTotals> totals = m_library->folderPublishInfo(folder);
-    QJsonArray nets;
-    for (const PublishTotals &t : totals)
-        nets << totalsJson(t);
-    const QDateTime at = m_library->folderPublishCountedAt(folder);
-    json(resp, 200, QJsonObject{{QStringLiteral("folder"), folder.isEmpty() ? QJsonValue(QJsonValue::Null) : QJsonValue(folder)},
-                                {QStringLiteral("ready"), at.isValid()},
-                                {QStringLiteral("countedAt"), timeJson(at)},
-                                // [net-611] switched off for the folder (and so for what is below it, unless chosen there)
-                                {QStringLiteral("networksOff"), netsOffJson(folder.isEmpty() ? 0 : m_library->netsOffAt(folder))},
-                                {QStringLiteral("networks"), nets}});
+    // [small-612] a count older than PublishView::kFreshMs (or none yet): folderPublishInfo() starts a new one and gives
+    // the last; the answer waits for the new count (a few steps of the event loop; at most kCountWaitMs, then what there
+    // is). Before, the first request after a quiet while answered the old count and only the next one the new
+    const QDateTime before = m_library->folderPublishCountedAt(folder);
+    const bool stale = !before.isValid() || before.msecsTo(QDateTime::currentDateTimeUtc()) > PublishView::kFreshMs;
+    (void)m_library->folderPublishInfo(folder);
+    QPointer<StreamService> self(this);
+    const qint64 since = m_clock.elapsed();
+    auto fill = [self, folder, before, stale, since](HttpResponse &x) -> bool {
+        if (!self || !self->m_library) {
+            error(x, 503, QStringLiteral("closed"), QStringLiteral("OctoMX is closing."));
+            return true;
+        }
+        Library *lib = self->m_library;
+        const QDateTime at = lib->folderPublishCountedAt(folder);
+        if (stale && (!at.isValid() || at == before) && self->m_clock.elapsed() - since < kCountWaitMs)
+            return false;
+        const QList<PublishTotals> totals = lib->folderPublishInfo(folder);
+        QJsonArray nets;
+        for (const PublishTotals &t : totals)
+            nets << totalsJson(t);
+        json(x, 200, QJsonObject{{QStringLiteral("folder"), folder.isEmpty() ? QJsonValue(QJsonValue::Null) : QJsonValue(folder)},
+                                 {QStringLiteral("ready"), at.isValid()},
+                                 {QStringLiteral("countedAt"), timeJson(at)},
+                                 // [net-611] switched off for the folder (and so for what is below it, unless chosen there)
+                                 {QStringLiteral("networksOff"), netsOffJson(folder.isEmpty() ? 0 : lib->netsOffAt(folder))},
+                                 {QStringLiteral("networks"), nets}});
+        return true;
+    };
+    if (!fill(resp))
+        resp.deferred = fill;
 }
 
 } // namespace mx::stream

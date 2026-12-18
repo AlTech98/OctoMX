@@ -7,7 +7,7 @@
 //  - a delete ends the torrent and its files; a row of an unfinished torrent: as 6.10 (its torrent leaves)
 //  - the automatic clearing of completed rows takes the same path
 //  - the same torrent added again while it runs without its row: the new row has it (same folder, another folder,
-//    other files), and a restart gives no second row
+//    other files, by its magnet link [clear-612]), and a restart gives no second row
 //  - rowless.json gone, cut, full of rubbish or of a later version: the rows come back at the next start (a later
 //    version's file is kept as it is), and a second start gives no second row
 //  - at a start: a row and a note of the same torrent (the row wins), a delete that was not finished (the torrent
@@ -140,10 +140,11 @@ bool fileComplete(BtNode &n, const Swarm &s, int i)
 }
 
 // a download of the swarm's torrent into the engine of node b, files `wanted` (empty: all), finished
-QString download(Env &env, BtNode &a, BtNode &b, const Swarm &s, const QList<int> &wanted, const QString &saveDir = QString())
+QString download(Env &env, BtNode &a, BtNode &b, const Swarm &s, const QList<int> &wanted, const QString &saveDir = QString(),
+                 const QString &uri = QString())
 {
     DownloadRequest r;
-    r.uri = s.torrentFile;
+    r.uri = uri.isEmpty() ? s.torrentFile : uri;
     r.wantedFiles = wanted;
     r.saveDir = saveDir;
     const QString id = env.engine->download(r);
@@ -487,6 +488,7 @@ void TstEngineRowless::addedAgain_data()
     QTest::newRow("another folder") << QStringLiteral("folder");
     QTest::newRow("other files") << QStringLiteral("files");
     QTest::newRow("while held") << QStringLiteral("held");   // its file unshared and a restart: held out of the session
+    QTest::newRow("by magnet") << QStringLiteral("magnet");   // [clear-612] added again by its magnet link, not its .torrent file
 }
 
 // the same torrent added again while it goes on without its row: the new row has it (the note goes before the row
@@ -522,7 +524,8 @@ void TstEngineRowless::addedAgain()
     const QList<int> wanted = kind == QLatin1String("files") ? QList<int>{0} : QList<int>{1};
     const QString elsewhere = env.root + QStringLiteral("/elsewhere");
     const QString saveDir = kind == QLatin1String("folder") ? elsewhere : QString();
-    const QString again = download(env, a, *b, s, wanted, saveDir);
+    const QString magnet = kind == QLatin1String("magnet") ? QStringLiteral("magnet:?xt=urn:btih:%1&dn=%2").arg(s.id, kPack) : QString();
+    const QString again = download(env, a, *b, s, wanted, saveDir, magnet);
     QCOMPARE(env.info(again).state, TransferState::Completed);
     QVERIFY(!b->be->snapshot(s.id).noRow);
     QCOMPARE(env.engine->downloads().size(), 1);

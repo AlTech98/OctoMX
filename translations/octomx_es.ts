@@ -4274,10 +4274,6 @@
         <translation>no se puede leer el nuevo %1</translation>
     </message>
     <message>
-        <source>cannot remove the old files of an earlier update (%1)</source>
-        <translation>no se pueden quitar los archivos antiguos de una actualización anterior (%1)</translation>
-    </message>
-    <message>
         <source>cannot use %1: %2</source>
         <translation>no se puede usar %1: %2</translation>
     </message>
@@ -8281,6 +8277,34 @@
         <source>OctoMX was closed while its files were being moved, and the drive of %1 is not connected. Connect it and start OctoMX again: the move goes on then. Until then the files in %2 are not shared.</source>
         <extracomment>Transfers: why a download waits (a stop cut a Change Destination, and the drive of the folder it was moved from is not there now). %1 the folder it was moved from, %2 the folder it was moved to</extracomment>
         <translation>OctoMX se cerró mientras sus archivos se movían, y la unidad de %1 no está conectada. Conéctela y vuelva a iniciar OctoMX: entonces el traslado continúa. Hasta entonces, los archivos de %2 no se comparten.</translation>
+    </message>
+    <message>
+        <source>&quot;%1&quot; was in the folder already: the download is saved as &quot;%2&quot; beside it, and the file there stays as it is.</source>
+        <translation>&quot;%1&quot; ya estaba en la carpeta: la descarga se guarda como &quot;%2&quot; a su lado, y el archivo que había se queda como está.</translation>
+    </message>
+    <message>
+        <source>The files ticked could not be taken out of the torrent&apos;s part file (tried 3 times; Resume tries again): %1</source>
+        <translation>Los archivos marcados no se pudieron sacar del archivo parcial del torrent (3 intentos; Reanudar lo vuelve a intentar): %1</translation>
+    </message>
+    <message>
+        <source>Waiting: a file of this name is in its folder</source>
+        <translation>Esperando: hay un archivo con este nombre en su carpeta</translation>
+    </message>
+    <message>
+        <source>files of the same names are in its folder, and the names of its files were decided before it could look at them: nothing of it is written. Move those files away and resume it, or remove it</source>
+        <translation>hay archivos con los mismos nombres en su carpeta, y los nombres de sus archivos se decidieron antes de que pudiera verlos: no se escribe nada de ella. Aparta esos archivos y reanúdala, o quítala</translation>
+    </message>
+    <message>
+        <source>no folder for the update can be made in %1</source>
+        <translation>no se puede crear una carpeta para la actualización en %1</translation>
+    </message>
+    <message>
+        <source>not moved to %1: the move had not begun when OctoMX was closed, and it cannot be done now</source>
+        <translation>no se movió a %1: el traslado no había empezado cuando se cerró OctoMX, y ahora no se puede hacer</translation>
+    </message>
+    <message>
+        <source>slower while the disk is busy</source>
+        <translation>más despacio mientras el disco está ocupado</translation>
     </message>
 </context>
 <context>
@@ -14249,6 +14273,172 @@ Ciérralo e inícialo de nuevo para ver el nuevo idioma.</translation>
         <source>Finished torrents keep seeding while their files are shared.</source>
         <translation>Los torrents terminados se siguen sembrando mientras sus archivos estén compartidos.</translation>
     </message>
+    <message>
+        <source>File Already There</source>
+        <translation>El archivo ya existe</translation>
+    </message>
+    <message>
+        <source>A file named %1 is already in %2.</source>
+        <translation>Ya hay un archivo llamado %1 en %2.</translation>
+    </message>
+    <message>
+        <source>It has the same size as the file of the download.</source>
+        <translation>Tiene el mismo tamaño que el archivo de la descarga.</translation>
+    </message>
+    <message>
+        <source>It does not have the same size as the file of the download.</source>
+        <translation>No tiene el mismo tamaño que el archivo de la descarga.</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n files of %1 are already in %2:</source>
+        <translation>
+            <numerusform>%n archivo de %1 ya está en %2:</numerusform>
+            <numerusform>%n archivos de %1 ya están en %2:</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>All of them have the same size as the files of the download.</source>
+        <translation>Todos tienen el mismo tamaño que los archivos de la descarga.</translation>
+    </message>
+    <message>
+        <source>None of them has the same size as the files of the download.</source>
+        <translation>Ninguno tiene el mismo tamaño que los archivos de la descarga.</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n of them have the same size as the files of the download.</source>
+        <translation>
+            <numerusform>%n de ellos tiene el mismo tamaño que los archivos de la descarga.</numerusform>
+            <numerusform>%n de ellos tienen el mismo tamaño que los archivos de la descarga.</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Nothing is downloaded and nothing in the folder is changed until you choose.</source>
+        <translation>No se descarga nada ni se cambia nada en la carpeta hasta que elijas.</translation>
+    </message>
+    <message>
+        <source>Save under a new name: the download goes into a new folder beside it, such as %1. Your files stay as they are.</source>
+        <translation>Guardar con otro nombre: la descarga va a una carpeta nueva a su lado, como %1. Tus archivos se quedan como están.</translation>
+    </message>
+    <message>
+        <source>Save under a new name: the download is saved beside it under a new name, such as %1. Your file stays as it is.</source>
+        <translation>Guardar con otro nombre: la descarga se guarda a su lado con otro nombre, como %1. Tu archivo se queda como está.</translation>
+    </message>
+    <message>
+        <source>Use my file: it is checked against the download, its good parts are kept and the rest is downloaded into it. If it is not the same file, it is changed.</source>
+        <translation>Usar mi archivo: se compara con la descarga, se conservan sus partes buenas y el resto se descarga en él. Si no es el mismo archivo, se modifica.</translation>
+    </message>
+    <message>
+        <source>Use my files: they are checked against the download, their good parts are kept and the rest is downloaded into them. Files that are not the same are changed.</source>
+        <translation>Usar mis archivos: se comparan con la descarga, se conservan sus partes buenas y el resto se descarga en ellos. Los archivos que no son los mismos se modifican.</translation>
+    </message>
+    <message>
+        <source>Save under a new name</source>
+        <translation>Guardar con otro nombre</translation>
+    </message>
+    <message>
+        <source>Use my file</source>
+        <translation>Usar mi archivo</translation>
+    </message>
+    <message>
+        <source>Use my files</source>
+        <translation>Usar mis archivos</translation>
+    </message>
+    <message>
+        <source>Already Here</source>
+        <translation>Ya lo tienes</translation>
+    </message>
+    <message>
+        <source>You already have this file. Download it again?</source>
+        <translation>Ya tienes este archivo. ¿Descargarlo de nuevo?</translation>
+    </message>
+    <message numerus="yes">
+        <source>You already have these %n files. Download them again?</source>
+        <translation>
+            <numerusform>Ya tienes este archivo. ¿Descargarlo de nuevo?</numerusform>
+            <numerusform>Ya tienes estos %n archivos. ¿Descargarlos de nuevo?</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>%1 in %2</source>
+        <translation>%1 en %2</translation>
+    </message>
+    <message>
+        <source>It is a torrent in the download list: it is there once and is not downloaded again.</source>
+        <translation>Es un torrent de la lista de descargas: está una sola vez y no se vuelve a descargar.</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n of them are torrents in the download list: they are there once and are not downloaded again.</source>
+        <translation>
+            <numerusform>%n de ellos es un torrent de la lista de descargas: está una sola vez y no se vuelve a descargar.</numerusform>
+            <numerusform>%n de ellos son torrents de la lista de descargas: están una sola vez y no se vuelven a descargar.</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Download again</source>
+        <translation>Descargar de nuevo</translation>
+    </message>
+    <message>
+        <source>Open folder</source>
+        <translation>Abrir carpeta</translation>
+    </message>
+    <message>
+        <source>its files stay, nothing to delete</source>
+        <translation>sus archivos se quedan, nada que eliminar</translation>
+    </message>
+    <message>
+        <source>The files of this download that are on the disk stay in any case, so there is nothing to delete.</source>
+        <translation>Los archivos de esta descarga que están en el disco se quedan en cualquier caso, así que no hay nada que eliminar.</translation>
+    </message>
+    <message>
+        <source>The files of these downloads that are on the disk stay in any case, so there is nothing to delete.</source>
+        <translation>Los archivos de estas descargas que están en el disco se quedan en cualquier caso, así que no hay nada que eliminar.</translation>
+    </message>
+    <message>
+        <source>A test, off by default: read shared files for their hashes, and a file for Verify File, more slowly while other programs read or write the same disk, as the system counts it. Not yet checked on Windows.</source>
+        <translation>Una prueba, desactivada por defecto: leer los archivos compartidos para sus hashes, y un archivo para Verificar archivo, más despacio mientras otros programas leen o escriben en el mismo disco, según lo cuenta el sistema. Aún no comprobado en Windows.</translation>
+    </message>
+    <message>
+        <source>Clear Complete</source>
+        <translation>Quitar completados</translation>
+    </message>
+    <message>
+        <source>Remove the finished download from the list?</source>
+        <translation>¿Quitar de la lista la descarga terminada?</translation>
+    </message>
+    <message numerus="yes">
+        <source>Remove the %n finished downloads from the list?</source>
+        <translation>
+            <numerusform>¿Quitar de la lista las %n descargas terminadas?</numerusform>
+            <numerusform>¿Quitar de la lista las %n descargas terminadas?</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Its files stay on the disk: nothing is deleted.</source>
+        <translation>Sus archivos se quedan en el disco: no se elimina nada.</translation>
+    </message>
+    <message>
+        <source>Their files stay on the disk: nothing is deleted.</source>
+        <translation>Sus archivos se quedan en el disco: no se elimina nada.</translation>
+    </message>
+    <message>
+        <source>It is a torrent: it goes on seeding while its files are shared, and it is in the list again when you add it again.</source>
+        <translation>Es un torrent: sigue sembrando mientras sus archivos se compartan, y vuelve a estar en la lista cuando lo agregues de nuevo.</translation>
+    </message>
+    <message>
+        <source>One of them is a torrent: it goes on seeding while its files are shared, and it is in the list again when you add it again.</source>
+        <translation>Uno de ellos es un torrent: sigue sembrando mientras sus archivos se compartan, y vuelve a estar en la lista cuando lo agregues de nuevo.</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n of them are torrents: each goes on seeding while its files are shared, and is in the list again when you add it again.</source>
+        <translation>
+            <numerusform>%n de ellos son torrents: cada uno sigue sembrando mientras sus archivos se compartan, y vuelve a estar en la lista cuando lo agregues de nuevo.</numerusform>
+            <numerusform>%n de ellos son torrents: cada uno sigue sembrando mientras sus archivos se compartan, y vuelve a estar en la lista cuando lo agregues de nuevo.</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Clear</source>
+        <translation>Quitar</translation>
+    </message>
 </context>
 <context>
     <name>Settings</name>
@@ -16800,6 +16990,18 @@ Ciérralo e inícialo de nuevo para ver el nuevo idioma.</translation>
         <source>Log file size limit</source>
         <translation>Tamaño máximo del archivo de registro</translation>
     </message>
+    <message>
+        <source>Hash slower while other programs use the disk (test)</source>
+        <translation>Calcular hashes más despacio mientras otros programas usan el disco (prueba)</translation>
+    </message>
+    <message>
+        <source>No automatic update check before</source>
+        <translation>Sin búsqueda automática de actualizaciones antes de</translation>
+    </message>
+    <message>
+        <source>Automatic update checks that failed in a row</source>
+        <translation>Búsquedas automáticas de actualizaciones fallidas seguidas</translation>
+    </message>
 </context>
 <context>
     <name>TransferModel</name>
@@ -16958,6 +17160,25 @@ Modo de demostración: no se hace ninguna conexión de red.</translation>
     <message>
         <source>Only over I2P</source>
         <translation>Solo por I2P</translation>
+    </message>
+</context>
+<context>
+    <name>mx::ui::AlreadyHereDialog</name>
+    <message>
+        <source>Download it once more; it is saved beside the file you have, which stays as it is.</source>
+        <translation>Descargarlo una vez más; se guarda junto al archivo que tienes, que se queda como está.</translation>
+    </message>
+    <message>
+        <source>Show the file you have in its folder. This question stays open.</source>
+        <translation>Mostrar el archivo que tienes en su carpeta. Esta pregunta sigue abierta.</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>Cancelar</translation>
+    </message>
+    <message>
+        <source>Do not download it.</source>
+        <translation>No descargarlo.</translation>
     </message>
 </context>
 <context>
@@ -17800,6 +18021,21 @@ o hacen en ellas.</translation>
     </message>
 </context>
 <context>
+    <name>mx::ui::ClearCompleteDialog</name>
+    <message>
+        <source>Remove the finished downloads from the list; their files stay on the disk.</source>
+        <translation>Quitar de la lista las descargas terminadas; sus archivos se quedan en el disco.</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>Cancelar</translation>
+    </message>
+    <message>
+        <source>Leave the list as it is.</source>
+        <translation>Dejar la lista como está.</translation>
+    </message>
+</context>
+<context>
     <name>mx::ui::ClosePrompt</name>
     <message>
         <source>OctoMX</source>
@@ -18368,6 +18604,25 @@ Selecciona una fila para ver qué significa y qué hacer.</translation>
     <message>
         <source>Add these trackers to the list.</source>
         <translation>Agregar estos trackers a la lista.</translation>
+    </message>
+</context>
+<context>
+    <name>mx::ui::ExistingFilesDialog</name>
+    <message>
+        <source>The download is saved beside the file that is there; that file is not touched.</source>
+        <translation>La descarga se guarda junto al archivo que hay; ese archivo no se toca.</translation>
+    </message>
+    <message>
+        <source>The download checks the file that is there and writes what is missing or different into it.</source>
+        <translation>La descarga comprueba el archivo que hay y escribe en él lo que falta o es distinto.</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>Cancelar</translation>
+    </message>
+    <message>
+        <source>The download is removed from the list. Nothing in the folder is changed.</source>
+        <translation>La descarga se quita de la lista. No se cambia nada en la carpeta.</translation>
     </message>
 </context>
 <context>
@@ -20477,6 +20732,11 @@ a folder&apos;s tool tip, one line per network: %1 the network (&quot;Kad&quot;)
         <source>not seeding: its torrent ended when its row was removed from Transfers, because it also holds &quot;%1&quot;, which is not shared. A torrent goes on without its row only while all of its files are shared.</source>
         <extracomment>Published tool tip, BitTorrent: the user removed the row of this file&apos;s torrent from Transfers; the torrent did not go on seeding without its row because another file of it (%1, its name) is not shared (another folder, a type or name that is not shared)</extracomment>
         <translation>sin sembrar: su torrent terminó cuando su fila se quitó de Transferencias, porque contiene también &quot;%1&quot;, que no está compartido. Un torrent sigue sin su fila solo mientras todos sus archivos estén compartidos.</translation>
+    </message>
+    <message>
+        <source>waiting: the last try to store it failed</source>
+        <extracomment>Published tool tip, ed3k: the last try to store its source record failed (no node took it); it is tried again at the time given after it</extracomment>
+        <translation>esperando: el último intento de almacenarlo falló</translation>
     </message>
 </context>
 <context>
@@ -22794,10 +23054,6 @@ Se olvidan las redes que desactivaste para ellas y los archivos que dejaste de c
         <translation>Descargar desde enlaces magnet, ed2k o http: pégalos o escríbelos, uno por línea; un enlace copiado en el portapapeles se rellena solo (como Pegar enlace... en el menú de la lista, o Ctrl+V sobre ella)</translation>
     </message>
     <message>
-        <source>Remove the finished downloads from the list, also those the filter hides; their files stay on your disk (nothing is deleted, no question)</source>
-        <translation>Quitar de la lista las descargas terminadas, también las que oculta el filtro; sus archivos se quedan en tu disco (no se elimina nada ni se pregunta)</translation>
-    </message>
-    <message>
         <source>Continue a download from an earlier session: pick a partial file from the incomplete folder and OctoMX looks for sources again.</source>
         <translation>Continuar una descarga de una sesión anterior: elige un archivo parcial de la carpeta de incompletos y OctoMX vuelve a buscar fuentes.</translation>
     </message>
@@ -23409,6 +23665,14 @@ Después todo se vuelve a descargar desde cero, con las mismas fuentes, carpeta,
     <message>
         <source>what was received so far (%1 on the disk) is deleted permanently</source>
         <translation>lo recibido hasta ahora (%1 en el disco) se elimina definitivamente</translation>
+    </message>
+    <message>
+        <source>Files Already There...</source>
+        <translation>Archivos que ya existen...</translation>
+    </message>
+    <message>
+        <source>Remove the finished downloads from the list, also those the filter hides; their files stay on your disk (nothing is deleted; you are asked first)</source>
+        <translation>Quitar de la lista las descargas terminadas, también las que oculta el filtro; sus archivos se quedan en tu disco (no se elimina nada; antes se te pregunta)</translation>
     </message>
 </context>
 <context>

@@ -18,6 +18,7 @@
 #include "uib_helpers.h"
 #include "mx/settings_keys.h"
 #include "mx/trash.h"
+#include "ui/dialogs/exist_dialogs.h"   // [clear-612]
 #include "ui/dialogs/remove_dialogs.h"
 #include "ui/dialogs/settings_dialog.h"
 #include "ui/kit/format.h"
@@ -320,6 +321,26 @@ private slots:
         kept.keptWhy = QStringLiteral("it was on the disk before this download started");
         t = removeTexts({{info(QStringLiteral("f"), QStringLiteral("old.iso")), kept}});
         QVERIFY(t.keptNote.contains(QStringLiteral("old.iso")) && t.keptNote.contains(QStringLiteral("before this download")));
+        // [own-612] only files that stay: nothing can be deleted, and the question never says that nothing is on the disk
+        QVERIFY(!t.canDelete);
+        QVERIFY2(!t.details.contains(QStringLiteral("Nothing of this download is on the disk")), qPrintable(t.details));
+        QVERIFY2(says(t.details, QStringLiteral("on the disk stay in any case, so there is nothing to delete")), qPrintable(t.details));
+        DownloadDiskInfo keptRunning = disk(false, {}, 0, 5 << 20);
+        keptRunning.torrent = true;
+        keptRunning.kept << QStringLiteral("/x/in/Sample Show 01.mkv");
+        keptRunning.keptWhy = QStringLiteral("OctoMX cannot tell whether this download created it");
+        t = removeTexts({{info(QStringLiteral("g"), QStringLiteral("Sample Show 01.mkv")), keptRunning}});
+        QVERIFY2(!t.details.contains(QStringLiteral("Nothing of this download")), qPrintable(t.details));
+        QVERIFY(t.keptNote.contains(QStringLiteral("Sample Show 01.mkv")) && t.keptNote.contains(QStringLiteral("cannot tell")));
+        // several: one keeps files, one has nothing on the disk
+        t = removeTexts({{info(QStringLiteral("g"), QStringLiteral("Sample Show 01.mkv")), keptRunning},
+                         {info(QStringLiteral("h"), QStringLiteral("Sample Show 02.mkv")), disk(false, {}, 0, 5 << 20)}});
+        QVERIFY(!t.canDelete);
+        QVERIFY2(!t.details.contains(QStringLiteral("Nothing of these downloads is on the disk")), qPrintable(t.details));
+        QVERIFY2(says(t.details, QStringLiteral("on the disk stay in any case, so there is nothing to delete")), qPrintable(t.details));
+        QVERIFY2(!t.list.split(QLatin1Char('\n')).first().contains(QStringLiteral("nothing on the disk")), qPrintable(t.list));
+        QVERIFY2(t.list.split(QLatin1Char('\n')).last().contains(QStringLiteral("nothing on the disk yet")), qPrintable(t.list));
+        QVERIFY(t.keptNote.contains(QStringLiteral("Sample Show 01.mkv")));
         // several: one question, "these 5 downloads", their files and size on the disk, plural buttons
         QList<RemoveItem> five;
         for (int i = 0; i < 5; ++i)
@@ -637,7 +658,15 @@ private slots:
         freshApp();
         st()->setValue(keys::transfers::RemoveAction, QStringLiteral("delete"));   // even then
         const QString file = demoFile(QStringLiteral("d5"));
+        // [clear-612] Clear Complete asks its own question (how many leave the list, nothing deleted), never the remove one
+        int clearAsked = 0;
+        ClearCompleteDialog::s_execHook = [&](ClearCompleteDialog *) {
+            ++clearAsked;
+            return int(QDialog::Accepted);
+        };
         click("dlClearComplete");
+        ClearCompleteDialog::s_execHook = nullptr;
+        QCOMPARE(clearAsked, 1);
         QCOMPARE(m_asked.size(), 0);
         QVERIFY(!hasRow(QStringLiteral("d5")));
         QTest::qWait(100);

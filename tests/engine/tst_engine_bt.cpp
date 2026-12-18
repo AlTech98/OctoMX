@@ -248,7 +248,16 @@ void TstEngineBt::promotionWithRealLibtorrent()
     QVERIFY(env.engine->editTrackers(id, trackerEdit({}, {Tracker(tracker)})));
     b.ctl->addPeer(tid, a.endpoint());
     QVERIFY(QTest::qWaitFor([&] { return env.engine->debugInfo(id).value(QStringLiteral("store")).toString() == QLatin1String("torrent"); }, 30000));
+    {   // [own-612] the file the promotion moved there is the download's own: a delete takes it, nothing is kept
+        const DownloadDiskInfo di = env.engine->diskInfo(id);
+        QVERIFY2(di.kept.isEmpty(), qPrintable(di.kept.join(QLatin1Char('|')) + QStringLiteral(" / ") + di.keptWhy));
+        QVERIFY2(di.paths.contains(env.info(id).savePath), qPrintable(di.paths.join(QLatin1Char('|')) + QStringLiteral(" / ") + env.info(id).savePath));
+    }
     QVERIFY2(env.waitDone(id, 120000), qPrintable(env.info(id).statusText));
+    {
+        const DownloadDiskInfo di = env.engine->diskInfo(id);
+        QVERIFY2(di.kept.isEmpty() && di.paths.contains(env.info(id).savePath), qPrintable(di.paths.join(QLatin1Char('|'))));
+    }
     {
         const QByteArray got = readFile(env.info(id).savePath);
         qint64 diff = -1;

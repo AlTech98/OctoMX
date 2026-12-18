@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // [iss-12] The scenarios of the review of Rename... (issue #43, docs/briefs/iss-12-review.md), kept as tests.
 // Generated content, invented names, everything under the engine test folder (MX_ENGINE_TEST_DIR).
-//   crossTorrentCollision   a seeding torrent renamed to the name of another torrent's file that is not
-//                           on the disk yet; then the other torrent downloads
+//   crossTorrentCollision   a seeding torrent renamed to the name of another torrent's file: held, that file is not
+//                           on the disk yet ("Another download"), then the other torrent downloads; onDisk: that
+//                           torrent's file is there (complete): the disk's refusal
 //   raceFinishedFile        the target appears between the check and the rename (needs LD_PRELOAD=race_shim.so)
 //   raceTorrentFile         the same for a torrent's file (libtorrent's rename_file)
 //   pluginAheadOfEngine     the plugin's record has the new names, the engine's record the old ones (a stop
@@ -107,6 +108,7 @@ private slots:
     void windowsRecordRepair();
     void addedLaterSameName();
     void linkLeftover();
+    void crossTorrentCollision_data();
     void crossTorrentCollision();
     void raceFinishedFile();
     void raceTorrentFile();
@@ -184,9 +186,17 @@ void TstEngineRenameReview::noReplaceRename()
 // Torrent A (alpha.bin, finished, seeding) and torrent B (beta.bin, added, no peer yet: no file on the disk) in
 // one folder. A is renamed to "beta.bin": nothing on the disk has that name, so the checks pass. Then B gets
 // its peer and writes its pieces into the file A seeds.
+void TstEngineRenameReview::crossTorrentCollision_data()
+{
+    QTest::addColumn<bool>("held");
+    QTest::newRow("held") << true;
+    QTest::newRow("onDisk") << false;
+}
+
 void TstEngineRenameReview::crossTorrentCollision()
 {
-    Env env(QStringLiteral("review-collision"));
+    QFETCH(bool, held);
+    Env env(QStringLiteral("review-collision-%1").arg(held ? QStringLiteral("held") : QStringLiteral("disk")));
     const QString incoming = env.root + QStringLiteral("/incoming");
     QDir().mkpath(incoming);
     const QByteArray dataA = randomBytes(3 * 1024 * 1024 + 11, 501), dataB = randomBytes(1 * 1024 * 1024 + 7, 502);
@@ -217,20 +227,43 @@ void TstEngineRenameReview::crossTorrentCollision()
     QVERIFY2(env.waitDone(idA, kWaitMs), qPrintable(env.info(idA).statusText));
     QCOMPARE(readFile(incoming + QStringLiteral("/alpha.bin")), dataA);
 
+    // [ask-612] held: B's names wait while its folder is looked at (the look made 8 s long by the seam), nothing of it is
+    // on the disk; onDisk: B downloads first, its file is there
+    if (held) qputenv("MX_TEST_EXIST_LOOK_MS", "8000");
+    struct Unset {
+        ~Unset() { qunsetenv("MX_TEST_EXIST_LOOK_MS"); }
+    } unset;
     DownloadRequest rb;
     rb.uri = env.root + QStringLiteral("/B.torrent");
     const QString idB = env.engine->download(rb);
     QVERIFY(QTest::qWaitFor([&] { return !e.be->snapshot(tidB).id.isEmpty() && e.be->snapshot(tidB).hasMetadata; }, 10000));
-    QTest::qWait(1500);
+    if (held) {
+#ifdef MX_BT_NAMES_GATE
+        QVERIFY(e.be->namesWait(tidB));
+#endif
+        QTest::qWait(1000);
+    } else {
+        e.ctl->addPeer(tidB, s.endpoint());
+        QVERIFY2(env.waitDone(idB, kWaitMs), qPrintable(env.info(idB).statusText));
+    }
+    qunsetenv("MX_TEST_EXIST_LOOK_MS");
     qInfo("before: beta.bin on the disk: %d; B state %s", int(QFileInfo::exists(incoming + QStringLiteral("/beta.bin"))),
           qPrintable(env.info(idB).statusText));
+    QCOMPARE(QFileInfo::exists(incoming + QStringLiteral("/beta.bin")), !held);
 
     const Answer ans = renameAndWait(env, idA, QStringLiteral("beta.bin"));
     qInfo("rename of A to the name of B's file: accepted=%d ok=%d text=%s", int(ans.accepted), int(ans.ok), qPrintable(ans.text));
     QVERIFY2(!ans.accepted && !ans.ok, "A was renamed to the name B's file is going to have");
-    QVERIFY2(ans.text.contains(QLatin1String("Another download")), qPrintable(ans.text));
+    if (held)   // the name another download WILL use
+        QVERIFY2(ans.text.contains(QLatin1String("Another download")), qPrintable(ans.text));
+    else
+        QVERIFY2(ans.text.contains(QLatin1String("is there already: it is never overwritten")), qPrintable(ans.text));
     QVERIFY2(!ans.text.contains(QChar(0xAB)) && !ans.text.contains(QChar(0xBB)), qPrintable(ans.text));   // shown: no log mark
     QCOMPARE(readFile(incoming + QStringLiteral("/alpha.bin")), dataA);
+    if (!held) {
+        QCOMPARE(readFile(incoming + QStringLiteral("/beta.bin")), dataB);
+        return;
+    }
     // B gets its peer now and writes into the same path
     e.ctl->addPeer(tidB, s.endpoint());
     const bool bDone = env.waitDone(idB, kWaitMs);
@@ -757,6 +790,10 @@ void TstEngineRenameReview::keepNameAfterPromotion()
     QCOMPARE(env.info(id).name, QStringLiteral("Lecture Notes (final).mkv"));
     QCOMPARE(QFileInfo(env.info(id).savePath).fileName(), QStringLiteral("Lecture Notes (final).mkv"));
     QCOMPARE(readFile(env.info(id).savePath), data);
+    // [own-612] the promoted file under the name it keeps is the download's own: a delete takes it, nothing is kept
+    const DownloadDiskInfo di = env.engine->diskInfo(id);
+    QVERIFY2(di.kept.isEmpty(), qPrintable(di.kept.join(QLatin1Char('|')) + QStringLiteral(" / ") + di.keptWhy));
+    QVERIFY2(di.paths.contains(env.info(id).savePath), qPrintable(di.paths.join(QLatin1Char('|'))));
 }
 
 // The record OctoMX 5.2 to 5.15 wrote on Windows for a finished torrent of several files: its save path was the

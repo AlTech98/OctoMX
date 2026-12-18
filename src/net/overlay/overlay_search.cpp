@@ -297,6 +297,7 @@ void OverlayPlugin::onSearchEnvelope(const QString &uid, const QJsonObject &b)
         a[QStringLiteral("qid")] = qid;
         a[QStringLiteral("h")] = hashesToJson(all);
         a[QStringLiteral("size")] = static_cast<double>(sz);
+        rememberAnswer(node, a);   // [net-612] sent again if the link moves, as the other answers ([bw-2])
         sendToNode(node, a, addrs);
     }
 }

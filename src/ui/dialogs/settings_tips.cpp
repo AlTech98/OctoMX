@@ -292,6 +292,7 @@ const QHash<QString, const char *> &tipTable()
         {"library/hashThreads", QT_TRANSLATE_NOOP("QObject", "Files hashed at the same time. More is faster on a fast disk, slower on a single hard disk.")},
         {"library/hashLimit", QT_TRANSLATE_NOOP("QObject", "How fast shared files are read for their hashes, at most. Finished downloads are always hashed at full speed.")},
         {"library/hashGiveWay", QT_TRANSLATE_NOOP("QObject", "Read shared files for their hashes more slowly while files download or a download is checked, so both run well. It never stops for them.")},
+        {"library/hashByDisk", QT_TRANSLATE_NOOP("QObject", "A test, off by default: read shared files for their hashes, and a file for Verify File, more slowly while other programs read or write the same disk, as the system counts it. Not yet checked on Windows.")},
         {"library/hashPaused", QT_TRANSLATE_NOOP("QObject", "Do not hash new shared files until you resume it (also the Pause Hashing button on the Shared Files page). Hashed files stay shared, finished downloads are still hashed.")},
         {"library/excludePatterns", QT_TRANSLATE_NOOP("QObject", "Files matching one of these patterns are never shared (* = any text). Separate several with ;.")},
         {"library/shareIncomplete", nullptr},

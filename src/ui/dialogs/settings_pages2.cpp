@@ -365,10 +365,10 @@ void buildMessagePages(SettingsDialog *d)
         });
         if (!sound::canPlayFiles())
             k.wrap(QObject::tr("No sound player was found: .wav files and the chime sound as the beep."), 394, 238, 115, 28);
-        auto *wav = k.place(new PathField(QObject::tr("Browse for .wav file..."), false), 394, 269, 111, 22);
+        auto *wav = k.place(new PathField(QObject::tr("Browse for .wav file..."), false), 394, 269, 115, 22);   // [small-612] 108 px of text in English
         wav->setObjectName(PageKit::nameFor(messages::AlertWav));
         wav->setToolTip(QObject::tr("Pick a .wav sound file to play when a private message arrives."));
-        wav->setButtonGeometry(QRect(0, 0, 0, 0), QRect(0, 0, 111, 22));
+        wav->setButtonGeometry(QRect(0, 0, 0, 0), QRect(0, 0, 115, 22));
         wav->setFilter(QObject::tr("Sounds (*.wav)"));
         wav->button()->setToolTip(QObject::tr("Pick a .wav sound file to play when a private message arrives. "
                                               "Windows plays it itself, Linux with the desktop's sound player."));
@@ -677,7 +677,7 @@ void buildTransferPages(SettingsDialog *d)
         auto *dir = k.place(new PathField(QObject::tr("Change..."), true), 222, 22, 289, 22);
         dir->setObjectName(PageKit::nameFor(transfers::IncomingDir));
         dir->setToolTip(QObject::tr("Where finished downloads are saved (and shared, with \"Share completed downloads\"). Change... picks another folder."));
-        dir->setButtonGeometry(QRect(0, 5, 230, 13), QRect(235, 0, 54, 22));
+        dir->setButtonGeometry(QRect(0, 5, 228, 13), QRect(233, 0, 56, 22));   // [small-612] "Change..." needs 49 px in English
         k.b->bind(dir, transfers::IncomingDir);
         // [ui-h] five of the nine WinMX 3.53 rows are gone (purge inactive sources, clear incomplete downloads,
         // the running / pending upload and running download time outs): the download engine has its own
@@ -755,7 +755,7 @@ void buildTransferPages(SettingsDialog *d)
         auto *dir = k.place(new PathField(QObject::tr("Change..."), true), 222, 22, 289, 22);
         dir->setObjectName(PageKit::nameFor(transfers::IncompleteDir));
         dir->setToolTip(QObject::tr("Where downloads are kept while they are not complete. Change... picks another folder."));
-        dir->setButtonGeometry(QRect(0, 5, 230, 13), QRect(235, 0, 54, 22));
+        dir->setButtonGeometry(QRect(0, 5, 228, 13), QRect(233, 0, 56, 22));   // [small-612] "Change..." needs 49 px in English
         k.b->bind(dir, transfers::IncompleteDir);
         Form f(k, 215, 62, 305);
         f.check(transfers::AutoRetry);

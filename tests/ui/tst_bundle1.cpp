@@ -695,6 +695,11 @@ private slots:
         QCOMPARE(shown, QList<int>({1}));   // the file that is here
         QTRY_COMPARE(int(m_app.core->transfers()->downloads().size()), before + 1);
         QCOMPARE(m_app.core->transfers()->downloads().last().name, kTorrent);
+        // [ask-612] only the file shown as here is taken up as it is; any other file of its names in the folder is asked
+        // about (it was "use my file" for every ticked file: a file of the user's at a newly ticked path was written into)
+        QObject *ts = m_app.core->transfers();
+        QCOMPARE(ts->property("mockIfExists").toInt(), int(IfExists::Ask));
+        QCOMPARE(ts->property("mockMineFiles").toList(), QVariantList{QVariant(1)});
         // the folder has the entry too; a file of no torrent has none
         QVERIFY(menuOnRow(folder) && uib::openMenu()->findChild<QAction *>(QStringLiteral("actOtherTorrentFiles")));
         const QModelIndex baseRow = sp->list()->mapFromSource(sp->model()->folderIndex(shared::dirKey(base)));

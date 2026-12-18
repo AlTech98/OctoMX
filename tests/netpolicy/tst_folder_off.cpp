@@ -218,6 +218,7 @@ void TstFolderOff::overlayStopsOfferingAtOnce()
     auto *owner = static_cast<mx::ovl::OverlayPlugin *>(mx::createOverlayPlugin());
     mx::ovl::OverlayPlugin::TestOptions o;
     o.dht = o.mdns = o.reconnect = o.pex = false;
+    o.listenPort = 0;  // [small-612] an ephemeral port: never the default one (6699) that peers outside may know
     owner->setTestOptions(o);
     owner->init(ctx);
     QHash<QString, mx::TransferInfo> rows;

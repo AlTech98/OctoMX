@@ -4,6 +4,8 @@
 
 #include <QtCore/QPointer>
 #include "ui/file_choice.h"
+#include "ui/exist_ask.h"   // [ask-612]
+#include "ui/dialogs/exist_dialogs.h"   // [clear-612]
 #include "ui/dialogs/connection_test.h"
 
 #include <cmath>
@@ -420,7 +422,7 @@ QWidget *TransfersPage::buildDownloadHalf()
     m_addLink->setToolTip(tr("Download from magnet, ed2k or http links: paste or type them, one per line; a link copied to the "
                              "clipboard is filled in (as Paste Link... in the menu of the list, or Ctrl+V on it)"));
     m_rowC[0]->setToolTip(tr("Remove the finished downloads from the list, also those the filter hides; their files stay on your "
-                             "disk (nothing is deleted, no question)"));
+                             "disk (nothing is deleted; you are asked first)"));
     m_rowC[1]->setToolTip(tr("Continue a download from an earlier session: pick a partial file from the incomplete folder "
                              "and OctoMX looks for sources again."));
     m_rowC[2]->setToolTip(tr("Reconnect at once to every source of the downloads that failed, timed out or are queued "
@@ -443,7 +445,7 @@ QWidget *TransfersPage::buildDownloadHalf()
     TransferService *ts = core()->transfers();
     connect(m_addTorrent, &QPushButton::clicked, this, &TransfersPage::openTorrentFile);
     connect(m_addLink, &QPushButton::clicked, this, &TransfersPage::pasteLinks);
-    connect(m_rowC[0], &QPushButton::clicked, ts, &TransferService::clearCompleted);
+    connect(m_rowC[0], &QPushButton::clicked, this, &TransfersPage::clearComplete);
     connect(m_rowC[1], &QPushButton::clicked, this, &TransfersPage::loadIncomplete);
     connect(m_rowC[2], &QPushButton::clicked, this, [this] {
         // "Purge Users": reconnect every known source of the stalled / errored downloads now
@@ -492,6 +494,9 @@ QWidget *TransfersPage::buildDownloadHalf()
         if (t.chooseFiles == 2 && !m_downModel->isSourceRow(i)) {   // [ask-files] it waits for the choice of its files
             if (FileChoice *fc = FileChoice::of(mainWindow()))
                 fc->ask(t.id, {}, true);
+        } else if (t.existWait == 2 && !m_downModel->isSourceRow(i)) {   // [ask-612] it waits: files of its names are there
+            if (ExistAsk *ea = ExistAsk::of(mainWindow()))
+                ea->ask(t.id, true);
         } else if (transfers::isFinished(t) && t.state != TransferState::Cancelled) {
             // [ui-e] double-click opens a completed download (dangerous types warn first);
             // [ui-h] Settings > Launch Options "Double-click on a file": open / containing folder / nothing
@@ -1049,6 +1054,26 @@ void TransfersPage::changeDestination(const QList<TransferInfo> &items)
 std::function<QString(QWidget *, const QString &)> TransfersPage::s_dirHook;
 QString TransfersPage::s_dirTitle;
 
+// [clear-612] (#62) "Clear Complete": the finished downloads leave the list (also those the filter hides, as the engine
+// counts them) after a question; none finished: no question (the finished uploads are cleared as before)
+void TransfersPage::clearComplete()
+{
+    TransferService *ts = core()->transfers();
+    int finished = 0, torrents = 0;
+    for (const TransferInfo &t : ts->downloads()) {
+        if (t.state != TransferState::Completed && t.state != TransferState::Seeding && t.state != TransferState::Cancelled)
+            continue;
+        ++finished;
+        if (!t.hashes.btih.isEmpty() && t.state != TransferState::Cancelled) ++torrents;
+    }
+    if (finished > 0) {
+        ClearCompleteDialog dlg(finished, torrents, this);
+        if (!dlg.ask())
+            return;
+    }
+    ts->clearCompleted();
+}
+
 void TransfersPage::loadIncomplete()
 {
     TransferService *ts = core()->transfers();
@@ -1212,6 +1237,7 @@ void TransfersPage::selectOtherFiles(const TransferInfo &t)
             req.sources << s;
             req.uri = s.uri;
             req.wantedFiles = ticked;
+            WindowStart ws(core());   // [ask-612]
             if (core()->transfers()->download(req).isEmpty())
                 mainWindow()->reportDownloadProblem(name, tr("The download could not be started."));
         }, s_otherFilesHook);
@@ -1430,7 +1456,9 @@ QString TransfersPage::restartQuestion(const QList<TransferInfo> &items) const
         const DownloadDiskInfo di = ts->diskInfo(t.id);
         const bool finished = transfers::isFinished(t);
         QString what;
-        if (di.paths.isEmpty())
+        if (di.paths.isEmpty() && !di.kept.isEmpty())   // [own-612] on the disk, but nothing of it to delete
+            what = QObject::tr("its files stay, nothing to delete");
+        else if (di.paths.isEmpty())
             what = finished ? tr("its file is not on the disk any more, nothing is deleted") : tr("nothing was received yet");
         else if (finished)   // [del-611] deleted permanently
             what = tr("the finished file (%1) is deleted permanently").arg(QLocale::system().formattedDataSize(di.bytes));
@@ -1713,6 +1741,14 @@ void TransfersPage::showDownloadMenu(const QModelIndex &viewIndex, const QPoint 
         selmenu::oneRow(files, n);
     }
     addTorrentFilesEntry(menu, t, n);   // [bundle-1] [parent-files]
+    if (t.existWait == 2) {   // [ask-612] the question again: files of its names are in its folder
+        QAction *answer = menu->addAction(tr("Files Already There..."), this, [this, id = t.id] {
+            if (ExistAsk *ea = ExistAsk::of(mainWindow()))
+                ea->ask(id, true);
+        });
+        answer->setObjectName(QStringLiteral("existAnswerAction"));
+        selmenu::oneRow(answer, n);
+    }
     QAction *dest = menu->addAction(n > 1 ? tr("Change Destination of %1...").arg(unfinished.size()) : tr("Change Destination..."), this,
                                     [this, unfinished, byIds] { changeDestination(byIds(unfinished)); });
     dest->setEnabled(!unfinished.isEmpty());

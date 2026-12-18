@@ -248,6 +248,7 @@ private:
     QString sharedSpelling(const QString &path) const;
     void applyHashSettings();
     void onHashed(const HashResult &r);
+    void queueChangedLater(const QString &path);   // [net-612]
     void indexEntryLocked(const Entry &e);
     void unindexLocked(const Entry &e);
     void scheduleUpdate(bool soon = false);
@@ -320,6 +321,7 @@ private:
     QHash<QString, std::shared_ptr<HashGate::Job>> m_running;   // read right now
     QMultiHash<QString, QString> m_spellings;   // shared path -> other spellings whose hashes were asked for
     QSet<QString> m_again;             // changed on the disk while being read
+    QHash<QString, int> m_changedTries;   // [net-612] read again later (queueChangedLater): the times it changed
     QSet<QString> m_busyStopped;       // [del-611] its read was stopped because it became busy (closed at once)
     QSet<QString> m_storedAside;       // in the hash cache, maybe not yet when the running scan read it
     int m_bulkRunning = 0, m_promptRunning = 0;

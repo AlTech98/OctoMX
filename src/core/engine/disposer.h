@@ -40,6 +40,16 @@ struct DiskPlan {
     bool ownKnown = false;         // the download knows which files it made (false: every file stays)
     bool topExisted = false;       // the torrent's top folder was there before the download
     QString parts;                 // libtorrent's .parts file (empty: none)
+    // [own2-612] files (relative, as `files`) of which this download can show no byte it wrote (never wanted; or wanted and
+    // nothing written by the backend's count): each stays unless the look proves it its own. rel -> {"origin": the
+    // identity noted when libtorrent had made it (mx::FileIdentity::toVariant): the file there is that one; "after": true,
+    // wanted and not begun when the plan was taken: libtorrent may make it until the torrent has left the session, a file
+    // born after `takenMs` (ms since the epoch) is its; "empty": true, a file of 0 bytes in the torrent: an empty one;
+    // "zeros": the torrent's size of a file it wanted: one of exactly that size that holds only zeros (libtorrent makes a
+    // file at its full size before it writes, sparse: nothing in it anybody could lose; read off the window thread
+    // only), or one of 0 bytes (made and not sized yet: Windows)}
+    QVariantMap unproven;
+    qint64 takenMs = 0;
     // Finished (its one file) and Partial (its part file)
     QString path;
     bool adopted = false;          // Finished: the file was in the library before the download
@@ -91,7 +101,14 @@ Stamps stampsFromVariant(const QVariantMap &m);
 // [del2] what else a delete must respect, decided on the main thread
 struct ListLimits {
     QStringList claims;      // paths (files or folders) other downloads claim: never taken, and not ours in a folder
+    bool readContent = false;   // [own2-612] Full: not on the window thread, a file may be read (DiskPlan::unproven "zeros")
     qint64 notAfterMs = 0;   // > 0: only files last modified at or before this (ms since the epoch); links stay
+    const std::atomic<bool> *stop = nullptr;   // [own2-612] Dispose: ends a read for a proof (runDispose's closing)
+    // [own2-612] > 0: "born after the plan" (DiskPlan::unproven "after") proves a file only when born at or before this:
+    // the last moment the torrent could make it (it was seen to have left the session; the 10 s fallback's look; the end
+    // of the last session for a delete taken up again: pending-deletes.json's "at")
+    qint64 bornByMs = 0;
+    bool noBirthProof = false;   // [own2-612] the clock went back since the delete was asked: no birth time proves a file
 };
 // [del2] the time a delete gives libtorrent's last writes and the file system's time steps (FAT: 2 s) after the moment
 // after which nothing of the download can have been written (the torrent left the session, the record was written)
@@ -126,6 +143,13 @@ enum class ListMode {
 };
 DownloadDiskInfo listDisk(const DiskPlan &plan, QStringList *pruneDirs = nullptr, ListMode mode = ListMode::Full,
                           const ListLimits &limits = {}, Stamps *stamps = nullptr);
+// [own2-612] the backend's word as the torrent left the session (TorrentBackend::leftWord: per file of the torrent the
+// bytes written, the origins noted) applied to plan.unproven: a file it wanted at the click and wrote into since is the
+// download's (it goes as one written before the click goes); of the others "born after the plan" proves nothing any
+// more (a file libtorrent makes it writes into, or it is empty or holds only zeros: those proofs stay), and an origin
+// noted since is taken. A file whose index is not noted (a plan of before): as before. Gives how many it proved written;
+// -1: the word is of another folder than the plan's (savePath, compared as pathKey): not applied, the plan stays as it is
+int applyLeftWord(DiskPlan &plan, const QList<qint64> &written, const QMap<int, QVariantMap> &origins, const QString &savePath);
 
 // [after2] A file of a torrent that may go only by what it holds: every byte outside `parts` is zero, every part (a
 // piece the torrent has) is on the disk as the torrent verified it (sha1 of a whole piece, or the expected bytes of a
@@ -191,7 +215,8 @@ struct DisposeDone {
     int listed = 0;                // paths the job was to remove
     QStringList pruned;            // folders removed because they were empty
     QStringList waitDirs;          // [del-611] own folders that hold only names of what this job deleted (Windows: a handle
-                                   // elsewhere keeps a name until it closes): a later try removes them
+                                   // elsewhere keeps a name until it closes), [own2-612] or that are open elsewhere so
+                                   // that they cannot go now: a later try removes them
     qint64 listMs = 0, disposeMs = 0;
     bool stopped = false;          // stop() came first: not everything was looked at
     // [del-611] nothing looked at, nothing removed:
@@ -213,8 +238,9 @@ struct DisposeDone {
 };
 
 // One delete: the look at the disk (planned jobs), the deletes, the empty folders. Any
-// thread; `stop` (may be null) ends it after the path it is at.
-DisposeDone runDispose(const DisposeJob &job, const std::atomic<bool> *stop = nullptr);
+// thread; `stop` (may be null) ends it after the path it is at. [own2-612] `closing` (may be null; `stop` too): a long
+// read for a proof (a file of zeros) ends, the file stays, and the outcome says stopped; deletes go on
+DisposeDone runDispose(const DisposeJob &job, const std::atomic<bool> *stop = nullptr, const std::atomic<bool> *closing = nullptr);
 
 class Disposer {
 public:
@@ -227,11 +253,18 @@ public:
     // wait at most ms (negative: as long as it takes) for every job to end; true when none is left
     bool wait(int ms);
     // what runs ends after the path it is at, what waits is not started (its done still comes, with stopped)
-    void stop() { m_stop = true; }
+    void stop()
+    {
+        m_closing = true;
+        m_stop = true;
+    }
+    // [own2-612] the program closes: a read for a proof ends within a MiB (runDispose's `closing`), deletes go on
+    void closing() { m_closing = true; }
 
 private:
     QThreadPool m_pool;
     std::atomic<bool> m_stop{false};
+    std::atomic<bool> m_closing{false};
     std::atomic<int> m_pending{0};
 };
 

@@ -92,8 +92,17 @@ public:
 
     // Help ▸ Check for Updates... (manual = true) or the start check
     void checkNow(bool manual);
-    // the automatic check: mode not off, allowed, and the last one more than a day ago
+    // the automatic check: mode not off, allowed, the last one that got an answer more than a day ago and, after a
+    // failed one, its wait over ([next-small] retryWaitSecs)
     bool startCheckDue() const;
+    // [next-small] how long the automatic check waits after `failures` failed ones in a row: 5 minutes, 30 minutes,
+    // then 2 hours; at least an hour when GitHub said its limit was reached (HTTP 403 or 429: 60 requests an hour
+    // for an address)
+    static qint64 retryWaitSecs(int failures, bool rateLimited);
+    static constexpr qint64 kLongestWaitSecs = 2 * 3600;
+    // [next-small] the time of the automatic checks (tests: s_clockHook gives their own)
+    static QDateTime now();
+    static std::function<QDateTime()> s_clockHook;
     void scheduleStartCheck(int delayMs = -1);
     // [res-1] the look of a running program (every s_runningLookMs; tests call it too)
     void lookWhileRunning();
@@ -215,6 +224,9 @@ private:
     QPointer<QProgressBar> m_progress;
     QPointer<QLabel> m_progressText;
     QTimer *m_look = nullptr;          // [res-1] the hourly look while running
+    QTimer *m_retry = nullptr;         // [next-small] the look when the wait after a failed check is over
+    bool m_auto = false;               // [next-small] the running check is an automatic one (it keeps the times)
+    void armRetry();
     Origin m_origin = Origin::AtStart;
     Held m_held;
 };

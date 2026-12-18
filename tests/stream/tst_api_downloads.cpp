@@ -206,6 +206,9 @@ void TstApiDownloads::callsMethodsAndErrors()
         }
         QCOMPARE(err(env.api("POST", "/api/v1/downloads", hit(names.at(0), {{QStringLiteral("priority"), 5}}))), QStringLiteral("priority"));
         QCOMPARE(err(env.api("POST", "/api/v1/downloads", hit(names.at(0), {{QStringLiteral("paused"), QStringLiteral("yes")}}))), QStringLiteral("paused"));
+        // [ask-612] files in the way of a new torrent: a new name or the user's files, never "replace"
+        for (const QJsonValue &v : {QJsonValue(QStringLiteral("replace")), QJsonValue(QStringLiteral("ask")), QJsonValue(1)})
+            QCOMPARE(err(env.api("POST", "/api/v1/downloads", hit(names.at(0), {{QStringLiteral("ifExists"), v}}))), QStringLiteral("ifExists"));
         QCOMPARE(err(env.api("POST", "/api/v1/downloads", hit(names.at(0), {{QStringLiteral("files"), 3}}))), QStringLiteral("files"));
         QCOMPARE(err(env.api("POST", "/api/v1/downloads", hit(names.at(0), {{QStringLiteral("files"), QJsonArray{1}}}))), QStringLiteral("files"));   // not a bundle
         QCOMPARE(env.api("POST", "/api/v1/downloads", QJsonObject{{QStringLiteral("search"), 999}, {QStringLiteral("result"), QStringLiteral("x")}}).status, 404);
@@ -238,8 +241,10 @@ void TstApiDownloads::callsMethodsAndErrors()
     // ---- start five, paused: the list, paging, the state filter
     QStringList ids;
     for (const QString &n : std::as_const(names)) {
-        const Reply r = env.api("POST", "/api/v1/downloads", hit(n, {{QStringLiteral("paused"), true}}));
+        const Reply r = env.api("POST", "/api/v1/downloads", hit(n, {{QStringLiteral("paused"), true},
+                                                                     {QStringLiteral("ifExists"), ids.size() % 2 ? QStringLiteral("useMine") : QStringLiteral("newName")}}));
         QCOMPARE(r.status, 201);
+        QVERIFY(!r.json().contains(QStringLiteral("alreadyHere")));
         const QJsonObject o = r.json();
         QCOMPARE(o.value(QStringLiteral("existing")).toBool(true), false);
         QCOMPARE(o.value(QStringLiteral("state")).toString(), QStringLiteral("paused"));

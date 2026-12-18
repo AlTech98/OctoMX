@@ -42,7 +42,7 @@ DBG=$(for f in $(find "$P" -iname '*.exe' -o -iname '*.dll'); do llvm-objdump -h
 [ -z "$DBG" ] && ok "no shipped PE file has .debug_* sections" || bad "debug sections in: $DBG"
 TESTS=$(find "$P" -iname 'Qt6Test*.dll' -o -iname 'tst_*' -o -iname '*.pdb' -o -iname '*.debug' -o -iname 'mxcli*')
 [ -z "$TESTS" ] && ok "no test-tool-chain files (Qt6Test, tst_*, mxcli, symbols)" || bad "test files shipped: $TESTS"
-SYSTEM_RE='^(api-ms-win-.*|ext-ms-.*|advapi32|authz|bcrypt|comctl32|comdlg32|crypt32|d3d11|d3d12|d3d9|dcomp|dnsapi|dwmapi|dwrite|dxgi|gdi32|imm32|iphlpapi|kernel32|mpr|msvcrt|mswsock|ncrypt|netapi32|ntdll|ole32|oleaut32|opengl32|secur32|setupapi|shcore|shell32|shlwapi|user32|userenv|usp10|uxtheme|version|winhttp|winmm|winspool\.drv|wintrust|wtsapi32|ws2_32|dbghelp|mscms|d2d1|msimg32|oleacc|uiautomationcore|dxcore|bcryptprimitives|wevtapi|hid|xinput1_4|cfgmgr32|powrprof|propsys|rpcrt4|sspicli|wldap32|normaliz|runtimeobject|dxva2|mf|mfplat|mfreadwrite|wininet|urlmon)(\.dll)?$'
+SYSTEM_RE='^(api-ms-win-.*|ext-ms-.*|advapi32|authz|bcrypt|comctl32|comdlg32|crypt32|d3d11|d3d12|d3d9|dcomp|dnsapi|dwmapi|dwrite|dxgi|gdi32|imm32|iphlpapi|kernel32|mpr|msvcrt|mswsock|ncrypt|netapi32|ntdll|ole32|oleaut32|opengl32|pdh|secur32|setupapi|shcore|shell32|shlwapi|user32|userenv|usp10|uxtheme|version|winhttp|winmm|winspool\.drv|wintrust|wtsapi32|ws2_32|dbghelp|mscms|d2d1|msimg32|oleacc|uiautomationcore|dxcore|bcryptprimitives|wevtapi|hid|xinput1_4|cfgmgr32|powrprof|propsys|rpcrt4|sspicli|wldap32|normaliz|runtimeobject|dxva2|mf|mfplat|mfreadwrite|wininet|urlmon)(\.dll)?$'
 declare -A SHIPPED IMPORTED SYS
 for f in "$P"/*.dll; do SHIPPED[$(basename "$f" | tr A-Z a-z)]=1; done
 while IFS= read -r f; do

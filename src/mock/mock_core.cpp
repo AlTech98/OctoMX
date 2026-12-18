@@ -906,8 +906,85 @@ public:
         emit transferChanged(*t);
         return true;
     }
-    QString download(const DownloadRequest &req) override
+    // [ask-612] as the engine: the window's start mode, the files that are here already, the answer of a waiting row.
+    // The requests' modes are kept as properties for the tests (mockIfExists, mockAgain, mockMineFiles: of the last request)
+    int m_startIfExists = -9;
+    bool m_startAgain = false;
+    void setStartMode(int ifExists, bool again) override
     {
+        m_startIfExists = ifExists;
+        m_startAgain = again;
+    }
+    void clearStartMode() override
+    {
+        m_startIfExists = -9;
+        m_startAgain = false;
+    }
+    QList<HereFile> hereFor(const DownloadRequest &req) const override
+    {
+        QList<HereFile> out;
+        if (req.hashes.isEmpty())
+            return out;
+        for (const TransferInfo &t : m_downloads)
+            if (t.state == TransferState::Completed && !t.savePath.isEmpty() && t.hashes.matches(req.hashes)) {
+                HereFile h;
+                h.path = QDir(t.savePath).filePath(t.name);
+                h.name = t.name;
+                h.rowId = t.id;
+                h.torrentRow = t.isBundle || !t.hashes.btih.isEmpty();
+                out << h;
+                break;
+            }
+        return out;
+    }
+    QList<HereFile> hereForHit(const SearchHit &hit) const override
+    {
+        DownloadRequest r;
+        r.hashes = hit.hashes;
+        return hereFor(r);
+    }
+    void answerExisting(const QString &id, int answer) override
+    {
+        TransferInfo *t = find(id);
+        if (!t || t->existWait != 2)
+            return;
+        setProperty("mockExistAnswer", answer);
+        if (answer == int(IfExists::Cancel)) {
+            for (int i = 0; i < m_downloads.size(); ++i)
+                if (m_downloads[i].id == id) {
+                    m_downloads.removeAt(i);
+                    emit transferRemoved(id, false);
+                    return;
+                }
+        }
+        t->existWait = 0;
+        t->existFiles.clear();
+        t->statusText = MX_TT("Waiting for Network Reply...");
+        emit transferChanged(*t);
+    }
+    QString download(const DownloadRequest &req0) override
+    {
+        DownloadRequest req = req0;
+        if (m_startIfExists != -9)
+            req.ifExists = m_startIfExists;
+        req.again = req.again || m_startAgain;
+        setProperty("mockIfExists", req.ifExists);
+        setProperty("mockAgain", req.again);
+        {
+            QVariantList mine;   // [ask-612] mineFiles of the last request
+            for (int i : req.mineFiles) mine << i;
+            setProperty("mockMineFiles", mine);
+        }
+        if (req.again)   // a new row beside the finished one
+            for (const TransferInfo &t : m_downloads)
+                if (t.state == TransferState::Completed && !req.hashes.isEmpty() && t.hashes.matches(req.hashes)) {
+                    TransferInfo n;
+                    n.name = req.name.isEmpty() ? t.name : req.name;
+                    n.size = req.size;
+                    n.hashes = req.hashes;
+                    n.savePath = req.saveDir;
+                    return addDownload(n);
+                }
         // [ask-files] a link of the window (Add Link..., pasted, dropped, from the system) comes as a request now
         if (req.hashes.isEmpty() && req.sources.isEmpty() && req.name.isEmpty() && !req.uri.isEmpty())
             return downloadUri(req.uri, req.saveDir);
@@ -946,6 +1023,7 @@ public:
     {
         Q_UNUSED(askFiles)   // [ask-files] the demo has no torrents whose list it fetches
         DownloadRequest r;
+        r.ifExists = int(IfExists::NewName);
         r.name = hit.fileName;
         r.size = hit.size;
         r.hashes = hit.hashes;

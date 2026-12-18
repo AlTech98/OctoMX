@@ -122,34 +122,82 @@ bool parseLatestRelease(const QByteArray &json, ReleaseInfo *out, QString *error
 
 QString releaseNotesExcerpt(const QString &markdown, int maxLines, int maxChars)
 {
-    static const QRegularExpression heading(QStringLiteral("^#{1,6}\\s*"));
-    static const QRegularExpression bullet(QStringLiteral("^\\s*(?:[-*+]|\\d+[.)])\\s+"));
+    static const QRegularExpression heading(QStringLiteral("^\\s{0,3}#{1,6}(?:\\s+|$)"));
+    static const QRegularExpression bullet(QStringLiteral("^\\s{0,3}(?:[-*+]|\\d{1,9}[.)])\\s+"));
+    static const QRegularExpression rule(QStringLiteral("^\\s{0,3}([-*_])(?:\\s*\\1){2,}\\s*$"));
+    static const QRegularExpression setext(QStringLiteral("^\\s{0,3}=+\\s*$"));
+    static const QRegularExpression indented(QStringLiteral("^(?: {4}|\\t)"));
     static const QRegularExpression link(QStringLiteral("!?\\[([^\\]]*)\\]\\([^)]*\\)"));
     static const QRegularExpression emph(QStringLiteral("(\\*\\*|__|\\*|`)"));
     static const QRegularExpression html(QStringLiteral("<[^>]{1,200}>"));
-    QStringList lines;
-    int chars = 0;
+    // [small-612] the lines of the window, as GitHub shows the notes: the lines of a paragraph or of a list item (its
+    // continuation lines, indented or not) are one line; a heading, a table row and a line of indented code stay
+    // lines of their own, as does a line that ends in a hard break (two spaces or a backslash); fenced code is left
+    // out. Before, every line of the file was a line of the window, so a paragraph wrapped in the file broke in the
+    // middle of its sentences
+    struct Block {
+        QString text;
+        bool bullet = false;
+    };
+    QList<Block> blocks;
+    bool open = false;   // the last block takes continuation lines
     bool inFence = false;
     QString text = markdown;
     text.replace(QLatin1String("\r\n"), QLatin1String("\n"));
-    const QStringList src = text.split(QLatin1Char('\n'));
-    for (QString l : src) {
-        if (l.trimmed().startsWith(QLatin1String("```"))) {
+    for (const QString &raw : text.split(QLatin1Char('\n'))) {
+        if (raw.trimmed().startsWith(QLatin1String("```")) || raw.trimmed().startsWith(QLatin1String("~~~"))) {
             inFence = !inFence;
+            open = false;
             continue;
         }
         if (inFence)
             continue;
+        if (raw.trimmed().isEmpty()) {
+            open = false;
+            continue;
+        }
+        if (rule.match(raw).hasMatch() || (open && setext.match(raw).hasMatch())) {   // a rule, or "===" under a title
+            open = false;
+            continue;
+        }
+        QString l = raw;
+        const bool hardBreak = l.endsWith(QLatin1String("  ")) || l.endsWith(QLatin1Char('\\'));
+        if (l.endsWith(QLatin1Char('\\')))
+            l.chop(1);
+        const bool isHeading = heading.match(l).hasMatch();
+        const bool isTable = l.trimmed().startsWith(QLatin1Char('|'));
+        const bool isCode = !open && indented.match(l).hasMatch();
+        const bool isBullet = !isCode && bullet.match(l).hasMatch();
+        if (isHeading || isTable || isCode) {
+            l.remove(heading);
+            blocks.append({l, false});
+            open = false;
+            continue;
+        }
+        if (isBullet) {
+            l.remove(bullet);
+            blocks.append({l, true});
+            open = true;
+        } else if (open) {
+            blocks.last().text += QLatin1Char(' ') + l;
+        } else {
+            blocks.append({l, false});
+            open = true;
+        }
+        if (hardBreak)
+            open = false;
+    }
+    QStringList lines;
+    int chars = 0;
+    for (qsizetype b = 0; b < blocks.size(); ++b) {
+        QString l = blocks.at(b).text;
         l.remove(html);
-        const bool isBullet = bullet.match(l).hasMatch();
-        l.remove(heading);
-        l.remove(bullet);
         l.replace(link, QStringLiteral("\\1"));
         l.remove(emph);
         l = l.simplified();
-        if (l.isEmpty() || l == QLatin1String("---") || l == QLatin1String("***"))
+        if (l.isEmpty())
             continue;
-        if (isBullet)
+        if (blocks.at(b).bullet)
             l.prepend(QStringLiteral("* "));
         if (chars + l.size() > maxChars) {
             const int room = maxChars - chars;
@@ -162,7 +210,7 @@ QString releaseNotesExcerpt(const QString &markdown, int maxLines, int maxChars)
         lines << l;
         chars += int(l.size());
         if (lines.size() >= maxLines) {
-            if (src.size() > lines.size())
+            if (b + 1 < blocks.size())
                 lines.last() += QStringLiteral(" ...");
             break;
         }

@@ -35,10 +35,21 @@ mx_engine_test(tst_engine_folder)    # [ui-l] a folder for one download; what wa
 mx_engine_test(tst_engine_load)      # [load-604] the tick's cost with 10,000 library seeds and 300 rows (MX_LOAD_MEASURE=1)
 mx_engine_test(tst_engine_remove)    # [ui-j] removing a download: keep the file (and resume it) or delete it
 mx_engine_test(tst_engine_remove_finishing)   # [api-2] removing a download in its final check or its move
+mx_engine_test(tst_engine_dropask)   # [drop-612] the engine's asks to drop unwanted files (fake backend)
 # [api-2] the same with the move to the incoming folder as a copy (another volume, MX_TEST_COPY_MOVE)
 add_test(NAME engine_engine_remove_finishing_copy COMMAND tst_engine_remove_finishing)
 set_tests_properties(engine_engine_remove_finishing_copy PROPERTIES
     ENVIRONMENT "MX_TEST_COPY_MOVE=1;MX_PORT_MAPPING=0;TMPDIR=${MX_ENGINE_TEST_TMP};QT_QPA_PLATFORM=offscreen;HOME=${MX_TEST_HOME};XDG_DOWNLOAD_DIR=${MX_TEST_HOME}/Downloads;XDG_CONFIG_HOME=${MX_TEST_HOME}/.config;XDG_DATA_HOME=${MX_TEST_HOME}/.local/share;MX_OS_ROOT=${CMAKE_BINARY_DIR}/os-root"
+    TIMEOUT 600)
+# [own-612] a promotion's move as a copy: one that fails leaves nothing at the torrent's place and the part file as it was
+add_test(NAME engine_engine_remove_promote_copy COMMAND tst_engine_remove promotionCopyCut)
+set_tests_properties(engine_engine_remove_promote_copy PROPERTIES
+    ENVIRONMENT "MX_TEST_COPY_MOVE=1;MX_PORT_MAPPING=0;TMPDIR=${MX_ENGINE_TEST_TMP};QT_QPA_PLATFORM=offscreen;HOME=${MX_TEST_HOME};XDG_DOWNLOAD_DIR=${MX_TEST_HOME}/Downloads;XDG_CONFIG_HOME=${MX_TEST_HOME}/.config;XDG_DATA_HOME=${MX_TEST_HOME}/.local/share;MX_OS_ROOT=${CMAKE_BINARY_DIR}/os-root"
+    TIMEOUT 600)
+# [own2-612] the user's file comes to the place of another file of the torrent while the promotion copies (slow writes)
+add_test(NAME engine_engine_remove_promote_copy_slow COMMAND tst_engine_remove promotedUsersFileDuringCopy)
+set_tests_properties(engine_engine_remove_promote_copy_slow PROPERTIES
+    ENVIRONMENT "MX_TEST_COPY_MOVE=1;MX_TEST_SLOW_WRITE_MS=200;MX_PORT_MAPPING=0;TMPDIR=${MX_ENGINE_TEST_TMP};QT_QPA_PLATFORM=offscreen;HOME=${MX_TEST_HOME};XDG_DOWNLOAD_DIR=${MX_TEST_HOME}/Downloads;XDG_CONFIG_HOME=${MX_TEST_HOME}/.config;XDG_DATA_HOME=${MX_TEST_HOME}/.local/share;MX_OS_ROOT=${CMAKE_BINARY_DIR}/os-root"
     TIMEOUT 600)
 mx_engine_test(tst_engine_netcol)    # [iss-10] issue #41: the Network column of every kind of download row
 mx_engine_test(tst_engine_serve)     # [up-1] serving files still downloading, hash-set rules, close reasons
@@ -139,6 +150,14 @@ if(TARGET mxnet_bt)
     mx_engine_test(tst_engine_askfiles bt_node.h)   # [ask-files] a torrent of several files waits for the choice of its files
     target_link_libraries(tst_engine_askfiles PRIVATE mxnet_bt LibtorrentRasterbar::torrent-rasterbar)
     set_tests_properties(engine_engine_askfiles PROPERTIES TIMEOUT 1800)
+    mx_engine_test(tst_engine_exist bt_node.h exist_rig.h)   # [ask-612] a new torrent meets files of the same names in its folder
+    target_link_libraries(tst_engine_exist PRIVATE mxnet_bt LibtorrentRasterbar::torrent-rasterbar)
+    set_tests_properties(engine_engine_exist PROPERTIES TIMEOUT 1800)
+    mx_engine_test(tst_engine_exist2 bt_node.h exist_rig.h)   # [ask-612] the second review: stops, fetched .torrents, own files
+    target_link_libraries(tst_engine_exist2 PRIVATE mxnet_bt LibtorrentRasterbar::torrent-rasterbar Qt6::Network)
+    set_tests_properties(engine_engine_exist2 PROPERTIES TIMEOUT 2400)
+    mx_engine_test(tst_engine_partfile bt_node.h)   # [part-612] a row of 6.11 in the error "file too short" after the update
+    target_link_libraries(tst_engine_partfile PRIVATE mxnet_bt LibtorrentRasterbar::torrent-rasterbar)
     if(TARGET mxui)   # [win-604] a torrent of folders: '/' paths in the rows, Select Files, the records, the problem report
         mx_engine_test(tst_engine_winpaths bt_node.h)
         target_link_libraries(tst_engine_winpaths PRIVATE mxnet_bt mxui Qt6::Widgets Qt6::Sql LibtorrentRasterbar::torrent-rasterbar)

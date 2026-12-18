@@ -3,8 +3,11 @@
 // fallback, the colours of both themes, the bar painted inside its cell over the whole column at every
 // interface scale (and following the column when it is resized), the tool tip line and the roles the
 // Transfers model gives.
+#include <algorithm>
+
 #include <QtCore/QElapsedTimer>
 #include <QtCore/QSet>
+#include <QtCore/QTemporaryDir>
 
 #include <array>
 #include <cmath>
@@ -23,6 +26,8 @@
 #include "ui/kit/piece_bar.h"
 #include "ui/kit/scale.h"
 #include "ui/kit/theme.h"
+#include "ui/kit/theme_file.h"
+#include "ui/kit/theme_manager.h"
 #include "ui/models/roles.h"
 #include "ui/models/transfer_model.h"
 
@@ -80,8 +85,10 @@ private slots:
     void modelRoles();
     void paintCost();
     void pictures();
+    void percentThree();
     void tonesStepByStep();
     void textLegibleOverEveryPart();
+    void textOneColourWithOutline();
     void lineWidths();
     void lineOnlyWithAMap();
     void lineClearOfThePercentage();
@@ -196,8 +203,11 @@ void TstPieceBar::themeColors()
         // of "partly there" in tst tonesStepByStep and textLegibleOverEveryPart
         QVERIFY2(Colors::contrast(c.active, c.bar) >= 2.0, theme);
         QVERIFY2(Colors::contrast(c.active, c.background) >= 3.0, theme);
-        // the text stays legible over every part
-        QVERIFY2(Colors::contrast(piecebar::textOverActive(c), c.active) >= 4.5, theme);
+        // the text stays legible over every part: [next-small] one colour with an outline it reads on
+        // [next-small] the percentage in the list's text colour, read on its outline
+        QCOMPARE(c.text, color(keys::colors::ListText));
+        const piecebar::TextInk ink = piecebar::textInk(c);
+        QVERIFY2(Colors::contrast(ink.fill, ink.outline) >= 4.5, theme);
         QVERIFY2(Colors::contrast(c.bar, c.background) >= 4.5, theme);
     }
     s.setValue(QString(keys::ui::ColorTheme), QStringLiteral("dark"));
@@ -221,18 +231,27 @@ void TstPieceBar::paintsInsideCellAtEveryScale()
         model.setData(model.index(0, 1), QStringLiteral("38%"), Qt::DisplayRole);
         model.setData(model.index(0, 1), map, PieceMapRole);
         model.setData(model.index(0, 1), fill, PieceFillRole);
-        model.setData(model.index(1, 1), 50, ProgressRole);   // no map: the incremental fallback
-        model.setData(model.index(1, 1), QStringLiteral("50%"), Qt::DisplayRole);
+        // no map: the incremental fallback. [next-small] at 30 %, so that its edge lies clear of the centred text, whose
+        // outline covers the whole height of the bar at 100 %
+        model.setData(model.index(1, 1), 30, ProgressRole);
+        model.setData(model.index(1, 1), QStringLiteral("30%"), Qt::DisplayRole);
         MxListView view;
         view.setModel(&model);
         view.resize(S(500), S(140));
-        view.header()->resizeSection(0, S(100));
-        view.header()->resizeSection(1, S(250));
-        view.header()->resizeSection(2, S(100));
+        // [small-612] the list's own default widths: widths set by hand before the list is shown are replaced by
+        // the list's fitting (at 300 % the bar's column was 142 px, and the 30 % edge lay under the text)
+        view.setDefaultColumnWidths({100, 250, 100});
         view.show();
         QVERIFY(QTest::qWaitForWindowExposed(&view));
-        if (view.width() < S(500))   // [mac-1] a real screen smaller than the window (a 1024-px CI display at 300 %)
-            QSKIP(qPrintable(QStringLiteral("the screen cannot hold the %1-px window of scale %2").arg(S(500)).arg(scale)));
+        if (view.width() < S(500)) {
+            const QString why = QStringLiteral("the screen cannot hold the %1-px window of scale %2").arg(S(500)).arg(scale);
+            // [small-612] ctest gives this test a screen large enough for every scale (tests/ui/CMakeLists.txt):
+            // there a small screen is a fault, not a reason to test less
+            if (QGuiApplication::platformName() == QLatin1String("offscreen"))
+                QFAIL(qPrintable(why + QStringLiteral(" (run it with QT_QPA_PLATFORM=offscreen:configfile=piece_bar_screen.json in the build's tests/ui)")));
+            QSKIP(qPrintable(why));   // [mac-1] a real screen smaller than the window (a 1024-px CI display at 300 %)
+        }
+        QCOMPARE(view.header()->sectionSize(1), S(250));
         const piecebar::Colors c = piecebar::themeColors();
         for (int round = 0; round < 2; ++round) {
             if (round == 1) {   // the bar follows the column
@@ -277,9 +296,11 @@ void TstPieceBar::paintsInsideCellAtEveryScale()
             const piecebar::Geometry g2 = piecebar::geometry(cell2);
             QCOMPARE(QColor(img.pixel(g2.inner.left() + 1, g2.inner.bottom())), c.bar);
             QCOMPARE(QColor(img.pixel(g2.inner.right() - 1, g2.inner.bottom())), c.background);
-            const int mid = g2.inner.left() + g2.inner.width() / 2;
-            QCOMPARE(QColor(img.pixel(mid - 2, g2.inner.bottom())), c.bar);
-            QCOMPARE(QColor(img.pixel(mid + 2, g2.inner.bottom())), c.background);
+            const int edge = g2.inner.left() + (g2.inner.width() * 30 + 50) / 100;   // the first column not filled
+            QCOMPARE(QColor(img.pixel(edge - 2, g2.inner.bottom())), c.bar);
+            QCOMPARE(QColor(img.pixel(edge - 1, g2.inner.top())), c.bar);
+            QCOMPARE(QColor(img.pixel(edge, g2.inner.top())), c.background);
+            QCOMPARE(QColor(img.pixel(edge + 2, g2.inner.bottom())), c.background);
             // nothing of the bar leaks into the next column
             const QRect next = view.visualRect(model.index(0, 2));
             for (int x = next.left(); x <= next.right(); ++x)
@@ -435,40 +456,213 @@ void TstPieceBar::tonesStepByStep()
     }
 }
 
+// [next-small] the colours of the built-in themes the bar is drawn with: its own three and every text colour it can
+// carry (the percentage in the list's text colour, A, or in the bar colour, B; a status in its own colour)
+struct ThemeBar {
+    QString id;
+    piecebar::Colors c;
+    QList<QPair<QString, QColor>> texts;
+};
+QVector<ThemeBar> builtinThemeBars()
+{
+    static QTemporaryDir profile;
+    themes::Manager::instance()->setProfileDir(profile.filePath(QStringLiteral("profile")));
+    QVector<ThemeBar> out;
+    for (const QString &id : {QStringLiteral("classic"), QStringLiteral("classic-light"), QStringLiteral("modern-dark"), QStringLiteral("modern-light")}) {
+        QString why;
+        const themes::ThemePtr t = themes::Manager::instance()->load(id, &why);
+        if (!t)
+            qFatal("theme %s: %s", qPrintable(id), qPrintable(why));
+        ThemeBar b;
+        b.id = id;
+        b.c.bar = t->color(QString(keys::colors::ProgressBar));
+        b.c.background = t->color(QString(keys::colors::ProgressBackground));
+        b.c.active = t->color(QString(keys::colors::ProgressActive));
+        b.c.text = b.c.bar;
+        b.texts.append({QStringLiteral("percentage A (list text)"), t->color(QString(keys::colors::ListText))});
+        b.texts.append({QStringLiteral("percentage B (bar)"), b.c.bar});
+        for (const QString &k : {QString(keys::colors::TransferActive), QString(keys::colors::TransferQueued), QString(keys::colors::TransferComplete),
+                                 QString(keys::colors::TransferError), QString(keys::colors::TransferPaused), QString(ckeys::TransferWaiting),
+                                 QString(ckeys::TransferNegotiating), QString(ckeys::TransferCancelled), QString(ckeys::TransferRemoteQueued),
+                                 QString(ckeys::TransferBusy)})
+            b.texts.append({k, t->color(k)});
+        out << b;
+    }
+    return out;
+}
+
 void TstPieceBar::textLegibleOverEveryPart()
 {
-    // by calculation, for every set of parts that can lie under the text (missing, the tones, verified: 2^9):
-    // the two pens of the bar against every part they lie on. Both themes: at least 4.5:1 everywhere. The user's
-    // own colours: at least what the classic parts give (textFloor) or 3:1, the lower
-    const int kinds = piecebar::kTones + 2;
+    // [next-small] the text is one colour with an outline whatever lies under it (textOneColourWithOutline shows it
+    // pixel by pixel): it reads wherever its fill reads on its outline. For every colour set, the user's own too, and
+    // every text colour of the built-in themes: at least 4.5:1 (before: two pens chosen for the parts under the
+    // text, 4.5:1 in the themes, only what the classic parts gave or 3:1 in the user's colours)
     const QVector<piecebar::Colors> sets = colourSets();
     for (int n = 0; n < sets.size(); ++n) {
         const piecebar::Colors &c = sets[n];
         const QString at = c.bar.name() + QLatin1Char('/') + c.background.name() + QLatin1Char('/') + c.text.name();
-        const double want = n < 4 ? 4.5 : qMin(piecebar::textFloor(c), 3.0);
-        double worst = 99;
-        for (quint32 mask = 1; mask < (1u << kinds); ++mask) {
-            const piecebar::TextPens tp = piecebar::textPens(c, mask);
-            for (int k = 0; k < kinds; ++k) {
-                if (!(mask & (1u << k)))
-                    continue;
-                const double got = Colors::contrast(k <= tp.split ? tp.low : tp.high, piecebar::partColor(c, k));
-                worst = qMin(worst, got);
-                QVERIFY2(got >= want - 1e-9, qPrintable(at + QStringLiteral(" parts %1, kind %2: %3:1").arg(mask, 0, 2).arg(k).arg(got)));
+        const piecebar::TextInk ink = piecebar::textInk(c);
+        QCOMPARE(ink.fill, c.text);
+        const double got = Colors::contrast(ink.fill, ink.outline);
+        QVERIFY2(got >= 4.5, qPrintable(at + QStringLiteral(": %1:1").arg(got)));
+        // the classic look stays on a plain empty bar: the outline is the background there, so it cannot be seen
+        if (n < 4)
+            QCOMPARE(ink.outline, c.background);
+        qInfo("%s: the text %s outlined in %s, %.2f:1", qPrintable(at), qPrintable(ink.fill.name()), qPrintable(ink.outline.name()), got);
+    }
+    for (const ThemeBar &b : builtinThemeBars()) {
+        for (const auto &t : b.texts) {
+            piecebar::Colors c = b.c;
+            c.text = t.second;
+            const piecebar::TextInk ink = piecebar::textInk(c);
+            const double got = Colors::contrast(ink.fill, ink.outline);
+            const QString at = b.id + QLatin1Char(' ') + t.first;
+            QVERIFY2(got >= 4.5, qPrintable(at + QStringLiteral(": %1:1").arg(got)));
+            qInfo("%s: %s outlined in %s (%s), %.2f:1", qPrintable(at), qPrintable(ink.fill.name()), qPrintable(ink.outline.name()),
+                  ink.outline == c.background ? "the background" : "not the background", got);
+        }
+        // the percentage of both classic themes, A and B: the outline is the background, not seen on an empty bar
+        if (b.id.startsWith(QLatin1String("classic")))
+            for (int i : {0, 1}) {
+                piecebar::Colors c = b.c;
+                c.text = b.texts.at(i).second;
+                QCOMPARE(piecebar::textInk(c).outline, b.c.background);
+            }
+    }
+}
+
+// [next-small] the owner: the percentage was "impossible to read" over a bar of many narrow parts. Painted over two
+// bars of stripes one pixel wide that differ in every column (every kind of part: missing, the tones, verified,
+// arriving now), in every built-in theme, at 100, 125, 150 and 200 %, on a plain screen and on one with two device
+// pixels per point (a Mac's Retina screen, drawn another way before), the percentage and a status text:
+//   one colour: every pixel the text covers fully (the same on both bars) is the fill, the outline or a mix of the
+//   two, nothing of the parts under it;
+//   an outline all round: no pixel nearer the fill than the outline has a neighbour that the bar shows through;
+//   the text is there, and the fill reads on the outline (at least 4.5:1).
+void TstPieceBar::textOneColourWithOutline()
+{
+    int checked = 0;
+    for (const ThemeBar &b : builtinThemeBars()) {
+        for (double scale : {1.0, 1.25, 1.5, 2.0}) {
+            setUiScale(scale);
+            for (int dpr : {1, 2}) {
+                const QColor paused = std::find_if(b.texts.cbegin(), b.texts.cend(), [](const auto &e) {
+                                          return e.first == QLatin1String(keys::colors::TransferPaused);
+                                      })->second;
+                for (const auto &t : {qMakePair(QStringLiteral("41%"), b.texts.at(0).second), qMakePair(QStringLiteral("41%"), b.texts.at(1).second),
+                                      qMakePair(QStringLiteral("Paused"), paused)}) {
+                    piecebar::Colors c = b.c;
+                    c.text = t.second;
+                    const QRect cell(0, 0, S(230), S(17));
+                    const piecebar::Geometry g = piecebar::geometry(cell);
+                    const int kinds = piecebar::kTones + 3;   // missing, the tones, verified, arriving now
+                    auto bar = [&](int shift) {
+                        QVector<Column> cols(g.map.width());
+                        for (int x = 0; x < cols.size(); ++x) {
+                            const int k = (x + shift) % kinds;
+                            cols[x].active = k == kinds - 1;
+                            cols[x].share = k == 0 ? 0 : k >= piecebar::kTones + 1 ? 255 : 1 + (k - 1) * 254 / piecebar::kTones + 1;
+                        }
+                        return cols;
+                    };
+                    auto draw = [&](int shift, bool withText) {
+                        QImage img(cell.size() * dpr, QImage::Format_RGB32);
+                        img.setDevicePixelRatio(dpr);
+                        img.fill(Qt::gray);
+                        QPainter p(&img);
+                        QFont f = QApplication::font();
+                        f.setPixelSize(S(11));
+                        p.setFont(f);
+                        piecebar::paint(&p, cell, bar(shift), withText ? t.first : QString(), c, 41);
+                        p.end();
+                        return img;
+                    };
+                    const QImage a = draw(0, true), a0 = draw(0, false), bb = draw(kinds / 2, true), b0 = draw(kinds / 2, false);
+                    const piecebar::TextInk ink = piecebar::textInk(c);
+                    const QString at = QStringLiteral("%1 %2 in %5 at %3 %, dpr %4").arg(b.id, t.first).arg(scale * 100).arg(dpr).arg(t.second.name());
+                    QVERIFY2(Colors::contrast(ink.fill, ink.outline) >= 4.5, qPrintable(at));
+                    const int w = a.width(), h = a.height();
+                    // the text as one picture laid over the bar: from the same pixel over two different parts, how much
+                    // of the part still shows (1 - coverage) and the text's own colour there. -1: no part shows a
+                    // difference big enough to tell
+                    QVector<double> cover(w * h, 0.0);
+                    QVector<QColor> own(w * h);
+                    auto onLine = [&](const QColor &x, double *tt) {
+                        // x = outline + (fill - outline) * t for one t in [0, 1], each channel within 8
+                        const int d[3] = {ink.fill.red() - ink.outline.red(), ink.fill.green() - ink.outline.green(), ink.fill.blue() - ink.outline.blue()};
+                        const int v[3] = {x.red() - ink.outline.red(), x.green() - ink.outline.green(), x.blue() - ink.outline.blue()};
+                        int big = 0;
+                        for (int i = 1; i < 3; ++i)
+                            if (qAbs(d[i]) > qAbs(d[big])) big = i;
+                        *tt = d[big] == 0 ? 0.0 : qBound(0.0, double(v[big]) / d[big], 1.0);
+                        for (int i = 0; i < 3; ++i)
+                            if (qAbs(v[i] - d[i] * *tt) > 8.0) return false;
+                        return true;
+                    };
+                    for (int y = 0; y < h; ++y)
+                        for (int x = 0; x < w; ++x) {
+                            const QColor pa(a.pixel(x, y)), pb(bb.pixel(x, y)), qa(a0.pixel(x, y)), qb(b0.pixel(x, y));
+                            double t0 = 0;
+                            if (qa == qb) {
+                                // the same under both (the frame, the gap above the line, the line): it counts as covered
+                                // where it shows the text's colours (the outline is often the background there)
+                                cover[y * w + x] = pa == pb && onLine(pa, &t0) ? 1.0 : 0.0;
+                                own[y * w + x] = pa;
+                                if (pa == qa && t0 > 0.0 && t0 < 1.0)
+                                    cover[y * w + x] = 0.0;   // a part between the two colours, not the text
+                                if (pa == qa && t0 >= 1.0)
+                                    cover[y * w + x] = 0.0;   // a part in the text's own colour, not the text
+                                continue;
+                            }
+                            if (pa == qa && pb == qb)
+                                continue;
+                            const int ca[3] = {pa.red(), pa.green(), pa.blue()}, cb[3] = {pb.red(), pb.green(), pb.blue()};
+                            const int ua[3] = {qa.red(), qa.green(), qa.blue()}, ub[3] = {qb.red(), qb.green(), qb.blue()};
+                            int k = 0;
+                            for (int i = 1; i < 3; ++i)
+                                if (qAbs(ua[i] - ub[i]) > qAbs(ua[k] - ub[k])) k = i;
+                            if (qAbs(ua[k] - ub[k]) < 40) {
+                                cover[y * w + x] = pa == pb ? 1.0 : -1.0;
+                                if (pa == pb) own[y * w + x] = pa;
+                                continue;
+                            }
+                            const double al = qBound(0.0, 1.0 - double(ca[k] - cb[k]) / double(ua[k] - ub[k]), 1.0);
+                            cover[y * w + x] = al;
+                            if (al > 0.0)
+                                own[y * w + x] = QColor(qBound(0, int(std::lround((ca[0] - ua[0] * (1 - al)) / al)), 255),
+                                                        qBound(0, int(std::lround((ca[1] - ua[1] * (1 - al)) / al)), 255),
+                                                        qBound(0, int(std::lround((ca[2] - ua[2] * (1 - al)) / al)), 255));
+                        }
+                    int fillPixels = 0;
+                    for (int y = 0; y < h; ++y)
+                        for (int x = 0; x < w; ++x) {
+                            const double al = cover[y * w + x];
+                            if (al < 0.5)
+                                continue;
+                            double tt = 0;
+                            QVERIFY2(onLine(own[y * w + x], &tt),
+                                     qPrintable(at + QStringLiteral(": the text is %1 at (%2, %3), not its colour or its outline's").arg(own[y * w + x].name()).arg(x).arg(y)));
+                            if (tt <= 0.5 || al < 0.9)
+                                continue;
+                            ++fillPixels;
+                            for (int dy = -1; dy <= 1; ++dy)
+                                for (int dx = -1; dx <= 1; ++dx) {
+                                    const int xx = x + dx, yy = y + dy;
+                                    if (xx < 0 || yy < 0 || xx >= w || yy >= h)
+                                        continue;
+                                    QVERIFY2(cover[yy * w + xx] >= 0.95,
+                                             qPrintable(at + QStringLiteral(": the bar shows at (%1, %2) beside the text's colour at (%3, %4)").arg(xx).arg(yy).arg(x).arg(y)));
+                                }
+                        }
+                    QVERIFY2(fillPixels >= 10 * dpr * dpr, qPrintable(at + QStringLiteral(": %1 pixels of text").arg(fillPixels)));
+                    ++checked;
+                }
             }
         }
-        // the classic look stays where it reads: missing and verified only (a bar filled in order)
-        const piecebar::TextPens classic = piecebar::textPens(c, 1u | (1u << (kinds - 1)));
-        if (n < 4) {
-            QCOMPARE(classic.low, c.text);
-            QCOMPARE(classic.high, c.background);
-        }
-        const piecebar::TextPens all = piecebar::textPens(c, (1u << kinds) - 1);
-        qInfo("%s: worst %.2f:1 over all sets of parts; every part: %s up to tone %d, %s above", qPrintable(at), worst,
-              qPrintable(all.low.name()), all.split, qPrintable(all.high.name()));
-        const double act = Colors::contrast(piecebar::textOverActive(c), c.active);
-        QVERIFY2(act >= 4.5 || act >= qMax(Colors::contrast(QColor(Qt::black), c.active), Colors::contrast(QColor(Qt::white), c.active)) - 1e-9, qPrintable(at));
     }
+    setUiScale(1.0);
+    qInfo("%d bars checked pixel by pixel", checked);
+    QCOMPARE(checked, 4 * 4 * 2 * 3);
 }
 
 void TstPieceBar::lineWidths()
@@ -519,12 +713,17 @@ void TstPieceBar::lineOnlyWithAMap()
         const QRect cell = view.visualRect(model.index(row, col));
         const QImage img = view.viewport()->grab().toImage();
         const piecebar::Geometry g = piecebar::geometry(cell);
+        // [next-small] the centred text and its outline lie over everything, the line too (at 100 % the outline
+        // reaches the line's last row): the columns of its box are not read
+        const int tw = QFontMetrics(view.font()).horizontalAdvance(model.index(row, col).data().toString());
+        const int boxL = g.frame.center().x() - tw / 2 - S(3), boxR = g.frame.center().x() + tw / 2 + S(3);
+        auto inBox = [&](int x) { return x >= boxL && x <= boxR; };
         // the line: background pixels in the line's bottom row after the bar colour from its left edge
         int n = 0;
-        while (n < g.line.width() && QColor(img.pixel(g.line.left() + n, g.line.bottom())) == c.bar) ++n;
+        while (n < g.line.width() && (inBox(g.line.left() + n) || QColor(img.pixel(g.line.left() + n, g.line.bottom())) == c.bar)) ++n;
         bool restBackground = true;
         for (int x = g.line.left() + n; x <= g.line.right(); ++x)
-            restBackground &= QColor(img.pixel(x, g.line.bottom())) == c.background;
+            restBackground &= inBox(x) || QColor(img.pixel(x, g.line.bottom())) == c.background;
         // and the gap row above it is background at both ends (the centred text may cross it): that is the
         // line, not columns that fill the bar from the left
         const bool gap = QColor(img.pixel(g.line.left() + 1, g.line.top() - 1)) == c.background
@@ -584,7 +783,7 @@ void TstPieceBar::lineClearOfThePercentage()
 // Prints the time; fails only far above what a list can take (a whole second for 400 rows).
 void TstPieceBar::paintCost()
 {
-    for (double scale : {1.0, 1.5}) {
+    for (double scale : {1.0, 1.5, 2.0}) {
         setUiScale(scale);
         QImage img(S(260), S(17), QImage::Format_ARGB32_Premultiplied);
         QFont f = QApplication::font();
@@ -617,15 +816,17 @@ void TstPieceBar::paintCost()
         const int rounds = 10;
         for (int i = 0; i < rounds; ++i) once();
         const double ms = double(t.nsecsElapsed()) / 1e6 / rounds;
-        qInfo("paint cost at %.0f %%: %.2f ms for 400 cells", scale * 100, ms);
+        qInfo("paint cost at %.0f %%: %.2f ms for 400 cells, %.0f rows a second", scale * 100, ms, 400.0 * 1000.0 / ms);
         QVERIFY2(ms < 1000.0, qPrintable(QString::number(ms)));
     }
     setUiScale(1.0);
 }
 
 // [bar-1] pictures for a person, only with MX_BAR_PICTURES=<folder> (MX_BAR_TAG=before|after): the Transfers
-// bar of invented downloads, sparse at 10, 41 and 80 %, sequential at 41 %, paused at 41 %, dark and light, 100
-// and 150 %. With the tag "after" and a "before" picture in the folder, both go into one picture, one above the other.
+// bar of invented downloads (sparse with parts arriving now at 10, 41 and 80 %, in order at 41 %, just started, paused
+// at 41 %) in the themes Classic, Classic Light and Modern Dark, at 100 and 200 %. [next-small] With the tag "after"
+// and every "before" picture in the folder, all of them go into one picture, before on the left and after on the
+// right: <folder>/percent-before-after.png.
 void TstPieceBar::pictures()
 {
     const QString dir = qEnvironmentVariable("MX_BAR_PICTURES");
@@ -633,6 +834,9 @@ void TstPieceBar::pictures()
         QSKIP("MX_BAR_PICTURES not set");
     const QString tag = qEnvironmentVariable("MX_BAR_TAG", QStringLiteral("after"));
     QDir().mkpath(dir);
+    QTemporaryDir profile;
+    QVERIFY(profile.isValid());
+    themes::Manager::instance()->setProfileDir(profile.filePath(QStringLiteral("profile")));
     SimpleSettings s;
     Colors::instance()->attach(&s);
     auto sparse = [](int pct, quint32 seed) {
@@ -641,33 +845,37 @@ void TstPieceBar::pictures()
         for (int i = 0; i < st.size(); ++i) {
             const quint32 r = rng.bounded(1000);
             if (r < quint32(pct * 10)) st[i] = 2;
-            else if (r < quint32(pct * 10) + 8) st[i] = 1;
+            else if (r < quint32(pct * 10) + 30) st[i] = 1;   // parts arriving now (green), every few pixels
             else if (rng.bounded(5) == 0) fi[i] = char(rng.bounded(1, 255));
         }
         return qMakePair(st, fi);
     };
-    struct Row { QString name, text; int pct; QByteArray st, fi; };
+    struct Row { QString name, text; int pct; QByteArray st, fi; QString status; };
     QVector<Row> rows;
     for (int pct : {10, 41, 80}) {
         const auto m = sparse(pct, quint32(pct));
-        rows.append({QStringLiteral("Sample Show S01 (sparse, %1 %)").arg(pct), QStringLiteral("%1%").arg(pct), pct, m.first, m.second});
+        rows.append({QStringLiteral("Sample Show S01 (sparse, %1 %)").arg(pct), QStringLiteral("%1%").arg(pct), pct, m.first, m.second, {}});
     }
     {
         QByteArray st(1200, 0), fi(1200, 0);
         for (int i = 0; i < 492; ++i) st[i] = 2;
         for (int i = 492; i < 500; ++i) st[i] = 1;
         fi[500] = char(90);
-        rows.append({QStringLiteral("example-os-26.04.iso (in order, 41 %)"), QStringLiteral("41%"), 41, st, fi});
+        rows.append({QStringLiteral("example-os-26.04.iso (in order, 41 %)"), QStringLiteral("41%"), 41, st, fi, {}});
     }
+    rows.append({QStringLiteral("Fixture Lecture 03.mkv (just started)"), QStringLiteral("0%"), 0, QByteArray(1200, 0), QByteArray(1200, 0), {}});
     {
         auto m = sparse(41, 7);
         for (char &c : m.first) if (c == 1) c = 0;
-        rows.append({QStringLiteral("Fixture Podcast Pack (paused, 41 %)"), QStringLiteral("Paused"), 41, m.first, m.second});
+        rows.append({QStringLiteral("Fixture Podcast Pack (paused, 41 %)"), QStringLiteral("Paused"), 41, m.first, m.second,
+                     QString(keys::colors::TransferPaused)});
     }
-    for (const char *theme : {"dark", "light"}) {
-        s.setValue(QString(keys::ui::ColorTheme), QString::fromLatin1(theme));
-        QTRY_COMPARE(Colors::instance()->theme(), QByteArray(theme) == "dark" ? ColorTheme::Dark : ColorTheme::Light);
-        for (double scale : {1.0, 1.5}) {
+    const QStringList themeIds{QStringLiteral("classic"), QStringLiteral("classic-light"), QStringLiteral("modern-dark")};
+    const QList<double> scales{1.0, 2.0};
+    for (const QString &theme : themeIds) {
+        QString why;
+        QVERIFY2(themes::Manager::instance()->choose(theme, &why), qPrintable(why));
+        for (double scale : scales) {
             setUiScale(scale);
             QStandardItemModel model(rows.size(), 2);
             model.setHorizontalHeaderLabels({QStringLiteral("File"), QStringLiteral("Status")});
@@ -677,6 +885,8 @@ void TstPieceBar::pictures()
                 model.setData(model.index(i, 1), rows[i].text, Qt::DisplayRole);
                 model.setData(model.index(i, 1), rows[i].st, PieceMapRole);
                 model.setData(model.index(i, 1), rows[i].fi, PieceFillRole);
+                if (!rows[i].status.isEmpty())
+                    model.setData(model.index(i, 1), color(rows[i].status), BarTextColorRole);
             }
             MxListView view;
             view.setModel(&model);
@@ -687,27 +897,119 @@ void TstPieceBar::pictures()
             QVERIFY(QTest::qWaitForWindowExposed(&view));
             QCoreApplication::processEvents();
             const QImage img = view.grab().toImage();
-            const QString base = QStringLiteral("%1/bar-%2-%3").arg(dir, QString::fromLatin1(theme)).arg(int(scale * 100));
+            const QString base = QStringLiteral("%1/bar-%2-%3").arg(dir, theme).arg(int(scale * 100));
             QVERIFY(img.save(base + QLatin1Char('-') + tag + QStringLiteral(".png")));
-            const QImage before(base + QStringLiteral("-before.png"));
-            if (tag == QLatin1String("after") && !before.isNull()) {
-                const int gap = S(18);
-                QImage both(qMax(before.width(), img.width()), before.height() + img.height() + 2 * gap, QImage::Format_RGB32);
-                both.fill(QColor(0xc0, 0xc0, 0xc0));
-                QPainter p(&both);
-                p.setPen(Qt::black);
-                p.drawText(QRect(S(4), 0, both.width(), gap), Qt::AlignVCenter, QStringLiteral("before (6.02)"));
-                p.drawImage(0, gap, before);
-                p.drawText(QRect(S(4), gap + before.height(), both.width(), gap), Qt::AlignVCenter, QStringLiteral("after (bar-1)"));
-                p.drawImage(0, 2 * gap + before.height(), img);
-                p.end();
-                QVERIFY(both.save(base + QStringLiteral("-before-after.png")));
-            }
         }
     }
     setUiScale(1.0);
-    s.setValue(QString(keys::ui::ColorTheme), QStringLiteral("dark"));
-    QTRY_COMPARE(Colors::instance()->theme(), ColorTheme::Dark);
+    if (tag == QLatin1String("after")) {
+        // one picture: a line of text per theme and scale, before on the left, after on the right
+        QVector<QPair<QString, QPair<QImage, QImage>>> pairs;
+        int w = 0, h = 0;
+        const int gap = 22, pad = 12;
+        for (const QString &theme : themeIds)
+            for (double scale : scales) {
+                const QString base = QStringLiteral("%1/bar-%2-%3").arg(dir, theme).arg(int(scale * 100));
+                const QImage before(base + QStringLiteral("-before.png")), after(base + QStringLiteral("-after.png"));
+                if (before.isNull() || after.isNull())
+                    QSKIP("no before pictures: the combined picture needs MX_BAR_TAG=before first");
+                pairs.append({QStringLiteral("%1, %2 %").arg(theme).arg(int(scale * 100)), {before, after}});
+                w = qMax(w, before.width() + after.width() + 3 * pad);
+                h += gap + qMax(before.height(), after.height()) + pad;
+            }
+        QImage both(w, h + gap, QImage::Format_RGB32);
+        both.fill(QColor(0xc0, 0xc0, 0xc0));
+        QPainter p(&both);
+        QFont f = QApplication::font();
+        f.setPixelSize(13);
+        p.setFont(f);
+        p.setPen(Qt::black);
+        int y = 0;
+        const int colB = pad, colA = pad + pairs.first().second.first.width() + pad;
+        p.drawText(QRect(colB, y, w, gap), Qt::AlignVCenter, QStringLiteral("before (6.11)"));
+        p.drawText(QRect(colA, y, w, gap), Qt::AlignVCenter, QStringLiteral("after"));
+        y += gap;
+        for (const auto &e : pairs) {
+            const int colAfter = pad + e.second.first.width() + pad;
+            p.drawText(QRect(colB, y, w, gap), Qt::AlignVCenter, e.first);
+            y += gap;
+            p.drawImage(colB, y, e.second.first);
+            p.drawImage(colAfter, y, e.second.second);
+            y += qMax(e.second.first.height(), e.second.second.height()) + pad;
+        }
+        p.end();
+        QVERIFY(both.save(dir + QStringLiteral("/percent-before-after.png")));
+    }
+    QString why;
+    QVERIFY2(themes::Manager::instance()->choose(QStringLiteral("classic"), &why), qPrintable(why));
+    Colors::instance()->attach(nullptr);
+}
+
+// [next-small] pictures of the percentage for a person: the Status column alone at 100 %, four rows (sparse
+// 10, 41, 80 % with parts arriving now, 41 % in order), in classic, classic-light and modern-dark, written as
+// status-<theme>-<MX_BAR_TAG>.png into MX_BAR_THREE (to put side by side with those of another version). Invented names only.
+void TstPieceBar::percentThree()
+{
+    const QString dir = qEnvironmentVariable("MX_BAR_THREE");
+    if (dir.isEmpty())
+        QSKIP("MX_BAR_THREE not set");
+    const QString tag = qEnvironmentVariable("MX_BAR_TAG", QStringLiteral("now"));
+    QDir().mkpath(dir);
+    QTemporaryDir profile;
+    QVERIFY(profile.isValid());
+    themes::Manager::instance()->setProfileDir(profile.filePath(QStringLiteral("profile")));
+    SimpleSettings s;
+    Colors::instance()->attach(&s);
+    setUiScale(1.0);
+    auto sparse = [](int pct, quint32 seed) {
+        QRandomGenerator rng(seed);
+        QByteArray st(1200, 0), fi(1200, 0);
+        for (int i = 0; i < st.size(); ++i) {
+            const quint32 r = rng.bounded(1000);
+            if (r < quint32(pct * 10)) st[i] = 2;
+            else if (r < quint32(pct * 10) + 30) st[i] = 1;
+            else if (rng.bounded(5) == 0) fi[i] = char(rng.bounded(1, 255));
+        }
+        return qMakePair(st, fi);
+    };
+    struct Row { int pct; QByteArray st, fi; };
+    QVector<Row> rows;
+    for (int pct : {10, 41, 80}) {
+        const auto m = sparse(pct, quint32(pct));
+        rows.append({pct, m.first, m.second});
+    }
+    {
+        QByteArray st(1200, 0), fi(1200, 0);
+        for (int i = 0; i < 492; ++i) st[i] = 2;
+        for (int i = 492; i < 500; ++i) st[i] = 1;
+        fi[500] = char(90);
+        rows.append({41, st, fi});
+    }
+    const int colW = 140;
+    for (const QString &theme : {QStringLiteral("classic"), QStringLiteral("classic-light"), QStringLiteral("modern-dark")}) {
+        QString why;
+        QVERIFY2(themes::Manager::instance()->choose(theme, &why), qPrintable(why));
+        QStandardItemModel model(rows.size(), 1);
+        model.setHorizontalHeaderLabels({QStringLiteral("Status")});
+        for (int i = 0; i < rows.size(); ++i) {
+            model.setData(model.index(i, 0), rows[i].pct, ProgressRole);
+            model.setData(model.index(i, 0), QString(), Qt::DisplayRole);
+            model.setData(model.index(i, 0), rows[i].st, PieceMapRole);
+            model.setData(model.index(i, 0), rows[i].fi, PieceFillRole);
+        }
+        MxListView view;
+        view.setModel(&model);
+        view.header()->resizeSection(0, colW);
+        view.resize(colW + 40, view.header()->height() + view.sizeHintForRow(0) * rows.size() + 20);
+        view.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&view));
+        QCoreApplication::processEvents();
+        const QRect first = view.visualRect(model.index(0, 0)), last = view.visualRect(model.index(rows.size() - 1, 0));
+        const QImage img = view.viewport()->grab(QRect(first.left(), first.top(), colW, last.bottom() - first.top() + 1)).toImage();
+        QVERIFY(img.save(QStringLiteral("%1/status-%2-%3.png").arg(dir, theme, tag)));
+    }
+    QString why;
+    QVERIFY2(themes::Manager::instance()->choose(QStringLiteral("classic"), &why), qPrintable(why));
     Colors::instance()->attach(nullptr);
 }
 

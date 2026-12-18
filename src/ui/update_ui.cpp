@@ -30,7 +30,9 @@
 #include <QtWidgets/QSystemTrayIcon>
 #include <QtWidgets/QVBoxLayout>
 
+#include <limits>
 #include <memory>
+#include <utility>
 
 #include "mx/log_text.h"
 #include "mx/services.h"
@@ -205,6 +207,18 @@ std::function<qint64(qint64)> UpdateController::s_processStartHook;   // [lang-1
 std::function<void()> UpdateController::s_quitHook;
 int UpdateController::s_startDelayMs = 6000;
 int UpdateController::s_runningLookMs = 3600 * 1000;   // [res-1]
+std::function<QDateTime()> UpdateController::s_clockHook;   // [next-small]
+
+QDateTime UpdateController::now()
+{
+    return s_clockHook ? s_clockHook() : QDateTime::currentDateTimeUtc();
+}
+
+qint64 UpdateController::retryWaitSecs(int failures, bool rateLimited)
+{
+    const qint64 wait = failures <= 1 ? 5 * 60 : failures == 2 ? 30 * 60 : kLongestWaitSecs;
+    return rateLimited ? qMax<qint64>(wait, 3600) : wait;
+}
 
 UpdateController::UpdateController(MainWindow *mw) : QObject(mw), m_mw(mw)
 {
@@ -298,9 +312,30 @@ bool UpdateController::startCheckDue() const
     Settings *s = m_mw->core()->settings();
     if (mode() == QLatin1String("off") || !networkAllowed())
         return false;
+    const QDateTime t = now();
     const QDateTime last = QDateTime::fromString(s->s(updates::LastCheck), Qt::ISODate);
-    return !last.isValid() || last.secsTo(QDateTime::currentDateTimeUtc()) >= 24 * 3600 ||
-           last > QDateTime::currentDateTimeUtc().addSecs(3600);   // a clock that was set back
+    if (last.isValid() && last.secsTo(t) < 24 * 3600 && last <= t.addSecs(3600))   // (later: a clock that was set back)
+        return false;
+    // [next-small] after a failed check, not before its wait is over (also at a start: started many times an hour,
+    // OctoMX asks no more often than that); a time further ahead than any wait is of a clock that was set back
+    const QDateTime next = QDateTime::fromString(s->s(updates::NextTry), Qt::ISODate);
+    return !next.isValid() || t >= next || next > t.addSecs(kLongestWaitSecs + 3600);
+}
+
+void UpdateController::armRetry()
+{
+    // [next-small] while OctoMX runs: a look when the wait after a failed check is over (the hourly look is too late
+    // for the 5 and 30 minutes)
+    const QDateTime next = QDateTime::fromString(m_mw->core()->settings()->s(updates::NextTry), Qt::ISODate);
+    const qint64 ms = next.isValid() ? now().msecsTo(next) : -1;
+    if (ms < 0 || ms > (kLongestWaitSecs + 3600) * 1000)
+        return;
+    if (!m_retry) {
+        m_retry = new QTimer(this);
+        m_retry->setSingleShot(true);
+        connect(m_retry, &QTimer::timeout, this, &UpdateController::lookWhileRunning);
+    }
+    m_retry->start(int(qMin<qint64>(ms + 1000, std::numeric_limits<int>::max())));
 }
 
 void UpdateController::scheduleStartCheck(int delayMs)
@@ -308,6 +343,8 @@ void UpdateController::scheduleStartCheck(int delayMs)
     QTimer::singleShot(delayMs >= 0 ? delayMs : s_startDelayMs, this, [this] {
         if (startCheckDue())
             runCheck(Origin::AtStart);
+        else
+            armRetry();   // [next-small] a failed check shortly before this start: when its wait is over
     });
     // [res-1] a program that keeps running for days checks again once a day: every hour it looks whether a day
     // has passed since the last automatic check (a timer that missed hours in sleep fires once, not once per hour)
@@ -325,7 +362,7 @@ void UpdateController::lookWhileRunning()
     // installed when OctoMX closes), and not while one of our boxes is open or waits for the window
     if (m_state != State::Idle || isChecking() || m_box || m_dialog || m_held.valid || !startCheckDue())
         return;
-    runCheck(Origin::WhileRunning);   // sets updates/lastCheck: due again a day later, whatever the clock did
+    runCheck(Origin::WhileRunning);   // an answer sets updates/lastCheck: due again a day later, whatever the clock did
 }
 
 bool UpdateController::away() const
@@ -377,8 +414,14 @@ void UpdateController::runCheck(Origin origin)
     }
     m_manual = manual;
     m_origin = origin;
-    if (!manual)
-        m_mw->core()->settings()->setValue(updates::LastCheck, QDateTime::currentDateTimeUtc().toString(Qt::ISODate));
+    m_auto = !manual;
+    if (!manual) {
+        // [next-small] the wait as if this one fails, written before it is asked: a program closed or started again
+        // while it runs asks no more often than that. updates/lastCheck is written when it gets an answer (before,
+        // here: a check that failed for want of the internet at the start was not tried again for a day)
+        Settings *s = m_mw->core()->settings();
+        s->setValue(updates::NextTry, now().addSecs(retryWaitSecs(s->i(updates::Failures) + 1, false)).toString(Qt::ISODate));
+    }
     qInfo("octomx: checking for updates (%s, mode %s)",
           manual ? "manual" : origin == Origin::WhileRunning ? "while running" : "at start", qUtf8Printable(mode()));
     if (m_state == State::Idle)   // a download or a ready update keeps its state
@@ -434,6 +477,23 @@ void UpdateController::onResult(const UpdateChecker::Result &r)
     if (m_state == State::Checking)
         setState(State::Idle);
     Settings *s = m_mw->core()->settings();
+    if (std::exchange(m_auto, false)) {
+        // [next-small] an answer counts for a day; a failure is tried again after 5 minutes, 30 minutes, then every 2
+        // hours (at least an hour when GitHub's limit was reached), here and at the next start
+        if (r.outcome != UpdateChecker::Outcome::Failed) {
+            s->setValue(updates::LastCheck, now().toString(Qt::ISODate));
+            s->setValue(updates::Failures, 0);
+            s->setValue(updates::NextTry, QString());
+        } else {
+            const int failures = qMin(s->i(updates::Failures) + 1, 1000000);
+            const bool limited = r.httpStatus == 403 || r.httpStatus == 429;
+            const qint64 wait = retryWaitSecs(failures, limited);
+            s->setValue(updates::Failures, failures);
+            s->setValue(updates::NextTry, now().addSecs(wait).toString(Qt::ISODate));
+            qInfo("octomx: update check failed %d time(s) in a row: tried again in %lld minutes", failures, wait / 60);
+            armRetry();
+        }
+    }
     const QString cur = displayVersion(currentVersion());
     if (r.outcome != UpdateChecker::Outcome::Failed && !r.release.version.isEmpty())
         s->setValue(updates::LatestSeen, r.release.version);
@@ -565,14 +625,18 @@ void UpdateController::onDownloaded(const ReleaseInfo &r, bool ok, const QString
     };
     auto res = std::make_shared<Prep>();
     QThread *t = QThread::create([res, stage, archive, version = r.version, prog = l.programDir] {
-        // [del-611] the update's own folder: noted before it is made, deleted by the safe walk (never through a junction)
-        const QString stageName = QFileInfo(stage).fileName();
-        mx::upd::removeUpdateDir(prog, stageName);
-        mx::upd::noteUpdateDir(prog, stageName);
+        // [del-611] the update's own folder, deleted by the safe walk (never through a junction). [small-612] Made, then
+        // noted with its identity; a folder of that name that is not provably the update's stays (then <name>-2 ...)
         QString err;
-        if (!mx::upd::unpackArchive(archive, stage, &err)) {
+        const QString stageName = mx::upd::makeUpdateDir(prog, QFileInfo(stage).fileName(), &err);
+        const QString dir = QDir(prog).filePath(stageName);
+        if (stageName.isEmpty()) {
             res->error = QObject::tr("The package could not be unpacked: %1").arg(err);
-        } else if (!mx::upd::checkStagedTree(stage, version, mx::upd::platformTag(), &res->top, &res->manifest, &err)) {
+            return;
+        }
+        if (!mx::upd::unpackArchive(archive, dir, &err)) {
+            res->error = QObject::tr("The package could not be unpacked: %1").arg(err);
+        } else if (!mx::upd::checkStagedTree(dir, version, mx::upd::platformTag(), &res->top, &res->manifest, &err)) {
             res->error = QObject::tr("The unpacked package failed its check: %1").arg(err);
         } else {
             res->ok = true;
@@ -708,7 +772,8 @@ void UpdateController::answerReady(int a)
     } else if (a == SkipVersion) {
         qInfo("octomx: update: OctoMX %s skipped, the staged files are removed", qUtf8Printable(g_pending.version));
         m_mw->core()->settings()->setValue(updates::SkipVersion, g_pending.version);
-        mx::upd::removeUpdateDir(g_pending.plan.programDir, QFileInfo(mx::upd::stageDirFor(g_pending.plan.programDir, g_pending.version)).fileName());   // [del-611]
+        // [del-611] [small-612] the folder the package was unpacked into (it may be .new-<version>-2)
+        mx::upd::removeUpdateDir(g_pending.plan.programDir, QDir(g_pending.plan.programDir).relativeFilePath(g_pending.plan.stageTop).section(QLatin1Char('/'), 0, 0));
         g_pending.valid = false;
         setState(State::Idle);
     } else {   // Later (also: the box closed without an answer)

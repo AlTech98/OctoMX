@@ -85,6 +85,10 @@ add_library(mxapi STATIC
     background.cpp
     mx/hash_gate.h
     hash_gate.cpp
+    # [hash-612] hashing that adapts by itself: one controller per disk, and what the system says of disks
+    mx/disk_load.h
+    disk_load.cpp
+    disk_system.cpp
     # [trk-1] the trackers of a torrent as the user edits them
     mx/trackers.h
     trackers.cpp
@@ -129,6 +133,10 @@ if(APPLE)
 endif()
 if(WIN32)
     target_link_libraries(mxapi PRIVATE ws2_32 crypt32 bcrypt advapi32 user32)   # static libcrypto needs them
+    target_link_libraries(mxapi PRIVATE pdh)   # [hash-612] the disks' performance counters
+endif()
+if(APPLE)
+    target_link_libraries(mxapi PRIVATE "-framework IOKit" "-framework CoreFoundation")   # [hash-612] the disks' statistics
 endif()
 # [upd-1] tests may trust a throwaway update key (mx::upd::addTestTrustedKey); never in release
 # builds (tools/release.sh: MX_TEST_HOOKS=OFF, and the verify scripts check the binary)

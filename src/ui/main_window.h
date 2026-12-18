@@ -90,7 +90,9 @@ public:
     // ---- actions used by pages (stubs where another worker will plug in a window)
     void startSearch(const QString &text, const QString &text2 = QString());
     // magnet:/ed2k:/http(s):/.torrent -> downloads; [ui-l] saveDir: the folder for them (empty = incoming)
-    void addLinks(const QStringList &uris, const QString &saveDir = QString(), int i2pMode = -1);   // [i2p-1] DownloadRequest::i2pMode
+    // [ask-612] ask false: links of the command line or the system (a second instance, the Finder): nobody asked for a
+    // question; a torrent that meets files in its folder is saved under new names, a file that is here is downloaded again
+    void addLinks(const QStringList &uris, const QString &saveDir = QString(), int i2pMode = -1, bool ask = true);   // [i2p-1] DownloadRequest::i2pMode
     // [ed3k-12] ed3k:node links join the user's first nodes; an ed3k:nodes link (a node list source) is used only
     // after the user said yes (bootstrap.md 3 "MUST ask"). Tests answer through the hook (host shown -> yes)
     void addEd3kNodeLink(const QString &link);

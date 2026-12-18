@@ -166,3 +166,5 @@ Version %1
 # theme file keys and sections, written as they are in theme.ini
 [sounds] %1 (%2): %3
 ed3k (QUIC)
+# [ask-612] "name" in "folder": the same word in this language
+%1 in %2

@@ -4712,10 +4712,6 @@
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>cannot remove the old files of an earlier update (%1)</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>cannot use %1: %2</source>
         <translation type="unfinished"></translation>
     </message>
@@ -8277,6 +8273,34 @@
     <message>
         <source>OctoMX was closed while its files were being moved, and the drive of %1 is not connected. Connect it and start OctoMX again: the move goes on then. Until then the files in %2 are not shared.</source>
         <extracomment>Transfers: why a download waits (a stop cut a Change Destination, and the drive of the folder it was moved from is not there now). %1 the folder it was moved from, %2 the folder it was moved to</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>&quot;%1&quot; was in the folder already: the download is saved as &quot;%2&quot; beside it, and the file there stays as it is.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The files ticked could not be taken out of the torrent&apos;s part file (tried 3 times; Resume tries again): %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Waiting: a file of this name is in its folder</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>files of the same names are in its folder, and the names of its files were decided before it could look at them: nothing of it is written. Move those files away and resume it, or remove it</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>no folder for the update can be made in %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>not moved to %1: the move had not begun when OctoMX was closed, and it cannot be done now</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>slower while the disk is busy</source>
         <translation type="unfinished"></translation>
     </message>
 </context>
@@ -14201,6 +14225,172 @@ Close it and start it again to see the new language.</source>
         <source>Finished torrents keep seeding while their files are shared.</source>
         <translation type="unfinished"></translation>
     </message>
+    <message>
+        <source>File Already There</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>A file named %1 is already in %2.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>It has the same size as the file of the download.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>It does not have the same size as the file of the download.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message numerus="yes">
+        <source>%n files of %1 are already in %2:</source>
+        <translation>
+            <numerusform>%n file of %1 is already in %2:</numerusform>
+            <numerusform>%n files of %1 are already in %2:</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>All of them have the same size as the files of the download.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>None of them has the same size as the files of the download.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message numerus="yes">
+        <source>%n of them have the same size as the files of the download.</source>
+        <translation>
+            <numerusform>%n of them has the same size as the files of the download.</numerusform>
+            <numerusform>%n of them have the same size as the files of the download.</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Nothing is downloaded and nothing in the folder is changed until you choose.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Save under a new name: the download goes into a new folder beside it, such as %1. Your files stay as they are.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Save under a new name: the download is saved beside it under a new name, such as %1. Your file stays as it is.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Use my file: it is checked against the download, its good parts are kept and the rest is downloaded into it. If it is not the same file, it is changed.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Use my files: they are checked against the download, their good parts are kept and the rest is downloaded into them. Files that are not the same are changed.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Save under a new name</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Use my file</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Use my files</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Already Here</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>You already have this file. Download it again?</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message numerus="yes">
+        <source>You already have these %n files. Download them again?</source>
+        <translation>
+            <numerusform>You already have %n file. Download it again?</numerusform>
+            <numerusform>You already have these %n files. Download them again?</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>%1 in %2</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>It is a torrent in the download list: it is there once and is not downloaded again.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message numerus="yes">
+        <source>%n of them are torrents in the download list: they are there once and are not downloaded again.</source>
+        <translation>
+            <numerusform>%n of them is a torrent in the download list: it is there once and is not downloaded again.</numerusform>
+            <numerusform>%n of them are torrents in the download list: they are there once and are not downloaded again.</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Download again</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Open folder</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Clear Complete</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Remove the finished download from the list?</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message numerus="yes">
+        <source>Remove the %n finished downloads from the list?</source>
+        <translation>
+            <numerusform>Remove the %n finished downloads from the list?</numerusform>
+            <numerusform>Remove the %n finished downloads from the list?</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Its files stay on the disk: nothing is deleted.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Their files stay on the disk: nothing is deleted.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>It is a torrent: it goes on seeding while its files are shared, and it is in the list again when you add it again.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>One of them is a torrent: it goes on seeding while its files are shared, and it is in the list again when you add it again.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message numerus="yes">
+        <source>%n of them are torrents: each goes on seeding while its files are shared, and is in the list again when you add it again.</source>
+        <translation>
+            <numerusform>%n of them are torrents: each goes on seeding while its files are shared, and is in the list again when you add it again.</numerusform>
+            <numerusform>%n of them are torrents: each goes on seeding while its files are shared, and is in the list again when you add it again.</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Clear</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>its files stay, nothing to delete</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The files of this download that are on the disk stay in any case, so there is nothing to delete.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The files of these downloads that are on the disk stay in any case, so there is nothing to delete.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>A test, off by default: read shared files for their hashes, and a file for Verify File, more slowly while other programs read or write the same disk, as the system counts it. Not yet checked on Windows.</source>
+        <translation type="unfinished"></translation>
+    </message>
 </context>
 <context>
     <name>Settings</name>
@@ -16752,6 +16942,18 @@ Close it and start it again to see the new language.</source>
         <source>Log file size limit</source>
         <translation type="unfinished"></translation>
     </message>
+    <message>
+        <source>Hash slower while other programs use the disk (test)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>No automatic update check before</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Automatic update checks that failed in a row</source>
+        <translation type="unfinished"></translation>
+    </message>
 </context>
 <context>
     <name>TransferModel</name>
@@ -16905,6 +17107,25 @@ Demo mode: no network connections are made.</source>
     </message>
     <message>
         <source>Only over I2P</source>
+        <translation type="unfinished"></translation>
+    </message>
+</context>
+<context>
+    <name>mx::ui::AlreadyHereDialog</name>
+    <message>
+        <source>Download it once more; it is saved beside the file you have, which stays as it is.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Show the file you have in its folder. This question stays open.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Do not download it.</source>
         <translation type="unfinished"></translation>
     </message>
 </context>
@@ -17733,6 +17954,21 @@ or do there.</source>
     </message>
 </context>
 <context>
+    <name>mx::ui::ClearCompleteDialog</name>
+    <message>
+        <source>Remove the finished downloads from the list; their files stay on the disk.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Leave the list as it is.</source>
+        <translation type="unfinished"></translation>
+    </message>
+</context>
+<context>
     <name>mx::ui::ClosePrompt</name>
     <message>
         <source>OctoMX</source>
@@ -18298,6 +18534,25 @@ Select a row to see what it means and what to do.</source>
     </message>
     <message>
         <source>Add these trackers to the list.</source>
+        <translation type="unfinished"></translation>
+    </message>
+</context>
+<context>
+    <name>mx::ui::ExistingFilesDialog</name>
+    <message>
+        <source>The download is saved beside the file that is there; that file is not touched.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The download checks the file that is there and writes what is missing or different into it.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The download is removed from the list. Nothing in the folder is changed.</source>
         <translation type="unfinished"></translation>
     </message>
 </context>
@@ -20402,6 +20657,11 @@ a folder&apos;s tool tip, one line per network: %1 the network (&quot;Kad&quot;)
     <message>
         <source>not seeding: its torrent ended when its row was removed from Transfers, because it also holds &quot;%1&quot;, which is not shared. A torrent goes on without its row only while all of its files are shared.</source>
         <extracomment>Published tool tip, BitTorrent: the user removed the row of this file&apos;s torrent from Transfers; the torrent did not go on seeding without its row because another file of it (%1, its name) is not shared (another folder, a type or name that is not shared)</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>waiting: the last try to store it failed</source>
+        <extracomment>Published tool tip, ed3k: the last try to store its source record failed (no node took it); it is tried again at the time given after it</extracomment>
         <translation type="unfinished"></translation>
     </message>
 </context>
@@ -22691,7 +22951,7 @@ The networks you switched off for them and the files you un-shared in them are f
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Remove the finished downloads from the list, also those the filter hides; their files stay on your disk (nothing is deleted, no question)</source>
+        <source>Remove the finished downloads from the list, also those the filter hides; their files stay on your disk (nothing is deleted; you are asked first)</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -23281,6 +23541,10 @@ Everything is then downloaded again from zero, with the same sources, folder, na
     </message>
     <message>
         <source>what was received so far (%1 on the disk) is deleted permanently</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Files Already There...</source>
         <translation type="unfinished"></translation>
     </message>
 </context>

@@ -294,6 +294,26 @@ private slots:
         QCOMPARE(hl.first().at(2).toLongLong(), f.size);
     }
 
+    // [net-612] an answer to a hash link question ("hl") is sent again when the link to the asker moves, as the hits
+    // and sources answers are ([bw-2]): what was sent on the replaced route may not have arrived
+    void hashLinkAnswerSentAgainWhenTheLinkMoves()
+    {
+        const mx::SharedFile &f = B->library.files.at(1);   // Bob's file, 1 hop
+        mx::FileHashes known;
+        known.ed2k = f.hashes.ed2k;
+        QSignalSpy hl(A->plugin, &mx::NetworkPlugin::hashLinksFound);
+        A->plugin->lookupHashLinks(known, f.size);
+        QVERIFY(waitFor([&] { return hl.count() >= 1; }, 10000));
+        QTest::qWait(500);
+        QCOMPARE(hl.count(), 1);
+        auto *nodeA = A->plugin->findChild<RatsNode *>(QString(), Qt::FindDirectChildrenOnly);
+        auto *nodeB = B->plugin->findChild<RatsNode *>(QString(), Qt::FindDirectChildrenOnly);
+        QVERIFY(nodeA && nodeB);
+        Q_EMIT nodeB->peerRerouted(nodeA->nodeId());   // as librats tells it: Alice is reached over another link now
+        QVERIFY2(waitFor([&] { return hl.count() >= 2; }, 5000), "the answer was not sent again");
+        QCOMPARE(hl.last().at(1).value<mx::FileHashes>().sha1, f.hashes.sha1);
+    }
+
     void hashLinksGossiped()
     {
         // B publishes the hash set of a file it completed (and does not share); A and C cache it from
@@ -340,6 +360,16 @@ private slots:
         QVERIFY(f.readAll().contains(all.btih.toHex()));   // C got it from the gossip
     }
 
+    // [net-611] the first answer to THIS lookup (hashLinksFound names the hashes it was asked with): an answer to an
+    // earlier lookup of another link that comes late (Q's, after R's own copy answered at once) is not this one's.
+    // Taking the first signal of any lookup failed on a slow Mac runner: the link was there, the answer was another's
+    static const QList<QVariant> *answerTo(const QSignalSpy &hl, const mx::FileHashes &known)
+    {
+        for (const QList<QVariant> &a : hl)
+            if (a.at(0).value<mx::FileHashes>().btih == known.btih) return &a;
+        return nullptr;
+    }
+
     // [iss-47] round 2, audit B11: the hash link of a shared file seeded as a torrent is published when the seed is
     // linked, which at the start of the program is before the OctoMX network runs or has met anybody. It was kept
     // (answered while this node is online) but never sent to the others, so nobody could answer for it once this node
@@ -370,7 +400,7 @@ private slots:
             known.btih = all.btih;
             QSignalSpy hl(who.plugin, &mx::NetworkPlugin::hashLinksFound);
             who.plugin->lookupHashLinks(known, size);
-            return waitFor([&] { return hl.count() >= 1; }, 5000) && hl.first().at(1).value<mx::FileHashes>().ed2k == all.ed2k;
+            return waitFor([&] { return answerTo(hl, known) != nullptr; }, 5000) && answerTo(hl, known)->at(1).value<mx::FileHashes>().ed2k == all.ed2k;
         };
         QVERIFY(asked(P, before, 700001));   // kept by P (its own lookup asks nobody else's cache into being)
         // P goes; Q and R still answer for its files
@@ -378,6 +408,13 @@ private slots:
         P.plugin->stop();
         QVERIFY(waitFor([&] { return Q.plugin->connectedUsers() == 1; }, 5000));
         QVERIFY2(asked(R, before, 700001), "the link published before the start never reached the others");
+        // [net-611] a lookup of another link that is still answered while R asks (R's own copy, then Q's answer: on a
+        // slow machine Q's answer to the lookup above came in the next one and was taken as its answer)
+        {
+            mx::FileHashes other;
+            other.btih = before.btih;
+            R.plugin->lookupHashLinks(other, 700001);
+        }
         QVERIFY2(asked(R, alone, 700002), "the link published before anybody was met never reached the others");
         QVERIFY(asked(Q, alone, 700002));
     }
@@ -411,7 +448,7 @@ private slots:
             known.btih = all.btih;
             QSignalSpy hl(who.plugin, &mx::NetworkPlugin::hashLinksFound);
             who.plugin->lookupHashLinks(known, size);
-            return waitFor([&] { return hl.count() >= 1; }, ms) && hl.first().at(1).value<mx::FileHashes>().ed2k == all.ed2k;
+            return waitFor([&] { return answerTo(hl, known) != nullptr; }, ms) && answerTo(hl, known)->at(1).value<mx::FileHashes>().ed2k == all.ed2k;
         };
         QTest::qWait(5000);   // the held links go 2 s after users are here
         P.plugin->stop();

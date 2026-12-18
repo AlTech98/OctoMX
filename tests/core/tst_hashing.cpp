@@ -434,6 +434,33 @@ private slots:
         QCOMPARE(t.lib->sharedFiles().first().hashes.sha1, QCryptographicHash::hash(other, QCryptographicHash::Sha1));
         QCOMPARE(t.lib->hashRuns(), 2);
     }
+
+    // [net-612] a file that changes while it is read, with no scan after (a folder watch does not see a file written
+    // in place): it stayed unhashed and unshared until the next scan. Now read again once it has been still for a
+    // while (here a "minute" of 600 ms: still for 100 ms, asked again after 300 ms, then 600 ms, ...)
+    void changedWhileReadIsQueuedAgain()
+    {
+        qputenv("MX_TEST_MINUTE_MS", "600");
+        const auto back = qScopeGuard([] { qunsetenv("MX_TEST_MINUTE_MS"); });
+        Lib t;
+        const QString path = t.file(QStringLiteral("grows.bin"));
+        writeFile(path, randomBytes(6 * MB, 90));
+        t.settings.setValue(keys::library::HashLimit, 1);
+        t.start();
+        QTRY_COMPARE_WITH_TIMEOUT(t.lib->hashRuns(), 1, 30000);
+        const QByteArray more = randomBytes(MB, 91);
+        {
+            QFile f(path);
+            QVERIFY(f.open(QIODevice::Append));
+            f.write(more);
+        }
+        t.settings.setValue(keys::library::HashLimit, 0);
+        QTRY_VERIFY_WITH_TIMEOUT(t.lib->hashRuns() >= 2 && t.lib->sharedFiles().size() == 1, 20000);
+        QVERIFY(t.lib->waitIdle(60000));
+        QCOMPARE(t.lib->sharedFiles().first().size, 7 * MB);
+        QCOMPARE(t.lib->sharedFiles().first().hashes.sha1, QCryptographicHash::hash(randomBytes(6 * MB, 90) + more, QCryptographicHash::Sha1));
+        QCOMPARE(t.lib->hashRuns(), 2);
+    }
 };
 
 QTEST_GUILESS_MAIN(TestHashing)

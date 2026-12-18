@@ -3,14 +3,23 @@
 // long does the disk rest first. Paused by the user, held back while a finished download's own hashes are
 // computed, slower while downloads run or a torrent is checked (never stopped by those: hashing the
 // shares always goes on), and not faster than the user's limit. Thread-safe, no Qt event loop needed.
+// [hash-612] And not faster than the disk allows while other programs use it or memory is short: one
+// DiskLoad per disk, stepped in pace() at most twice a second while something is read (no thread, no timer,
+// no work while nothing is read). [hash-612c] Only with setByDisk(true) (library/hashByDisk, off by default in
+// 6.12 until a real Windows has shown it right): off, no DiskLoad is made and the system is asked nothing; the
+// pacing is that of 6.11, and asked jobs (Verify File) are held by nothing.
 #pragma once
 
+#include "mx/disk_load.h"
+
+#include <QtCore/QString>
 #include <QtCore/QtGlobal>
 
 #include <atomic>
 #include <condition_variable>
 #include <memory>
 #include <mutex>
+#include <vector>
 
 namespace mx {
 
@@ -21,12 +30,21 @@ public:
     // neither pauses nor rests, also when it was started as a file of the shares.
     // last = torrents built of the shared files (bt/seedLibrary): they wait until the library has read all
     // of its own, so that only one of the two reads the disk.
+    // asked = the user waits for it (Verify File): no pause, no rest, not the user's hashing limit; only what
+    // the disk allows (others, memory) holds it back, and only with setByDisk(true).
     struct Job {
-        explicit Job(bool last = false) : last(last) {}
+        explicit Job(bool last = false, bool asked = false) : last(last), asked(asked) {}
         std::atomic<bool> prompt{false};
         std::atomic<bool> cancelled{false};
         const bool last;
+        const bool asked;
+        mutable std::atomic<int> disk{-1};       // [hash-612] what onFile() found; -1 = none (no disk control)
+        mutable QString path;                    // [hash-612c] the file of onFile(), under the gate's lock: its
+                                                 // disk is looked up when the control is switched on meanwhile
     };
+
+    HashGate();
+    ~HashGate();
 
     void setPaused(bool on);                     // the user's pause
     void setLimit(qint64 bytesPerSec);           // 0 = none; one limit for all threads together
@@ -37,6 +55,20 @@ public:
     void cancel(Job &job);                       // only this job: its waits return false
     void cancel();                               // the program ends: every wait returns false
     void reset();                                // ... and starts again (Library::start)
+
+    // [hash-612c] the control by the disk (off: as 6.11). Switched while jobs read: a job finds its disk at its
+    // next block, a job that waits for its disk goes on at once when it is switched off
+    void setByDisk(bool on);
+    bool byDisk() const;
+    // [hash-612] the job reads this file from now on: with the control on, the disk below it is looked up (once
+    // per file system); off, only the path is kept
+    void onFile(const Job &job, const QString &path);
+    // a disk read in the last 3 s gives way now (others, memory, slow): the hashing note says so
+    bool diskBusy() const;
+    void setSystem(std::shared_ptr<DiskSystem> system);   // tests: a fake disk and clock (before any onFile)
+    qint64 diskRate(const Job &job) const;               // tests: bytes a second, 0 = no limit of the disk's
+    DiskLoad::State diskState(const Job &job) const;     // tests
+    int diskCount() const;                               // tests: controllers made (0 while the control was off)
 
     // True while the job has to stand still: the caller closes the file and calls wait().
     bool mustWait(const Job &job) const;
@@ -51,7 +83,10 @@ public:
     static qint64 restUs(Load load, qint64 workUs, qint64 readUs);
 
 private:
+    struct Disk;
     bool mustWaitLocked(const Job &job) const;
+    void stepDisk(std::unique_lock<std::mutex> &l, Disk &d);
+    int attach(std::unique_lock<std::mutex> &l, const QString &path);   // the disk's index; lock held on return
 
     mutable std::mutex m_mutex;
     std::condition_variable m_cond;
@@ -62,6 +97,9 @@ private:
     Load m_load = Load::None;
     qint64 m_limit = 0;
     qint64 m_freeAtUs = 0;                       // the speed limit: when the bytes so far are paid for
+    bool m_byDisk = false;
+    std::shared_ptr<DiskSystem> m_system;
+    std::vector<std::unique_ptr<Disk>> m_disks;  // index = Job::disk; never shrinks while the gate lives
 };
 
 } // namespace mx

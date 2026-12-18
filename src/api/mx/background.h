@@ -38,7 +38,8 @@ public:
     Reader(const Reader &) = delete;
     Reader &operator=(const Reader &) = delete;
 
-    bool open(const QString &path, qint64 offset = 0);
+    // end >= 0: nothing at or after it is read or read ahead ([hash-612] Verify File's parts)
+    bool open(const QString &path, qint64 offset = 0, qint64 end = -1);
     void close();                       // nothing stays open: the file can be moved or deleted meanwhile
     bool isOpen() const { return m_file.isOpen(); }
     qint64 read(char *buf);             // up to one block; 0 = end, -1 = error. `buf` holds blockSize bytes
@@ -53,6 +54,7 @@ private:
     QString m_error;
     const qint64 m_block;
     qint64 m_pos = 0;
+    qint64 m_end = -1;
     [[maybe_unused]] qint64 m_dropFrom = -1;             // the block read last, not yet dropped
     std::vector<unsigned char> m_now, m_next;   // pages of the block read last / of the next one
     [[maybe_unused]] qint64 m_nextFrom = -1;   // Linux only

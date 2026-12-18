@@ -50,7 +50,7 @@ responsibility; the authors are not responsible for the content exchanged with i
 start the program asks you to accept these terms before it connects to any network. See
 [Legal](#legal).
 
-Version 6.11 for Windows 10/11 (64-bit), Linux (x86_64) and macOS 14.4 or newer. Website:
+Version 6.12 for Windows 10/11 (64-bit), Linux (x86_64) and macOS 14.4 or newer. Website:
 https://octomx.com (downloads, also as torrent, magnet and eD2k links). Project page:
 https://github.com/robtacconelli/OctoMX
 
@@ -162,7 +162,7 @@ table says it; everything else that is missing or untested is under [Known limit
 | Licence | GNU General Public License v3.0 or later; the source is on GitHub. |
 | Cost | Free, no ads. |
 | Telemetry | None: no usage statistics, no crash uploads. |
-| What it contacts on its own | GitHub for the update check (at most once a day, can be turned off); for the networks that are on, their server lists, host caches, DHT routers, the ed3k nodes of the list built into OctoMX and public STUN servers; the web index sites once at start (can be turned off). |
+| What it contacts on its own | GitHub for the update check (once a day; one that got no answer again after 5 minutes, 30 minutes, then every 2 hours; can be turned off); for the networks that are on, their server lists, host caches, DHT routers, the ed3k nodes of the list built into OctoMX and public STUN servers; the web index sites once at start (can be turned off). |
 
 <!-- facts:end -->
 
@@ -215,9 +215,9 @@ built-in demo data:
 
 | | |
 |---|---|
-| **Windows** | Unzip `OctoMX-6.11-win64.zip` anywhere and double-click `octomx.exe`. Nothing is installed. Windows Firewall may ask whether OctoMX may accept connections. |
-| **Linux** | `tar xf OctoMX-6.11-linux-x86_64.tar.xz` and run `OctoMX-6.11-linux-x86_64/octomx`. Qt does not need to be installed. Run `./install-desktop-entry.sh` once for a menu entry and icon. |
-| **macOS** | Unzip `OctoMX-6.11-macos-universal.zip` (one app for Apple Silicon and Intel Macs, macOS 14.4 or newer) and drag `OctoMX.app` into Applications. The first time, right-click `OctoMX.app` and choose **Open**, then **Open** again (on macOS 15: System Settings > Privacy & Security > **Open Anyway**): the app has no Apple Developer ID signature. `README-mac.txt` in the archive has the details. |
+| **Windows** | Unzip `OctoMX-6.12-win64.zip` anywhere and double-click `octomx.exe`. Nothing is installed. Windows Firewall may ask whether OctoMX may accept connections. |
+| **Linux** | `tar xf OctoMX-6.12-linux-x86_64.tar.xz` and run `OctoMX-6.12-linux-x86_64/octomx`. Qt does not need to be installed. Run `./install-desktop-entry.sh` once for a menu entry and icon. |
+| **macOS** | Unzip `OctoMX-6.12-macos-universal.zip` (one app for Apple Silicon and Intel Macs, macOS 14.4 or newer) and drag `OctoMX.app` into Applications. The first time, right-click `OctoMX.app` and choose **Open**, then **Open** again (on macOS 15: System Settings > Privacy & Security > **Open Anyway**): the app has no Apple Developer ID signature. `README-mac.txt` in the archive has the details. |
 
 `SHA256SUMS` next to the archives has their checksums.
 
@@ -234,7 +234,7 @@ libraries are too old, and changes nothing.
 1. Download the `.deb` of the release and, in its folder:
 
    ```sh
-   sudo apt install ./octomx_6.11_amd64.deb
+   sudo apt install ./octomx_6.12_amd64.deb
    ```
 
    The package also adds the OctoMX APT repository (`/etc/apt/sources.list.d/octomx.sources`,
@@ -333,7 +333,7 @@ where in the program it happened; log lines only if you tick them, and in them e
 came from you or from other users (file names, folders, addresses, user names, searches, links) is
 replaced.
 
-**Updates (privacy):** at most once a day (at start, or later while it runs), OctoMX asks GitHub (`api.github.com`, the
+**Updates (privacy):** once a day (at start, or later while it runs; a check that got no answer again after 5 minutes, 30 minutes, then every 2 hours, at least an hour after GitHub's limit), OctoMX asks GitHub (`api.github.com`, the
 project's latest release) whether a newer version exists; nothing else is sent (no id, no
 settings, no cookies, only the `OctoMX/<version>` user agent). A newer release is then
 downloaded in the background from GitHub's download hosts (`github.com` and the

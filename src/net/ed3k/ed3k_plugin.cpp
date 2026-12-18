@@ -813,7 +813,9 @@ PublishInfo Ed3kPlugin::publishInfo(const SharedFile &f) const
     if (!m_node->sourceReachable())   // only keyword records go out: found by name, no source to connect to
         return PublishInfo::make(Net::Ed3k, PublishState::NotPossible, PublishReason::Ed3kNotReachable);
     PublishInfo i = PublishInfo::make(Net::Ed3k, PublishState::Waiting,
-                                      r.spread ? PublishReason::Ed3kFirstStores : PublishReason::Ed3kStoreQueue);
+                                      r.spread   ? PublishReason::Ed3kFirstStores
+                                      : r.failed ? PublishReason::Ed3kStoreFailed   // [net-612] not "its turn": it failed
+                                                 : PublishReason::Ed3kStoreQueue);
     i.due = dueAt();
     return i;
 }

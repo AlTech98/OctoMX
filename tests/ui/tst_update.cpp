@@ -18,9 +18,12 @@
 #include <QtCore/QDateTime>
 #include <QtCore/QJsonDocument>
 #include <QtCore/QJsonObject>
+#include <QtCore/QTimeZone>
 #include <QtNetwork/QTcpServer>
 #include <QtNetwork/QTcpSocket>
 #include <QtTest/QtTest>
+
+#include <memory>
 #include <QtWidgets/QAbstractButton>
 #include <QtWidgets/QMessageBox>
 
@@ -203,8 +206,22 @@ private slots:
         // the excerpt is plain text: no HTML, no Markdown markers, links reduced to their text
         const QString ex = releaseNotesExcerpt(QStringLiteral("## Hello\n\n<b>bold</b> [link](https://example.org/x) **strong** `code`\n- one\n* two\n```\nhidden\n```\n"));
         QCOMPARE(ex, QStringLiteral("Hello\nbold link strong code\n* one\n* two"));
-        const QString longNotes = QString(QStringLiteral("line\n")).repeated(30);
+        const QString longNotes = QString(QStringLiteral("line\n\n")).repeated(30);   // 30 paragraphs
         QCOMPARE(releaseNotesExcerpt(longNotes, 3).count(QLatin1Char('\n')), 2);
+        // [small-612] the notes file breaks its paragraphs and list items over lines: one line each in the window, as
+        // GitHub shows them (lazy continuation lines too); headings, tables, code and a hard break (two spaces or a
+        // backslash at the end) keep their lines; "Title\n===" is a heading
+        const QString wrapped = QStringLiteral(
+            "## OctoMX 9.1\n\nThe first sentence goes on\nover a second line and\na third.\n\n- an item that\n  runs on\n"
+            "- the next item\nthat runs on lazily\n1. a numbered\n   item\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n"
+            "Last words  \nafter a hard break\\\nand another.\n\nA title\n===\nUnder it\nit goes on.\n\n```\nhidden\ncode\n```\n"
+            "    indented code\n    stays\n");
+        QCOMPARE(releaseNotesExcerpt(wrapped, 40, 2000),
+                 QStringLiteral("OctoMX 9.1\nThe first sentence goes on over a second line and a third.\n* an item that runs on\n"
+                                "* the next item that runs on lazily\n* a numbered item\n| a | b |\n|---|---|\n| 1 | 2 |\n"
+                                "Last words\nafter a hard break\nand another.\nA title\nUnder it it goes on.\nindented code\nstays"));
+        // the limits count the joined lines
+        QCOMPARE(releaseNotesExcerpt(wrapped, 2, 2000), QStringLiteral("OctoMX 9.1\nThe first sentence goes on over a second line and a third. ..."));
         QVERIFY(releaseNotesExcerpt(QString(900, QLatin1Char('x')), 8, 100).size() <= 104);
         ReleaseInfo r;
         r.htmlUrl = QStringLiteral("https://evil.example.org/x");
@@ -462,6 +479,7 @@ private slots:
         // failures and "up to date" are quiet in the automatic check (one log line)
         for (const char *p : {"/same", "/bad", "/rl403"}) {
             s->setValue(QString(keys::updates::LastCheck), QString());
+            s->setValue(QString(keys::updates::NextTry), QString());   // [next-small] the wait after a failed one
             s->setValue(QString(keys::updates::Url), m_srv->url(QString::fromLatin1(p)));
             uc->scheduleStartCheck(0);
             QVERIFY(done.wait(5000));
@@ -490,6 +508,150 @@ private slots:
         UpdateController::s_offerHook = {};
         UpdateController::s_messageHook = {};
         app.stop();
+    }
+
+    // [next-small] a failed automatic check (no internet yet at the start) is tried again after 5 minutes, 30 minutes,
+    // then every 2 hours while OctoMX runs, and at the next start once its wait is over; never more often, also when
+    // OctoMX is started many times an hour; at least an hour after GitHub's limit (HTTP 403 or 429); an answer counts
+    // for 24 hours. On the clock of the test (UpdateController::s_clockHook), with the local server.
+    void retryAfterFailedCheck()
+    {
+        const int oldStart = UpdateController::s_startDelayMs, oldLook = UpdateController::s_runningLookMs;
+        UpdateController::s_startDelayMs = 0;
+        UpdateController::s_runningLookMs = 3600 * 1000;   // only the looks this test makes
+        // whole seconds: the times are kept as ISO 8601 text without milliseconds
+        const QDateTime t0 = QDateTime::fromSecsSinceEpoch(QDateTime::currentSecsSinceEpoch(), QTimeZone::UTC);
+        qint64 offset = 0;   // seconds after t0 on the test's clock
+        UpdateController::s_clockHook = [&] { return t0.addSecs(offset); };
+        struct Restore {   // also when a check fails: the hooks must not outlive this function's clock
+            int start, look;
+            ~Restore()
+            {
+                UpdateController::s_clockHook = {};
+                UpdateController::s_offerHook = {};
+                UpdateController::s_startDelayMs = start;
+                UpdateController::s_runningLookMs = look;
+            }
+        } restore{oldStart, oldLook};
+        UpdateController::s_offerHook = [](const UpdateController::Offer &) { return int(UpdateController::RemindLater); };
+        const QString profile = m_dir.filePath(QStringLiteral("p-retry"));
+        auto app = std::make_unique<uib::App>();
+        app->start(profile);
+        UpdateController *uc = UpdateController::of(app->mw);
+        Settings *s = app->core->settings();
+        auto requests = [this](const char *path) {
+            int n = 0;
+            for (const QByteArray &r : std::as_const(m_srv->requests))
+                n += r.startsWith(QByteArray("GET ") + path + ' ');
+            return n;
+        };
+        auto nextTry = [&] { return QDateTime::fromString(s->s(keys::updates::NextTry), Qt::ISODate); };
+        s->setValue(QString(keys::updates::Mode), QStringLiteral("notify"));
+        s->setValue(QString(keys::updates::LastCheck), QString());
+        s->setValue(QString(keys::updates::NextTry), QString());
+        s->setValue(QString(keys::updates::Failures), 0);
+        s->setValue(QString(keys::updates::Url), m_srv->url(QStringLiteral("/missing")));   // no answer that counts
+        m_srv->requests.clear();
+        auto spy = std::make_unique<QSignalSpy>(uc, &UpdateController::checkFinished);
+        // the check at the start fails: tried again in 5 minutes, not in a day
+        QVERIFY(uc->startCheckDue());
+        uc->checkNow(false);
+        QCOMPARE(nextTry(), t0.addSecs(5 * 60));   // written before the answer: a program closed meanwhile waits too
+        QVERIFY(spy->wait(5000));
+        QCOMPARE(requests("/missing"), 1);
+        QCOMPARE(s->i(keys::updates::Failures), 1);
+        QVERIFY(s->s(keys::updates::LastCheck).isEmpty());
+        QCOMPARE(nextTry(), t0.addSecs(5 * 60));
+        {   // while OctoMX runs a timer looks when the 5 minutes are over (the hourly look would be too late)
+            int armed = 0;
+            for (QTimer *tm : uc->findChildren<QTimer *>(Qt::FindDirectChildrenOnly))
+                armed += tm->isActive() && tm->isSingleShot() && tm->remainingTime() > 290 * 1000 && tm->remainingTime() <= 302 * 1000;
+            QCOMPARE(armed, 1);
+        }
+        // while running: not before the wait is over, then once; 30 minutes after the second, 2 hours after the third
+        // and every 2 hours after that
+        struct Step { qint64 at; int failures; qint64 wait; };
+        const QList<Step> steps{{5 * 60, 2, 30 * 60}, {35 * 60, 3, 2 * 3600}, {35 * 60 + 2 * 3600, 4, 2 * 3600}, {35 * 60 + 4 * 3600, 5, 2 * 3600}};
+        for (const Step &st : steps) {
+            offset = st.at - 1;
+            for (int i = 0; i < 3; ++i)
+                uc->lookWhileRunning();
+            QCOMPARE(requests("/missing"), st.failures - 1);
+            offset = st.at;
+            uc->lookWhileRunning();
+            QVERIFY(spy->wait(5000));
+            QCOMPARE(requests("/missing"), st.failures);
+            QCOMPARE(s->i(keys::updates::Failures), st.failures);
+            QCOMPARE(nextTry(), t0.addSecs(st.at + st.wait));
+            for (int i = 0; i < 3; ++i)
+                uc->lookWhileRunning();
+            QTest::qWait(50);
+            QCOMPARE(requests("/missing"), st.failures);
+        }
+        const qint64 lastAt = steps.last().at;
+        // started many times within the wait: no check at any start (the wait is in the profile)
+        spy.reset();
+        app->stop();
+        for (int i = 0; i < 6; ++i) {
+            offset = lastAt + 10 * 60 * (i + 1);   // six starts an hour
+            app = std::make_unique<uib::App>();
+            app->start(profile);
+            QTest::qWait(100);
+            QCoreApplication::processEvents();
+            QCOMPARE(requests("/missing"), 5);
+            app->stop();
+        }
+        // the first start after the wait: at once
+        offset = lastAt + 2 * 3600;
+        app = std::make_unique<uib::App>();
+        app->start(profile);
+        uc = UpdateController::of(app->mw);
+        s = app->core->settings();
+        QTRY_COMPARE(requests("/missing"), 6);
+        QTRY_COMPARE(s->i(keys::updates::Failures), 6);
+        QTRY_VERIFY(!uc->isChecking());
+        spy = std::make_unique<QSignalSpy>(uc, &UpdateController::checkFinished);
+        // GitHub's limit: at least an hour, also after a single failure
+        for (const char *path : {"/rl403", "/rl429"}) {
+            s->setValue(QString(keys::updates::Failures), 0);
+            s->setValue(QString(keys::updates::NextTry), QString());
+            s->setValue(QString(keys::updates::Url), m_srv->url(QString::fromLatin1(path)));
+            const int before = requests(path);
+            uc->lookWhileRunning();
+            QVERIFY(spy->wait(5000));
+            QCOMPARE(requests(path), before + 1);
+            QCOMPARE(s->i(keys::updates::Failures), 1);
+            QCOMPARE(nextTry(), t0.addSecs(offset + 3600));
+            offset += 3599;
+            uc->lookWhileRunning();
+            QTest::qWait(50);
+            QCOMPARE(requests(path), before + 1);
+            offset += 1;
+            QVERIFY(uc->startCheckDue());
+        }
+        // an answer counts for 24 hours and ends the count of failures
+        s->setValue(QString(keys::updates::Url), m_srv->url(QStringLiteral("/same")));
+        uc->lookWhileRunning();
+        QVERIFY(spy->wait(5000));
+        QCOMPARE(requests("/same"), 1);
+        QCOMPARE(s->i(keys::updates::Failures), 0);
+        QVERIFY(s->s(keys::updates::NextTry).isEmpty());
+        QCOMPARE(QDateTime::fromString(s->s(keys::updates::LastCheck), Qt::ISODate), t0.addSecs(offset));
+        const qint64 answered = offset;
+        offset = answered + 24 * 3600 - 1;
+        uc->lookWhileRunning();
+        QTest::qWait(50);
+        QCOMPARE(requests("/same"), 1);
+        offset = answered + 24 * 3600;
+        QVERIFY(uc->startCheckDue());
+        // a wait further ahead than any (a clock that was set back) does not hold
+        s->setValue(QString(keys::updates::LastCheck), QString());
+        s->setValue(QString(keys::updates::NextTry), t0.addSecs(offset + 3 * 3600 + 1).toString(Qt::ISODate));
+        QVERIFY(uc->startCheckDue());
+        s->setValue(QString(keys::updates::NextTry), t0.addSecs(offset + 2 * 3600).toString(Qt::ISODate));
+        QVERIFY(!uc->startCheckDue());
+        spy.reset();
+        app->stop();
     }
 
     // [res-1] a program that keeps running checks again once a day: it looks every s_runningLookMs (an hour)

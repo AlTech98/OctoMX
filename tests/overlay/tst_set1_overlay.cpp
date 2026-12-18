@@ -37,6 +37,7 @@ std::unique_ptr<Instance> node(const QString &name, const OverlayTimings &t)
     auto i = std::make_unique<Instance>(name);
     OverlayPlugin::TestOptions to;
     to.dht = to.mdns = to.reconnect = to.pex = false;
+    to.listenPort = 0;  // [small-612] an ephemeral port: never the default one (6699) that peers outside may know
     i->plugin->setTestOptions(to);
     i->plugin->setTimings(t);
     return i;
@@ -66,6 +67,7 @@ struct CoreNode {
         plugin = static_cast<OverlayPlugin *>(mx::createOverlayPlugin());
         OverlayPlugin::TestOptions to;
         to.dht = to.mdns = to.reconnect = to.pex = false;
+        to.listenPort = 0;  // [small-612] an ephemeral port: never the default one (6699) that peers outside may know
         plugin->setTestOptions(to);
         OverlayTimings t = slowTimings();
         t.heartbeatMs = 1000;

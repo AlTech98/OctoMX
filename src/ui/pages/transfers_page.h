@@ -50,6 +50,7 @@ public:
     void openTorrentFile();
     void openTorrentFileTo(const QString &folder);   // [ui-l]
     void loadIncomplete();                     // "Load Incomplete": resume an incomplete file on disk
+    void clearComplete();                      // [clear-612] "Clear Complete": asks first when finished downloads leave the list
     // tests: answer Yes/No questions, the folder chooser and the Load Incomplete dialog
     static std::function<int(const QString &title, const QString &text)> s_askHook;
     static std::function<QString(QWidget *, const QString &dir)> s_dirHook;

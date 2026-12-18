@@ -134,6 +134,15 @@ void GnutellaPlugin::maintain()
 void GnutellaPlugin::checkReachability()
 {
     if (!m_started || setting(QString(keys::connection::Firewalled), QStringLiteral("auto")).toString() != QLatin1String("auto")) return;
+    // [net-612] firewalled, and the connect-backs of this round (the handshake's, or the Connection Test's) did not
+    // come: said once (before, the log said only when one came, or when reachability was lost later)
+    if (!m_reachable && m_cbAskedAt.isValid() && !m_cbMissSaid && m_cbAskedAt.elapsed() >= timing.connectBackWaitMs) {
+        m_cbMissSaid = true;
+        int asked = 0;
+        for (UltrapeerConnection *c : m_conns) if (c->connectBackSent) ++asked;
+        log(QStringLiteral("no TCP connect-back arrived within %1 s (asked %2 ultrapeer%3): firewalled; uploads need PUSH")
+                .arg(QString::number(timing.connectBackWaitMs / 1000), QString::number(asked), asked == 1 ? QString() : QStringLiteral("s")));
+    }
     if (m_reachCheck.isValid()) {
         if (m_reachCheck.elapsed() < timing.connectBackWaitMs) return;
         m_reachCheck.invalidate();   // no incoming connection since it started (noteReachable ends it)
@@ -548,7 +557,10 @@ void GnutellaPlugin::askConnectBack(UltrapeerConnection *c)
     sendVendor(c, kGTKG, 7, 2, ub, g);
     c->connectBackSent = true;
     ++m_stats.tcpConnectBacksRequested;
-    if (!m_cbAskedAt.isValid()) m_cbAskedAt.start();   // [diag-1]
+    if (!m_cbAskedAt.isValid()) {
+        m_cbAskedAt.start();   // [diag-1]
+        m_cbMissSaid = false;  // [net-612]
+    }
 }
 
 // [diag-1] Connection Test

@@ -94,6 +94,22 @@ public:
     // [ask-files] the user is to choose files of this download (TransferService::filesToChoose); it waits for that
     // (choosingFiles() 2) or `proposed` names what a request would add
     virtual void filesToChoose(class Download *d, const QList<int> &proposed) { Q_UNUSED(d) Q_UNUSED(proposed) }
+    // [ask-612] files of the same names are in its folder and it waits for the user's answer (existingFilesFound)
+    virtual void existingFiles(class Download *d) { Q_UNUSED(d) }
+    // [ask-612] the files OctoMX made for this torrent in this folder, as it left them: path relative to the folder ('/')
+    // -> its size and modification time then (stamped when the row completed or was removed with its files kept, and
+    // for withheld files). A file there that is still exactly so is this download's own, not the user's: no question.
+    // pending: a stamp is being taken (off the main thread): the look waits for it
+    struct OwnClaim {
+        qint64 size = -1;
+        qint64 mtimeMs = 0;
+    };
+    virtual QHash<QString, OwnClaim> ownClaims(const QString &torrentId, const QString &save, bool *pending = nullptr) const
+    {
+        Q_UNUSED(torrentId) Q_UNUSED(save)
+        if (pending) *pending = false;
+        return {};
+    }
 };
 
 class HostView;
@@ -168,8 +184,10 @@ public:
     // pruneDirs: folders of a folder torrent to remove afterwards when they are then empty
     DownloadDiskInfo diskInfo(QStringList *pruneDirs = nullptr) const;
     // [del-1] the same without a look at the disk, for a delete that looks when the files are free (disposer.h)
-    DiskPlan diskPlan() const;
-    static QString keptWhy(const DiskPlan &plan);   // why the kept files of a plan stay (diskInfo's keptWhy)
+    // [own2-612] forDelete: with what proves which files of its torrent it wrote (DiskPlan::unproven; asks the backend)
+    DiskPlan diskPlan(bool forDelete = false) const;
+    // why the kept files of a plan stay (diskInfo's keptWhy); [own2-612] kept: the files listDisk kept
+    static QString keptWhy(const DiskPlan &plan, const QStringList &kept = {});
     // [ui-j] stop for removal: every source closed, pending writes of the part file written (keep)
     // or dropped (delete), the part file closed; a torrent leaves the backend (its files stay, its
     // resume data in the profile goes). Nothing is deleted here.
@@ -209,6 +227,7 @@ public:
     // already mapped to the torrent's files (bundlePath)
     bool canWiden() const;
     QList<int> wantedNow() const;
+    void wishGivenAgain(TorrentBackend *be, const QString &id);   // [part-612] a tick the session's torrent did not take
     QList<int> missingFiles(const QList<int> &want) const;
     bool widen(const QList<int> &add, const QList<SearchSource> &sources);
     // [bundle-1] a file of the torrent by its path inside it (as BundleFile::path); -1 = none
@@ -224,6 +243,21 @@ public:
     void askForFiles();
     bool takeChoice(const QList<int> &idx);
     void holdForChoice();
+    // ---- [ask-612] a new torrent meets files of the same names in its folder (download_exist.cpp; DownloadRequest::
+    // ifExists). armExisting(): a new download; when it adds its torrent new, nothing of it is wanted and the names of its
+    // files wait for the engine (TorrentBackend::setNamesGate) until lookExisting() has looked at its folder (off the main
+    // thread): nothing in the way, or the answer is given by the policy, decides at once; else it waits (existWait() 2,
+    // no place in the queue, the window is told) for answerExisting(). namesHeldFor(tid, fromUrl): the gate's answer.
+    // mine: files of the torrent taken up as they are whatever the policy (Other Files Of This Torrent...: the ones the
+    // library lists for it, shown there as here)
+    void armExisting(int ifExists, const QList<int> &mine = {});
+    int existWait() const { return m_existStage; }
+    // [wine-612] the names of its torrent's files are not decided yet: it is new and has not added its torrent, or its
+    // folder is still to be looked at (1) or the user's answer waits (2). Until then nothing of it is written, and what
+    // an earlier row of its torrent left (EngineHost::ownClaims) still has to be told from the user's files
+    bool namesUndecided() const { return m_existArmed || m_existStage == 1 || m_existStage == 2; }
+    bool namesHeldFor(const QString &tid, const QString &fromUrl = QString()) const;
+    bool answerExisting(int answer);   // int(IfExists): NewName or UseMine; false: it does not wait
     // [safe-1] the safe quit: beginShutdown() closes every source, gives the reservations back and
     // starts syncing the part file (no wait); shutdown(waitMs) waits up to waitMs until it is synced,
     // then stores the record (it claims only what is synced). true = nothing was left unsaved.
@@ -522,6 +556,9 @@ private:
     std::vector<std::function<void()>> m_afterTorrentMove;
     bool m_cutWaiting = false;
     bool m_cutWaitUserPaused = false;   // [net-611] the user paused it (before or during the wait): it stays paused after it
+    // [net-612] the program had paused it with this reason when the wait began (setError(..., true)): paused again for it
+    // after the wait, unless the user paused or resumed it meanwhile; empty: not paused by the program
+    ShownText m_cutWaitPausedFor;
     QString m_cutWaitTo;   // [net-611] where the move that waits went (kept as "movingTo" for the next start)
     bool m_testMoveReported = false;   // [net-611] the seam MX_ENGINE_TEST_CUT_TAKE_AFTER_REPORT
     std::shared_ptr<std::atomic_bool> m_cutProofStop = std::make_shared<std::atomic_bool>(false);
@@ -751,7 +788,32 @@ private:
                                                // before the list (given at the list); persisted
     qint64 m_askListSinceMs = 0;               // [ask-files] since when it asks for the list (this session)
     void fileListArrived(int realFiles);       // [ask-files] onTorrentMetadata
-    bool askHolds() const { return m_askFiles > 0; }   // [ask-files] nothing but the torrent's file list is fetched
+    bool askHolds() const { return m_askFiles > 0 || m_existStage == 1 || m_existStage == 2; }   // [ask-files] nothing but the torrent's file list is fetched
+                                                                             // ([ask-612] or the names of its files wait)
+    // [ask-612] download_exist.cpp
+    int m_ifExists = 0;                        // int(IfExists) of its request; persisted
+    bool m_existArmed = false;                 // a new download: its torrent's names wait for the look when it is added new
+    int m_existStage = 0;                      // 1 held until the look, 2 waits for the answer; persisted
+    bool m_existLooking = false;               // a look runs (this session)
+    bool m_existTold = false;                  // the window was told in this session
+    quint32 m_existSeq = 0;                    // the look whose answer counts
+    QStringList m_existRel;                    // while 2: the wanted files in the way (relative to the save folder, '/')
+    int m_existSame = 0;                       // of them with the torrent's size
+    QString m_existSave;                       // the save folder looked at
+    void lookExisting(int answer = -2);        // answer: the user's (then decided after the look), -2: the policy
+    void existLooked(quint32 seq, int answer, const QVariantMap &found);
+    QMap<int, QString> m_existGiven;           // stage 3: the names given (a restart before the session had them gives them again)
+    qint64 m_existQuietSinceMs = 0;            // since when the session does not hold its names (this session)
+    QList<int> m_existMine;                    // armExisting(mine); persisted
+    bool m_existWantGiven = false;             // its wanted files were given in this session (giveExistWanted, existRelease)
+    void giveExistWanted();
+    void endExisting(const QMap<int, QString> &names, bool useMine, const QVariantMap &found);
+    void existRelease();
+    void existTick(qint64 now);
+    TorrentSnapshot existSnap() const;
+    bool existPad(int i, const QString &rel) const;
+    QVariantMap existState() const;
+    void restoreExist(const QVariantMap &m);
     bool m_deadEnd = false;                    // gave up: every source banned / dead
     bool m_deadEndBanned = false;              // [set-1] ... every source sent the wrong file (no auto-retry)
     QString m_torrentUrlHint;                  // extra["torrentUrl"] of a BitTorrent source
@@ -924,6 +986,7 @@ private:
     bool m_ownKnown = false;
     QStringList m_preexisting;                // torrent file paths (TorrentFile::path) that existed before
     bool m_topExisted = false;
+    QStringList m_made;   // [own2-612] torrent files it put there itself (TorrentFile::path): its part file a promotion moved
     bool m_notOwned = false;                  // finished row of a file that was already in the library
     void noteOwnership(const TorrentSnapshot &sn);
     bool foreignDataStops();   // [i2p-1]

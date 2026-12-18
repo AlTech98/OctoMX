@@ -1,14 +1,53 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "core/engine/verify_job.h"
 
+#include "mx/background.h"
 #include "mxhash/hasher.h"
 #include "mxhash/multi_hasher.h"
 #include "mxhash/tiger_tree.h"
 
+#include <QtCore/QElapsedTimer>
 #include <QtCore/QFile>
 #include <QtCore/QTimer>
 
+#include <functional>
+
 namespace mx::engine {
+
+namespace {
+// [hash-612] [start, end) of the file (end < 0: to its end) through the reader that leaves the disk cache to
+// other programs, and the gate between two blocks. The bytes read; -1 = cancelled or not readable
+qint64 readRange(const QString &path, qint64 start, qint64 end, HashGate *gate, const HashGate::Job &job,
+                 const std::atomic<bool> &cancel, const std::function<void(const char *, qint64)> &take, QString *error)
+{
+    constexpr qint64 Block = 2 * 1024 * 1024;
+    background::Reader in(Block);
+    if (!in.open(path, start, end)) {
+        if (error) *error = in.errorString();
+        return -1;
+    }
+    if (gate) gate->onFile(job, path);
+    QByteArray buf(Block, Qt::Uninitialized);
+    QElapsedTimer clock;
+    clock.start();
+    qint64 done = 0;
+    for (;;) {
+        if (cancel.load(std::memory_order_relaxed)) return -1;
+        const qint64 n = in.read(buf.data());
+        const qint64 readUs = clock.nsecsElapsed() / 1000;
+        if (n < 0) {
+            if (error) *error = in.errorString();
+            return -1;
+        }
+        if (n == 0) break;
+        take(buf.constData(), n);
+        done += n;
+        if (gate && !gate->pace(job, n, clock.nsecsElapsed() / 1000, readUs)) return -1;
+        clock.start();
+    }
+    return done;
+}
+} // namespace
 
 VerifyJob::VerifyJob(QThreadPool *pool, const QString &path, QObject *parent)
     : QObject(parent), m_path(path), m_io(pool), m_cancel(std::make_shared<std::atomic<bool>>(false))
@@ -18,6 +57,7 @@ VerifyJob::VerifyJob(QThreadPool *pool, const QString &path, QObject *parent)
 VerifyJob::~VerifyJob()
 {
     *m_cancel = true;
+    if (m_gate) m_gate->cancel(*m_job);
     m_io.discardPending();
     m_io.drain(2000);
 }
@@ -45,25 +85,18 @@ void VerifyJob::next()
     const Block b = m_blocks.at(m_index++);
     const QString path = m_path;
     auto cancel = m_cancel;
-    m_io.run([this, b, path, cancel] {
+    m_io.run([this, b, path, cancel, gate = m_gate, job = m_job] {
         bool readable = false, ok = false;
-        QFile f(path);
-        if (!*cancel && f.open(QIODevice::ReadOnly) && f.seek(b.start)) {
+        if (!*cancel) {
             std::unique_ptr<hash::Hasher> h;
             if (b.kind == Md4) h = std::make_unique<hash::Md4>();
             else h = std::make_unique<hash::TigerTree>();
-            qint64 left = b.end - b.start;
-            readable = true;
-            while (left > 0 && !*cancel) {
-                const QByteArray chunk = f.read(qMin<qint64>(left, 1 << 20));
-                if (chunk.isEmpty()) { readable = false; break; }
-                h->update(chunk);
-                left -= chunk.size();
-            }
+            const qint64 got = readRange(path, b.start, b.end, gate.get(), *job, *cancel,
+                                         [&](const char *d, qint64 n) { h->update(d, n); }, nullptr);
             if (*cancel) return;
+            readable = got == b.end - b.start;   // gone, shorter, locked: not readable
             ok = readable && h->finish() == b.expect;
         }
-        f.close();
         if (*cancel) return;
         IoQueue::post(this, [this, b, ok, readable] {
             if (!m_running || *m_cancel) return;
@@ -84,11 +117,12 @@ void VerifyJob::checkWhole(const FileHashes &expect, qint64 tthUnit)
     m_total = QFile(m_path).size();
     const QString path = m_path;
     auto cancel = m_cancel;
-    m_io.run([this, path, cancel, expect, tthUnit] {
+    m_io.run([this, path, cancel, expect, tthUnit, gate = m_gate, job = m_job] {
         Whole w;
         hash::MultiHasher h(hash::MultiHasher::Default | hash::MultiHasher::Md5
                             | (expect.blake3.isEmpty() ? 0 : int(hash::MultiHasher::Blake)));   // [ed3k-1]
-        // progress is posted at most every ~8 MiB by hashFile
+        // progress is posted at most every 8 MiB
+        qint64 done = 0, told = 0;
         auto prog = [this](qint64 n) {
             IoQueue::post(this, [this, n] {
                 if (!m_running) return;
@@ -96,7 +130,19 @@ void VerifyJob::checkWhole(const FileHashes &expect, qint64 tthUnit)
                 emit progress(m_done, m_total);
             });
         };
-        w.readable = hash::MultiHasher::hashFile(path, h, cancel.get(), prog, &w.error);
+        const qint64 got = readRange(path, 0, -1, gate.get(), *job, *cancel, [&](const char *d, qint64 n) {
+            h.update(d, n);
+            done += n;
+            if (done - told >= 8 * 1024 * 1024) {
+                told = done;
+                prog(done);
+            }
+        }, &w.error);
+        w.readable = got >= 0;
+        if (w.readable) {
+            h.finish();
+            prog(done);
+        }
         if (*cancel) return;
         if (w.readable) {
             w.hashes = h.hashes();
@@ -128,6 +174,7 @@ void VerifyJob::stop()
     if (!m_running) return;
     m_running = false;
     *m_cancel = true;
+    if (m_gate) m_gate->cancel(*m_job);
     m_io.discardPending();
 }
 

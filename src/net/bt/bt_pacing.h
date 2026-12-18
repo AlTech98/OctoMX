@@ -74,6 +74,14 @@ private:
     std::set<libtorrent::sha1_hash> m_ids;   // v1 and the truncated v2 of each (a hybrid shows its v2 only after the metadata)
 };
 
+// [find-612] libtorrent marks a peer for a fast reconnect at most twice, and our own encrypted handshake takes one of the
+// two. A magnet's metadata makes the torrent finished in libtorrent at once, before the worker has taken the metadata
+// alert and stopped finished torrents from dialling (a loaded computer: seconds): its source (one that lacks a piece: a
+// whole seed is no candidate of a finished torrent) closes the upload-only connection (the second mark), the torrent
+// dials it again, the source closes again, and the next dial came 60 s later (min_reconnect_time), after the names.
+// Such a connection gets a fresh mark, one a second, kNamesRenewals per torrent (NamesWaitTorrent::tick)
+constexpr int kNamesRenewals = 10;
+
 std::shared_ptr<libtorrent::plugin> makeNamesWaitPlugin(std::shared_ptr<NamesWait> wait);
 
 } // namespace bt

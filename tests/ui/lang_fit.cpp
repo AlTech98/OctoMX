@@ -77,6 +77,7 @@
 #include "ui/dialogs/problem_report_dialog.h"
 #include "ui/dialogs/publish_dialog.h"
 #include "ui/dialogs/remove_dialogs.h"
+#include "ui/dialogs/exist_dialogs.h"   // [ask-612]
 #include "ui/dialogs/rename_dialog.h"
 #include "ui/dialogs/server_messages.h"
 #include "ui/dialogs/settings_binding.h"
@@ -903,6 +904,33 @@ void runAll(Core *core, MainWindow *mw)
         dt.button = QObject::tr("Delete File");
         dialog(new DeleteFilesDialog(dt, mw), QStringLiteral("dlg-delete-files"));
     }
+    {   // [ask-612] a new torrent meets files in its folder; a file that is here already
+        TransferInfo x;
+        x.id = QStringLiteral("exist-fit");
+        x.name = QStringLiteral("Sample Show Season 2");
+        x.existWait = 2;
+        x.existFolder = QDir::temp().filePath(QStringLiteral("Downloads/Incoming"));
+        x.existFiles = {QStringLiteral("Sample Show Season 2/2x01 Opening Night.mkv")};
+        x.existSameSize = 0;
+        dialog(new ExistingFilesDialog(x, mw), QStringLiteral("dlg-exist-one"));
+        for (int i = 2; i <= 8; ++i)
+            x.existFiles << QStringLiteral("Sample Show Season 2/2x0%1 Another Long Episode Title.mkv").arg(i);
+        x.existSameSize = 3;
+        dialog(new ExistingFilesDialog(x, mw), QStringLiteral("dlg-exist-many"));
+        HereFile h;
+        h.path = QDir::temp().filePath(QStringLiteral("Downloads/Incoming/Sample Single Clip.bin"));
+        h.name = QStringLiteral("Sample Single Clip.bin");
+        dialog(new AlreadyHereDialog({h}, mw), QStringLiteral("dlg-already-here"));
+        HereFile h2 = h;
+        h2.path = QDir::temp().filePath(QStringLiteral("Downloads/Incoming/Sample Show Season 2"));
+        h2.torrentRow = true;
+        dialog(new AlreadyHereDialog({h, h2}, mw), QStringLiteral("dlg-already-here-many"));
+    }
+    // [clear-612] Transfers ▸ Clear Complete asks first: one download, one torrent, many with one torrent, many torrents
+    dialog(new ClearCompleteDialog(1, 0, mw), QStringLiteral("dlg-clear-complete-one"));
+    dialog(new ClearCompleteDialog(1, 1, mw), QStringLiteral("dlg-clear-complete-torrent"));
+    dialog(new ClearCompleteDialog(150, 1, mw), QStringLiteral("dlg-clear-complete-many-one-torrent"));
+    dialog(new ClearCompleteDialog(150, 148, mw), QStringLiteral("dlg-clear-complete-many"));
     if (!t.id.isEmpty()) {
         dialog(new EditTrackersDialog(core->transfers(), t, mw), QStringLiteral("dlg-edit-trackers"));
         dialog(new EditManyTrackersDialog(core->transfers(), {t, t}, mw), QStringLiteral("dlg-edit-many-trackers"));
@@ -1123,8 +1151,13 @@ int main(int argc, char **argv)
         if (kf.open(QIODevice::ReadOnly | QIODevice::Text))
             for (const QString &l : QString::fromUtf8(kf.readAll()).split(QLatin1Char('\n'))) {
                 const QStringList k = l.split(QLatin1Char('\t'));
-                if (!l.startsWith(QLatin1Char('#')) && k.size() >= 3)
-                    known << k;
+                if (l.startsWith(QLatin1Char('#')) || k.size() < 3)
+                    continue;
+#ifndef Q_OS_MACOS
+                if (k.size() >= 4 && k.at(3) == QLatin1String("macos"))   // a fourth field "macos": accepted only there
+                    continue;
+#endif
+                known << k;
             }
     }
     int newCut = 0, newUntranslated = 0;

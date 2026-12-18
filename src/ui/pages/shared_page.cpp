@@ -620,6 +620,10 @@ void SharedPage::otherTorrentFiles(const TorrentOrigin &o)
     r.sources << s;
     r.saveDir = o.saveDir;
     r.wantedFiles = want;
+    // [ask-612] its files the library lists (shown as here in its list) are taken up, checked and used; any other file
+    // of its names in the folder (the user's) is asked about, as at any start of the window
+    r.ifExists = int(IfExists::Ask);
+    r.mineFiles = here;
     for (const BundleFile &b : o.files)
         if (want.isEmpty() || want.contains(b.index)) r.size += b.size;
     core()->transfers()->download(r);

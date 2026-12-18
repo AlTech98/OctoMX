@@ -5,6 +5,9 @@
 // the shared worker pool is free for the other downloads' disk writes between two blocks, and the
 // window stays responsive (results come back on the main thread). The file is opened read-only for
 // each block and closed again (nothing is written; another program may keep it open meanwhile).
+// [hash-612] Read with background::Reader (the disk cache is left to other programs) and through the
+// library's gate as a job the user waits for: no pause, no rest, not the hashing limit, but held back
+// while other programs use the disk or memory is short.
 #pragma once
 
 #include <QtCore/QObject>
@@ -13,6 +16,7 @@
 #include <memory>
 
 #include "core/engine/io_queue.h"
+#include "mx/hash_gate.h"
 #include "mx/types.h"
 
 namespace mx::engine {
@@ -37,6 +41,7 @@ public:
 
     VerifyJob(QThreadPool *pool, const QString &path, QObject *parent = nullptr);
     ~VerifyJob() override;
+    void setGate(std::shared_ptr<HashGate> gate) { m_gate = std::move(gate); }   // [hash-612] before the first check
 
     // the blocks in this order; pauseMs between two blocks (tests)
     void checkBlocks(const QList<Block> &blocks, int pauseMs);
@@ -60,6 +65,8 @@ private:
     QString m_path;
     IoQueue m_io;
     std::shared_ptr<std::atomic<bool>> m_cancel;
+    std::shared_ptr<HashGate> m_gate;
+    std::shared_ptr<HashGate::Job> m_job = std::make_shared<HashGate::Job>(false, true);
     QList<Block> m_blocks;
     int m_index = 0;
     int m_pauseMs = 0;

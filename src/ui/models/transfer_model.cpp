@@ -822,7 +822,7 @@ QVariant TransferModel::fileData(const TransferInfo &t, int col, int role) const
         return col == DStatus && showsBar(t) ? QVariant(t.pieceMap) : QVariant();
     case PieceFillRole:
         return col == DStatus && showsBar(t) ? QVariant(t.pieceFill) : QVariant();
-    case BarTextColorRole:   // a status text in the bar keeps its colour; the percentage is classic blue
+    case BarTextColorRole:   // a status text in the bar keeps its colour; the percentage: piecebar::themeColors()
         return col == DStatus && showsBar(t) && !plainTransferring(t) ? QVariant(statusC) : QVariant();
     case Qt::ForegroundRole:
         return col == DStatus ? statusC : rowC;

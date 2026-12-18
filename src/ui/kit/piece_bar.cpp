@@ -74,7 +74,7 @@ Colors themeColors()
     c.bar = color(keys::colors::ProgressBar);
     c.background = color(keys::colors::ProgressBackground);
     c.active = color(keys::colors::ProgressActive);
-    c.text = c.bar;
+    c.text = color(keys::colors::ListText);
     return c;
 }
 
@@ -156,27 +156,10 @@ QVector<QColor> tones(const Colors &c)
     return last;
 }
 
-
 QColor partialColor(const Colors &c, int share)
 {
     const int level = toneLevel(qBound(1, share, 254));
     return tones(c).value(level - 1);
-}
-
-QColor textOverActive(const Colors &c)
-{
-    const double bg = mx::ui::Colors::contrast(c.background, c.active);
-    const double bar = mx::ui::Colors::contrast(c.bar, c.active);
-    if (qMax(bg, bar) >= 4.5)
-        return bg >= bar ? c.background : c.bar;
-    const QColor black(0, 0, 0), white(255, 255, 255);
-    return mx::ui::Colors::contrast(black, c.active) >= mx::ui::Colors::contrast(white, c.active) ? black : white;
-}
-
-double textFloor(const Colors &c)
-{
-    const QColor text = c.text.isValid() ? c.text : c.bar;
-    return qMin(4.5, qMin(mx::ui::Colors::contrast(text, c.background), mx::ui::Colors::contrast(c.background, c.bar)));
 }
 
 QColor partColor(const Colors &c, int kind)
@@ -188,70 +171,23 @@ QColor partColor(const Colors &c, int kind)
     return tones(c).at(kind - 1);
 }
 
-namespace {
-
-TextPens choosePens(const Colors &c, quint32 kinds)
+TextInk textInk(const Colors &c)
 {
-    // every way to cut the parts under the text into the ones nearer the background (low) and the ones nearer
-    // the bar colour (high), each with one colour of four: the score is the lowest contrast of a pen with a part
-    // it lies on. The classic pair (the text colour low, the background colour high) wins while it scores at
-    // least textFloor or as well as the best; else the best score, the classic colours first among equals.
-    const QColor textPen = c.text.isValid() ? c.text : c.bar;
-    const QColor cand[4] = {textPen, c.background, QColor(0, 0, 0), QColor(255, 255, 255)};
-    double con[4][kTones + 2];
-    for (int k = 0; k <= kTones + 1; ++k) {
-        const QColor part = partColor(c, k);
-        for (int i = 0; i < 4; ++i)
-            con[i][k] = mx::ui::Colors::contrast(cand[i], part);
-    }
-    const double floor = textFloor(c);
-    TextPens best;
-    double bestScore = -1, classicScore = -1;
-    int bestRank = 99;
-    TextPens classic;
-    for (int split = -1; split <= kTones + 1; ++split) {
-        for (int lo = 0; lo < 4; ++lo) {
-            for (int hi = 0; hi < 4; ++hi) {
-                double score = 1e9;
-                for (int k = 0; k <= kTones + 1; ++k)
-                    if (kinds & (1u << k))
-                        score = qMin(score, k <= split ? con[lo][k] : con[hi][k]);
-                const int rank = (lo == 0 ? 0 : 2) + (hi == 1 ? 0 : 1);   // 0: the classic pair
-                if (rank == 0 && score > classicScore) {
-                    classicScore = score;
-                    classic = {cand[lo], cand[hi], split};
-                }
-                if (score > bestScore + 1e-9 || (score > bestScore - 1e-9 && rank < bestRank)) {
-                    bestScore = score;
-                    bestRank = rank;
-                    best = {cand[lo], cand[hi], split};
-                }
-            }
-        }
-    }
-    return classicScore >= qMin(floor, bestScore) - 1e-9 ? classic : best;
+    // [next-small] one colour for the whole text, the text colour of the bar (the percentage in the list's, a
+    // status in its own colour), with an outline that the fill reads on: the bar's background where the two differ
+    // enough, so that on a plain empty bar the outline cannot be seen and the text is the classic one; else black or
+    // white, the one that differs more (at least 4.58:1 against any colour)
+    const QColor fill = c.text.isValid() ? c.text : c.bar;
+    if (mx::ui::Colors::contrast(fill, c.background) >= kInkContrast)
+        return {fill, c.background};
+    const QColor black(0, 0, 0), white(255, 255, 255);
+    return {fill, mx::ui::Colors::contrast(fill, black) >= mx::ui::Colors::contrast(fill, white) ? black : white};
 }
 
-} // namespace
-
-TextPens textPens(const Colors &c, quint32 kinds)
+int outlinePx(double devicePixelRatio)
 {
-    // a few hundred rows a second ask: the answers for the last colours are kept by the set of parts (GUI thread)
-    static QRgb bg = 0, bar = 0, text = 0;
-    static QHash<quint32, TextPens> cache;
-    const QColor tc = c.text.isValid() ? c.text : c.bar;
-    if (bg != c.background.rgb() || bar != c.bar.rgb() || text != tc.rgb()) {
-        cache.clear();
-        bg = c.background.rgb();
-        bar = c.bar.rgb();
-        text = tc.rgb();
-    }
-    auto it = cache.constFind(kinds);
-    if (it != cache.constEnd())
-        return *it;
-    const TextPens t = choosePens(c, kinds);
-    cache.insert(kinds, t);
-    return t;
+    // 1 px at 100 %, as the chrome lines (uiLine): 1 up to 150 %, 2 at 200 %; in pixels of the device
+    return qMax(1, int(std::floor(uiScale() * qMax(1.0, devicePixelRatio) + 0.25)));
 }
 
 int lineWidth(int percent, int width)
@@ -313,37 +249,19 @@ void paint(QPainter *p, const QRect &cell, const QVector<Column> &cols, const QS
     const int lw = g.line.isEmpty() ? -1 : lineWidth(linePercent, g.line.width());
     const QRect area = lw >= 0 ? g.map : in;   // where the columns go
 
-    // the text first measured, so that only what lies under it is remembered (a few rectangles per row)
+    // the text first measured: its box, widened by its outline
     QString shown;
     QRect textRect, under;
+    const double dpr = p->device() ? qMax(1.0, p->device()->devicePixelRatioF()) : 1.0;
+    const int ow = outlinePx(dpr);                                   // device pixels
+    const int pad = int(std::ceil(ow / dpr)) + 1;                    // the same in points, and one for the edge
     if (!text.isEmpty()) {
         const QFontMetrics fm(p->font());
         shown = fmt::elide(text, fm, qMax(0, g.frame.width() - 2 * t - S(2)));
         textRect = QRect(g.frame.left(), cell.top(), g.frame.width(), cell.height());
         const int tw = fm.horizontalAdvance(shown) + 2;
-        under = QRect(textRect.center().x() - tw / 2 - 1, textRect.top(), tw + 2, textRect.height()) & textRect;
+        under = QRect(textRect.center().x() - tw / 2 - pad, textRect.top(), tw + 2 * pad, textRect.height()) & textRect;
     }
-    // the parts under the text, in the order they are painted (a later one lies over an earlier one), each
-    // with its kind (0 missing ... kTones + 1 verified, -1 arriving now); their pens are chosen together below
-    struct Part { QRect r; int kind; };
-    QVector<Part> parts;
-    quint32 kinds = 0;
-    auto addUnder = [&](const QRect &r, int kind) {
-        if (shown.isEmpty())
-            return;
-        const QRect a = r & under;
-        if (a.isEmpty())
-            return;
-        parts.append({a, kind});
-        if (kind >= 0)
-            kinds |= 1u << kind;
-    };
-    addUnder(under, 0);
-    for (const QRect &o : {QRect(g.frame.left(), g.frame.top(), g.frame.width(), t),
-                           QRect(g.frame.left(), g.frame.bottom() - t + 1, g.frame.width(), t),
-                           QRect(g.frame.left(), g.frame.top(), t, g.frame.height()),
-                           QRect(g.frame.right() - t + 1, g.frame.top(), t, g.frame.height())})
-        addUnder(o, kTones + 1);
     if (!area.isEmpty() && cols.size() == area.width()) {
         // one row of pixels, stretched to the height of the bar: one drawing per bar, however many runs of
         // colour it has (a sparse torrent has one every few pixels)
@@ -354,104 +272,86 @@ void paint(QPainter *p, const QRect &cell, const QVector<Column> &cols, const QS
             kindRgb[k] = tn.at(k - 1).rgb();
         kindRgb[kTones + 1] = c.bar.rgb();
         kindRgb[kTones + 2] = c.active.rgb();
-        auto kind = [](const Column &col) { return col.active ? kTones + 2 : toneLevel(col.share); };
         QImage row(cols.size(), 1, QImage::Format_RGB32);
         QRgb *px = reinterpret_cast<QRgb *>(row.scanLine(0));
         for (int x = 0; x < cols.size(); ++x)
-            px[x] = kindRgb[kind(cols.at(x))];
+            px[x] = kindRgb[cols.at(x).active ? kTones + 2 : toneLevel(cols.at(x).share)];
         p->drawImage(area, row);
-        // what lies under the text: runs of equal kind, only there
-        if (!shown.isEmpty()) {
-            const int x0 = qMax(0, under.left() - area.left()), x1 = qMin(int(cols.size()) - 1, under.right() - area.left());
-            for (int x = x0; x <= x1;) {
-                const int k = kind(cols.at(x));
-                int y = x + 1;
-                while (y <= x1 && kind(cols.at(y)) == k)
-                    ++y;
-                if (k > 0)
-                    addUnder(QRect(area.left() + x, area.top(), y - x, area.height()), k == kTones + 2 ? -1 : k);
-                x = y;
+    }
+    if (lw > 0) {
+        // [bar-1] the whole download at one look: the bar colour from the left to the percentage
+        p->fillRect(QRect(g.line.left(), g.line.top(), lw, g.line.height()), c.bar);
+    }
+    if (shown.isEmpty() || under.isEmpty())
+        return;
+    // [next-small] the text, centred over the bar as the classic one: the whole of it in one colour with an outline
+    // (textInk), whatever lies under it. Before, each pixel of a glyph took the colour of the part under it, and over
+    // a sparse torrent one digit changed colour several times ("impossible to read"). The glyphs, their outline and
+    // the two colours are put together once for each text, font, size and pair of colours, in pixels of the device
+    // (sharp on a Mac's Retina screen too), and drawn as one picture: the same "41%" in many rows and every second.
+    const TextInk ink = textInk(c);
+    static QHash<QString, QImage> pictures;   // kept between rows (GUI thread only)
+    const QString key = shown + QChar(0x1f) + p->font().key() + QChar(0x1f) + QString::number(under.width()) + QLatin1Char('x')
+                        + QString::number(under.height()) + QLatin1Char('/') + QString::number(textRect.width()) + QLatin1Char('x')
+                        + QString::number(textRect.height()) + QLatin1Char('/') + QString::number(int(p->renderHints()))
+                        + QLatin1Char('/') + QString::number(dpr) + QLatin1Char('/') + QString::number(ow) + QLatin1Char('/')
+                        + QString::number(ink.fill.rgb(), 16) + QLatin1Char('/') + QString::number(ink.outline.rgb(), 16);
+    QImage pic = pictures.value(key);
+    if (pic.isNull()) {
+        const QSize dev(int(std::ceil(under.width() * dpr)), int(std::ceil(under.height() * dpr)));
+        QImage mask(dev, QImage::Format_ARGB32_Premultiplied);
+        mask.fill(Qt::transparent);
+        mask.setDevicePixelRatio(dpr);
+        {
+            QPainter mp(&mask);
+            mp.setFont(p->font());
+            mp.setRenderHints(p->renderHints());
+            mp.setPen(Qt::black);
+            mp.drawText(textRect.translated(-under.topLeft()), Qt::AlignCenter, shown);
+        }
+        // the outline: the glyphs' coverage spread by ow pixels (a round pen), full wherever a glyph pixel at least a
+        // quarter covered is near, so that no part of the bar touches the fill of a glyph
+        const int w = dev.width(), h = dev.height();
+        QVector<quint8> a(w * h), o(w * h, 0);
+        for (int y = 0; y < h; ++y) {
+            const QRgb *m = reinterpret_cast<const QRgb *>(mask.constScanLine(y));
+            for (int x = 0; x < w; ++x)
+                a[y * w + x] = quint8(qAlpha(m[x]));
+        }
+        for (int y = 0; y < h; ++y)
+            for (int x = 0; x < w; ++x) {
+                const int v = a[y * w + x];
+                if (v == 0)
+                    continue;
+                for (int dy = -ow; dy <= ow; ++dy)
+                    for (int dx = -ow; dx <= ow; ++dx) {
+                        const int xx = x + dx, yy = y + dy;
+                        if (xx < 0 || yy < 0 || xx >= w || yy >= h || dx * dx + dy * dy > ow * ow + ow)
+                            continue;
+                        quint8 &d = o[yy * w + xx];
+                        d = qMax<int>(d, v);
+                    }
+            }
+        pic = QImage(dev, QImage::Format_ARGB32_Premultiplied);
+        const int fr = ink.fill.red(), fg = ink.fill.green(), fb = ink.fill.blue();
+        const int lr = ink.outline.red(), lg = ink.outline.green(), lb = ink.outline.blue();
+        for (int y = 0; y < h; ++y) {
+            QRgb *out = reinterpret_cast<QRgb *>(pic.scanLine(y));
+            for (int x = 0; x < w; ++x) {
+                const int ga = a[y * w + x];                               // the glyph
+                const int oa = qMin(255, o[y * w + x] * 4);                // its outline, full from a quarter
+                // the outline over the bar, then the glyph over that: one premultiplied picture
+                const int ob = oa * (255 - ga) / 255;                      // what of the outline still shows
+                const int al = ga + ob;
+                out[x] = qRgba((fr * ga + lr * ob) / 255, (fg * ga + lg * ob) / 255, (fb * ga + lb * ob) / 255, qMin(255, al));
             }
         }
+        pic.setDevicePixelRatio(dpr);
+        if (pictures.size() >= 512)
+            pictures.clear();
+        pictures.insert(key, pic);
     }
-    if (lw >= 0) {
-        // [bar-1] the whole download at one look: the bar colour from the left to the percentage
-        if (lw > 0) {
-            const QRect done(g.line.left(), g.line.top(), lw, g.line.height());
-            p->fillRect(done, c.bar);
-            addUnder(done, kTones + 1);
-        }
-    }
-    if (shown.isEmpty())
-        return;
-    // the text, centred over the bar as the classic one, in the colour each part asks for: drawn once as a
-    // mask over the part of the bar under it, then that part's colours put through the mask (one text drawing
-    // per row, not one per colour through a clip)
-    const QSize sz = under.size();
-    if (sz.isEmpty())
-        return;
-    const TextPens tp = textPens(c, kinds);
-    const QColor overActive = textOverActive(c);
-    QVector<QPair<QRect, QColor>> pens;
-    for (const Part &e : parts)
-        pens.append({e.r, e.kind < 0 ? overActive : e.kind <= tp.split ? tp.low : tp.high});
-    if (!p->device() || p->device()->devicePixelRatioF() != 1.0) {
-        // a device with more pixels than points (a Mac's Retina screen): the text drawn once per part through
-        // a clip rectangle, in paint order, so that the glyphs stay as sharp as the device draws them
-        p->save();
-        for (const auto &e : pens) {
-            p->setClipRect(e.first);
-            p->setPen(e.second);
-            p->drawText(textRect, Qt::AlignCenter, shown);
-        }
-        p->restore();
-        return;
-    }
-    // the colour of each pixel under the text (the parts in paint order), without a painter
-    static QImage colours;   // kept between rows (GUI thread only)
-    if (colours.width() < sz.width() || colours.height() < sz.height())
-        colours = QImage(sz.expandedTo(colours.size()), QImage::Format_ARGB32_Premultiplied);
-    for (const auto &e : pens) {
-        const QRect r = e.first.translated(-under.topLeft());
-        const QRgb v = e.second.rgb() | 0xff000000u;
-        for (int y = r.top(); y <= r.bottom(); ++y) {
-            QRgb *line = reinterpret_cast<QRgb *>(colours.scanLine(y));
-            for (int x = r.left(); x <= r.right(); ++x)
-                line[x] = v;
-        }
-    }
-    // the glyphs, drawn once for each text, font and size: the same "41%" in many rows and every second
-    static QHash<QString, QImage> masks;
-    const QString key = shown + QChar(0x1f) + p->font().key() + QChar(0x1f) + QString::number(sz.width()) + QLatin1Char('x')
-                        + QString::number(sz.height()) + QLatin1Char('/') + QString::number(textRect.width()) + QLatin1Char('x')
-                        + QString::number(textRect.height()) + QLatin1Char('/') + QString::number(int(p->renderHints()));
-    QImage mask = masks.value(key);
-    if (mask.isNull()) {
-        mask = QImage(sz, QImage::Format_ARGB32_Premultiplied);
-        mask.fill(Qt::transparent);
-        QPainter mp(&mask);
-        mp.setFont(p->font());
-        mp.setRenderHints(p->renderHints());
-        mp.setPen(Qt::black);
-        mp.drawText(textRect.translated(-under.topLeft()), Qt::AlignCenter, shown);
-        mp.end();
-        if (masks.size() >= 512)
-            masks.clear();
-        masks.insert(key, mask);
-    }
-    // the glyphs' coverage (the mask's alpha) times the colour of the part under them
-    QImage out(sz, QImage::Format_ARGB32_Premultiplied);
-    for (int y = 0; y < sz.height(); ++y) {
-        const QRgb *m = reinterpret_cast<const QRgb *>(mask.constScanLine(y));
-        const QRgb *col = reinterpret_cast<const QRgb *>(colours.constScanLine(y));
-        QRgb *o = reinterpret_cast<QRgb *>(out.scanLine(y));
-        for (int x = 0; x < sz.width(); ++x) {
-            const int a = qAlpha(m[x]);
-            o[x] = a == 0 ? 0u : a == 255 ? col[x]
-                                      : qRgba(qRed(col[x]) * a / 255, qGreen(col[x]) * a / 255, qBlue(col[x]) * a / 255, a);
-        }
-    }
-    p->drawImage(under.topLeft(), out);
+    p->drawImage(under.topLeft(), pic);
 }
 
 int activeRuns(const QByteArray &state)

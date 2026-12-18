@@ -177,6 +177,8 @@ QVariantMap Record::toVariant() const
     if (afterRename)
         m.insert(QStringLiteral("afterRename"), afterRename);
     m.insert(QStringLiteral("namesDecided"), namesDecided);
+    if (engineNames)
+        m.insert(QStringLiteral("engineNames"), true);   // [ask-612]
     if (namesRun)
         m.insert(QStringLiteral("namesRun"), namesRun);
     {   // [iss-47] audit point 4
@@ -287,6 +289,7 @@ Record Record::fromVariant(const QVariantMap &m)
     r.fullCheck = m.value(QStringLiteral("fullCheck")).toBool();
     r.afterRename = m.value(QStringLiteral("afterRename")).toInt() & 15;
     r.namesDecided = m.value(QStringLiteral("namesDecided"), true).toBool();   // a record of an earlier version: decided
+    r.engineNames = m.value(QStringLiteral("engineNames")).toBool();   // [ask-612]
     r.namesRun = qBound(0, m.value(QStringLiteral("namesRun")).toInt(), 3);
     // [ask-files] -1 is kept: {-1} is "no file" (a magnet held for the user's choice, a promotion's "nothing yet"); read
     // as an empty list it was "every file" after a crash before the names were decided

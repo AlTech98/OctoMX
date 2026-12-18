@@ -120,7 +120,7 @@ private slots:
                 else
                     QVERIFY2(!n.contains(QLatin1Char('.')), qPrintable(n));
             }
-        QCOMPARE(seen.size(), 45);   // a new code: its name here and its words in src/ui/publish_texts.cpp ([net-611] bt.otherFileFolderOff)
+        QCOMPARE(seen.size(), 46);   // a new code: its name here and its words in src/ui/publish_texts.cpp ([net-611] bt.otherFileFolderOff, [net-612] ed3k.storeFailed)
         QCOMPARE(publishReasonName(PublishReason::FolderNotAvailable), QStringLiteral("folderNotAvailable"));
         QCOMPARE(publishReasonName(PublishReason::FolderNetOff), QStringLiteral("folderNetworkOff"));   // [net-611]
     }

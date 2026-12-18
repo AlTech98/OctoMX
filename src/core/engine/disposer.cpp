@@ -20,6 +20,7 @@
 
 #ifdef Q_OS_WIN
 #include <windows.h>
+#include <winioctl.h>   // [own2-612] FSCTL_QUERY_ALLOCATED_RANGES
 #else
 #include <cerrno>
 #include <fcntl.h>
@@ -327,6 +328,10 @@ QVariantMap DiskPlan::toVariant() const
     m.insert(QStringLiteral("ownKnown"), ownKnown);
     m.insert(QStringLiteral("topExisted"), topExisted);
     m.insert(QStringLiteral("parts"), parts);
+    if (!unproven.isEmpty()) {   // [own2-612]
+        m.insert(QStringLiteral("unproven"), unproven);
+        m.insert(QStringLiteral("takenMs"), takenMs);
+    }
     m.insert(QStringLiteral("path"), path);
     m.insert(QStringLiteral("adopted"), adopted);
     m.insert(QStringLiteral("size"), size);
@@ -351,6 +356,8 @@ DiskPlan DiskPlan::fromVariant(const QVariantMap &m)
     p.ownKnown = m.value(QStringLiteral("ownKnown")).toBool();
     p.topExisted = m.value(QStringLiteral("topExisted")).toBool();
     p.parts = m.value(QStringLiteral("parts")).toString();
+    p.unproven = m.value(QStringLiteral("unproven")).toMap();   // [own2-612]
+    p.takenMs = m.value(QStringLiteral("takenMs")).toLongLong();
     p.path = m.value(QStringLiteral("path")).toString();
     p.adopted = m.value(QStringLiteral("adopted")).toBool();
     p.size = m.value(QStringLiteral("size")).toLongLong();
@@ -359,6 +366,165 @@ DiskPlan DiskPlan::fromVariant(const QVariantMap &m)
     p.ownPart = m.value(QStringLiteral("ownPart"), true).toBool();
     p.busy = m.value(QStringLiteral("busy")).toStringList();
     return p;
+}
+
+namespace {
+#if !defined(Q_OS_WIN)
+bool holesTrusted(int fd);   // (below)
+#endif
+// [own2-612] the file holds only zeros and is exactly `size` bytes long (libtorrent sets a file to its full size when it
+// maps it: mmap storage; one of 0 bytes is taken before, provenOwn). A link never; a read error or a stop (looked at
+// every MiB): no. The ranges the file system says hold no data (a sparse file, space allocated and never written) are not
+// read where that is known to be right: SEEK_DATA / SEEK_HOLE on the file systems of holesTrusted (Linux, macOS APFS),
+// FSCTL_QUERY_ALLOCATED_RANGES of a sparse file (Windows); elsewhere every byte is read
+bool allZero(const QString &path, qint64 size, const std::atomic<bool> *stop)
+{
+    constexpr qint64 kChunk = 1 << 20;
+    static const QByteArray none(int(kChunk), '\0');
+    const int slowMs = qEnvironmentVariableIntValue("MX_TEST_SLOW_ZERO_READ_MS");   // tests: a slow disk
+    QByteArray buf(int(kChunk), Qt::Uninitialized);
+    const auto stopped = [stop, slowMs] {
+        if (slowMs > 0) QThread::msleep(ulong(slowMs));
+        return stop && stop->load();
+    };
+#if defined(Q_OS_WIN)
+    const std::wstring wpath = QDir::toNativeSeparators(path).toStdWString();
+    HANDLE h = CreateFileW(wpath.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+                           FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    struct Close { HANDLE h; ~Close() { CloseHandle(h); } } close{h};
+    BY_HANDLE_FILE_INFORMATION info{};
+    LARGE_INTEGER len{};
+    if (!GetFileInformationByHandle(h, &info) || (info.dwFileAttributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY))
+        || !GetFileSizeEx(h, &len) || len.QuadPart != size)
+        return false;
+    // the ranges that hold data; not a sparse file, or not told: the whole file
+    QList<QPair<qint64, qint64>> ranges;
+    if (!(info.dwFileAttributes & FILE_ATTRIBUTE_SPARSE_FILE)) ranges = {qMakePair(qint64(0), size)};
+    FILE_ALLOCATED_RANGE_BUFFER in{};
+    in.FileOffset.QuadPart = 0;
+    in.Length.QuadPart = size;
+    while (ranges.isEmpty()) {
+        FILE_ALLOCATED_RANGE_BUFFER out[64];
+        DWORD got = 0;
+        const BOOL ok = DeviceIoControl(h, FSCTL_QUERY_ALLOCATED_RANGES, &in, sizeof in, out, sizeof out, &got, nullptr);
+        const DWORD err = ok ? ERROR_SUCCESS : GetLastError();
+        if (!ok && err != ERROR_MORE_DATA) {
+            ranges = {qMakePair(qint64(0), size)};
+            break;
+        }
+        const int n = int(got / sizeof(FILE_ALLOCATED_RANGE_BUFFER));
+        for (int k = 0; k < n; ++k) ranges << qMakePair(qint64(out[k].FileOffset.QuadPart), qint64(out[k].FileOffset.QuadPart + out[k].Length.QuadPart));
+        if (ok || n == 0) break;
+        const qint64 next = ranges.last().second;
+        if (next >= size) break;
+        in.FileOffset.QuadPart = next;
+        in.Length.QuadPart = size - next;
+    }
+    for (const auto &r : std::as_const(ranges)) {
+        for (qint64 at = r.first; at < qMin(r.second, size);) {
+            if (stopped()) return false;
+            OVERLAPPED ov{};
+            ov.Offset = DWORD(quint64(at) & 0xffffffffu);
+            ov.OffsetHigh = DWORD(quint64(at) >> 32);
+            DWORD n = 0;
+            if (!ReadFile(h, buf.data(), DWORD(qMin(kChunk, qMin(r.second, size) - at)), &n, &ov) || n == 0) return false;
+            if (memcmp(buf.constData(), none.constData(), n) != 0) return false;
+            at += n;
+        }
+    }
+    return true;
+#else
+    const int fd = ::open(QFile::encodeName(path).constData(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0) return false;
+    struct Close { int fd; ~Close() { ::close(fd); } } close{fd};
+    struct stat st {};
+    if (::fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size != size) return false;
+    const bool skipHoles = holesTrusted(fd);
+    for (off_t pos = 0; pos < st.st_size;) {
+        off_t data = pos, end = st.st_size;
+#if defined(SEEK_DATA) && defined(SEEK_HOLE)
+        if (skipHoles) data = ::lseek(fd, pos, SEEK_DATA);
+        if (skipHoles && data < 0 && errno == ENXIO) return true;   // nothing but holes from here
+        if (data < 0) data = pos;                                   // not told: every byte is read
+        else if (skipHoles) {
+            if (const off_t hole = ::lseek(fd, data, SEEK_HOLE); hole > data) end = hole;
+        }
+#endif
+        for (off_t at = data; at < end;) {
+            if (stopped()) return false;
+            const ssize_t n = ::pread(fd, buf.data(), size_t(qMin<qint64>(kChunk, end - at)), at);
+            if (n <= 0) return false;
+            if (memcmp(buf.constData(), none.constData(), size_t(n)) != 0) return false;
+            at += n;
+        }
+        pos = end;
+    }
+    return true;
+#endif
+}
+
+// [own2-612] a file of DiskPlan::unproven is the download's: the one libtorrent made (its noted identity), one made after
+// the plan while libtorrent could still write it (its birth time; none known: not proven), or an empty one for a file of
+// 0 bytes, or one of only zeros (read only where `read`). A link never. atPlan: the look when the plan is taken (what is
+// there now came before it: no identity read). Born after the plan counts only up to limits.notAfterMs and bornByMs
+bool provenOwn(const QString &path, const QFileInfo &fi, const QVariantMap &how, qint64 takenMs, bool atPlan, bool read,
+               const ListLimits &limits)
+{
+    if (isLink(fi) || !fi.isFile()) return false;
+    // [own2-612] empty: a file of 0 bytes in the torrent; or one of a file it wanted, still at 0 bytes (libtorrent on
+    // Windows makes the file before it gives it its size): nothing in it anybody could lose
+    if (fi.size() == 0 && (how.value(QStringLiteral("empty")).toBool() || how.contains(QStringLiteral("zeros")))) return true;
+    if (read && how.contains(QStringLiteral("zeros")) && allZero(path, how.value(QStringLiteral("zeros")).toLongLong(), limits.stop))
+        return true;
+    const QVariantMap origin = how.value(QStringLiteral("origin")).toMap();
+    const bool after = how.value(QStringLiteral("after")).toBool() && takenMs > 0 && !atPlan && !limits.noBirthProof;
+    if (origin.isEmpty() && !after) return false;
+    const mx::FileIdentity now = mx::fileIdentityOf(path);
+    if (!origin.isEmpty() && mx::FileIdentity::fromVariant(origin).sameFile(now)) return true;
+    if (!after || !now.known || now.birth == 0) return false;
+#if defined(Q_OS_WIN)
+    // [own2-612] wine gives a file's last change as its creation time (a file written to after the plan would look born
+    // after it): no birth time there
+    static const bool wine = [] {
+        const HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
+        return ntdll && GetProcAddress(ntdll, "wine_get_version");
+    }();
+    if (wine) return false;
+    const qint64 bornMs = now.birth / 10000 - 11644473600000LL;   // 100 ns since 1601
+#else
+    const qint64 bornMs = now.birth / 1000000;                    // ns since 1970
+#endif
+    // [own2-612] a margin for the clocks: the plan's time and the file system's birth time are not read from one clock
+    // everywhere (Windows: a file written just before the plan was seen born 1 to 2 ms after it, under wine)
+    constexpr qint64 kBornSlackMs = 100;
+    return bornMs > takenMs + kBornSlackMs && (limits.notAfterMs <= 0 || bornMs <= limits.notAfterMs) && (limits.bornByMs <= 0 || bornMs <= limits.bornByMs);
+}
+} // namespace
+
+int applyLeftWord(DiskPlan &plan, const QList<qint64> &written, const QMap<int, QVariantMap> &origins, const QString &savePath)
+{
+    if (savePath.isEmpty() || plan.save.isEmpty() || pathKey(savePath) != pathKey(plan.save)) return -1;   // [own2-612] Q3
+    int proved = 0;
+    for (auto it = plan.unproven.begin(); it != plan.unproven.end();) {
+        QVariantMap how = it->toMap();
+        bool ok = false;
+        const int i = how.value(QStringLiteral("index")).toInt(&ok);
+        if (!ok || i < 0) {
+            ++it;
+            continue;
+        }
+        if (how.contains(QStringLiteral("after")) && i < written.size() && written.at(i) > 0) {   // wanted then, written since
+            it = plan.unproven.erase(it);
+            ++proved;
+            continue;
+        }
+        how.remove(QStringLiteral("after"));
+        if (!how.contains(QStringLiteral("origin")) && origins.contains(i)) how.insert(QStringLiteral("origin"), origins.value(i));
+        *it = how;
+        ++it;
+    }
+    return proved;
 }
 
 DownloadDiskInfo listDisk(const DiskPlan &plan, QStringList *pruneDirs, ListMode mode, const ListLimits &limits, Stamps *stamps)
@@ -402,15 +568,20 @@ DownloadDiskInfo listDisk(const DiskPlan &plan, QStringList *pruneDirs, ListMode
                     d = up;
                 }
             }
-            const bool stays = !plan.ownKnown || pre.contains(rel);
-            if (keptOnly && !stays) continue;   // only the files that stay are looked at
+            bool stays = !plan.ownKnown || pre.contains(rel);
+            // [own2-612] nothing of it written by this download: it goes only as proven its own
+            const auto up = stays ? plan.unproven.constEnd() : plan.unproven.constFind(rel);
+            if (keptOnly && !stays && up == plan.unproven.constEnd()) continue;   // only the files that stay are looked at
             if (!onDisk(p)) continue;
             const QFileInfo fi(p);
+            if (up != plan.unproven.constEnd() && !provenOwn(p, fi, up->toMap(), plan.takenMs, keptOnly, mode == ListMode::Dispose || limits.readContent, limits))
+                stays = true;
             // [del2] below a link or junction (the file is elsewhere), a folder at a file's path, a junction there
             if (stays || linkBetween(save, p, linkCache) || (fi.isDir() && !fi.isSymLink()) || fi.isJunction()) {
                 kept << p;
                 continue;
             }
+            if (keptOnly) continue;
             if (!mayTake(fi)) continue;   // [del2] another download's, or changed later: stays, not shown as kept
             own << p;
             if (stamps) stamps->insert(p, stampOf(p));
@@ -912,7 +1083,9 @@ trash::Result removeStamped(const QStringList &paths, const Stamps &stamps, cons
 
 // [del-611] the folders that are empty now, deepest first (never a link); a folder that is not empty only because what
 // this delete just removed still has its name (Windows without POSIX deletes: the name goes when another program's
-// handle closes) is in *wait: a later try removes it
+// handle closes) is in *wait: a later try removes it. [own2-612] So is one that holds only such names but is open in
+// another program so that it cannot go now (Windows: a listing of it; also OctoMX's own look at withheld files,
+// sweepRecords(), under wine), and a folder above it: before, both stayed without a word
 void pruneEmpty(const QStringList &dirs, const QStringList &deleted, const std::atomic<bool> *stop, QStringList *pruned, QStringList *wait)
 {
     QSet<QString> gone;
@@ -921,12 +1094,13 @@ void pruneEmpty(const QStringList &dirs, const QStringList &deleted, const std::
     std::sort(sorted.begin(), sorted.end(), [](const QString &a, const QString &b) { return a.size() > b.size(); });
     for (const QString &dir : std::as_const(sorted)) {
         if (stop && stop->load()) break;
-        bool notEmpty = false;
-        if (trash::removeEmptyDir(dir, &notEmpty)) {
+        bool notEmpty = false, held = false;
+        if (trash::removeEmptyDir(dir, &notEmpty, &held)) {
             *pruned << dir;
+            gone.insert(pathKey(dir));   // [own2-612] (without POSIX deletes its name may stay until a listing of it ends)
             continue;
         }
-        if (!notEmpty || !wait) continue;
+        if (!(notEmpty || held) || !wait) continue;
         bool onlyOurs = true;
         QDirIterator it(dir, QDir::AllEntries | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot);
         while (it.hasNext() && onlyOurs) onlyOurs = gone.contains(pathKey(it.next()));
@@ -938,8 +1112,9 @@ void pruneEmpty(const QStringList &dirs, const QStringList &deleted, const std::
 }
 } // namespace
 
-DisposeDone runDispose(const DisposeJob &job, const std::atomic<bool> *stop)
+DisposeDone runDispose(const DisposeJob &job, const std::atomic<bool> *stop, const std::atomic<bool> *closing)
 {
+    bool cut = false;   // [own2-612] a read for a proof was ended by `closing`
     DisposeDone out;
     QElapsedTimer t;
     t.start();
@@ -974,7 +1149,10 @@ DisposeDone runDispose(const DisposeJob &job, const std::atomic<bool> *stop)
         out.refused = planProblem(job.plan);
         if (!out.refused.isEmpty()) return out;
         prune.clear();
-        const DownloadDiskInfo di = listDisk(job.plan, &prune, ListMode::Dispose, job.limits, &out.stamps);
+        ListLimits limits = job.limits;
+        limits.stop = closing ? closing : stop;   // [own2-612] a long read (DiskPlan::unproven "zeros") ends: the file stays
+        const DownloadDiskInfo di = listDisk(job.plan, &prune, ListMode::Dispose, limits, &out.stamps);
+        cut = limits.stop && limits.stop->load();   // (not everything may have been looked at)
         paths = di.paths;
         out.folder = di.folder;
         // [del-611] a delete of an earlier session looked at now: its files are told from others only by their drive
@@ -989,6 +1167,7 @@ DisposeDone runDispose(const DisposeJob &job, const std::atomic<bool> *stop)
             out.pruneDirs = prune;
             out.listed = int(paths.size());
             out.listMs = t.elapsed();
+            out.stopped = cut;   // [own2-612] not everything was looked at (it waits in pending-deletes.json)
             return out;
         }
     } else if (!job.content.isEmpty()) {   // [after2] by content only, deleted here through the descriptors
@@ -1037,7 +1216,7 @@ DisposeDone runDispose(const DisposeJob &job, const std::atomic<bool> *stop)
     out.result = removeStamped(paths, stamps, stop, &out.skipped);
     pruneEmpty(prune, out.result.deleted, stop, &out.pruned, &out.waitDirs);
     out.disposeMs = t.elapsed();
-    out.stopped = stop && stop->load();
+    out.stopped = (stop && stop->load()) || cut;
     return out;
 }
 
@@ -1049,6 +1228,7 @@ Disposer::Disposer()
 
 Disposer::~Disposer()
 {
+    m_closing = true;   // [own2-612]
     m_stop = true;
     m_pool.clear();
     m_pool.waitForDone();
@@ -1062,7 +1242,7 @@ void Disposer::submit(const DisposeJob &job, QObject *context, std::function<voi
     m_pool.start([this, job, context, done = std::move(done)] {
         DisposeDone d;
         if (m_stop.load()) d.stopped = true;
-        else d = runDispose(job, &m_stop);
+        else d = runDispose(job, &m_stop, &m_closing);
         QMetaObject::invokeMethod(context, [job, d, done] { done(job, d); }, Qt::QueuedConnection);
         --m_pending;
     });

@@ -242,6 +242,7 @@ private:
     bool m_reachable = false, m_udpReachable = false;
     QString m_reachableHow;
     QElapsedTimer m_cbAskedAt;             // [diag-1] first connect-back request of this round
+    bool m_cbMissSaid = false;             // [net-612] "no TCP connect-back arrived" said for this round
     void askConnectBack(UltrapeerConnection *c);
     // [share-gnut] reachability that can go away; push proxies asked for when needed
     QElapsedTimer m_evidence;              // the last incoming connection (not valid: none yet)

@@ -2295,6 +2295,29 @@ Fidelity checks must treat these as intentional (the classic forms stay reachabl
   here already (italic, ticked, their bytes not counted: `... to download (8.79 KB here already)`), a free
   line under it for the callers' tick boxes, OK disabled while nothing is ticked. 20,000 files open in about
   0.1 s.
+* **A new torrent meets a file in its folder** [ask-612] (owner, 6.12: no silent overwrite, no "replace").
+  When the names of a new torrent's wanted files are known (at the add for a .torrent, when the metadata comes
+  for a magnet or a Kad/eD2k download that becomes a torrent) its folder is looked at off the main thread; until
+  then libtorrent wants no file of it and nothing is written, cut or renamed. Files there that are not this
+  torrent's own (files OctoMX made for it: removed and kept, Load Incomplete, a seed without its row, a restart,
+  Restart Download, more files ticked later; they are taken up as before) make the row wait: `Waiting: a file of
+  this name is in its folder` (state Queued, its torrent paused, after a restart still waiting; the question does
+  not open again by itself). The question `File Already There` names the file (or how many and the first five)
+  and the folder, says whether the size is the same, and offers `Save under a new name` (the default: beside
+  it as `Name (2).ext`, a torrent of several files in `Folder (2)`), `Use my file` (checked, its good parts kept,
+  the rest downloaded into it; it is changed if it is not the same; noted as there before the download, so a
+  delete keeps it) and `Cancel` (the row goes, the files stay). The folder is looked at again right before the
+  answer is applied. A double click on the row or `Files Already There...` in its menu opens it again. Not
+  modal, one at a time, nothing opens while the window is minimised or in the tray. An unticked file in the way
+  is never written into: it gets a free name at once. Under "Only over I2P" a file in the way stops the download
+  as data that was not fetched over I2P does. The local API (`ifExists`, docs/API.md) and links of the command
+  line or the system never ask: new names.
+* **Downloading a file that is here already** [ask-612]. A start in the window (Download in Search, Add
+  Link..., a link) of a file whose hash is that of a file of the library or of a finished download that is still
+  on the disk asks first: `You already have this file. Download it again?` with its place; `Download again`,
+  `Open folder` (the question stays), `Cancel` (the default). Several at once: one question. The disk is looked
+  at off the main thread. The same name and size without a common hash is not the same file. A finished torrent
+  of the list is there once and is not downloaded again (the question says so, without `Download again`).
 * **What a torrent of several files leaves on the disk, and more of its files later** [after-files] (owner,
   6.02: a season torrent, all files but two unticked while it ran; after it completed the folder held the
   two files, a 5.56 MB piece of a video, small subtitle files and every other file at 0 bytes, all of them
@@ -2389,14 +2412,21 @@ Fidelity checks must treat these as intentional (the classic forms stay reachabl
   whose parts come from all over the file, looked the same at 10 % and at 80 %): never drawn full while a
   byte is missing, never empty while a byte is there. A column that touches a cell in progress is drawn green, so a
   single part in progress stays visible at any width. The percentage (or, for a paused, queued, waiting or
-  checked download that has data, its status text in its state colour) stays centred in the bar, inverted
-  as before: the text colour over the missing parts, the background colour over the verified parts and the
-  outline, black (light theme) / background colour (dark theme) over the green. [bar-1] Over the tones at
-  most two colours per bar, chosen for the parts under the text: the classic pair while it reads at 4.5:1
-  (or as well as over the classic parts, with the user's own colours), else the pair of the text colour,
-  the background colour, black and white that reads best, one over the parts nearer the background and one
-  over those nearer the bar colour (dark theme: white and black, light theme: black and white; at least
-  4.5:1 over every part in both themes, checked by calculation for every set of parts in tst_piece_bar).
+  checked download that has data, its status text in its state colour) stays centred in the bar.
+  [next-small] The whole text is ONE colour (the percentage in the list's text colour, colors/listText: white in
+  Classic and Modern Dark, the dark text in the light themes, in every bar, empty and plain ones too; a status in
+  its state colour) with an outline 1 px wide at 100 % (as the chrome lines: 2 px at 200 %) in the bar's
+  background colour, or black or white where the background reads at less than 4.5:1 on the text.
+  Over an empty bar the outline is not seen; over any part, or many
+  narrow ones, it stays the same text (owner, after 6.11: the percentage was "impossible to read" when
+  every pixel of a digit took a colour from the part under it, several colours per digit over a sparse
+  torrent). The look never changes with what lies under the text, so it cannot flicker while a download
+  runs; over the verified part the classic bar inverted the text (background colour on the bar colour), now
+  it keeps its colour inside its outline. At 100 % the outline reaches the bar's top and bottom rows and
+  covers the progress line under the text. Checked in tst_piece_bar pixel by pixel over bars striped with
+  every kind of part, in the four built-in themes, at 100, 125, 150 and 200 % and on a Retina-like device:
+  nothing of the bar shows beside the text's fill, and the fill reads on the outline at 4.5:1 or more for
+  every text colour of the themes and the user's own.
   [bar-1] Under the map, a progress line as in eMule's bar (owner: "it's not clear from the bar that we're
   at 41 %"): 2 design px high along the bottom of the bar, one chrome line of the background above it, the
   bar colour from the left edge to the percentage, the background after it: the whole download at one
@@ -2409,8 +2439,8 @@ Fidelity checks must treat these as intentional (the classic forms stay reachabl
   complete, green is arriving now and the background is missing.`
   Deviations from the classic look, and why: the bar is no longer 68 px but the column's width; it shows
   where the data is instead of how much; one more colour (green) for "arriving now" and one derived tone for
-  "partly there" (one tone, not a gradient: every column stays one flat colour, so the inverted text keeps
-  whole strokes; filling partial columns from the bottom was tried and drawn as a wave that broke the
+  "partly there" (one tone, not a gradient: every column stays one flat colour, so the text kept whole
+  strokes; filling partial columns from the bottom was tried and drawn as a wave that broke the
   digits). Rows without a map keep the incremental fill: uploads, and downloads whose size or metadata is
   not known yet. A paused, queued, waiting or checked download that has data shows its bar with the status
   text inside (classic: text only); errors keep their red text running over the empty cells, finished rows
@@ -2458,8 +2488,24 @@ Fidelity checks must treat these as intentional (the classic forms stay reachabl
   days. The classic `Confirm File Delete` (`Are you sure you want to send ... to
   the Recycle Bin?` `Yes` / `No`) and the setting `Confirm cancel` are gone: this question replaces both.
   `Clear Complete` (and the automatic clearing of finished downloads) keeps its classic meaning: it tidies
-  the list, never asks and never deletes a file; the upload buttons never touch the shared files. Del on
-  the download list is `Clear` (it was `Cancel`, which ignored finished rows).
+  the list and never deletes a file; since 6.12 the button asks first (below); the upload buttons never touch
+  the shared files. Del on the download list is `Clear` (it was `Cancel`, which ignored finished rows).
+* **Transfers ▸ Clear Complete asks first** [clear-612] (#62: a click by accident took 150 finished torrents
+  off the list, with no way to bring them back at once; the owner: "this should have a confirmation anyway").
+  When at least one finished download (complete, seeding or cancelled, also those the filter hides: as the
+  engine counts them) would leave the list, the question `Clear Complete` comes first: `Remove the finished
+  download from the list?` / `Remove the <n> finished downloads from the list?`, `Its files stay on the disk:
+  nothing is deleted.` / `Their files stay ...`, and with torrents among them `It is a torrent: it goes on
+  seeding while its files are shared, and it is in the list again when you add it again.` (`One of them is a
+  torrent: ...`, `<n> of them are torrents: each goes on seeding ...`). Buttons `Clear` / `Cancel` (the
+  default button; Enter and Esc cancel), no "do not ask again" and no setting; a classic message box as the
+  remove question. With no finished download the button clears the finished uploads as before, without a
+  question. The button keeps its place and name; its tip ends `(nothing is deleted; you are asked first)`.
+  Only the button reaches it in the window (no menu entry, shortcut or tray entry clears the finished
+  downloads); the automatic clearing (Settings), the local API (`DELETE /api/v1/downloads?state=completed`)
+  and the script driver's `click dlClearComplete` (it meets the question as a user does) are unchanged
+  otherwise: the API never asks. The uploads' `Clear Complete` / `Clear Incomplete` stay without a question:
+  they take only history rows of uploads, and nothing they take stops a transfer or seeding.
 * **Shared Files ▸ Delete File... / Delete Folder...** [ui-j] (owner: "in shared files, give the
   possibility to delete a file or folder"; not in 3.53, which could only unshare). In the menu of a file
   row (`Delete File...`, or `Delete 3 Items...` for a selection), of a folder row (`Delete Folder...`)

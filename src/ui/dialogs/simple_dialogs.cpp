@@ -117,7 +117,8 @@ CustomExtensionsDialog::CustomExtensionsDialog(const QString &current, QWidget *
     m_edit->selectAll();
     m_edit->setGeometry(SR(12, 30, 276, 21));
     auto *hint = new QLabel(tr("Separate them with spaces or commas, for example: mkv srt"), this);
-    hint->setGeometry(SR(12, 56, 276, 14));
+    hint->setWordWrap(true);   // [small-612] one line too long in English (290 px of 276)
+    hint->setGeometry(SR(12, 54, 276, 28));
     okButton(this, 132, 84);
     cancelButton(this, 213, 84);
 }

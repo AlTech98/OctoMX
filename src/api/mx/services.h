@@ -181,6 +181,19 @@ public:
     // [ask-files] askFiles: as DownloadRequest::askFiles (the window's requests)
     virtual QString downloadHit(const SearchHit &hit, const QString &saveDir = QString(), bool askFiles = false) = 0;
     virtual QString downloadUri(const QString &uri, const QString &saveDir = QString()) = 0;
+    // [ask-612] the window's starts: between setStartMode(...) and clearStartMode() every request is taken with this
+    // DownloadRequest::ifExists (the window: IfExists::Ask) and, with again, as DownloadRequest::again. The local API, the
+    // command line and the program's own starts never set it (their default: IfExists::NewName)
+    virtual void setStartMode(int ifExists, bool again) { Q_UNUSED(ifExists) Q_UNUSED(again) }
+    virtual void clearStartMode() {}
+    // [ask-612] what of this request is here already: the library's file or a finished download's file of the same file
+    // by a hash they share. Looks at no disk (the window checks the paths off its thread before it asks)
+    virtual QList<HereFile> hereFor(const DownloadRequest &req) const { Q_UNUSED(req) return {}; }
+    virtual QList<HereFile> hereForHit(const SearchHit &hit) const { Q_UNUSED(hit) return {}; }
+    // [ask-612] the answer for a download that waits because files of the same names are in its folder
+    // (TransferInfo::existWait 2, existingFilesFound): int(IfExists) NewName, UseMine or Cancel (the download goes; its
+    // folder is not touched)
+    virtual void answerExisting(const QString &id, int answer) { Q_UNUSED(id) Q_UNUSED(answer) }
     virtual QList<TransferInfo> downloads() const = 0;
     virtual QList<TransferInfo> uploads() const = 0;
     virtual TransferInfo transfer(const QString &id) const = 0;
@@ -404,6 +417,9 @@ signals:
     // download of it (`proposed`: the files it would want then; the download goes on as it was until the choice).
     // The answer is setWantedFiles(id, ...); for a waiting download nothing else starts it
     void filesToChoose(const QString &id, const QList<int> &proposed);
+    // [ask-612] files of the same names are in the folder of this new torrent download: it writes nothing and waits for
+    // answerExisting(id, ...) (TransferInfo::existWait 2); not again after a restart (the row says that it waits)
+    void existingFilesFound(const QString &id);
 };
 
 // ---------------------------------------------------------------- shared files page

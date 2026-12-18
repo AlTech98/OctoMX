@@ -31,7 +31,8 @@ set(RATS_STATIC_LIBRARY  ON  CACHE BOOL "" FORCE)
 set(RATS_VERSION_OVERRIDE 3.0.6)   # shallow clone has no tags; do not depend on git describe
 # [ipv6-off] our changes of librats (librats-patches/*.patch) go into a copy in the build tree, made again when a patch
 # changes; the checkout stays at the pin (one checkout serves every tree). one-family-dials: a node bound to an address
-# of one family dials no address of the other that a peer, peers.json or peer exchange names
+# of one family dials no address of the other that a peer, peers.json or peer exchange names. [net-612]
+# seen-after-validation: a gossip message is marked seen once a copy of it is valid (a broken copy hid the good one)
 set(_rats_src ${MX_LIBRATS_DIR})
 file(GLOB _rats_patches CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/librats-patches/*.patch)
 if(_rats_patches)

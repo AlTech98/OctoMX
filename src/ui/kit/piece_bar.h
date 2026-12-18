@@ -15,20 +15,21 @@
 //   arriving now   colors/progressActive (green: the colour of the original WinMX for "transferring"); wins over the
 //                  rest, so a single cell in progress stays visible at any width
 //   missing        the bar background (colors/progressBackground)
-// Columns are full height, so a glyph of the centred text changes colour only at column edges, as at
-// the classic fill edge. Without a map the bar fills from the left by the percentage (as before).
+// Columns are full height. Without a map the bar fills from the left by the percentage (as before).
 // [bar-1] With a map, a progress line as in eMule's bar: kLineDesignPx high along the bottom of the inner part
 // (the centred percentage does not reach it at 125 and 150 %, and only with its last row at 100 %, where the
 // inside of the bar is 10 px and the digits 8; along the top it reached into the digits at every scale), one chrome
 // line of the background above it, the bar colour from the left edge to the percentage: the whole download
 // at one look, the map above it says which parts. No line without a map (that bar is the line) or at 100 %.
-// The text: over the parts arriving now textOverActive; over the others at most two colours per bar (textPens),
-// one over the parts nearer the background and one over those nearer the bar colour, chosen for the parts that
-// lie under the text: the classic pair (the text colour, the background colour over the verified part and the
-// outline) while it reads well enough there, else the pair of the text colour, the background colour, black
-// and white that reads best. One colour per glyph, as far as it goes: a pen per column made the glyphs stripy.
-// Drawn with a mask of the glyphs (kept per text, font and size) over the colours of the parts under it: one
-// text drawing per distinct text, not one per colour through a clip (a sparse torrent has a run every few px).
+// [next-small] The text: the whole of it in ONE colour (the text colour: the percentage as kPercentInk says, a status
+// in its own colour) with an outline of uiLine() width (1 px at 100 %, 2 at 200 %) in a colour it reads on (textInk):
+// the bar's background where the two differ by at least 4.5:1, else black or white. Over a plain empty bar the
+// outline is the background, so the text looks as the classic one; over every other part, or many of them, the same
+// text, never a colour that depends on what lies under it (it cannot change while a download runs). Before, each
+// pixel of a glyph took the colour of the part under it (two pens per bar, another over the green parts), and over
+// a sparse torrent one digit changed colour several times: "impossible to read" (the owner, after 6.11). Drawn as
+// one picture per text, font, size, scale and pair of colours, made in the device's pixels (the same on a Mac's
+// Retina screen, which drew through clips before) and kept: one image drawing per row.
 #pragma once
 
 #include <QtCore/QByteArray>
@@ -62,28 +63,28 @@ struct Colors {
     QColor bar;          // outline, block, verified parts (colors/progressBar)
     QColor background;   // missing parts (colors/progressBackground)
     QColor active;       // parts arriving now (colors/progressActive)
-    QColor text;         // text over the missing parts (default: bar)
+    QColor text;         // the colour of the text (themeColors: the percentage; a status its own)
 };
-Colors themeColors();    // from mx::ui::Colors (current theme / user colours)
+// [next-small] The percentage has the list's text colour of the theme (colors/listText: white in classic and modern-dark,
+// the dark text in the light themes, as a plain status text; the owner's choice), the same in every bar that shows one,
+// empty and plain ones too, so it never changes while a download runs; the outline as for every text (textInk)
+Colors themeColors();   // from mx::ui::Colors (current theme / user colours)
 // [bar-1] the tone level of a verified share: 0 none, 1 ... kTones partly (1 ... 254), kTones + 1 all
 int toneLevel(int share);
 // the kTones "partly there" tones, from the background towards the bar colour (cached for the last pair)
 QVector<QColor> tones(const Colors &c);
 QColor partialColor(const Colors &c, int share);   // the tone of a share (1 ... 254)
-// the text colour over the active colour: the more legible of background / bar, else black or white
-QColor textOverActive(const Colors &c);
-// [bar-1] how legible the text over a tone must be: as over the classic parts (the text colour on the
-// background, the background colour on the bar), at most 4.5:1
-double textFloor(const Colors &c);
 // the colour of a kind of part: 0 the background, 1 ... kTones the tones, kTones + 1 the bar colour
 QColor partColor(const Colors &c, int kind);
-// the two text colours over the parts whose kinds (bit k: kind k, 0 ... kTones + 1) lie under the text:
-// `low` over kinds <= split, `high` over the others (cached for the last colours)
-struct TextPens {
-    QColor low, high;
-    int split = 0;
+// [next-small] the text's colour and its outline's: the fill is c.text (or c.bar), the outline the background where
+// they differ by at least kInkContrast, else black or white (the one further from the fill: at least 4.58:1)
+inline constexpr double kInkContrast = 4.5;
+struct TextInk {
+    QColor fill, outline;
 };
-TextPens textPens(const Colors &c, quint32 kinds);
+TextInk textInk(const Colors &c);
+// [next-small] the width of the text's outline in pixels of a device with this pixel ratio: uiLine() there
+int outlinePx(double devicePixelRatio);
 // [bar-1] pixels of the progress line in a line `width` wide: -1 none (percent < 0 or 100), 0 at 0 %, else at
 // least 1 and at most width - 1
 int lineWidth(int percent, int width);

@@ -12,18 +12,29 @@
 //   * badEdit (MX_TEST_DROP_BAD_EDIT): resume data edited wrongly is found before it is used: the files are released as
 //     they are and the whole torrent is checked (with MX_TEST_DROP_NO_CHECK as well the row fails: the check matters);
 //   * refusals: a private torrent and a file libtorrent did not make are not dropped while it runs (nothing changes).
+//   * stayingBlocksKnown [stay-612]: c downloads while b goes; the synced writes of the drop take 3 s
+//     (MX_TEST_DROP_SLOW_SYNC_MS), blocks of c come meanwhile: the torrent that comes back knows them (the seeder sends
+//     nothing twice; before, about 12 blocks were fetched again) and a check agrees with what it claims.
+//   * writtenBackKeepsOrigin [stay-612]: the piece written back after the check of a finished torrent is libtorrent's
+//     write into the wanted file (MX_TEST_DROP_LOOK_AFTER_PUT)
+// [load-612] The bounds of the waits do not count the time the program's threads wait for the disk to confirm synced
+// writes (sync_waits.h, Linux): on a busy disk one sync took seconds and a 10 s bound ran out while nothing else was late.
 #include <QtCore/QJsonDocument>
 #include <QtCore/QJsonObject>
 #include <QtCore/QElapsedTimer>
 #include <QtCore/QProcess>
 #include <QtCore/QScopeGuard>
 #include <QtCore/QThread>
+#include <QtNetwork/QTcpServer>
+#include <QtNetwork/QTcpSocket>
+#include <atomic>
 #include <functional>
 
 #include <cstdio>
 #include <cstring>
 
 #include "bt_test_util.h"
+#include "sync_waits.h"   // [load-612] the syncs of this program (Linux), one source file only
 #include "bt_common.h"
 #include "mx/file_identity.h"
 
@@ -35,6 +46,7 @@
 #include "mx/settings_keys.h"
 #include "mx/simple_settings.h"
 #include "mx/types.h"
+#include "core/engine/disposer.h"
 #endif
 
 using namespace bttest;
@@ -42,6 +54,20 @@ using namespace bttest;
 namespace {
 constexpr int kPiece = 64 * 1024;
 const QString kTop = QStringLiteral("Sample Show");
+
+// [load-612] waits until done() holds; the bound (ms) does not count the time a thread of the program waited for a sync
+// (the most one thread waited since the start of the wait)
+bool waitFor(const std::function<bool()> &done, int ms)
+{
+    const syncwaits::Count from = syncwaits::now();
+    QElapsedTimer t;
+    t.start();
+    while (!done()) {
+        if (t.elapsed() - syncwaits::mostOneThreadMs(from, syncwaits::now()) >= ms) return done();
+        QTest::qWait(10);
+    }
+    return true;
+}
 
 struct Pack {
     QString root, src, seedDir, dl, sProfile, dProfile, id;
@@ -91,6 +117,17 @@ QVariantMap record(const Pack &p)
     return QJsonDocument::fromJson(f.readAll()).object().toVariantMap();
 }
 
+// [load-612] the record notes an origin for each of the files (looked at every 2 s, after a flush)
+bool waitOrigins(const Pack &p, const QList<int> &files, int ms = 30000)
+{
+    return waitFor([&] {
+        const QVariantMap o = record(p).value(QStringLiteral("origins")).toMap();
+        for (int i : files)
+            if (!o.contains(QString::number(i))) return false;
+        return true;
+    }, ms);
+}
+
 // the pieces of file i of the snapshot: [first, last]
 QPair<int, int> piecesOf(const mx::TorrentSnapshot &s, int i)
 {
@@ -100,7 +137,7 @@ QPair<int, int> piecesOf(const mx::TorrentSnapshot &s, int i)
 
 bool waitIdle(Node &n, const QString &id, int ms = 30000)
 {
-    return QTest::qWaitFor([&] {
+    return waitFor([&] {
         const mx::TorrentSnapshot s = n.snap(id);
         return s.hasMetadata && s.state != mx::TransferState::Verifying && !s.dropRunning;
     }, ms);
@@ -115,7 +152,7 @@ struct Answer {
 Answer playEngine(Node &n, const Pack &p, qint64 after, int ms = 30000)
 {
     Answer a;
-    if (!QTest::qWaitFor([&] { return n.snap(p.id).dropSerial > after; }, ms)) return a;
+    if (!waitFor([&] { return n.snap(p.id).dropSerial > after; }, ms)) return a;
     const mx::TorrentSnapshot s = n.snap(p.id);
     a.got = true;
     a.serial = s.dropSerial;
@@ -136,7 +173,7 @@ void downloadAB(Node &s, const Pack &p)
     QString err;
     QCOMPARE(d.be->addTorrent(QString(), p.tor, p.dl, false, {0, 1}, &err), p.id);
     d.ctl->addPeer(p.id, s.endpoint());
-    const bool got = QTest::qWaitFor([&] { return d.snap(p.id).finished; }, 60000);
+    const bool got = waitFor([&] { return d.snap(p.id).finished; }, 60000);
     if (!got) {
         const mx::TorrentSnapshot x = d.snap(p.id), y = s.snap(p.id);
         qWarning("d: have %d of %d, state %d, peers %d seeds %d, status %s; s: have %d", int(x.have.count(true)), x.numPieces, int(x.state),
@@ -147,12 +184,15 @@ void downloadAB(Node &s, const Pack &p)
     QVERIFY(QFile::remove(p.file(p.seedDir, QStringLiteral("c.bin"))));
     const int checks = s.snap(p.id).checksDone;
     s.be->recheck(p.id);
-    QVERIFY(QTest::qWaitFor([&] { return s.snap(p.id).checksDone > checks && s.snap(p.id).state != mx::TransferState::Verifying; }, 30000));
+    QVERIFY(waitFor([&] { return s.snap(p.id).checksDone > checks && s.snap(p.id).state != mx::TransferState::Verifying; }, 30000));
     QVERIFY(!s.snap(p.id).finished);
     d.be->setWantedFiles(p.id, {0, 2});
-    QVERIFY(QTest::qWaitFor([&] { return !d.snap(p.id).finished; }, 10000));
-    QTest::qWait(2500);   // the origins of a and b are noted (looked at every 2 s)
-    QVERIFY2(record(p).value(QStringLiteral("origins")).toMap().contains(QStringLiteral("1")), "b has an origin");
+    // [load-612] measured on a busy machine: 0.3 to 9.2 s until the snapshot shows it (10 s was the bound); the bound only
+    // catches a wish that is never applied
+    QVERIFY(waitFor([&] { return !d.snap(p.id).finished; }, 30000));
+    // [load-612] was a wait of 2.5 s: a and b, and c (the piece it shares with b is written into it when it is wanted;
+    // quitWhileAside and neighbourKeepsOrigin look at its origin)
+    QVERIFY2(waitOrigins(p, {0, 1, 2}), "a, b and c have an origin");
     d.destroy();
 }
 
@@ -163,7 +203,7 @@ Node *startSeeder(std::unique_ptr<Node> &s, const Pack &p)
     if (!s->start()) return nullptr;
     QString err;
     if (s->be->addTorrent(QString(), p.tor, p.seedDir, false, {}, &err) != p.id) return nullptr;
-    if (!QTest::qWaitFor([&] { const mx::TorrentSnapshot x = s->snap(p.id); return x.hasMetadata && x.state != mx::TransferState::Verifying && x.have.count(true) > 0; }, 30000))
+    if (!waitFor([&] { const mx::TorrentSnapshot x = s->snap(p.id); return x.hasMetadata && x.state != mx::TransferState::Verifying && x.have.count(true) > 0; }, 30000))
         return nullptr;
     return s.get();
 }
@@ -189,7 +229,7 @@ void checkDropped(Node &d, const Pack &p, const QDateTime &aTime, int checksBefo
     // a check finds what is claimed: nothing more, nothing less
     const QBitArray claimed = s.have;
     d.be->recheck(p.id);
-    const bool checked = QTest::qWaitFor([&] { return d.snap(p.id).checksDone > s.checksDone && d.snap(p.id).state != mx::TransferState::Verifying; }, 60000);
+    const bool checked = waitFor([&] { return d.snap(p.id).checksDone > s.checksDone && d.snap(p.id).state != mx::TransferState::Verifying; }, 60000);
     if (!checked)
         qWarning("not checked: checksDone %d (before %d), state %d \"%s\"", d.snap(p.id).checksDone, s.checksDone, int(d.snap(p.id).state),
                  qPrintable(QString(d.snap(p.id).statusText)));
@@ -204,7 +244,7 @@ int runChild(const QString &profile, const QString &id)
     Node d(profile);
     d.create();
     if (!d.start()) return 2;
-    if (!QTest::qWaitFor([&] { const mx::TorrentSnapshot s = d.snap(id); return s.hasMetadata && s.state != mx::TransferState::Verifying; }, 30000)) return 4;
+    if (!waitFor([&] { const mx::TorrentSnapshot s = d.snap(id); return s.hasMetadata && s.state != mx::TransferState::Verifying; }, 30000)) return 4;
     QTest::qWait(500);
     d.be->dropFiles(id, {1});
     Pack p;
@@ -229,7 +269,7 @@ QVariantMap asideNote(const Pack &p) { return record(p).value(QStringLiteral("dr
 Answer playEngineKeep(Node &n, const Pack &p, qint64 after, int ms = 30000)
 {
     Answer a;
-    if (!QTest::qWaitFor([&] { return n.snap(p.id).dropSerial > after; }, ms)) return a;
+    if (!waitFor([&] { return n.snap(p.id).dropSerial > after; }, ms)) return a;
     const mx::TorrentSnapshot s = n.snap(p.id);
     a.got = true;
     a.serial = s.dropSerial;
@@ -246,7 +286,7 @@ bool crashChild(const Pack &p, int step)
     child.setProcessEnvironment(env);
     child.start(QCoreApplication::applicationFilePath(), {QStringLiteral("--child"), p.dProfile, p.id});
     if (!child.waitForStarted()) return false;
-    if (!QTest::qWaitFor([&] { return child.state() == QProcess::NotRunning; }, 90000)) return false;
+    if (!waitFor([&] { return child.state() == QProcess::NotRunning; }, 90000)) return false;
     return child.exitCode() == 3;
 }
 // a tight look (no events) for the aside file, then `act`: the step between the removal and libtorrent's check
@@ -285,12 +325,31 @@ QString contentAt(const mx::TorrentSnapshot &s, int i, QVariantMap *origin = nul
         }
     return {};
 }
+// [load-612] when the worker said that the drop began and that it paused the torrent for it, on the tracker's clock (the
+// log is written on the worker's thread)
+std::atomic<const QElapsedTimer *> g_markClock{nullptr};
+std::atomic<qint64> g_dropAt{-1}, g_pausedAt{-1};
+QtMessageHandler g_prevHandler = nullptr;
+void markHandler(QtMsgType type, const QMessageLogContext &ctx, const QString &msg)
+{
+    if (const QElapsedTimer *clock = g_markClock.load()) {
+        qint64 none = -1;
+        if (msg.contains(QLatin1String("unwanted files while it runs:"))) g_dropAt.compare_exchange_strong(none, clock->elapsed());
+        none = -1;
+        if (msg.contains(QLatin1String("paused for the drop:"))) g_pausedAt.compare_exchange_strong(none, clock->elapsed());
+    }
+    if (g_prevHandler) g_prevHandler(type, ctx, msg);
+}
 } // namespace
 
 class TstBtDrop : public QObject {
     Q_OBJECT
 private slots:
-    void initTestCase() { mx::registerMetaTypes(); }
+    void initTestCase()
+    {
+        mx::registerMetaTypes();
+        g_prevHandler = qInstallMessageHandler(markHandler);   // [load-612]
+    }
     void dropWhileRunning();
     void crashAt_data();
     void crashAt();
@@ -315,6 +374,14 @@ private slots:
     void neighbourKeepsOrigin();    // D6
     void partialNameTaken_data();   // the review of 385e34e: an incomplete file never gets a visible name
     void partialNameTaken();
+    void finishedNothingOnDisk();   // [drop-612] 1: a drop of a finished torrent with none of the files on the disk is answered
+    void latePieceInContent_data();   // [drop-612] 3: a whole piece the last resume data does not tell of
+    void latePieceInContent();
+    void lateEdgeWrittenBack();   // [drop3-612] an edge piece completed after the edges were read is written back
+    void trackerStopBeforeStart_data();   // [drop-612] 4: the tracker has the stop before the start
+    void trackerStopBeforeStart();
+    void stayingBlocksKnown();   // [stay-612] blocks of a file that stays, come after the resume data of the drop
+    void writtenBackKeepsOrigin();   // [stay-612] the piece written back after the check is libtorrent's write into b
 };
 
 void TstBtDrop::dropWhileRunning()
@@ -331,7 +398,7 @@ void TstBtDrop::dropWhileRunning()
     QVERIFY(d.start());
     d.ctl->addPeer(p.id, s->endpoint());
     QVERIFY(waitIdle(d, p.id));
-    QVERIFY(QTest::qWaitFor([&] { return d.snap(p.id).peers + d.snap(p.id).seeds > 0; }, 20000));
+    QVERIFY(waitFor([&] { return d.snap(p.id).peers + d.snap(p.id).seeds > 0; }, 20000));
     const QDateTime aTime = QFileInfo(p.file(p.dl, QStringLiteral("a.bin"))).lastModified();
     const mx::TorrentSnapshot before = d.snap(p.id);
     const int finishedBefore = int(d.finished.count(p.id));
@@ -360,7 +427,7 @@ void TstBtDrop::dropWhileRunning()
     // the seeder is a peer again by itself (the resume data keeps the peers; it left the session for a moment)
     QElapsedTimer back;
     back.start();
-    const bool talk = QTest::qWaitFor([&] { return d.snap(p.id).peers + d.snap(p.id).seeds > 0; }, 20000);
+    const bool talk = waitFor([&] { return d.snap(p.id).peers + d.snap(p.id).seeds > 0; }, 20000);
     qInfo("peer again after %lld ms (from the end of the drop)", back.elapsed());
     if (!talk) dump(d, p.id, "d");
     QVERIFY2(talk, "the seeder did not come back");
@@ -368,23 +435,31 @@ void TstBtDrop::dropWhileRunning()
     if (QTest::currentTestFailed()) return;
 
     // c comes: the torrent finishes, b is not made again
-    // the piece it shares with b may have come from d. The seeder's files are closed first (Windows: libtorrent holds the
-    // file open, it could not be replaced)
-    s->be->pauseTorrent(p.id);
-    QVERIFY(QTest::qWaitFor([&] {
-        QFile::remove(p.file(p.seedDir, QStringLiteral("c.bin")));
-        return !QFileInfo::exists(p.file(p.seedDir, QStringLiteral("c.bin")));
-    }, 10000));
-    QVERIFY(QFile::copy(p.file(p.src, QStringLiteral("c.bin")), p.file(p.seedDir, QStringLiteral("c.bin"))));
-    s->be->resumeTorrent(p.id);
-    s->be->recheck(p.id);
-    QVERIFY(QTest::qWaitFor([&] { return s->snap(p.id).finished; }, 60000));
-    d.ctl->addPeer(p.id, s->endpoint());
-    if (!QTest::qWaitFor([&] { return d.snap(p.id).finished; }, 60000)) {
+    // [load-612] from a second seeder with every file, on another port. Before, the seeder was paused for c to be put in
+    // its folder (Windows: libtorrent holds a file open) and resumed: the pause closed its connection to d, and libtorrent
+    // dials a peer it was connected to again only after min_reconnect_time (60 s, longer after a failed dial; addPeer does
+    // not shorten it). The test waited 60 s: c came after 57.9 and 60.4 s on a busy machine, and not at all when a dial
+    // failed meanwhile ("not finished with c", the seeder's three files at 100 %, d's c at the bytes of its edge piece)
+    const QString seed2 = p.root + QStringLiteral("/seed2");
+    for (const QString &f : {QStringLiteral("a.bin"), p.bName, QStringLiteral("c.bin")}) {
+        QDir().mkpath(seed2 + QLatin1Char('/') + kTop);
+        QVERIFY(QFile::copy(p.file(p.src, f), p.file(seed2, f)));
+    }
+    Node s2(p.root + QStringLiteral("/s2"));
+    s2.create();
+    QVERIFY(s2.start());
+    QString err2;
+    QCOMPARE(s2.be->addTorrent(QString(), p.tor, seed2, false, {}, &err2), p.id);
+    QVERIFY(waitFor([&] { return s2.snap(p.id).finished; }, 60000));
+    d.ctl->addPeer(p.id, s2.endpoint());
+    QElapsedTimer cTime;
+    cTime.start();
+    if (!waitFor([&] { return d.snap(p.id).finished; }, 60000)) {
         dump(d, p.id, "d");
-        dump(*s, p.id, "s");
+        dump(s2, p.id, "s2");
         QFAIL("not finished with c");
     }
+    qInfo("c came from the second seeder in %lld ms", cTime.elapsed());
     QCOMPARE(sha1File(p.file(p.dl, QStringLiteral("c.bin"))), sha1File(p.file(p.src, QStringLiteral("c.bin"))));
     QCOMPARE(sha1File(p.file(p.dl, QStringLiteral("a.bin"))), sha1File(p.file(p.src, QStringLiteral("a.bin"))));
     QVERIFY(!QFileInfo::exists(p.file(p.dl, QStringLiteral("b.bin"))));
@@ -394,7 +469,7 @@ void TstBtDrop::dropWhileRunning()
     Node d2(p.dProfile);
     d2.create();
     QVERIFY(d2.start());
-    QVERIFY(QTest::qWaitFor([&] { return d2.snap(p.id).finished; }, 30000));
+    QVERIFY(waitFor([&] { return d2.snap(p.id).finished; }, 30000));
     QCOMPARE(d2.snap(p.id).have, have);
     QCOMPARE(d2.snap(p.id).checksDone, 0);
     QVERIFY(!QFileInfo::exists(p.file(p.dl, QStringLiteral("b.bin"))));
@@ -430,7 +505,7 @@ void TstBtDrop::crashAt()
     child.setProcessEnvironment(env);
     child.start(QCoreApplication::applicationFilePath(), {QStringLiteral("--child"), p.dProfile, p.id});
     QVERIFY(child.waitForStarted());
-    QVERIFY(QTest::qWaitFor([&] { return child.state() == QProcess::NotRunning; }, 90000));
+    QVERIFY(waitFor([&] { return child.state() == QProcess::NotRunning; }, 90000));
     QCOMPARE(child.exitCode(), 3);   // the seam, not the end of the child
     // b: there before the delete (at step 4 under another name in its folder while libtorrent came back)
     const QStringList bs = QDir(p.dl + QLatin1Char('/') + kTop).entryList({QStringLiteral("b.bin*"), QStringLiteral(".b.bin*")}, QDir::Files | QDir::Hidden);
@@ -552,7 +627,7 @@ void TstBtDrop::heldByAnotherProgram()
     QFile other(b);   // the other program
     QVERIFY(other.open(QIODevice::ReadOnly));
     d.be->dropFiles(p.id, {1});
-    QVERIFY(QTest::qWaitFor([&] { return d.snap(p.id).dropSerial > before.dropSerial; }, 30000));
+    QVERIFY(waitFor([&] { return d.snap(p.id).dropSerial > before.dropSerial; }, 30000));
     const mx::TorrentSnapshot rel = d.snap(p.id);
     QCOMPARE(rel.dropReleased, QList<int>{1});
     const bool removed = QFile::remove(b);   // the engine's delete (removeIfProven fails the same way on Windows)
@@ -583,7 +658,7 @@ void TstBtDrop::heldByAnotherProgram()
         QVERIFY(f.open(QIODevice::ReadOnly));
         QCOMPARE(f.readAll(), bBytes);
     }
-    QVERIFY(QTest::qWaitFor([&] { return d.snap(p.id).peers + d.snap(p.id).seeds > 0; }, 20000));
+    QVERIFY(waitFor([&] { return d.snap(p.id).peers + d.snap(p.id).seeds > 0; }, 20000));
 }
 
 
@@ -624,7 +699,7 @@ void TstBtDrop::nameTaken()
     const mx::FileIdentity bId = mx::fileIdentityOf(b);
     const auto readAll = [](const QString &path) { QFile f(path); return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray(); };
     d.be->dropFiles(p.id, {1});
-    const bool got = QTest::qWaitFor([&] { return d.snap(p.id).dropSerial > before.dropSerial; }, 30000);
+    const bool got = waitFor([&] { return d.snap(p.id).dropSerial > before.dropSerial; }, 30000);
     qunsetenv("MX_TEST_DROP_NAME_TAKEN");
     QVERIFY(got);
     const mx::TorrentSnapshot rel = d.snap(p.id);
@@ -684,7 +759,7 @@ void TstBtDrop::longName()
     const QString b = p.file(p.dl, bName);
     QVERIFY(QFileInfo::exists(b));
     d.be->dropFiles(p.id, {1});
-    QVERIFY(QTest::qWaitFor([&] { return d.snap(p.id).dropSerial > before.dropSerial; }, 30000));
+    QVERIFY(waitFor([&] { return d.snap(p.id).dropSerial > before.dropSerial; }, 30000));
     const mx::TorrentSnapshot rel = d.snap(p.id);
     QCOMPARE(rel.dropReleased, QList<int>{1});
     QVERIFY2(QFileInfo::exists(b), "b is not under its name at the release");
@@ -776,7 +851,7 @@ void TstBtDrop::driveAwayAtStart()
     qInfo() << "answer with the drive back:" << a.got << a.released;
     QVERIFY2(a.got && a.released == QList<int>{1}, "b not released when its folder is back");
     QVERIFY(waitIdle(d, p.id, 60000));
-    QVERIFY(QTest::qWaitFor([&] { return !record(p).contains(QStringLiteral("drop")); }, 30000));
+    QVERIFY(waitFor([&] { return !record(p).contains(QStringLiteral("drop")); }, 30000));
     QVERIFY2(asideFiles(p).isEmpty(), "an aside file left");
     QVERIFY(!QFileInfo::exists(p.file(p.dl, QStringLiteral("b.bin"))));
 }
@@ -797,8 +872,8 @@ void TstBtDrop::removedWhileAside()
     const QByteArray bBefore = sha1File(p.file(p.dl, QStringLiteral("b.bin")));
     d.be->dropFiles(p.id, {1});
     QVERIFY2(whenAside(p, 30000, [&] { d.be->removeTorrent(p.id, false); }), "b was never aside");
-    QVERIFY(QTest::qWaitFor([&] { return !d.be->torrents().contains(p.id); }, 20000));
-    QVERIFY2(QTest::qWaitFor([&] { return asideFiles(p).isEmpty(); }, 15000), "b is left under the aside name with nothing that knows it");
+    QVERIFY(waitFor([&] { return !d.be->torrents().contains(p.id); }, 20000));
+    QVERIFY2(waitFor([&] { return asideFiles(p).isEmpty(); }, 15000), "b is left under the aside name with nothing that knows it");
     QTest::qWait(1000);
     QCOMPARE(sha1File(p.file(p.dl, QStringLiteral("b.bin"))), bBefore);
     QVERIFY(!QFileInfo::exists(sidecar(p)));
@@ -820,8 +895,8 @@ void TstBtDrop::removedWithDeleteWhileAside()
     d.be->dropFiles(p.id, {1});
     // back in the session, b not yet put back (the files stay aside 1.5 s)
     QVERIFY2(whenAside(p, 30000, [&] { QTest::qWait(500); d.be->removeTorrent(p.id, true); }), "b was never aside");
-    QVERIFY(QTest::qWaitFor([&] { return !d.be->torrents().contains(p.id); }, 20000));
-    QVERIFY2(QTest::qWaitFor([&] { return asideFiles(p).isEmpty() && !QFileInfo::exists(p.file(p.dl, QStringLiteral("a.bin"))); }, 15000), "files left");
+    QVERIFY(waitFor([&] { return !d.be->torrents().contains(p.id); }, 20000));
+    QVERIFY2(waitFor([&] { return asideFiles(p).isEmpty() && !QFileInfo::exists(p.file(p.dl, QStringLiteral("a.bin"))); }, 15000), "files left");
     const QStringList left = QDir(p.dl + QLatin1Char('/') + kTop).entryList(QDir::Files | QDir::Hidden);
     qInfo() << "left:" << left;
     QVERIFY2(asideFiles(p).isEmpty(), "b is left under the aside name");
@@ -846,8 +921,8 @@ void TstBtDrop::removedAtStartWhileAside()
     d.create();
     QVERIFY(d.start());
     d.be->removeTorrent(p.id, false);
-    QVERIFY(QTest::qWaitFor([&] { return !d.be->torrents().contains(p.id); }, 20000));
-    QVERIFY2(QTest::qWaitFor([&] { return asideFiles(p).isEmpty(); }, 15000), "b is left under the aside name with nothing that knows it");
+    QVERIFY(waitFor([&] { return !d.be->torrents().contains(p.id); }, 20000));
+    QVERIFY2(waitFor([&] { return asideFiles(p).isEmpty(); }, 15000), "b is left under the aside name with nothing that knows it");
     QTest::qWait(1000);
     QVERIFY(QFileInfo::exists(p.file(p.dl, QStringLiteral("b.bin"))));
 }
@@ -873,7 +948,7 @@ void TstBtDrop::tickedWhileAside()
     qInfo() << "answer" << a.got << a.released;
     QVERIFY(waitIdle(d, p.id, 90000));
     const QString b = p.file(p.dl, QStringLiteral("b.bin"));
-    const bool whole = QTest::qWaitFor([&] { return sha1File(b) == sha1File(p.file(p.src, QStringLiteral("b.bin"))); }, 30000);
+    const bool whole = waitFor([&] { return sha1File(b) == sha1File(p.file(p.src, QStringLiteral("b.bin"))); }, 30000);
     QVERIFY2(asideFiles(p).isEmpty(), "b's data left under the aside name");
     QVERIFY2(whole, "b, ticked again, is not whole on the disk");
     const QStringList files = QDir(p.dl + QLatin1Char('/') + kTop).entryList(QDir::Files | QDir::Hidden, QDir::Name);
@@ -901,7 +976,7 @@ void TstBtDrop::tickedAtStartWhileAside()
     qInfo() << "answer" << a.got << a.released;
     waitIdle(d, p.id, 90000);
     const QString b = p.file(p.dl, QStringLiteral("b.bin"));
-    const bool whole = QTest::qWaitFor([&] { return sha1File(b) == sha1File(p.file(p.src, QStringLiteral("b.bin"))); }, 30000);
+    const bool whole = waitFor([&] { return sha1File(b) == sha1File(p.file(p.src, QStringLiteral("b.bin"))); }, 30000);
     QVERIFY2(asideFiles(p).isEmpty(), "b's data left under the aside name");
     QVERIFY2(whole, "b, ticked again, is not whole on the disk");
     const QStringList files = QDir(p.dl + QLatin1Char('/') + kTop).entryList(QDir::Files | QDir::Hidden, QDir::Name);
@@ -930,7 +1005,7 @@ void TstBtDrop::movedWhileAside()
     QVERIFY(a.got);
     QCOMPARE(a.released, QList<int>{1});
     QVERIFY(waitIdle(d, p.id, 60000));
-    QVERIFY2(QTest::qWaitFor([&] { return QFileInfo::exists(to + QLatin1Char('/') + kTop + QStringLiteral("/a.bin")); }, 30000), "not moved");
+    QVERIFY2(waitFor([&] { return QFileInfo::exists(to + QLatin1Char('/') + kTop + QStringLiteral("/a.bin")); }, 30000), "not moved");
     QTest::qWait(2000);
     const QStringList oldLeft = QDir(p.dl + QLatin1Char('/') + kTop).entryList(QDir::Files | QDir::Hidden);
     const QStringList newLeft = QDir(to + QLatin1Char('/') + kTop).entryList(QDir::Files | QDir::Hidden);
@@ -967,7 +1042,7 @@ void TstBtDrop::quitWhileAside()
     QVERIFY(a.got);
     QCOMPARE(a.released, QList<int>{1});
     QVERIFY(waitIdle(d, p.id, 60000));
-    QVERIFY(QTest::qWaitFor([&] { return !record(p).contains(QStringLiteral("drop")); }, 30000));
+    QVERIFY(waitFor([&] { return !record(p).contains(QStringLiteral("drop")); }, 30000));
     QVERIFY2(asideFiles(p).isEmpty(), "b left under the aside name");
     QVERIFY(!QFileInfo::exists(p.file(p.dl, QStringLiteral("b.bin"))));
     QCOMPARE(sha1File(p.file(p.dl, QStringLiteral("a.bin"))), sha1File(p.file(p.src, QStringLiteral("a.bin"))));
@@ -1019,7 +1094,7 @@ void TstBtDrop::writtenWhileAside()
     const mx::TorrentSnapshot before = d.snap(p.id);
     d.be->dropFiles(p.id, {1});
     QVERIFY2(whenAside(p, 30000, [&] { QThread::msleep(20); writeInto(asidePath(p), "somebody else's bytes"); }), "b was never aside");
-    QVERIFY(QTest::qWaitFor([&] { return d.snap(p.id).dropSerial > before.dropSerial; }, 30000));
+    QVERIFY(waitFor([&] { return d.snap(p.id).dropSerial > before.dropSerial; }, 30000));
     QVariantMap origin;
     contentAt(d.snap(p.id), 1, &origin);
     QVERIFY2(origin.isEmpty(), "b, written by somebody else while aside, is still taken as libtorrent's");
@@ -1043,7 +1118,7 @@ void TstBtDrop::writtenAtStartWhileAside()
     Node d(p.dProfile);
     d.create();
     QVERIFY(d.start());
-    QVERIFY(QTest::qWaitFor([&] { return d.snap(p.id).dropSerial > 0; }, 30000));
+    QVERIFY(waitFor([&] { return d.snap(p.id).dropSerial > 0; }, 30000));
     QVariantMap origin;
     contentAt(d.snap(p.id), 1, &origin);
     QVERIFY2(origin.isEmpty(), "b, written by somebody else while aside, is still taken as libtorrent's");
@@ -1111,7 +1186,7 @@ void TstBtDrop::partialNameTaken()
     QString err;
     QCOMPARE(d->be->addTorrent(QString(), p.tor, p.dl, false, {0}, &err), p.id);
     d->ctl->addPeer(p.id, s->endpoint());
-    QVERIFY2(QTest::qWaitFor([&] { const mx::TorrentSnapshot x = d->snap(p.id); return x.files.size() > 1 && x.files.value(0).done == x.files.value(0).size; }, 90000), "a did not complete");
+    QVERIFY2(waitFor([&] { const mx::TorrentSnapshot x = d->snap(p.id); return x.files.size() > 1 && x.files.value(0).done == x.files.value(0).size; }, 90000), "a did not complete");
     d->be->setWantedFiles(p.id, {0, 1});
     const qint64 bOff = 3 * kPiece + 5000, bSize = 9 * kPiece + 777;
     QString seen;
@@ -1134,11 +1209,11 @@ void TstBtDrop::partialNameTaken()
         }
         return whole && block;
     };
-    QVERIFY2(QTest::qWaitFor(partial, 90000), qPrintable(QStringLiteral("b has no whole piece and no block of another one: ") + seen));
+    QVERIFY2(waitFor(partial, 90000), qPrintable(QStringLiteral("b has no whole piece and no block of another one: ") + seen));
     d->ctl->setRateLimits(100, 0);
     d->be->setWantedFiles(p.id, {0, 2});   // b unticked, c wanted (it never comes: the drop is one while it runs)
-    QVERIFY2(QTest::qWaitFor([&] { return record(p).value(QStringLiteral("origins")).toMap().contains(QStringLiteral("1")); }, 20000), "b has no origin");
-    QVERIFY(QTest::qWaitFor([&] { return d->snap(p.id).files.value(1).priority == 0; }, 10000));
+    QVERIFY2(waitFor([&] { return record(p).value(QStringLiteral("origins")).toMap().contains(QStringLiteral("1")); }, 20000), "b has no origin");
+    QVERIFY(waitFor([&] { return d->snap(p.id).files.value(1).priority == 0; }, 10000));
     const mx::FileIdentity bId = mx::fileIdentityOf(b);
     QByteArray mine;
     mx::TorrentSnapshot rel;
@@ -1152,13 +1227,13 @@ void TstBtDrop::partialNameTaken()
         d2 = std::make_unique<Node>(p.dProfile);
         d2->create();
         QVERIFY(d2->start());
-        QVERIFY(QTest::qWaitFor([&] { return d2->snap(p.id).dropSerial > 0; }, 60000));
+        QVERIFY(waitFor([&] { return d2->snap(p.id).dropSerial > 0; }, 60000));
         rel = d2->snap(p.id);
     } else {
         qputenv("MX_TEST_DROP_NAME_TAKEN", "1");
         const qint64 serial = d->snap(p.id).dropSerial;
         d->be->dropFiles(p.id, {1});
-        const bool got = QTest::qWaitFor([&] { return d->snap(p.id).dropSerial > serial; }, 30000);
+        const bool got = waitFor([&] { return d->snap(p.id).dropSerial > serial; }, 30000);
         qunsetenv("MX_TEST_DROP_NAME_TAKEN");
         QVERIFY(got);
         mine = sha1File(b);
@@ -1182,7 +1257,7 @@ void TstBtDrop::partialNameTaken()
     QVERIFY2(!at.isEmpty() && mx::fileIdentityOf(at).sameFile(bId), "b is not decided where it is");
     n.be->dropFilesDone(p.id, false);   // the engine keeps it
     QVERIFY2(waitIdle(n, p.id, 60000), "the drop did not end");
-    QVERIFY(QTest::qWaitFor([&] { return !record(p).contains(QStringLiteral("drop")); }, 20000));
+    QVERIFY(waitFor([&] { return !record(p).contains(QStringLiteral("drop")); }, 20000));
     QTest::qWait(1000);
     const QString dir = p.dl + QLatin1Char('/') + kTop;
     const QStringList files = QDir(dir).entryList(QDir::Files | QDir::Hidden, QDir::Name);
@@ -1228,6 +1303,390 @@ void TstBtDrop::partialNameTaken()
         return;
     }
     QCOMPARE(sha1File(b), mine);
+}
+
+// [drop-612] 1: a finished torrent asked to drop files of which none is on the disk (the shared piece of b went into the
+// part file; a file deleted meanwhile) answers "nothing now" (a new dropSerial, nothing released). Before, it did not
+// answer: the engine took the drop for open and asked nothing more for 10 minutes
+void TstBtDrop::finishedNothingOnDisk()
+{
+    const Pack p = makePack(QStringLiteral("drop-none"));
+    std::unique_ptr<Node> sp;
+    Node *s = startSeeder(sp, p);
+    QVERIFY(s);
+    Node d(p.dProfile);
+    d.create();
+    QVERIFY(d.start());
+    QString err;
+    QCOMPARE(d.be->addTorrent(QString(), p.tor, p.dl, false, {0}, &err), p.id);
+    d.ctl->addPeer(p.id, s->endpoint());
+    QVERIFY2(waitFor([&] { return d.snap(p.id).finished; }, 60000), "a downloaded");
+    QVERIFY(waitIdle(d, p.id));
+    QVERIFY(!QFileInfo::exists(p.file(p.dl, p.bName)));
+    QVERIFY(!QFileInfo::exists(p.file(p.dl, QStringLiteral("c.bin"))));
+    const mx::TorrentSnapshot before = d.snap(p.id);
+    d.be->dropFiles(p.id, {1, 2});
+    const Answer a = playEngine(d, p, before.dropSerial, 10000);
+    QVERIFY2(a.got, "no answer");
+    QVERIFY(a.released.isEmpty());
+    QVERIFY(!d.snap(p.id).dropRunning);
+    QCOMPARE(sha1File(p.file(p.dl, QStringLiteral("a.bin"))), sha1File(p.file(p.src, QStringLiteral("a.bin"))));
+}
+
+// [drop-612] 3: a whole piece of b that came after the resume data the drop edits (blocks asked for before the holds,
+// written before the torrent left the session; MX_TEST_DROP_LATE_PIECE leaves one out of that resume data's account) is
+// on the disk with the torrent's bytes. The content the engine checks must account for it, or b stays for good ("data
+// where the torrent has none"). The engine's own content rule decides here (engine::contentFits)
+//   theTorrents: b goes; otherBytes: 16 other bytes in that piece on the disk (written after the resume data): the
+//   piece adds nothing, b stays ("data where the torrent has none") and the drop ends with b as it is
+//   handleGone [load-612]: otherBytes, and libtorrent has released the torrent that left when the rule looks at b (its
+//   calls throw; MX_TEST_DROP_HANDLE_GONE): the drop goes on (seen once on a busy machine: no answer in 30 s, and the
+//   torrent stayed out of the session)
+void TstBtDrop::latePieceInContent_data()
+{
+    QTest::addColumn<int>("mode");
+    QTest::newRow("theTorrents") << 1;
+    QTest::newRow("otherBytes") << 2;
+    QTest::newRow("handleGone") << 3;
+}
+
+void TstBtDrop::latePieceInContent()
+{
+#ifndef MX_HAVE_CORE
+    QSKIP("needs the engine's content rule (mxcore)");
+#else
+    QFETCH(int, mode);
+    const Pack p = makePack(QStringLiteral("drop-late%1").arg(mode));
+    std::unique_ptr<Node> sp;
+    Node *s = startSeeder(sp, p);
+    QVERIFY(s);
+    downloadAB(*s, p);
+    if (QTest::currentTestFailed()) return;
+    qputenv("MX_TEST_DROP_LATE_PIECE", QByteArray::number(qMin(mode, 2)));
+    if (mode == 3) qputenv("MX_TEST_DROP_HANDLE_GONE", "1");
+    const auto unset = qScopeGuard([] {
+        qunsetenv("MX_TEST_DROP_LATE_PIECE");
+        qunsetenv("MX_TEST_DROP_HANDLE_GONE");
+    });
+    Node d(p.dProfile);
+    QVERIFY(startDownloader(d, *s, p));
+    const QDateTime aTime = QFileInfo(p.file(p.dl, QStringLiteral("a.bin"))).lastModified();
+    const mx::TorrentSnapshot before = d.snap(p.id);
+    QVERIFY(!before.finished);
+    d.be->dropFiles(p.id, {1});
+    QVERIFY2(waitFor([&] { return d.snap(p.id).dropSerial > before.dropSerial; }, 30000), "no answer to the drop");
+    const mx::TorrentSnapshot x = d.snap(p.id);
+    QCOMPARE(x.dropReleased, QList<int>{1});
+    const QString b = QDir(x.savePath).filePath(x.files.at(1).path);
+    mx::engine::ContentRule rule;
+    rule.maxSize = x.files.at(1).size;
+    bool known = false;
+    for (const mx::TorrentFileContent &c : x.dropContent)
+        if (c.index == 1 && c.known) {
+            known = true;
+            for (const mx::TorrentContentPart &cp : c.parts) rule.parts << mx::engine::ContentPart{cp.offset, cp.length, cp.sha1, cp.bytes, cp.written};
+            rule.origin = mx::FileIdentity::fromVariant(c.origin);
+        }
+    QVERIFY2(known, "no content of b");
+    QFile f(b);
+    QVERIFY(f.open(QIODevice::ReadOnly));
+    QString why;
+    const bool fits = mx::engine::contentFits([&](qint64 at, char *buf, qint64 n) { return f.seek(at) && f.read(buf, n) == n; }, f.size(), rule,
+                                              nullptr, &why);
+    f.close();
+    if (mode >= 2) {
+        QVERIFY2(!fits, "b with other bytes in a piece would go");
+        QCOMPARE(why, QStringLiteral("data where the torrent has none"));
+        d.be->dropFilesDone(p.id, false);
+        QVERIFY2(waitIdle(d, p.id, 60000), "the drop ended");
+        QVERIFY(QFileInfo::exists(b));
+        return;
+    }
+    QVERIFY2(fits, qPrintable(QStringLiteral("b would stay: ") + why));
+    QVERIFY(QFile::remove(b));
+    d.be->dropFilesDone(p.id, true);
+    checkDropped(d, p, aTime, before.checksDone, 0);
+#endif
+}
+
+// [drop3-612] the piece b shares with a, completed by libtorrent after the edges were read (blocks asked for before the
+// holds; MX_TEST_DROP_LATE_EDGE takes it for one not had then): the torrent that comes back cannot check it (b is set
+// aside), and it was fetched again from a source that may not come back for a long time (engine_widen_files
+// untickedFragmentsGo(late): 14649 bytes of a wanted file missing for 120 s, "Finding sources"). Here no source is left
+// when the drop runs: a is whole again from the drop alone
+void TstBtDrop::lateEdgeWrittenBack()
+{
+    const Pack p = makePack(QStringLiteral("drop-lateedge"));
+    std::unique_ptr<Node> sp;
+    Node *s = startSeeder(sp, p);
+    QVERIFY(s);
+    downloadAB(*s, p);
+    if (QTest::currentTestFailed()) return;
+    qputenv("MX_TEST_DROP_LATE_EDGE", "1");
+    const auto unset = qScopeGuard([] { qunsetenv("MX_TEST_DROP_LATE_EDGE"); });
+    Node d(p.dProfile);
+    QVERIFY(startDownloader(d, *s, p));
+    const mx::TorrentSnapshot before = d.snap(p.id);
+    QCOMPARE(before.files.at(0).done, before.files.at(0).size);
+    sp.reset();   // the only source is gone
+    d.be->dropFiles(p.id, {1});
+    const Answer a = playEngine(d, p, before.dropSerial);
+    QVERIFY2(a.got, "no answer to the drop");
+    QCOMPARE(a.released, QList<int>{1});
+    QVERIFY2(waitIdle(d, p.id, 60000), "the drop ended");
+    const bool whole = waitFor([&] {
+        const mx::TorrentSnapshot x = d.snap(p.id);
+        return x.files.at(0).done == x.files.at(0).size && x.state != mx::TransferState::Verifying;
+    }, 30000);
+    if (!whole) dump(d, p.id, "d");
+    QVERIFY2(whole, "a is not whole after the drop without a source");
+    QCOMPARE(sha1File(p.file(p.dl, QStringLiteral("a.bin"))), sha1File(p.file(p.src, QStringLiteral("a.bin"))));
+    QVERIFY(!QFileInfo::exists(p.file(p.dl, p.bName)));
+}
+
+// [drop-612] an HTTP tracker on 127.0.0.1 that answers a "stopped" only after holdStopMs, and notes when each ask came and
+// when it was answered (ms of its own clock)
+namespace {
+class SlowStopTracker : public QTcpServer {
+public:
+    struct Ask { QString event; qint64 left = -1, cameMs = -1, answeredMs = -1; };
+    QList<Ask> asks;
+    int holdStopMs = 700;
+    QElapsedTimer clock;
+    SlowStopTracker()
+    {
+        clock.start();
+        listen(QHostAddress::LocalHost);
+        connect(this, &QTcpServer::newConnection, this, [this] {
+            while (QTcpSocket *s = nextPendingConnection()) {
+                connect(s, &QTcpSocket::disconnected, s, &QObject::deleteLater);
+                connect(s, &QTcpSocket::readyRead, this, [this, s] {
+                    const QByteArray q = s->property("q").toByteArray() + s->readAll();
+                    s->setProperty("q", q);
+                    if (!q.contains("\r\n\r\n") || s->property("answered").toBool()) return;
+                    s->setProperty("answered", true);
+                    const QString line = QString::fromLatin1(q).section(QLatin1Char('\n'), 0, 0);
+                    auto arg = [&line](const char *k) {
+                        return line.section(QStringLiteral("%1=").arg(QLatin1String(k)), 1).section(QLatin1Char('&'), 0, 0).section(QLatin1Char(' '), 0, 0);
+                    };
+                    Ask a;
+                    a.event = arg("event");
+                    a.left = arg("left").toLongLong();
+                    a.cameMs = clock.elapsed();
+                    const int i = int(asks.size());
+                    asks << a;
+                    QPointer<QTcpSocket> ps(s);
+                    QTimer::singleShot(a.event == QLatin1String("stopped") ? holdStopMs : 0, this, [this, ps, i] {
+                        if (!ps) return;
+                        const QByteArray body = "d8:intervali1800e5:peers0:e";
+                        ps->write("HTTP/1.0 200 OK\r\nContent-Length: " + QByteArray::number(body.size()) + "\r\n\r\n" + body);
+                        ps->disconnectFromHost();
+                        asks[i].answeredMs = clock.elapsed();
+                    });
+                });
+            }
+        });
+    }
+    QString url() const { return QStringLiteral("http://127.0.0.1:%1/announce").arg(serverPort()); }
+    QString text() const
+    {
+        QStringList o;
+        for (const Ask &a : asks)
+            o << QStringLiteral("[%1 left %2 came %3 answered %4]").arg(a.event.isEmpty() ? QStringLiteral("-") : a.event).arg(a.left).arg(a.cameMs).arg(a.answeredMs);
+        return o.join(QLatin1Char(' '));
+    }
+};
+} // namespace
+
+// [drop-612] 4: a drop while it runs takes the torrent out of the session and back. Its tracker must have handled the
+// "stopped" before the "started" of the torrent that came back reaches it: a tracker that keys peers by address and port
+// would drop us on a late "stopped" until the next announce (often 30 minutes). Here the tracker answers a "stopped"
+// 700 ms late; the "started" must come after that answer. slowStop: the tracker answers 1500 ms late, after libtorrent's
+// time limit for a stop (1 s): the "started" comes 2 s after the stop or later (the tracker may still take the stop).
+// lateStop [drop3-612]: slowStop, and the pause leaves 600 ms after the drop asked for it (MX_TEST_DROP_PAUSE_LATE; a busy
+// machine: in a full run the start came 1.6 s after the stop, the 2 s were counted from the ask)
+void TstBtDrop::trackerStopBeforeStart_data()
+{
+    QTest::addColumn<int>("holdStopMs");
+    QTest::addColumn<int>("pauseLateMs");
+    QTest::newRow("answered") << 700 << 0;
+    QTest::newRow("slowStop") << 1500 << 0;
+    QTest::newRow("lateStop") << 1500 << 600;
+}
+
+void TstBtDrop::trackerStopBeforeStart()
+{
+    QFETCH(int, holdStopMs);
+    QFETCH(int, pauseLateMs);
+    SlowStopTracker tracker;
+    tracker.holdStopMs = holdStopMs;
+    QVERIFY(tracker.isListening());
+    Pack p = makePack(QStringLiteral("drop-tracker%1").arg(holdStopMs));
+    {
+        lt::create_torrent ct(mxtest::torrentFiles(QDir::toNativeSeparators(p.src + QLatin1Char('/') + kTop).toStdString()), kPiece, lt::create_torrent::v1_only);
+        lt::set_piece_hashes(ct, QDir::toNativeSeparators(p.src).toStdString());
+        ct.add_tracker(tracker.url().toStdString());
+        std::vector<char> out;
+        lt::bencode(std::back_inserter(out), ct.generate());
+        p.tor = QByteArray(out.data(), int(out.size()));
+        QCOMPARE(infoHashOf(p.tor), p.id);
+    }
+    std::unique_ptr<Node> sp;
+    Node *s = startSeeder(sp, p);
+    QVERIFY(s);
+    downloadAB(*s, p);
+    if (QTest::currentTestFailed()) return;
+    const int asked = int(tracker.asks.size());
+    Node d(p.dProfile);
+    QVERIFY(startDownloader(d, *s, p));
+    QVERIFY2(waitFor([&] {
+        for (int i = asked; i < tracker.asks.size(); ++i)
+            if (tracker.asks.at(i).left > 0 && tracker.asks.at(i).event == QLatin1String("started")) return true;
+        return false;
+    }, 30000), qPrintable(QStringLiteral("the tracker did not hear the start: ") + tracker.text()));
+    // [load-612] libtorrent has the tracker's answer to a start (start_sent; after a check at the start it sends one
+    // again): the drop waits for the stop of a start that was answered
+    QVERIFY2(waitFor([&] {
+        const mx::TorrentDiag dg = d.be->torrentDiagnostics(p.id);
+        return !dg.trackers.isEmpty() && dg.trackers.first().working && !dg.trackers.first().updating;
+    }, 30000), "the start was not answered");
+    // [load-612] the asks are told apart by when the worker said it began the drop and paused the torrent for it (before,
+    // by the asks counted 500 ms after the start was heard: on a busy machine libtorrent's second start after the check at
+    // the start came later and was taken for the start of the torrent that came back, "the start came first")
+    g_dropAt = -1;
+    g_pausedAt = -1;
+    g_markClock = &tracker.clock;
+    const auto unmark = qScopeGuard([] { g_markClock = nullptr; });
+    const mx::TorrentSnapshot x = d.snap(p.id);
+    if (pauseLateMs > 0) qputenv("MX_TEST_DROP_PAUSE_LATE", QByteArray::number(pauseLateMs));
+    const auto unlate = qScopeGuard([] { qunsetenv("MX_TEST_DROP_PAUSE_LATE"); });
+    d.be->dropFiles(p.id, {1});
+    const Answer a = playEngine(d, p, x.dropSerial, 30000);
+    QVERIFY(a.got);
+    QCOMPARE(a.released, QList<int>{1});
+    // the stop of the torrent that leaves: the first after the drop began; the start of the one that comes back: the first
+    // after the pause (libtorrent sends no start for a tracker that has answered one until the torrent stops announcing)
+    int stopped = -1, started = -1;
+    const bool both = waitFor([&] {
+        const qint64 dropAt = g_dropAt, pausedAt = g_pausedAt;
+        if (dropAt >= 0 && pausedAt < 0 && !d.snap(p.id).dropRunning) return true;   // no stop to wait for (below)
+        if (dropAt < 0 || pausedAt < 0) return false;
+        for (int i = 0; i < tracker.asks.size(); ++i) {
+            const SlowStopTracker::Ask &k = tracker.asks.at(i);
+            if (k.left <= 0) continue;   // the seeder's
+            if (stopped < 0 && k.event == QLatin1String("stopped") && k.cameMs >= dropAt) stopped = i;
+            else if (started < 0 && k.event == QLatin1String("started") && k.cameMs > pausedAt) started = i;
+        }
+        return stopped >= 0 && started >= 0 && (holdStopMs > 1000 || tracker.asks.at(stopped).answeredMs >= 0);
+    }, 30000);
+    qInfo("tracker: %s; the drop began at %lld, paused at %lld", qPrintable(tracker.text()), qint64(g_dropAt), qint64(g_pausedAt));
+    if (g_dropAt >= 0 && g_pausedAt < 0 && both) {
+        // libtorrent had no answer to a start when the drop paused the torrent (the tracker diagnostics are 5 s old at
+        // most): it sends no stop then, and there is nothing to wait for. The order is not tested in this run
+        qWarning("the drop had no stop to wait for (no answered start when it paused): the order is not tested in this run");
+        QVERIFY2(waitIdle(d, p.id, 60000), "the drop ended");
+        QVERIFY(!QFileInfo::exists(p.file(p.dl, QStringLiteral("b.bin"))));
+        return;
+    }
+    QVERIFY2(both, "no stop and start");
+    QVERIFY2(started > stopped, "the start came first");
+    if (holdStopMs > 1000)
+        QVERIFY2(tracker.asks.at(started).cameMs - tracker.asks.at(stopped).cameMs >= 1900, "the start came less than 2 s after a stop that was not answered");
+    else
+        QVERIFY2(tracker.asks.at(started).cameMs >= tracker.asks.at(stopped).answeredMs, "the start came before the stop was answered");
+    QVERIFY2(waitIdle(d, p.id, 60000), "the drop ended");
+    QVERIFY(!QFileInfo::exists(p.file(p.dl, QStringLiteral("b.bin"))));
+}
+
+// [stay-612] the seeder has every file; the downloader has a and b, then wants a and c at 50 KB/s and b goes while c
+// downloads. The drop's synced writes take 3 s: c gets blocks meanwhile, after the resume data the drop edits
+void TstBtDrop::stayingBlocksKnown()
+{
+    const Pack p = makePack(QStringLiteral("drop-stay"));
+    std::unique_ptr<Node> sp;
+    Node *s = startSeeder(sp, p);
+    QVERIFY(s);
+    Node d(p.dProfile, true);   // its limits apply on the loopback
+    d.create();
+    QVERIFY(d.start());
+    QString err;
+    QCOMPARE(d.be->addTorrent(QString(), p.tor, p.dl, false, {0, 1}, &err), p.id);
+    d.ctl->addPeer(p.id, s->endpoint());
+    QVERIFY(waitFor([&] { return d.snap(p.id).finished; }, 60000));
+    QVERIFY(waitIdle(d, p.id));
+    QVERIFY2(waitOrigins(p, {1}), "b has an origin");   // [load-612] was a wait of 2.5 s
+    qputenv("MX_TEST_DROP_SLOW_SYNC_MS", "3000");
+    const auto unset = qScopeGuard([] { qunsetenv("MX_TEST_DROP_SLOW_SYNC_MS"); });
+    d.ctl->setRateLimits(50 * 1000, 0);
+    d.be->setWantedFiles(p.id, {0, 2});
+    QVERIFY(waitFor([&] { return !d.snap(p.id).finished; }, 10000));
+    QTest::qWait(1000);
+    const mx::TorrentSnapshot before = d.snap(p.id);
+    d.be->dropFiles(p.id, {1});
+    const Answer a = playEngine(d, p, before.dropSerial, 30000);
+    QVERIFY2(a.got && a.released == QList<int>{1}, "b released");
+    QVERIFY2(waitIdle(d, p.id, 60000), "the drop ended");
+    d.ctl->setRateLimits(0, 0);
+    QVERIFY2(waitFor([&] { return d.snap(p.id).finished; }, 60000), "c complete");
+    QCOMPARE(sha1File(p.file(p.dl, QStringLiteral("c.bin"))), sha1File(p.file(p.src, QStringLiteral("c.bin"))));
+    QTest::qWait(1500);   // the seeder's counts
+    const qint64 total = QFileInfo(p.file(p.src, QStringLiteral("a.bin"))).size() + QFileInfo(p.file(p.src, p.bName)).size()
+                         + QFileInfo(p.file(p.src, QStringLiteral("c.bin"))).size();
+    const qint64 sent = s->snap(p.id).uploadedBytes;
+    qInfo("the seeder sent %lld bytes for a torrent of %lld", sent, total);
+    QVERIFY2(sent <= total + kPiece, qPrintable(QStringLiteral("%1 bytes sent twice").arg(sent - total)));
+    // what it claims is on the disk
+    const mx::TorrentSnapshot x = d.snap(p.id);
+    d.be->recheck(p.id);
+    QVERIFY(waitFor([&] { return d.snap(p.id).checksDone > x.checksDone && d.snap(p.id).state != mx::TransferState::Verifying; }, 60000));
+    QCOMPARE(d.snap(p.id).have, x.have);
+}
+
+// [stay-612] a finished torrent, c unticked and dropped: the piece b shares with c is read, c goes, the check takes the
+// piece, and it is written back (add_piece) into b. That write is libtorrent's (OctoMX asked for it): b keeps its origin
+// and the change time noted is the one after the write. MX_TEST_DROP_LOOK_AFTER_PUT: the rule looks at b 1 s after the
+// write back (as a look that saw b's count the same before and after it does; once in 30 runs of tst_engine_widen's
+// twice row: "file 1 was changed by another program")
+void TstBtDrop::writtenBackKeepsOrigin()
+{
+    const Pack p = makePack(QStringLiteral("drop-putback"));
+    std::unique_ptr<Node> sp;
+    Node *s = startSeeder(sp, p);
+    QVERIFY(s);
+    Node d(p.dProfile);
+    d.create();
+    QVERIFY(d.start());
+    QString err;
+    QCOMPARE(d.be->addTorrent(QString(), p.tor, p.dl, false, {0, 1, 2}, &err), p.id);
+    d.ctl->addPeer(p.id, s->endpoint());
+    QVERIFY(waitFor([&] { return d.snap(p.id).finished; }, 60000));
+    QVERIFY(waitIdle(d, p.id));
+    QVERIFY2(waitOrigins(p, {1}), "b has an origin");   // [load-612] was a wait of 2.5 s
+    const QString b = p.file(p.dl, p.bName);
+    const qint64 bBefore = mx::fileIdentityOf(b).changed;
+    d.be->setWantedFiles(p.id, {0, 1});
+    QVERIFY(waitFor([&] { return d.snap(p.id).files.value(2).priority == 0; }, 10000));
+    QVERIFY(d.snap(p.id).finished);
+    qputenv("MX_TEST_DROP_LOOK_AFTER_PUT", "1000");
+    const auto unset = qScopeGuard([] { qunsetenv("MX_TEST_DROP_LOOK_AFTER_PUT"); });
+    const mx::TorrentSnapshot before = d.snap(p.id);
+    const int b1 = piecesOf(before, 1).second;   // a plain variable: a lambda below takes it (C++17)
+    d.be->dropFiles(p.id, {2});
+    const Answer a = playEngine(d, p, before.dropSerial, 30000);
+    QVERIFY2(a.got && a.released == QList<int>{2}, "c released");
+    QVERIFY2(waitIdle(d, p.id, 60000), "the drop ended");
+    QVERIFY2(waitFor([&] { return d.snap(p.id).have.testBit(b1); }, 10000), "the piece b shares with c is back");
+    QTest::qWait(4000);   // the seam's look, the flush and the look after it
+    QVERIFY(!QFileInfo::exists(p.file(p.dl, QStringLiteral("c.bin"))));
+    QCOMPARE(sha1File(b), sha1File(p.file(p.src, p.bName)));
+    const qint64 bNow = mx::fileIdentityOf(b).changed;
+    QVERIFY2(bNow != bBefore, "the write back did not reach b (nothing to look at)");
+    d.destroy();   // the close writes what is noted
+    const QVariantMap o = record(p).value(QStringLiteral("origins")).toMap();
+    qInfo("b: changed %lld before the drop, %lld after; noted %s", bBefore, bNow,
+          qPrintable(o.value(QStringLiteral("1")).toMap().value(QStringLiteral("changed")).toString()));
+    QVERIFY2(o.contains(QStringLiteral("1")), "the write back into b was taken for another program's");
+    QCOMPARE(o.value(QStringLiteral("1")).toMap().value(QStringLiteral("changed")).toString().toLongLong(), bNow);
 }
 
 #include "tst_bt_drop.moc"

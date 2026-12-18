@@ -78,6 +78,7 @@ QString publishReasonName(PublishReason r)
     case PublishReason::Ed3kNotReachable: return QStringLiteral("ed3k.notReachable");
     case PublishReason::Ed3kFirstStores: return QStringLiteral("ed3k.firstStores");
     case PublishReason::Ed3kStoreQueue: return QStringLiteral("ed3k.storeQueue");
+    case PublishReason::Ed3kStoreFailed: return QStringLiteral("ed3k.storeFailed");   // [net-612]
     }
     return QStringLiteral("reason%1").arg(int(r));
 }

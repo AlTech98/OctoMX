@@ -40,6 +40,7 @@
 #   times 1.07 (x86_64 ran the 6.01 tests 1.14 times as long as arm64); the others their Linux durations times 1.66
 #   (ed3k_router's ratio of arm64 to Linux, the larger of the two measured). [hot-603] ed3k_stop likewise: 35 s on Linux.
 #   [small-611] ed3k_publish likewise: 229 s on Linux beside other builds and tests (part 1, the shortest; 127.0.0.1 only).
+#   [net-612] ed3k_publish_many (5,000 files, seven rows): 816 s on Linux beside other tests; part 4, the shortest.
 #   soulseek_review is pinned to part 1 (the loopback addresses); soulseek_engine is pinned to another part, so
 #   that the two longest Soulseek tests do not start together (review's hK, 500 answers in 0.5 s, once got 390
 #   of 500 on x86_64 while both ran, and passed on the second try)
@@ -60,6 +61,7 @@ i2p_privacy	1	228
 engine_engine_rename_review2	1	185
 ed3k_network	1	178	pin
 ed3k_publish	1	380
+ed3k_publish_many	1	1300
 engine_crash_kill_whole	1	172
 soulseek_review	1	169	pin
 engine_crash_kill_tth	1	142
@@ -98,6 +100,7 @@ engine_engine_remove_finishing	1	11
 core_search	1	11
 lang_checks	1	10
 engine_engine_remove_finishing_copy	1	9
+engine_engine_dropask	1	8
 ui_tst_tray_close	1	8
 ed2k_upload_rows	1	7
 bt_trackers	1	6
@@ -128,7 +131,7 @@ engine_engine_delete_wait	2	493
 engine_engine_delete	2	327
 soulseek_engine	2	310	pin
 ed3k_core	2	282
-bt_drop	2	655
+bt_drop	2	700
 engine_engine_seedpause	2	191
 i2p_bt	2	183
 engine_engine	2	136
@@ -155,16 +158,20 @@ engine_engine_sources	2	39
 overlay_tst_overlay_chat	2	33
 netpolicy_bt	2	31
 engine_engine_remove	2	25
+engine_engine_remove_promote_copy	2	10
+engine_engine_remove_promote_copy_slow	2	15
 bt_autotrackers	2	25
 ui_langfit_pseudo	2	24
 ui_langfit_markup	2	23
 ui_langfit_de_125	2	23
 engine_engine_map	2	23
 ui_langfit_it_125	2	22
+ui_langfit_en_100	2	22
 engine_crash_slowquit_whole	2	21
 engine_crash_quit_merged	2	19
 engine_engine_rename	2	18
 core_folder_nets	2	17
+core_disk_load	2	17
 engine_crash_closenow_tth	2	16
 engine_crash_term_ed2k	2	16
 gnutella_glue3	2	15
@@ -208,7 +215,7 @@ ed3k_sources	3	315
 ed3k_avail	3	30
 stream_stream_play	3	226
 netpolicy_settings_bt	3	191
-engine_engine_names	3	148
+engine_engine_names	3	184
 engine_crash_kill_ed2k	3	145
 ed2k_unit	3	123
 engine_engine_verify	3	120
@@ -237,6 +244,7 @@ ui_langfit_pt_BR_125	3	23
 ui_langfit_es_100	3	23
 ui_langfit_it_100	3	23
 ui_langfit_es_150	3	22
+ui_langfit_en_125	3	22
 core_diag	3	22
 ui_tst_uig	3	20
 bt_transfer	3	19
@@ -281,7 +289,7 @@ mxversion_matches_cmake	3	0
 # ---- part 4: about 27 min, offscreen+cocoa+live
 engine_engine_widen_files	4	720
 engine_engine_askfiles	4	269
-bt_frag_origin	4	163
+bt_frag_origin	4	180
 engine_engine_winpaths	4	111
 bt_folder_off	4	76
 netpolicy_folder_off	4	76
@@ -306,6 +314,7 @@ engine_crash_closenow_whole	4	23
 ui_langfit_ru_125	4	23
 ui_langfit_fr_150	4	23
 ui_langfit_de_150	4	22
+ui_langfit_en_150	4	22
 engine_crash_slowquit_ed2k	4	20
 engine_crash_term_merged	4	20
 ed3k_transport	4	17
@@ -321,6 +330,12 @@ ui_tst_restart	4	9
 engine_engine_folder	4	8
 bt_dht	4	8
 bt_record	4	15
+bt_partfile	4	23
+bt_written	3	30
+engine_engine_partfile	4	6
+engine_engine_exist	4	120
+engine_engine_exist2	3	240
+ui_tst_exist	4	20
 core_profile_clock	4	15
 core_memory_watch	4	7
 core_glue2	4	6

@@ -5,10 +5,21 @@
 // created goes, [del-611] for good, file by file, nothing to the trash; nothing else in the folders is touched; folder
 // torrents; files that were there before; a library file a row only points to). Fake plugins and an
 // in-memory torrent backend; every file is created by the test below its own folder.
+#include <QtCore/QDateTime>
 #include <QtCore/QDir>
 #include <QtCore/QDirIterator>
+#include <QtCore/QElapsedTimer>
 #include <QtCore/QJsonDocument>
+#include <QtCore/QVariantMap>
+#include <QtTest/QSignalSpy>
 #include <QtTest/QTest>
+
+#include <memory>
+#include <utility>
+
+#ifdef Q_OS_WIN
+#include <windows.h>
+#endif
 
 #include "core/engine/disposer.h"
 #include "core/engine/withheld_samples.h"
@@ -32,6 +43,17 @@ DownloadRequest req(const QString &name, const QByteArray &data, const FileHashe
     r.hashes = h;
     r.sources = src;
     return r;
+}
+
+// [own2-612] under wine a file's creation time is its last change: the delete has no birth time there (provenOwn)
+bool underWine()
+{
+#ifdef Q_OS_WIN
+    const HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
+    return ntdll && GetProcAddress(ntdll, "wine_get_version");
+#else
+    return false;
+#endif
 }
 
 QString magnetFor(const QString &id, const QString &name)
@@ -58,6 +80,31 @@ QStringList listing(const QString &dir)
 QString seamFiles()
 {
     return QDir(trash::seamDir()).filePath(QStringLiteral("files"));
+}
+
+// [own-612] a download of the other networks (an eD2k source of `data` at `bps`, a part file) that learns the torrent
+// `tid` half-way and becomes it. The row once it runs as the torrent (empty: it did not)
+QString promoted(Env &env, TestPlugin *ed, const QString &name, const QByteArray &data, const QString &tid, int bps)
+{
+    SourceConfig c;
+    c.data = data;
+    c.bytesPerSec = bps;
+    const SearchSource s = ed->addSource(QStringLiteral("ed2k://") + name, c, QStringLiteral("20.0.0.1:4662"));
+    DownloadRequest r;
+    r.name = name;
+    r.size = data.size();
+    r.hashes = hashesOf(data, 2);
+    r.sources = {s};
+    const QString id = env.engine->download(r);
+    const auto store = [&] { return env.engine->debugInfo(id).value(QStringLiteral("store")).toString(); };
+    if (!QTest::qWaitFor([&] { return env.engine->debugInfo(id).value(QStringLiteral("held")).toLongLong() > 600 * 1024; }, 20000))
+        return {};
+    if (store() != QLatin1String("part")) return {};
+    FileHashes more;
+    more.btih = QByteArray::fromHex(tid.toLatin1());
+    ed->emitHashes(id, more);   // e.g. learned through a hash link
+    if (!QTest::qWaitFor([&] { return store() == QLatin1String("torrent"); }, 20000)) return {};
+    return id;
 }
 } // namespace
 
@@ -86,6 +133,30 @@ private slots:
     void fateWithoutNote_data();  // [del-611]
     void fateWithoutNote();
     void keptLinksAsBefore();
+    // [own-612] a download that became a torrent half-way (promotion) knows the file it made
+    void promotedDeleteWhileRunning();
+    void promotedRestartedThenDelete();
+    void promotedNeighbourStays();
+    void promotedFinishedDelete();
+    void promotionRefusedByUserFile();
+    void promotedFromUsersFile();
+    void promotionCopyCut();   // run by engine_engine_remove_promote_copy (MX_TEST_COPY_MOVE=1)
+    // [own2-612] a file of the torrent that the download never wrote is not its own because it came later
+    void promotedUsersFileDuringCopy();   // run by engine_engine_remove_promote_copy_slow (copy, slow writes)
+    void promotedUsersFileAfter();
+    void untickedUsersFileAfter();
+    void torrentFileProof_data();
+    void torrentFileProof();
+    void manyFilesDeleteTime_data();
+    void manyFilesDeleteTime();
+    // [own2-612] the second review: a file at the place of a torrent file, put there before, while and after the torrent
+    // leaves, and what a quit does to a long look at a file of zeros
+    void fileAtTorrentPathWhenDeleted_data();
+    void fileAtTorrentPathWhenDeleted();
+    void journalVersion_data();
+    void journalVersion();
+    void zerosLookEndsWithQuit();
+    void zerosDeleteTakenUpAfterQuit();
 };
 
 void TstEngineRemove::initTestCase()
@@ -1145,6 +1216,1031 @@ void TstEngineRemove::keptLinksAsBefore()
     QVERIFY(magnet.contains(QStringLiteral("xt=urn:sha1:")) && magnet.contains(QStringLiteral("xt=urn:aich:"))
             && magnet.contains(QStringLiteral("xt=urn:md5:")));
     QCOMPARE(links.value(QStringLiteral("kept2.bin")), root.toEd3kLink(QStringLiteral("kept2.bin"), 5000));
+}
+
+// [own-612] a part-file download that became a torrent moved its own part file to the torrent's place: a delete while it
+// runs takes it (6.11: "Nothing of this download is on the disk yet", the file kept as not known)
+void TstEngineRemove::promotedDeleteWhileRunning()
+{
+    Env env(QStringLiteral("rm-promo-run"));
+    FakeTorrentBackend be;
+    auto *ed = env.addPlugin(Net::ED2K, NetworkPlugin::CanFetchRanges | NetworkPlugin::CanFindSources);
+    const QByteArray data = randomBytes(5 * 1000 * 1000, 120);
+    const QString tid = be.makeTorrent(QStringLiteral("Sample Show 01.mkv"), {{QStringLiteral("Sample Show 01.mkv"), data}}, 128 * 1024);
+    be.known[tid].peers = 1;   // a peer that sends nothing: the rest comes from eD2k, slowly
+    env.engineUp(&be);
+    const QString in = env.engine->incomingDir();
+    writeFile(in + QStringLiteral("/unrelated.txt"), "the user's");
+    const QString id = promoted(env, ed, QStringLiteral("Sample Show 01.mkv"), data, tid, 300 * 1024);
+    QVERIFY(!id.isEmpty());
+    const QString file = in + QStringLiteral("/Sample Show 01.mkv");
+    QVERIFY(QFileInfo::exists(file));
+    QVERIFY(env.info(id).state != TransferState::Completed);
+    const DownloadDiskInfo di = env.engine->diskInfo(id);
+    QVERIFY(di.torrent && !di.finished);
+    QVERIFY2(di.paths == QStringList{file}, qPrintable(di.paths.join(QLatin1Char('|')) + QStringLiteral(" kept: ") + di.kept.join(QLatin1Char('|'))));
+    QVERIFY2(di.kept.isEmpty(), qPrintable(di.kept.join(QLatin1Char('|')) + QStringLiteral(" / ") + di.keptWhy));
+    QSignalSpy deleted(env.engine.get(), &TransferService::downloadFilesDeleted);
+    env.engine->removeDownload(id, FileRemoval::Delete);
+    QTRY_COMPARE_WITH_TIMEOUT(deleted.count(), 1, 15000);
+    QVERIFY(!QFileInfo::exists(file));
+    QCOMPARE(listing(in), QStringList{QStringLiteral("unrelated.txt")});
+    QVERIFY(!QFileInfo::exists(env.engine->incompleteDir() + QLatin1Char('/') + id + QStringLiteral(".part")));
+}
+
+// [own-612] the same after a restart (6.11 took its own file for one that was there before, kept for good), running and
+// paused
+void TstEngineRemove::promotedRestartedThenDelete()
+{
+    Env env(QStringLiteral("rm-promo-restart"));
+    FakeTorrentBackend be;
+    auto *ed = env.addPlugin(Net::ED2K, NetworkPlugin::CanFetchRanges | NetworkPlugin::CanFindSources);
+    const QByteArray data = randomBytes(5 * 1000 * 1000, 121);
+    const QString tid = be.makeTorrent(QStringLiteral("Sample Show 02.mkv"), {{QStringLiteral("Sample Show 02.mkv"), data}}, 128 * 1024);
+    be.known[tid].peers = 1;
+    env.engineUp(&be);
+    const QString in = env.engine->incomingDir();
+    const QString id = promoted(env, ed, QStringLiteral("Sample Show 02.mkv"), data, tid, 300 * 1024);
+    QVERIFY(!id.isEmpty());
+    const QString file = in + QStringLiteral("/Sample Show 02.mkv");
+    env.engineDown(true);
+    env.engineUp(&be);
+    QTRY_COMPARE_WITH_TIMEOUT(env.engine->debugInfo(id).value(QStringLiteral("store")).toString(), QStringLiteral("torrent"), 10000);
+    DownloadDiskInfo di = env.engine->diskInfo(id);
+    QVERIFY2(di.paths == QStringList{file}, qPrintable(di.paths.join(QLatin1Char('|')) + QStringLiteral(" kept: ") + di.kept.join(QLatin1Char('|'))));
+    QVERIFY2(di.kept.isEmpty(), qPrintable(di.keptWhy));
+    // paused and restarted again: its store is not made, the plan comes from the row
+    env.engine->pause(id);
+    env.engineDown(true);
+    env.engineUp(&be);
+    QCOMPARE(env.info(id).state, TransferState::Paused);
+    di = env.engine->diskInfo(id);
+    QVERIFY2(di.paths == QStringList{file}, qPrintable(di.paths.join(QLatin1Char('|')) + QStringLiteral(" kept: ") + di.kept.join(QLatin1Char('|'))));
+    QVERIFY(di.kept.isEmpty());
+    QSignalSpy deleted(env.engine.get(), &TransferService::downloadFilesDeleted);
+    env.engine->removeDownload(id, FileRemoval::Delete);
+    QTRY_COMPARE_WITH_TIMEOUT(deleted.count(), 1, 15000);
+    QVERIFY(!QFileInfo::exists(file));
+    QCOMPARE(listing(in), QStringList());
+}
+
+// [own-612] a file of the user's beside the promoted one in the torrent's folder (it shares a piece with it): there
+// before, it stays byte for byte with the folder; the download's own file goes
+void TstEngineRemove::promotedNeighbourStays()
+{
+    Env env(QStringLiteral("rm-promo-neighbour"));
+    FakeTorrentBackend be;
+    auto *ed = env.addPlugin(Net::ED2K, NetworkPlugin::CanFetchRanges | NetworkPlugin::CanFindSources);
+    const QByteArray a = randomBytes(3 * 1000 * 1000 + 12345, 122), b = randomBytes(1000 * 1000 + 777, 123);
+    const QString tid = be.makeTorrent(QStringLiteral("Sample Show"),
+                                       {{QStringLiteral("Sample Show 03.mkv"), a}, {QStringLiteral("Sample Show 04.mkv"), b}}, 128 * 1024);
+    be.known[tid].peers = 1;
+    env.engineUp(&be);
+    const QString in = env.engine->incomingDir();
+    const QString mine = in + QStringLiteral("/Sample Show/Sample Show 04.mkv");
+    const QByteArray users = QByteArray("the user's own recording, not the torrent's ") + randomBytes(5000, 124);
+    writeFile(mine, users);
+    const QString id = promoted(env, ed, QStringLiteral("Sample Show 03.mkv"), a, tid, 300 * 1024);
+    QVERIFY(!id.isEmpty());
+    const QString file = in + QStringLiteral("/Sample Show/Sample Show 03.mkv");
+    QVERIFY(QFileInfo::exists(file));
+    DownloadDiskInfo di = env.engine->diskInfo(id);
+    QVERIFY2(di.paths == QStringList{file}, qPrintable(di.paths.join(QLatin1Char('|')) + QStringLiteral(" kept: ") + di.kept.join(QLatin1Char('|'))));
+    QCOMPARE(di.kept, QStringList{mine});
+    QVERIFY2(di.keptWhy.contains(QStringLiteral("before this download")), qPrintable(di.keptWhy));
+    // the same after a restart
+    env.engineDown(true);
+    env.engineUp(&be);
+    QTRY_COMPARE_WITH_TIMEOUT(env.engine->debugInfo(id).value(QStringLiteral("store")).toString(), QStringLiteral("torrent"), 10000);
+    di = env.engine->diskInfo(id);
+    QVERIFY2(di.paths == QStringList{file}, qPrintable(di.paths.join(QLatin1Char('|')) + QStringLiteral(" kept: ") + di.kept.join(QLatin1Char('|'))));
+    QCOMPARE(di.kept, QStringList{mine});
+    QSignalSpy deleted(env.engine.get(), &TransferService::downloadFilesDeleted);
+    env.engine->removeDownload(id, FileRemoval::Delete);
+    QTRY_COMPARE_WITH_TIMEOUT(deleted.count(), 1, 15000);
+    QVERIFY(!QFileInfo::exists(file));
+    QCOMPARE(readFile(mine), users);
+    QCOMPARE(listing(in), (QStringList{QStringLiteral("Sample Show"), QStringLiteral("Sample Show/Sample Show 04.mkv")}));
+}
+
+// [own-612] promoted, finished, then deleted: its file and the folder it made go (the unticked file of the torrent was
+// never made)
+void TstEngineRemove::promotedFinishedDelete()
+{
+    Env env(QStringLiteral("rm-promo-done"));
+    FakeTorrentBackend be;
+    auto *ed = env.addPlugin(Net::ED2K, NetworkPlugin::CanFetchRanges | NetworkPlugin::CanFindSources);
+    const QByteArray a = randomBytes(24 * 128 * 1024, 125), b = randomBytes(8 * 128 * 1024, 126);   // no piece shared
+    const QString tid = be.makeTorrent(QStringLiteral("Sample Show"),
+                                       {{QStringLiteral("Sample Show 05.mkv"), a}, {QStringLiteral("Sample Show 06.mkv"), b}}, 128 * 1024);
+    be.known[tid].peers = 1;
+    env.engineUp(&be);
+    const QString in = env.engine->incomingDir();
+    const QString id = promoted(env, ed, QStringLiteral("Sample Show 05.mkv"), a, tid, 600 * 1024);
+    QVERIFY(!id.isEmpty());
+    QVERIFY2(env.waitDone(id, 60000), qPrintable(env.info(id).statusText));
+    const QString file = in + QStringLiteral("/Sample Show/Sample Show 05.mkv");
+    QCOMPARE(readFile(file), a);
+    QTest::qWait(500);   // its look for unticked files (none of them was made)
+    QVERIFY(!QFileInfo::exists(in + QStringLiteral("/Sample Show/Sample Show 06.mkv")));
+    const DownloadDiskInfo di = env.engine->diskInfo(id);
+    QVERIFY(di.finished);
+    QVERIFY2(di.paths == QStringList{file}, qPrintable(di.paths.join(QLatin1Char('|')) + QStringLiteral(" kept: ") + di.kept.join(QLatin1Char('|'))));
+    QVERIFY(di.kept.isEmpty());
+    QSignalSpy deleted(env.engine.get(), &TransferService::downloadFilesDeleted);
+    env.engine->removeDownload(id, FileRemoval::Delete);
+    QTRY_COMPARE_WITH_TIMEOUT(deleted.count(), 1, 15000);
+    QCOMPARE(listing(in), QStringList());   // the folder it made went too, empty
+}
+
+// [own-612] a file of the user's under the torrent's name: the move is refused, the download stays a part-file download
+// without the torrent, the user's file is never touched (also when its part file was gone meanwhile: 6.11 renamed the
+// user's file to the part file's name and wrote into it), and a later delete takes only the download's own file
+void TstEngineRemove::promotionRefusedByUserFile()
+{
+    for (const bool partGone : {false, true}) {
+#ifdef Q_OS_WIN
+        if (partGone) break;   // [own2-612] an open file cannot be removed there (the part file is open: the case cannot happen)
+#endif
+        Env env(partGone ? QStringLiteral("rm-promo-refused-gone") : QStringLiteral("rm-promo-refused"));
+        FakeTorrentBackend be;
+        auto *ed = env.addPlugin(Net::ED2K, NetworkPlugin::CanFetchRanges | NetworkPlugin::CanFindSources);
+        const QByteArray data = randomBytes(3 * 1000 * 1000, partGone ? 127 : 128);
+        const QString name = QStringLiteral("Sample Show 07.mkv");
+        const QString tid = be.makeTorrent(name, {{name, data}}, 128 * 1024);
+        be.known[tid].peers = 1;
+        env.engineUp(&be);
+        const QString in = env.engine->incomingDir();
+        const QString users = in + QLatin1Char('/') + name;
+        const QByteArray userData = QByteArray("the user's own recording ") + randomBytes(7000, 129);
+        writeFile(users, userData);
+        const QDateTime userTime = QFileInfo(users).lastModified();
+        SourceConfig c;
+        c.data = data;
+        c.bytesPerSec = 400 * 1024;
+        const SearchSource s = ed->addSource(QStringLiteral("ed2k://refused"), c, QStringLiteral("20.0.0.1:4662"));
+        DownloadRequest r;
+        r.name = name;
+        r.size = data.size();
+        r.hashes = hashesOf(data, 2);
+        r.sources = {s};
+        const QString id = env.engine->download(r);
+        QTRY_VERIFY_WITH_TIMEOUT(env.engine->debugInfo(id).value(QStringLiteral("held")).toLongLong() > 600 * 1024, 20000);
+        const QString part = env.engine->incompleteDir() + QLatin1Char('/') + id + QStringLiteral(".part");
+        if (partGone) QVERIFY(QFile::remove(part));   // the part file vanished (its data is still open)
+        FileHashes more;
+        more.btih = QByteArray::fromHex(tid.toLatin1());
+        ed->emitHashes(id, more);
+        QTRY_VERIFY_WITH_TIMEOUT(be.active.contains(tid), 10000);
+        QTRY_VERIFY_WITH_TIMEOUT(!be.active.contains(tid), 10000);   // the torrent let go after the move was refused
+        QTest::qWait(1500);   // not taken up again
+        QVERIFY(!be.active.contains(tid));
+        QCOMPARE(env.engine->debugInfo(id).value(QStringLiteral("store")).toString(), QStringLiteral("part"));
+        QCOMPARE(readFile(users), userData);
+        QCOMPARE(QFileInfo(users).lastModified(), userTime);
+        QVERIFY2(env.waitDone(id, 60000), qPrintable(env.info(id).statusText));
+        const QString own = env.info(id).savePath;
+        QVERIFY2(own != users && QFileInfo::exists(own), qPrintable(own));
+        QCOMPARE(readFile(own), data);
+        const DownloadDiskInfo di = env.engine->diskInfo(id);
+        QCOMPARE(di.paths, QStringList{own});
+        QSignalSpy deleted(env.engine.get(), &TransferService::downloadFilesDeleted);
+        env.engine->removeDownload(id, FileRemoval::Delete);
+        QTRY_COMPARE_WITH_TIMEOUT(deleted.count(), 1, 15000);
+        QVERIFY(!QFileInfo::exists(own));
+        QCOMPARE(readFile(users), userData);
+        QCOMPARE(listing(in), QStringList{name});
+    }
+}
+
+// [own-612] a download continued from a file the user chose (Load Incomplete / Manually Resume) writes into the user's
+// file; promoted, that file moves to the torrent's place and stays the user's: a delete while it runs, after a restart
+// and when it is finished leaves it, and says why
+void TstEngineRemove::promotedFromUsersFile()
+{
+    for (const int mode : {0, 1, 2}) {   // 0: delete while it runs, 1: after a restart, 2: when finished
+        Env env(QStringLiteral("rm-promo-users-%1").arg(mode));
+        FakeTorrentBackend be;
+        auto *ed = env.addPlugin(Net::ED2K, NetworkPlugin::CanFetchRanges | NetworkPlugin::CanFindSources);
+        const QByteArray data = randomBytes(5 * 1000 * 1000, 130 + mode);
+        const QString name = QStringLiteral("Sample Show 08.mkv");
+        const QString tid = be.makeTorrent(name, {{name, data}}, 128 * 1024);
+        be.known[tid].peers = 1;
+        env.engineUp(&be);
+        const QString in = env.engine->incomingDir();
+        const QString chosen = env.root + QStringLiteral("/Music/") + name;   // the user's own partial copy
+        writeFile(chosen, data.left(1000 * 1000));
+        SourceConfig c;
+        c.data = data;
+        c.bytesPerSec = mode == 2 ? 2 << 20 : 300 * 1024;
+        const SearchSource s = ed->addSource(QStringLiteral("ed2k://users"), c, QStringLiteral("20.0.0.1:4662"));
+        DownloadRequest r;
+        r.name = name;
+        r.size = data.size();
+        r.hashes = hashesOf(data, 2);
+        r.uri = hash::formatEd2kLink(name, data.size(), r.hashes);
+        r.sources = {s};
+        const QString id = env.engine->resumeDownload(r, chosen);
+        QVERIFY(!id.isEmpty());
+        QTRY_COMPARE_WITH_TIMEOUT(env.engine->debugInfo(id).value(QStringLiteral("store")).toString(), QStringLiteral("part"), 10000);
+        QCOMPARE(env.engine->diskInfo(id).inPlaceFile, chosen);   // the question warns: it writes into the user's file
+        QTRY_VERIFY_WITH_TIMEOUT(env.engine->debugInfo(id).value(QStringLiteral("held")).toLongLong() > 600 * 1024, 20000);
+        FileHashes more;
+        more.btih = QByteArray::fromHex(tid.toLatin1());
+        ed->emitHashes(id, more);
+        QTRY_COMPARE_WITH_TIMEOUT(env.engine->debugInfo(id).value(QStringLiteral("store")).toString(), QStringLiteral("torrent"), 20000);
+        const QString file = in + QLatin1Char('/') + name;
+        QVERIFY(QFileInfo::exists(file) && !QFileInfo::exists(chosen));   // moved to the torrent's place
+        if (mode == 1) {
+            env.engineDown(true);
+            env.engineUp(&be);
+            QTRY_COMPARE_WITH_TIMEOUT(env.engine->debugInfo(id).value(QStringLiteral("store")).toString(), QStringLiteral("torrent"), 10000);
+        } else if (mode == 2) {
+            QVERIFY2(env.waitDone(id, 60000), qPrintable(env.info(id).statusText));
+            QCOMPARE(readFile(file), data);
+        }
+        const DownloadDiskInfo di = env.engine->diskInfo(id);
+        QVERIFY2(di.paths.isEmpty(), qPrintable(QString::number(mode) + QLatin1Char(' ') + di.paths.join(QLatin1Char('|'))));
+        QCOMPARE(di.kept, QStringList{file});
+        QVERIFY2(di.keptWhy.contains(QStringLiteral("before this download")), qPrintable(di.keptWhy));
+        const QByteArray was = readFile(file);
+        QSignalSpy deleted(env.engine.get(), &TransferService::downloadFilesDeleted);
+        env.engine->removeDownload(id, FileRemoval::Delete);
+        QTRY_COMPARE_WITH_TIMEOUT(deleted.count(), 1, 15000);
+        QVERIFY2(QFileInfo::exists(file), qPrintable(QString::number(mode)));
+        QCOMPARE(readFile(file), was);
+    }
+}
+
+// [own-612] the move of a promotion as a copy (the part file and the torrent's place on two drives): a copy that fails
+// leaves nothing at the torrent's place (neither the file nor its temporary copy) and the part file as it was; once the
+// copy can be made the download is the torrent and its copy its own. MX_TEST_COPY_MOVE is read once per process, so this
+// runs alone (ctest engine_engine_remove_promote_copy)
+void TstEngineRemove::promotionCopyCut()
+{
+    if (qEnvironmentVariableIntValue("MX_TEST_COPY_MOVE") <= 0) QSKIP("needs MX_TEST_COPY_MOVE=1 (ctest engine_engine_remove_promote_copy)");
+    Env env(QStringLiteral("rm-promo-copy"));
+    FakeTorrentBackend be;
+    auto *ed = env.addPlugin(Net::ED2K, NetworkPlugin::CanFetchRanges | NetworkPlugin::CanFindSources);
+    const QByteArray data = randomBytes(5 * 1000 * 1000, 140);
+    const QString name = QStringLiteral("Sample Show 09.mkv");
+    const QString tid = be.makeTorrent(name, {{name, data}}, 128 * 1024);
+    be.known[tid].peers = 1;
+    env.engineUp(&be);
+    const QString in = env.engine->incomingDir();
+    QVERIFY(QDir().mkpath(in));
+    const QFile::Permissions open = QFileInfo(in).permissions();
+    QVERIFY(QFile::setPermissions(in, QFile::ReadOwner | QFile::ExeOwner | QFile::ReadGroup | QFile::ExeGroup));
+    struct Back { QString d; QFile::Permissions p; ~Back() { QFile::setPermissions(d, p); } } back{in, open};
+    {
+        QFile probe(in + QStringLiteral("/probe"));
+        if (probe.open(QIODevice::WriteOnly)) {
+            probe.close();
+            probe.remove();
+            QSKIP("a read-only folder can be written here (a user with every right)");
+        }
+    }
+    SourceConfig c;
+    c.data = data;
+    c.bytesPerSec = 300 * 1024;
+    const SearchSource s = ed->addSource(QStringLiteral("ed2k://copy"), c, QStringLiteral("20.0.0.1:4662"));
+    DownloadRequest r;
+    r.name = name;
+    r.size = data.size();
+    r.hashes = hashesOf(data, 2);
+    r.sources = {s};
+    const QString id = env.engine->download(r);
+    QTRY_VERIFY_WITH_TIMEOUT(env.engine->debugInfo(id).value(QStringLiteral("held")).toLongLong() > 600 * 1024, 20000);
+    const QString part = env.engine->incompleteDir() + QLatin1Char('/') + id + QStringLiteral(".part");
+    FileHashes more;
+    more.btih = QByteArray::fromHex(tid.toLatin1());
+    ed->emitHashes(id, more);
+    QTRY_VERIFY_WITH_TIMEOUT(be.active.contains(tid), 10000);
+    QTRY_VERIFY_WITH_TIMEOUT(!be.active.contains(tid), 10000);   // the copy failed: the torrent let go
+    QCOMPARE(env.engine->debugInfo(id).value(QStringLiteral("store")).toString(), QStringLiteral("part"));
+    QCOMPARE(listing(in), QStringList());   // nothing of the copy at the torrent's place
+    const qint64 held = env.engine->debugInfo(id).value(QStringLiteral("held")).toLongLong();
+    QVERIFY(QFileInfo(part).size() >= held);
+    QCOMPARE(readFile(part).left(600 * 1024), data.left(600 * 1024));   // the part file as it was
+    // the folder can be written again: tried again, copied, its own
+    QVERIFY(QFile::setPermissions(in, open));
+    QTRY_COMPARE_WITH_TIMEOUT(env.engine->debugInfo(id).value(QStringLiteral("store")).toString(), QStringLiteral("torrent"), 20000);
+    const QString file = in + QLatin1Char('/') + name;
+    QCOMPARE(listing(in), QStringList{name});
+    QVERIFY(!QFileInfo::exists(part));
+    const DownloadDiskInfo di = env.engine->diskInfo(id);
+    QCOMPARE(di.paths, QStringList{file});
+    QVERIFY(di.kept.isEmpty());
+    QSignalSpy deleted(env.engine.get(), &TransferService::downloadFilesDeleted);
+    env.engine->removeDownload(id, FileRemoval::Delete);
+    QTRY_COMPARE_WITH_TIMEOUT(deleted.count(), 1, 15000);
+    QCOMPARE(listing(in), QStringList());
+}
+
+// [own2-612] (review of own-612) the user's own file comes to the place of a file the torrent never wanted while the
+// promotion copies the part file there (another volume, slow writes): it stays at the delete
+void TstEngineRemove::promotedUsersFileDuringCopy()
+{
+    if (qEnvironmentVariableIntValue("MX_TEST_COPY_MOVE") <= 0)
+        QSKIP("needs MX_TEST_COPY_MOVE=1 (ctest engine_engine_remove_promote_copy_slow)");
+    Env env(QStringLiteral("rm-promo-during"));
+    FakeTorrentBackend be;
+    auto *ed = env.addPlugin(Net::ED2K, NetworkPlugin::CanFetchRanges | NetworkPlugin::CanFindSources);
+    const QByteArray a = randomBytes(3 * 1000 * 1000 + 12345, 222), b = randomBytes(1000 * 1000 + 777, 223);
+    const QString tid = be.makeTorrent(QStringLiteral("Sample Show"),
+                                       {{QStringLiteral("Sample Show 03.mkv"), a}, {QStringLiteral("Sample Show 04.mkv"), b}}, 128 * 1024);
+    be.known[tid].peers = 1;
+    env.engineUp(&be);
+    const QString in = env.engine->incomingDir();
+    const QString folder = in + QStringLiteral("/Sample Show");
+    const QString file = folder + QStringLiteral("/Sample Show 03.mkv");
+    const QString mine = folder + QStringLiteral("/Sample Show 04.mkv");
+    const QByteArray users = QByteArray("the user's own recording, not the torrent's ") + randomBytes(5000, 224);
+    SourceConfig c;
+    c.data = a;
+    c.bytesPerSec = 300 * 1024;
+    const SearchSource s = ed->addSource(QStringLiteral("ed2k://during"), c, QStringLiteral("20.0.0.1:4662"));
+    DownloadRequest r;
+    r.name = QStringLiteral("Sample Show 03.mkv");
+    r.size = a.size();
+    r.hashes = hashesOf(a, 2);
+    r.sources = {s};
+    const QString id = env.engine->download(r);
+    const auto store = [&] { return env.engine->debugInfo(id).value(QStringLiteral("store")).toString(); };
+    QTRY_VERIFY_WITH_TIMEOUT(env.engine->debugInfo(id).value(QStringLiteral("held")).toLongLong() > 600 * 1024, 20000);
+    FileHashes more;
+    more.btih = QByteArray::fromHex(tid.toLatin1());
+    ed->emitHashes(id, more);
+    // the copy runs (its hidden file beside the place): the user's file comes to the other file's place
+    QVERIFY2(QTest::qWaitFor([&] { return !QDir(folder).entryList(QDir::Files | QDir::Hidden).isEmpty(); }, 120000), "no copy seen");
+    QCOMPARE(store(), QStringLiteral("part"));
+    writeFile(mine, users);
+    QTRY_COMPARE_WITH_TIMEOUT(store(), QStringLiteral("torrent"), 120000);
+    const DownloadDiskInfo di = env.engine->diskInfo(id);
+    QVERIFY2(di.paths == QStringList{file}, qPrintable(di.paths.join(QLatin1Char('|'))));
+    QCOMPARE(di.kept, QStringList{mine});
+    QSignalSpy deleted(env.engine.get(), &TransferService::downloadFilesDeleted);
+    env.engine->removeDownload(id, FileRemoval::Delete);
+    QTRY_COMPARE_WITH_TIMEOUT(deleted.count(), 1, 15000);
+    QVERIFY(!QFileInfo::exists(file));
+    QCOMPARE(readFile(mine), users);
+}
+
+// [own2-612] (review of own-612) the same file put there after the promotion: the torrent never wanted it, it stays
+void TstEngineRemove::promotedUsersFileAfter()
+{
+    Env env(QStringLiteral("rm-promo-after"));
+    FakeTorrentBackend be;
+    auto *ed = env.addPlugin(Net::ED2K, NetworkPlugin::CanFetchRanges | NetworkPlugin::CanFindSources);
+    const QByteArray a = randomBytes(3 * 1000 * 1000 + 12345, 232), b = randomBytes(1000 * 1000 + 777, 233);
+    const QString tid = be.makeTorrent(QStringLiteral("Sample Show"),
+                                       {{QStringLiteral("Sample Show 03.mkv"), a}, {QStringLiteral("Sample Show 04.mkv"), b}}, 128 * 1024);
+    be.known[tid].peers = 1;
+    env.engineUp(&be);
+    const QString in = env.engine->incomingDir();
+    const QString file = in + QStringLiteral("/Sample Show/Sample Show 03.mkv");
+    const QString mine = in + QStringLiteral("/Sample Show/Sample Show 04.mkv");
+    const QByteArray users = QByteArray("the user's own recording, not the torrent's ") + randomBytes(5000, 234);
+    const QString id = promoted(env, ed, QStringLiteral("Sample Show 03.mkv"), a, tid, 300 * 1024);
+    QVERIFY(!id.isEmpty());
+    QTest::qWait(1500);
+    writeFile(mine, users);
+    QTest::qWait(1500);
+    DownloadDiskInfo di = env.engine->diskInfo(id);
+    QVERIFY2(di.paths == QStringList{file}, qPrintable(di.paths.join(QLatin1Char('|'))));
+    QCOMPARE(di.kept, QStringList{mine});
+    QVERIFY2(di.keptWhy.contains(QStringLiteral("cannot tell")), qPrintable(di.keptWhy));
+    // the same after a restart, and the delete
+    env.engineDown(true);
+    env.engineUp(&be);
+    QTRY_COMPARE_WITH_TIMEOUT(env.engine->debugInfo(id).value(QStringLiteral("store")).toString(), QStringLiteral("torrent"), 10000);
+    di = env.engine->diskInfo(id);
+    QVERIFY2(di.paths == QStringList{file}, qPrintable(di.paths.join(QLatin1Char('|'))));
+    QCOMPARE(di.kept, QStringList{mine});
+    QSignalSpy deleted(env.engine.get(), &TransferService::downloadFilesDeleted);
+    env.engine->removeDownload(id, FileRemoval::Delete);
+    QTRY_COMPARE_WITH_TIMEOUT(deleted.count(), 1, 15000);
+    QVERIFY(!QFileInfo::exists(file));
+    QCOMPARE(readFile(mine), users);
+}
+
+// [own2-612] (review of own-612) a plain torrent: a file unticked before anything of it came, the user's file put at its
+// place afterwards: it stays
+void TstEngineRemove::untickedUsersFileAfter()
+{
+    Env env(QStringLiteral("rm-tor-unticked"));
+    FakeTorrentBackend be;
+    const QByteArray a = randomBytes(3 * 1000 * 1000 + 12345, 242), b = randomBytes(1000 * 1000 + 777, 243);
+    const QString tid = be.makeTorrent(QStringLiteral("Sample Show"),
+                                       {{QStringLiteral("Sample Show 03.mkv"), a}, {QStringLiteral("Sample Show 04.mkv"), b}}, 128 * 1024);
+    be.known[tid].peers = 1;
+    be.known[tid].peerPiecesPerTick = 1;
+    env.engineUp(&be);
+    const QString in = env.engine->incomingDir();
+    const QString file = in + QStringLiteral("/Sample Show/Sample Show 03.mkv");
+    const QString mine = in + QStringLiteral("/Sample Show/Sample Show 04.mkv");
+    const QByteArray users = QByteArray("the user's own recording, not the torrent's ") + randomBytes(5000, 244);
+    const QString id = env.engine->downloadUri(magnetFor(tid, QStringLiteral("Sample Show")));
+    QTRY_VERIFY_WITH_TIMEOUT(env.info(id).done > 0, 10000);
+    env.engine->setWantedFiles(id, {0});
+    QTest::qWait(1500);
+    QVERIFY(!QFileInfo::exists(mine));
+    writeFile(mine, users);
+    QTest::qWait(1500);
+    const DownloadDiskInfo di = env.engine->diskInfo(id);
+    QVERIFY2(di.paths.contains(file), qPrintable(di.paths.join(QLatin1Char('|'))));
+    QCOMPARE(di.kept, QStringList{mine});
+    QVERIFY2(di.keptWhy.contains(QStringLiteral("cannot tell")), qPrintable(di.keptWhy));
+    QSignalSpy deleted(env.engine.get(), &TransferService::downloadFilesDeleted);
+    env.engine->removeDownload(id, FileRemoval::Delete);
+    QTRY_COMPARE_WITH_TIMEOUT(deleted.count(), 1, 15000);
+    QVERIFY(!QFileInfo::exists(file));
+    QCOMPARE(readFile(mine), users);
+}
+
+// [own2-612] the table of a torrent's file that was not on the disk when the download took its record: what proves it
+// the download's (it goes with "Remove and delete") and what does not (it stays, named as kept)
+void TstEngineRemove::torrentFileProof_data()
+{
+    QTest::addColumn<QString>("how");
+    QTest::addColumn<bool>("goes");
+    QTest::newRow("wanted, the user's file, nothing written") << QStringLiteral("users") << false;
+    QTest::newRow("blocks written, no piece complete (slow disk)") << QStringLiteral("blocks") << true;
+    QTest::newRow("libtorrent made it, then unticked (origin)") << QStringLiteral("origin") << true;
+    QTest::newRow("origin noted, the user's file put over it") << QStringLiteral("replaced") << false;
+    QTest::newRow("made after the delete was asked") << QStringLiteral("later") << true;
+    // [own2-612] a backend that says nothing as the torrent leaves (TorrentBackend::leftWord): its birth time (as before)
+    QTest::newRow("made after the delete was asked, no word as it left") << QStringLiteral("laterNoWord") << true;
+    QTest::newRow("whole pieces in it, then unticked") << QStringLiteral("pieces") << true;
+    QTest::newRow("whole pieces in it, after a restart") << QStringLiteral("restart") << true;
+    QTest::newRow("origin, after a restart") << QStringLiteral("originRestart") << true;
+    QTest::newRow("a file of 0 bytes, empty") << QStringLiteral("empty") << true;
+    QTest::newRow("a file of 0 bytes, the user's") << QStringLiteral("emptyUsers") << false;
+    QTest::newRow("no origins from the backend, bytes (6.10, 6.11)") << QStringLiteral("old") << true;
+    QTest::newRow("libtorrent made it, nothing written yet (only zeros)") << QStringLiteral("zeros") << true;
+    QTest::newRow("zeros, larger than the torrent's file") << QStringLiteral("zerosLarger") << false;
+    QTest::newRow("zeros, then the user's bytes") << QStringLiteral("zerosUsers") << false;
+    QTest::newRow("libtorrent made it, not sized yet (0 bytes, Windows)") << QStringLiteral("zerosUnsized") << true;
+}
+
+void TstEngineRemove::torrentFileProof()
+{
+    QFETCH(QString, how);
+    QFETCH(bool, goes);
+    Env env(QStringLiteral("rm-proof-") + how);
+    FakeTorrentBackend be;
+    const QByteArray a = randomBytes(3 * 1000 * 1000 + 12345, 252), b = randomBytes(1000 * 1000 + 777, 253);
+    const bool zero = how.startsWith(QLatin1String("empty"));
+    QList<QPair<QString, QByteArray>> files{{QStringLiteral("Sample Show 03.mkv"), a}, {QStringLiteral("Sample Show 04.mkv"), b}};
+    if (zero) files[1].second.clear();
+    const QString tid = be.makeTorrent(QStringLiteral("Sample Show"), files, 128 * 1024);
+    be.known[tid].peers = 1;
+    const bool pieces = how == QLatin1String("pieces") || how == QLatin1String("restart") || how == QLatin1String("old");
+    be.known[tid].peerPiecesPerTick = pieces ? 2 : 0;
+    env.engineUp(&be);
+    const QString in = env.engine->incomingDir();
+    const QString other = in + QStringLiteral("/Sample Show/Sample Show 03.mkv");
+    const QString path = in + QStringLiteral("/Sample Show/Sample Show 04.mkv");
+    const QByteArray users = QByteArray("the user's own recording, not the torrent's ") + randomBytes(5000, 254);
+    const QString id = env.engine->downloadUri(magnetFor(tid, QStringLiteral("Sample Show")));
+    QTRY_VERIFY_WITH_TIMEOUT(be.active.value(tid).metadata, 10000);
+    QTest::qWait(300);   // its record is taken with the metadata: nothing of the torrent on the disk then
+    QVERIFY(!QFileInfo::exists(path));
+    TorrentBackend::FileOrigins &fo = be.origins[tid];
+    const auto libtorrentWrites = [&] {   // a block of the file, as libtorrent writes it (a new sparse file)
+        QFile f(path);
+        QDir().mkpath(QFileInfo(path).absolutePath());
+        QVERIFY(f.open(QIODevice::ReadWrite));
+        QVERIFY(f.seek(5 * 128 * 1024));
+        QVERIFY(f.write(b.mid(5 * 128 * 1024 - 0, 16384)) == 16384);
+    };
+    if (how == QLatin1String("users") || how == QLatin1String("emptyUsers")) {
+        writeFile(path, users);
+    } else if (how == QLatin1String("blocks")) {
+        libtorrentWrites();
+        fo.known = true;
+        fo.written = {0, 16384};
+    } else if (how == QLatin1String("origin") || how == QLatin1String("replaced") || how == QLatin1String("originRestart")) {
+        libtorrentWrites();
+        if (!fileIdentityOf(path).proves()) QSKIP("no birth time on this file system: libtorrent's files get no origin");
+        fo.known = true;
+        fo.written = {0, 16384};
+        fo.origins.insert(1, fileIdentityOf(path).toVariant());
+        env.engine->setWantedFiles(id, {0});
+        QTRY_VERIFY_WITH_TIMEOUT(be.active.value(tid).wanted == QList<int>{0}, 5000);
+        fo.written = {0, 0};   // (unticked: what libtorrent counts of it may be in its .parts file)
+        if (how == QLatin1String("replaced")) {
+            const QString tmp = path + QStringLiteral(".users");
+            writeFile(tmp, users);
+            QFile::remove(path);
+            QVERIFY(QFile::rename(tmp, path));
+        }
+    } else if (how == QLatin1String("empty")) {
+        writeFile(path, QByteArray());
+    } else if (how.startsWith(QLatin1String("zeros"))) {   // a sparse file of the torrent's size, as libtorrent makes it
+        QFile f(path);
+        QDir().mkpath(QFileInfo(path).absolutePath());
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        QVERIFY(f.resize(how == QLatin1String("zerosUnsized") ? 0 : b.size() + (how == QLatin1String("zerosLarger") ? 1 : 0)));
+        if (how == QLatin1String("zerosUsers")) {
+            QVERIFY(f.seek(b.size() - 100));
+            QVERIFY(f.write("the user's") == 10);
+        }
+    } else if (pieces) {
+        env.engine->setWantedFiles(id, {1});
+        // whole pieces inside the second file (it begins in piece 22)
+        QTRY_VERIFY_WITH_TIMEOUT(be.active.value(tid).have.size() > 24 && be.active.value(tid).have.testBit(24), 15000);
+        env.engine->setWantedFiles(id, {0});
+        be.known[tid].peerPiecesPerTick = 0;
+        be.active[tid].peerPiecesPerTick = 0;
+        QTRY_VERIFY_WITH_TIMEOUT(be.active.value(tid).wanted == QList<int>{0}, 5000);
+        if (how == QLatin1String("old")) be.origins.remove(tid);
+    }
+    if (how == QLatin1String("restart") || how == QLatin1String("originRestart")) {
+        env.engineDown(true);
+        env.engineUp(&be);
+        QTRY_VERIFY_WITH_TIMEOUT(!env.engine->transfer(id).id.isEmpty() && be.active.contains(tid), 10000);
+        QTest::qWait(500);
+    }
+    const QByteArray before = readFile(path);
+    DownloadDiskInfo di;   // as the question looks (off the window thread)
+    bool looked = false;
+    env.engine->diskInfoLater({id}, env.engine.get(), [&](const QList<DownloadDiskInfo> &l) { di = l.value(0); looked = true; });
+    QTRY_VERIFY_WITH_TIMEOUT(looked, 10000);
+    qInfo() << how << "to delete:" << di.paths << "kept:" << di.kept << di.keptWhy;
+    QSignalSpy deleted(env.engine.get(), &TransferService::downloadFilesDeleted);
+    if (how.startsWith(QLatin1String("later"))) {
+        const bool word = how == QLatin1String("later");
+        if (!word && underWine()) goes = false;   // (no birth time there: a file made after the click stays, a leftover of ours)
+        env.engine->removeDownload(id, FileRemoval::Delete);
+        QThread::msleep(300);   // (more than the margin for the clocks: provenOwn)
+        libtorrentWrites();   // libtorrent's last writes before the torrent has left the session
+        if (word) {   // [own2-612] counted in the backend's word as it leaves
+            TorrentBackend::FileOrigins &w = be.origins[tid];
+            w.known = true;
+            w.written = {0, 16384};
+        }
+    } else {
+        QCOMPARE(di.paths.contains(path), goes);
+        QCOMPARE(di.kept.contains(path), !goes);
+        if (!goes) QVERIFY2(di.keptWhy.contains(QStringLiteral("cannot tell")), qPrintable(di.keptWhy));
+        env.engine->removeDownload(id, FileRemoval::Delete);
+    }
+    QTRY_COMPARE_WITH_TIMEOUT(deleted.count(), 1, 15000);
+    QVERIFY2(QFileInfo::exists(path) != goes, goes ? "the download's file stayed" : "the user's file was deleted");
+    if (!goes && !how.startsWith(QLatin1String("later"))) QCOMPARE(readFile(path), before);
+    QVERIFY(!QFileInfo::exists(other));
+}
+
+// [own2-612] a delete of a torrent of 10,000 files: what the window thread spends (the question's look, the click) and
+// how long until the outcome, when every file holds pieces, when every file was begun by libtorrent and no piece is
+// complete, and when every file is there and nothing proves it the download's (each looked at once more: its identity)
+void TstEngineRemove::manyFilesDeleteTime_data()
+{
+    QTest::addColumn<QString>("how");
+    QTest::newRow("pieces in every file") << QStringLiteral("pieces");
+    QTest::newRow("every file begun, no piece") << QStringLiteral("begun");
+    QTest::newRow("every file there, nothing proven") << QStringLiteral("unproven");
+    QTest::newRow("every file made by libtorrent, nothing written (zeros)") << QStringLiteral("zeros");
+}
+
+void TstEngineRemove::manyFilesDeleteTime()
+{
+    QFETCH(QString, how);
+    constexpr int kFiles = 10000;
+    Env env(QStringLiteral("rm-many-") + how);
+    FakeTorrentBackend be;
+    QList<QPair<QString, QByteArray>> files;
+    const QByteArray all = randomBytes(kFiles * 1024, 260);
+    for (int i = 0; i < kFiles; ++i)
+        files << qMakePair(QStringLiteral("Part %1/Clip %2.bin").arg(i / 500, 2, 10, QLatin1Char('0')).arg(i, 5, 10, QLatin1Char('0')), all.mid(i * 1024, 1024));
+    const QString tid = be.makeTorrent(QStringLiteral("Sample Collection"), files, 1024 * 1024);
+    be.known[tid].peers = 1;
+    be.known[tid].peerPiecesPerTick = how == QLatin1String("pieces") ? 20 : 0;
+    env.engineUp(&be);
+    const QString in = env.engine->incomingDir();
+    const QString id = env.engine->downloadUri(magnetFor(tid, QStringLiteral("Sample Collection")));
+    QTRY_VERIFY_WITH_TIMEOUT(be.active.value(tid).metadata, 10000);
+    QTest::qWait(500);
+    const QString top = in + QStringLiteral("/Sample Collection/");
+    if (how == QLatin1String("pieces")) {
+        QTRY_VERIFY_WITH_TIMEOUT(be.snapshot(tid).finished, 60000);
+    } else {
+        TorrentBackend::FileOrigins &fo = be.origins[tid];
+        fo.known = true;
+        for (int i = 0; i < kFiles; ++i) {
+            if (how == QLatin1String("zeros")) {   // read when the files are deleted: only zeros, so they go
+                QDir().mkpath(QFileInfo(top + files.at(i).first).absolutePath());
+                QFile z(top + files.at(i).first);
+                QVERIFY(z.open(QIODevice::WriteOnly) && z.resize(1024));
+            } else {
+                writeFile(top + files.at(i).first, files.at(i).second.left(100));
+            }
+            fo.written << (how == QLatin1String("begun") ? 100 : 0);
+        }
+    }
+    QElapsedTimer t;
+    t.start();
+    const DownloadDiskInfo di = env.engine->diskInfo(id);
+    const qint64 lookMs = t.elapsed();
+    const bool goes = how != QLatin1String("unproven");
+    const bool read = how == QLatin1String("zeros");   // (this look reads no file: the question's look and the delete do)
+    QCOMPARE(int(di.paths.size()), goes && !read ? kFiles : 0);
+    QCOMPARE(int(di.kept.size()), goes && !read ? 0 : kFiles);
+    if (!goes) {   // the look of the click alone (engine::listDisk on the window thread), with and without the proofs
+        engine::DiskPlan pl;
+        pl.kind = engine::DiskPlan::Kind::Torrent;
+        pl.save = in;
+        pl.ownKnown = true;
+        for (const auto &f : std::as_const(files)) pl.files << QStringLiteral("Sample Collection/") + f.first;
+        const auto lookMs = [&](engine::ListMode mode) {
+            QElapsedTimer m;
+            m.start();
+            const DownloadDiskInfo x = engine::listDisk(pl, nullptr, mode);
+            return qMakePair(m.elapsed(), int(x.kept.size()));
+        };
+        const auto before = lookMs(engine::ListMode::KeptOnly), beforeFull = lookMs(engine::ListMode::Full);
+        pl.takenMs = QDateTime::currentMSecsSinceEpoch();
+        for (const QString &rel : std::as_const(pl.files)) pl.unproven.insert(rel, QVariantMap{{QStringLiteral("after"), true}});
+        const auto now = lookMs(engine::ListMode::KeptOnly), nowFull = lookMs(engine::ListMode::Full);
+        qInfo("listDisk of 10,000 files: at the click %lld ms (%d kept) without proofs, %lld ms (%d kept) with them; the "
+              "full look %lld ms, %lld ms", before.first, before.second, now.first, now.second, beforeFull.first, nowFull.first);
+        QCOMPARE(now.second, kFiles);
+        // [own2-612] the backend's word as the torrent left, on the window thread (torrentGone): nothing written (each
+        // file's proofs edited) and every file written (each taken out of the unproven ones)
+        int k = 0;
+        for (const QString &rel : std::as_const(pl.files))
+            pl.unproven.insert(rel, QVariantMap{{QStringLiteral("after"), true}, {QStringLiteral("index"), k++}, {QStringLiteral("zeros"), 1024}});
+        const auto wordMs = [&](qint64 each) {
+            engine::DiskPlan x = pl;
+            const QList<qint64> written(kFiles, each);
+            QElapsedTimer m;
+            m.start();
+            engine::applyLeftWord(x, written, {}, x.save);
+            return qMakePair(m.elapsed(), int(x.unproven.size()));
+        };
+        const auto none = wordMs(0), all = wordMs(1024);
+        qInfo("the word as the torrent left, 10,000 files: nothing written %lld ms (%d unproven), all written %lld ms (%d)",
+              none.first, none.second, all.first, all.second);
+        QCOMPARE(none.second, kFiles);
+        QCOMPARE(all.second, 0);
+    }
+    QSignalSpy deleted(env.engine.get(), &TransferService::downloadFilesDeleted);
+    t.restart();
+    env.engine->removeDownload(id, FileRemoval::Delete);
+    const qint64 clickMs = t.elapsed();
+    QTRY_COMPARE_WITH_TIMEOUT(deleted.count(), 1, 120000);
+    const qint64 doneMs = t.elapsed();
+    int left = 0;
+    for (QDirIterator it(in, QDir::Files, QDirIterator::Subdirectories); it.hasNext(); it.next()) ++left;
+    qInfo("%s: %d files: the look (diskInfo) %lld ms, the click (removeDownload) %lld ms, the outcome after %lld ms, %d files left",
+          qPrintable(how), kFiles, lookMs, clickMs, doneMs, left);
+    QCOMPARE(left, goes ? 0 : kFiles);
+}
+
+namespace {
+// a backend whose torrent leaves the session only when released (libtorrent busy, a slow disk, a stuck tracker)
+struct HeldBackend : FakeTorrentBackend {
+    bool hold = false;
+    QStringList held;
+    void removeTorrent(const QString &id, bool deleteFiles) override
+    {
+        if (hold) {
+            held << id;
+            return;
+        }
+        FakeTorrentBackend::removeTorrent(id, deleteFiles);
+    }
+    void release()
+    {
+        hold = false;
+        for (const QString &id : std::exchange(held, {})) FakeTorrentBackend::removeTorrent(id, false);
+    }
+};
+void backdate(const QString &path)   // a copy that keeps its old modification time (cp -p)
+{
+    QFile f(path);
+    if (f.open(QIODevice::ReadWrite)) f.setFileTime(QDateTime::currentDateTime().addDays(-30), QFileDevice::FileModificationTime);
+}
+bool writeZeros(const QString &path, qint64 size)   // real zeros, not sparse
+{
+    QDir().mkpath(QFileInfo(path).absolutePath());
+    QFile f(path);
+    if (!f.open(QIODevice::WriteOnly)) return false;
+    const QByteArray z(1 << 20, '\0');
+    for (qint64 left = size; left > 0; left -= z.size())
+        if (f.write(z.constData(), qMin<qint64>(left, z.size())) <= 0) return false;
+    return f.flush();
+}
+} // namespace
+
+// [own2-612] the second review (rows taken over from it): each row ends with a file at the place of file 1 of the torrent
+// ("Sample Show 04.mkv") and a "Remove and delete"; `stays`: the file is there afterwards as it was
+void TstEngineRemove::fileAtTorrentPathWhenDeleted_data()
+{
+    QTest::addColumn<QString>("how");
+    QTest::addColumn<bool>("stays");
+    QTest::newRow("the user's, a block of it only asked of a peer") << QStringLiteral("requested") << true;
+    QTest::newRow("the user's, put there before the click") << QStringLiteral("beforeClick") << true;
+    QTest::newRow("the user's, copied in during a quit (old time)") << QStringLiteral("quit") << true;
+    // the clock of the next start behind the one of the session that asked (a dual boot's clock in local time, a dead
+    // clock battery, a correction backwards): its "at" and bornBy ahead of now. Over 60 s it is dropped, nothing deleted
+    // (resumeProblem); up to 60 s it is carried out without a birth-time proof
+    QTest::newRow("the user's, copied in during a quit, the clock 50 s back") << QStringLiteral("quitBack50") << true;
+    QTest::newRow("the user's, copied in during a quit, the clock 1 h back") << QStringLiteral("quitBack1h") << true;
+    QTest::newRow("the user's, copied in during a quit, the clock 1 h back, no bornBy (6.11)") << QStringLiteral("quitBack1h611") << true;
+    QTest::newRow("the user's, put there while the torrent leaves") << QStringLiteral("leaving") << true;
+    QTest::newRow("the user's, copied in after the 10 s fallback (old time)") << QStringLiteral("late") << true;
+    QTest::newRow("the user's, zeros, smaller than the torrent's file") << QStringLiteral("zeros") << true;
+    // ours (made by libtorrent before the click, only zeros then), a block written while the torrent leaves: no origin
+    // (none is noted before its first block), born before the click, not zeros; the backend's word as the torrent left
+    // counts the block (TorrentBackend::leftWord): it goes
+    QTest::newRow("ours, a block written while the torrent leaves") << QStringLiteral("oursLeaving") << false;
+    // [own2-612] the word is of a torrent with the same id in another folder: not used (the old rule: it stays)
+    QTest::newRow("ours, a block written while it leaves, the word of another folder") << QStringLiteral("oursLeavingElsewhere") << true;
+    // the user's, there before the click, written to while the torrent leaves (under wine the birth time is the last
+    // change: it looked born after the click)
+    QTest::newRow("the user's, there before, written while the torrent leaves") << QStringLiteral("usersLeaving") << true;
+    // the user's, there before the click at a wanted place libtorrent had not written, and libtorrent writes a block into
+    // it while the torrent leaves: it goes, as one libtorrent had written into before the click goes (what is in it is
+    // both now; the word cannot tell whose file it was)
+    QTest::newRow("the user's, libtorrent writes a block into it while the torrent leaves") << QStringLiteral("usersWritten") << false;
+}
+
+void TstEngineRemove::fileAtTorrentPathWhenDeleted()
+{
+    QFETCH(QString, how);
+    QFETCH(bool, stays);
+    Env env(QStringLiteral("rm-at-") + how);
+    HeldBackend be;
+    const QByteArray a = randomBytes(3 * 1000 * 1000 + 12345, 262), b = randomBytes(1000 * 1000 + 777, 263);
+    const QString tid = be.makeTorrent(QStringLiteral("Sample Show"),
+                                       {{QStringLiteral("Sample Show 03.mkv"), a}, {QStringLiteral("Sample Show 04.mkv"), b}}, 128 * 1024);
+    be.known[tid].peers = 1;
+    const bool quit = how.startsWith(QLatin1String("quit"));
+    const bool live = quit || how == QLatin1String("leaving") || how == QLatin1String("late")
+                      || how.startsWith(QLatin1String("oursLeaving")) || how == QLatin1String("usersLeaving") || how == QLatin1String("usersWritten");
+    be.known[tid].peerPiecesPerTick = live ? 1 : 0;
+    env.engineUp(&be);
+    const QString in = env.engine->incomingDir();
+    const QString path = in + QStringLiteral("/Sample Show/Sample Show 04.mkv");
+    if (how == QLatin1String("oursLeavingElsewhere")) be.wordFolder = env.root + QStringLiteral("/elsewhere");
+    QByteArray users = QByteArray("the user's own recording, not the torrent's ") + randomBytes(5000, 264);
+    const QString id = env.engine->downloadUri(magnetFor(tid, QStringLiteral("Sample Show")));
+    QTRY_VERIFY_WITH_TIMEOUT(be.active.value(tid).metadata, 10000);
+    QTest::qWait(300);
+    QVERIFY(!QFileInfo::exists(path));
+    TorrentBackend::FileOrigins &fo = be.origins[tid];
+    fo.known = true;
+    fo.written = {0, 0};
+    if (how == QLatin1String("requested")) {
+        writeFile(path, users);
+        // (what Worker::fileOrigins counted before: a block of file 1 asked of a peer, none received; now 0)
+    } else if (how == QLatin1String("zeros")) {
+        users = QByteArray(4096, '\0');
+        writeFile(path, users);
+    } else if (how == QLatin1String("beforeClick")) {
+        writeFile(path, users);
+    } else if (live) {   // file 0 begun: the folder is there
+        QTRY_VERIFY_WITH_TIMEOUT(env.info(id).done > 0, 10000);
+        be.known[tid].peerPiecesPerTick = 0;
+        be.active[tid].peerPiecesPerTick = 0;
+        if (how.startsWith(QLatin1String("oursLeaving"))) {   // libtorrent's file, at its full size, nothing written yet
+            QFile f(path);
+            QVERIFY(f.open(QIODevice::WriteOnly) && f.resize(b.size()));
+        }
+        if (how == QLatin1String("usersLeaving") || how == QLatin1String("usersWritten")) writeFile(path, users);
+        QTest::qWait(300);
+    }
+    QSignalSpy deleted(env.engine.get(), &TransferService::downloadFilesDeleted);
+    if (how == QLatin1String("leaving") || how.startsWith(QLatin1String("oursLeaving")) || how == QLatin1String("usersLeaving")
+        || how == QLatin1String("usersWritten")) {
+        be.hold = true;
+        env.engine->removeDownload(id, FileRemoval::Delete);
+        QTest::qWait(1000);
+        if (how == QLatin1String("leaving")) {
+            writeFile(path, users);   // the user's file comes while the torrent is still leaving
+        } else if (how == QLatin1String("usersLeaving")) {
+            QFile f(path);   // the user's program writes to it
+            QVERIFY(f.open(QIODevice::Append) && f.write(" and more") == 9);
+            f.close();
+            users = readFile(path);
+        } else {
+            QFile f(path);   // libtorrent's last block, before the torrent has left
+            const qint64 at = how == QLatin1String("usersWritten") ? 0 : 5 * 128 * 1024;
+            QVERIFY(f.open(QIODevice::ReadWrite) && f.seek(at) && f.write(b.mid(int(at), 16384)) == 16384);
+            f.close();
+            users = readFile(path);
+            be.origins[tid].written = {be.origins[tid].written.value(0), 16384};   // [own2-612] in the word as it leaves
+        }
+        QTest::qWait(1000);
+        be.release();
+    } else if (how == QLatin1String("late")) {
+        be.hold = true;
+        env.engine->removeDownload(id, FileRemoval::Delete);
+        QTest::qWait(12000);   // the fallback (10 s) had its first look: nothing of file 1 there then
+        writeFile(path, users);
+        backdate(path);
+        QTest::qWait(1000);
+        be.release();
+        QTest::qWait(3000);
+    } else if (quit) {
+        be.hold = true;
+        env.engine->removeDownload(id, FileRemoval::Delete);
+        QTest::qWait(300);
+        env.engineDown(true);
+        if (how != QLatin1String("quit")) {   // the next start's clock behind: the same as the times written ahead of it
+            const qint64 shift = how == QLatin1String("quitBack50") ? 50000 : 3600000;
+            const QString pj = env.root + QStringLiteral("/pending-deletes.json");
+            QVariantMap top = QJsonDocument::fromJson(readFile(pj)).toVariant().toMap();
+            QVariantList l = top.value(QStringLiteral("deletes")).toList();
+            QVERIFY(!l.isEmpty());
+            for (QVariant &v : l) {
+                QVariantMap m = v.toMap();
+                m.insert(QStringLiteral("at"), m.value(QStringLiteral("at")).toLongLong() + shift);
+                if (how == QLatin1String("quitBack1h611")) m.remove(QStringLiteral("bornBy"));
+                else if (m.contains(QStringLiteral("bornBy"))) m.insert(QStringLiteral("bornBy"), m.value(QStringLiteral("bornBy")).toLongLong() + shift);
+                v = m;
+            }
+            top.insert(QStringLiteral("deletes"), l);
+            writeFile(pj, QJsonDocument::fromVariant(top).toJson(QJsonDocument::Compact));
+            QTest::qWait(1500);   // the copy below is born well after the click
+        }
+        writeFile(path, users);   // while OctoMX is closed: copied in, its time kept
+        backdate(path);
+        QTest::qWait(1500);
+        be.hold = false;
+        env.engineUp(&be);
+    } else {
+        DownloadDiskInfo di;
+        bool looked = false;
+        env.engine->diskInfoLater({id}, env.engine.get(), [&](const QList<DownloadDiskInfo> &l) { di = l.value(0); looked = true; });
+        QTRY_VERIFY_WITH_TIMEOUT(looked, 10000);
+        qInfo() << how << "the question: to delete" << di.paths << "kept" << di.kept << di.keptWhy;
+        QCOMPARE(di.kept.contains(path), stays);
+        env.engine->removeDownload(id, FileRemoval::Delete);
+    }
+    if (how.startsWith(QLatin1String("quitBack1h")))   // (over 60 s: the delete is dropped at the start, nothing deleted)
+        QTest::qWait(3000);
+    else if (quit)   // (the spy listened to the engine before the quit: the delete's end is its file)
+        QVERIFY(QTest::qWaitFor([&] { return !QFileInfo::exists(env.root + QStringLiteral("/pending-deletes.json")); }, 20000));
+    else
+        QVERIFY(QTest::qWaitFor([&] { return deleted.count() > 0; }, 20000));
+    QTest::qWait(500);
+    const bool there = QFileInfo::exists(path) && readFile(path) == users;
+    qInfo() << how << "after the delete: deleted signals" << deleted.count() << "file 1 there as it was:" << there << listing(in);
+    QVERIFY2(there == stays, stays ? "the file was deleted" : "the file stayed");
+}
+
+// [own2-612] pending-deletes.json says "v" 3 when a plan has a file only a proof may take (DiskPlan::unproven): 6.11 reads
+// "v" above 2 as a newer version's and carries out none of it (resumeNewerVersion), so it cannot take that file by its own
+// rules. Without such files "v" 2, as 6.11 wrote it. This version carries out both
+void TstEngineRemove::journalVersion_data()
+{
+    QTest::addColumn<bool>("allBegun");
+    QTest::newRow("a file not begun (unproven)") << false;
+    QTest::newRow("every file begun") << true;
+}
+
+void TstEngineRemove::journalVersion()
+{
+    QFETCH(bool, allBegun);
+    Env env(QStringLiteral("rm-journal-v") + QString::number(int(allBegun)));
+    HeldBackend be;
+    const QByteArray a = randomBytes(3 * 1000 * 1000 + 12345, 265), b = randomBytes(1000 * 1000 + 777, 266);
+    const QString tid = be.makeTorrent(QStringLiteral("Sample Show"),
+                                       {{QStringLiteral("Sample Show 03.mkv"), a}, {QStringLiteral("Sample Show 04.mkv"), b}}, 128 * 1024);
+    be.known[tid].peers = 1;
+    be.known[tid].peerPiecesPerTick = 2;
+    env.engineUp(&be);
+    const QString in = env.engine->incomingDir();
+    const QString id = env.engine->downloadUri(magnetFor(tid, QStringLiteral("Sample Show")));
+    QTRY_VERIFY_WITH_TIMEOUT(be.active.value(tid).metadata, 10000);
+    const int file = allBegun ? 1 : 0;
+    QTRY_VERIFY_WITH_TIMEOUT(be.snapshot(tid).files.value(file).done > 0, 20000);
+    be.known[tid].peerPiecesPerTick = 0;
+    be.active[tid].peerPiecesPerTick = 0;
+    QTest::qWait(500);
+    const TorrentSnapshot sn = be.snapshot(tid);
+    QVERIFY(sn.files.size() == 2 && sn.files.at(0).done > 0 && (sn.files.at(1).done > 0) == allBegun && !sn.finished);
+    be.hold = true;
+    env.engine->removeDownload(id, FileRemoval::Delete);
+    QTest::qWait(300);
+    env.engineDown(true);
+    const QString pj = env.root + QStringLiteral("/pending-deletes.json");
+    const QVariantMap top = QJsonDocument::fromJson(readFile(pj)).toVariant().toMap();
+    const QVariantList l = top.value(QStringLiteral("deletes")).toList();
+    QCOMPARE(l.size(), 1);
+    const QVariantMap plan = l.first().toMap().value(QStringLiteral("plan")).toMap();
+    qInfo() << "written as \"v\"" << top.value(QStringLiteral("v")).toInt() << "unproven:" << plan.value(QStringLiteral("unproven"));
+    QCOMPARE(plan.value(QStringLiteral("unproven")).toMap().isEmpty(), allBegun);
+    QCOMPARE(top.value(QStringLiteral("v")).toInt(), allBegun ? 2 : 3);
+    be.hold = false;
+    env.engineUp(&be);   // this version: carried out either way
+    QVERIFY(QTest::qWaitFor([&] { return !QFileInfo::exists(pj); }, 20000));
+    QTest::qWait(500);
+    QVERIFY2(!QFileInfo::exists(in + QStringLiteral("/Sample Show")), qPrintable(listing(in).join(QLatin1Char(' '))));
+}
+
+// [own2-612] the look at a file of zeros stops with the Disposer (a quit): at most a MiB later, and the file is not
+// proven. MX_TEST_SLOW_ZERO_READ_MS makes each MiB slow (a slow disk). MX_TEST_BIGZERO=<file of only zeros> (made with
+// dd oflag=direct, or its cache dropped with dd iflag=nocache count=0, so it is read from the disk) measures a real one
+void TstEngineRemove::zerosLookEndsWithQuit()
+{
+    QString big = qEnvironmentVariable("MX_TEST_BIGZERO");
+    const bool measure = !big.isEmpty();
+    if (!measure) {
+        big = testRoot() + QStringLiteral("/rm-zeros-quit/Sample Show 04.mkv");
+        QVERIFY(writeZeros(big, 64 << 20));
+        qputenv("MX_TEST_SLOW_ZERO_READ_MS", "50");   // 3.2 s for all of it
+    }
+    const qint64 size = QFileInfo(big).size();
+    engine::DiskPlan pl;
+    pl.kind = engine::DiskPlan::Kind::Torrent;
+    pl.save = QFileInfo(big).absolutePath();
+    pl.ownKnown = true;
+    pl.files << QFileInfo(big).fileName();
+    pl.done << 0;
+    pl.unproven.insert(QFileInfo(big).fileName(), QVariantMap{{QStringLiteral("zeros"), size}, {QStringLiteral("after"), true}});
+    pl.takenMs = QDateTime::currentMSecsSinceEpoch();
+    if (measure && qEnvironmentVariableIsSet("MX_TEST_BIGZERO_FULL")) {   // the whole look, not stopped
+        QElapsedTimer f;
+        f.start();
+        const DownloadDiskInfo di = engine::listDisk(pl, nullptr, engine::ListMode::Dispose);
+        qInfo("the whole look at a file of %lld bytes of zeros: %lld ms, goes %d", size, f.elapsed(), int(di.paths.size()));
+        return;
+    }
+    QElapsedTimer t;
+    t.start();
+    qint64 endMs = 0;
+    engine::DisposeDone got;
+    bool came = false;
+    {
+        QObject ctx;
+        auto disp = std::make_unique<engine::Disposer>();
+        engine::DisposeJob job;
+        job.id = QStringLiteral("zeros");
+        job.planned = true;
+        job.listOnly = true;
+        job.plan = pl;
+        disp->submit(job, &ctx, [&](const engine::DisposeJob &, const engine::DisposeDone &d) { got = d; came = true; });
+        QTest::qWait(300);
+        QElapsedTimer e;
+        e.start();
+        disp.reset();   // what the engine's end does
+        endMs = e.elapsed();
+        QCoreApplication::sendPostedEvents(&ctx);
+    }
+    qunsetenv("MX_TEST_SLOW_ZERO_READ_MS");
+    qInfo("a file of %lld bytes of zeros: ~Disposer (what a quit waits for) took %lld ms, all %lld ms; stopped %d, goes %d",
+          size, endMs, t.elapsed(), int(got.stopped), int(got.paths.size()));
+    QVERIFY2(endMs < 1000, "the quit waited for the look at the file");
+    QVERIFY(came);
+    QVERIFY(got.stopped);
+    QVERIFY(got.paths.isEmpty());
+    QVERIFY(QFileInfo::exists(big));
+}
+
+// [own2-612] a delete whose look at a file of zeros is cut by a quit is taken up at the next start: nothing deleted at the
+// quit, nothing forgotten, the file goes then
+void TstEngineRemove::zerosDeleteTakenUpAfterQuit()
+{
+    Env env(QStringLiteral("rm-zeros-again"));
+    FakeTorrentBackend be;
+    const QByteArray a = randomBytes(1000 * 1000 + 12345, 265), b = randomBytes(8 * 1024 * 1024, 266);
+    const QString tid = be.makeTorrent(QStringLiteral("Sample Show"),
+                                       {{QStringLiteral("Sample Show 03.mkv"), a}, {QStringLiteral("Sample Show 04.mkv"), b}}, 128 * 1024);
+    be.known[tid].peers = 1;
+    be.known[tid].peerPiecesPerTick = 0;
+    env.engineUp(&be);
+    const QString in = env.engine->incomingDir();
+    const QString path = in + QStringLiteral("/Sample Show/Sample Show 04.mkv");
+    const QString id = env.engine->downloadUri(magnetFor(tid, QStringLiteral("Sample Show")));
+    QTRY_VERIFY_WITH_TIMEOUT(be.active.value(tid).metadata, 10000);
+    QTest::qWait(300);
+    QVERIFY(writeZeros(path, b.size()));   // libtorrent's file, nothing written yet
+    TorrentBackend::FileOrigins &fo = be.origins[tid];
+    fo.known = true;
+    fo.written = {0, 0};
+    qputenv("MX_TEST_SLOW_ZERO_READ_MS", "300");   // 2.4 s for the file
+    QSignalSpy deleted(env.engine.get(), &TransferService::downloadFilesDeleted);
+    env.engine->removeDownload(id, FileRemoval::Delete);
+    QTest::qWait(700);   // the torrent has left, the look reads the file
+    QElapsedTimer t;
+    t.start();
+    env.engineDown(true);
+    const qint64 downMs = t.elapsed();
+    qunsetenv("MX_TEST_SLOW_ZERO_READ_MS");
+    const QByteArray journal = readFile(env.root + QStringLiteral("/pending-deletes.json"));
+    qInfo("the quit took %lld ms; the file there: %d; pending-deletes.json names the download: %d", downMs,
+          int(QFileInfo::exists(path)), int(journal.contains(id.toUtf8())));
+    QVERIFY2(downMs < 1500, "the quit waited for the look at the file");
+    QVERIFY(QFileInfo::exists(path));
+    QVERIFY2(journal.contains(id.toUtf8()), "the delete was forgotten");
+    env.engineUp(&be);
+    QTRY_VERIFY_WITH_TIMEOUT(!QFileInfo::exists(path), 20000);
+    QTRY_VERIFY_WITH_TIMEOUT(!QFileInfo::exists(env.root + QStringLiteral("/pending-deletes.json"))
+                             || !readFile(env.root + QStringLiteral("/pending-deletes.json")).contains(id.toUtf8()), 10000);
 }
 
 QTEST_GUILESS_MAIN(TstEngineRemove)

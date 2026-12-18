@@ -668,6 +668,7 @@ QList<SettingDef> buildSchema()
     B.b(library::HashPaused, false, "Pause hashing of shared files");
     B.b(library::HashGiveWay, true, "Hash slower while downloads run or are checked");
     B.i(library::HashLimit, 0, 0, 10000, "Hashing speed limit (MB/s, 0 = none)");
+    B.b(library::HashByDisk, false, "Hash slower while other programs use the disk (test)");   // [hash-612c]
     B.b(library::WatchFolders, true, "Watch shared folders for changes");
     B.b(library::ShareHidden, false, "Share hidden files");
     B.sl(library::ExcludePatterns, L({"*.part", "*.tmp", "*.!ut", "*.crdownload", "desktop.ini",
@@ -863,6 +864,10 @@ QList<SettingDef> buildSchema()
     B.s(updates::Url, QStringLiteral("https://api.github.com/repos/robtacconelli/OctoMX/releases/latest"), "Update check address");
     B.hide();
     B.s(updates::LastCheck, QString(), "Last automatic update check");
+    B.hide();
+    B.s(updates::NextTry, QString(), "No automatic update check before");   // [next-small]
+    B.hide();
+    B.i(updates::Failures, 0, 0, 1000000, "Automatic update checks that failed in a row");   // [next-small]
     B.hide();
     B.s(updates::SkipVersion, QString(), "Version the user chose to skip");
     B.hide();

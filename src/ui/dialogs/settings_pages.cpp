@@ -647,12 +647,12 @@ void buildOtherNetworkPages(SettingsDialog *d)
         f.text(QObject::tr("OctoMX over I2P is chat only. \"Only over I2P\" is another identity: others see a new user. You are not on their Hotlists. Each identity has rooms "
                            "of its own: its favourites and the rooms open when you quit are joined again only by it. Going back gives you the old one. There are rooms and private messages, "
                            "no searches, no shared files, no downloads, no browsing. The change waits 15 to 60 minutes, since the moment one user leaves "
-                           "and another comes could tell that both are you; what you say and when you are there can still tell it."), 7);
+                           "and another comes could tell that both are you; what you say and when you are there can still tell it."), 10);   // [small-612] 10 lines in English
         f.editRow(i2p::HiddenName, QObject::tr("Name there"), 90);
         f.check(i2p::OverlayTrackers);
         f.text(QObject::tr("On: OctoMX tells the trackers inside I2P (the I2P page) that an OctoMX user is at your I2P address, and asks them "
                            "for others. Whoever runs those trackers sees your I2P address and when you are online, not your internet address. "
-                           "Off: you meet only users whose I2P address you add on the Networks page, and those you met before."), 5);
+                           "Off: you meet only users whose I2P address you add on the Networks page, and those you met before."), 6);   // [small-612] 6 lines in English
         f.endGroup();
     }
     // ---- eD2k

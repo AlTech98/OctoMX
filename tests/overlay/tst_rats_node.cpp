@@ -2,13 +2,60 @@
 // RatsNode wrapper: start/stop cycles, port fallback, persistence of the node id, JSON / raw bytes /
 // pub-sub messaging between two nodes over 127.0.0.1, validator rejection, teardown safety.
 #include "ovl_test_support.h"
+#include "mx/net_policy.h"
 
+#include <QtNetwork/QNetworkInterface>
 #include <QtNetwork/QUdpSocket>
+
+// librats has a method called emit() (EventBus): Qt's keyword macros hidden while it is included (as in rats_node.cpp)
+#pragma push_macro("emit")
+#pragma push_macro("slots")
+#pragma push_macro("signals")
+#undef emit
+#undef slots
+#undef signals
+#include <librats/node/node.h>
+#include <librats/node/node_context.h>
+#include <librats/subsystems/pubsub.h>
+#pragma pop_macro("signals")
+#pragma pop_macro("slots")
+#pragma pop_macro("emit")
+
+#include <mutex>
 
 using namespace mx::ovl;
 using namespace ovltest;
 
 namespace {
+// [net-612] a node that sends gossip frames of its own making (made up, or broken on their way)
+struct GossipForger : librats::Subsystem {
+    librats::PeerNetwork *net = nullptr;
+    void attach(librats::NodeContext &ctx) override { net = &ctx.network; }
+    void start() override {}
+    void stop() override {}
+    // a PUBLISH frame of librats (pubsub.cpp build_publish): op 0, origin, seqno (u64), topic (u16 length), data
+    static librats::Bytes publishFrame(const librats::PeerId &origin, quint64 seqno, const std::string &topic, const QByteArray &data)
+    {
+        librats::Bytes f;
+        f.push_back(0);
+        f.insert(f.end(), origin.bytes().begin(), origin.bytes().end());
+        for (int i = 7; i >= 0; --i) f.push_back(uint8_t((seqno >> (i * 8)) & 0xFF));
+        f.push_back(uint8_t(topic.size() >> 8));
+        f.push_back(uint8_t(topic.size() & 0xFF));
+        f.insert(f.end(), topic.begin(), topic.end());
+        f.insert(f.end(), data.begin(), data.end());
+        return f;
+    }
+};
+
+librats::NodeConfig gossipConfig(bool listen)
+{
+    librats::NodeConfig c;
+    c.bind_address = "127.0.0.1";
+    c.enable_listen = listen;
+    c.protocol = "octomx-test-gossip";
+    return c;
+}
 #ifdef Q_OS_LINUX   // [win-604] used by the /proc rows only (unused elsewhere: -Wunused-function)
 // [ipv6-off] the UDP sockets of this process in one family's table of /proc/net (this network namespace): the local
 // ports of those whose inode is one of our open sockets. Linux only, certain (no guess by port alone)
@@ -31,6 +78,30 @@ QList<quint16> ownUdpPorts(bool v6)
         ports << quint16(c[1].mid(c[1].lastIndexOf(':') + 1).toUInt(nullptr, 16));
     }
     return ports;
+}
+
+// [small-612] the local addresses (as /proc/net writes them: hex, "0100007F" is 127.0.0.1) of this process's UDP
+// sockets on one port
+QStringList ownUdpAddresses(quint16 port, bool v6)
+{
+    QSet<QString> mine;
+    const QDir fd(QStringLiteral("/proc/self/fd"));
+    for (const QString &e : fd.entryList(QDir::System | QDir::NoDotAndDotDot)) {
+        const QString t = QFile::symLinkTarget(fd.filePath(e));
+        const qsizetype a = t.indexOf(QLatin1String("socket:["));
+        if (a >= 0) mine << t.mid(a + 8).chopped(1);
+    }
+    QStringList out;
+    QFile f(v6 ? QStringLiteral("/proc/net/udp6") : QStringLiteral("/proc/net/udp"));
+    if (!f.open(QIODevice::ReadOnly)) return out;
+    const QList<QByteArray> lines = f.readAll().split('\n');
+    for (int i = 1; i < lines.size(); ++i) {
+        const QList<QByteArray> c = lines[i].simplified().split(' ');
+        if (c.size() < 10 || !mine.contains(QString::fromLatin1(c[9]))) continue;
+        const qsizetype colon = c[1].lastIndexOf(':');
+        if (quint16(c[1].mid(colon + 1).toUInt(nullptr, 16)) == port) out << QString::fromLatin1(c[1].left(colon));
+    }
+    return out;
 }
 
 quint16 freeUdpPort()
@@ -58,7 +129,80 @@ class TstRatsNode : public QObject {
         c.channels = {QStringLiteral("bin")};
         return c;
     }
+    // [small-612] a row about every interface: MX_LOOPBACK_ONLY=1 (ctest) makes it the loopback, so it runs only in its
+    // own ctest entry (overlay_tst_rats_node_every_interface: MX_LOOPBACK_ONLY=0) and only where the loopback is the only
+    // network (a private network namespace), never where a node on every interface can be reached from outside
+    static const char *whyNotEveryInterface()
+    {
+        if (mx::netpolicy::loopbackOnly()) return "MX_LOOPBACK_ONLY=1 keeps a node to the loopback (the row runs in overlay_tst_rats_node_every_interface)";
+        for (const QNetworkInterface &i : QNetworkInterface::allInterfaces())
+            if ((i.flags() & QNetworkInterface::IsUp) && !(i.flags() & QNetworkInterface::IsLoopBack))
+                return "binds every interface: only where the loopback is the only network (unshare -rn)";
+        return nullptr;
+    }
 private slots:
+    // [small-612] MX_LOOPBACK_ONLY=1 (every ctest test): a node asked for every interface listens on the loopback only,
+    // asks no DHT routers on the internet, maps no port. Under wine test nodes on every interface on port 6699 were dialled
+    // by peers outside and answered the tests' searches (overlay_tst_set1_overlay: 6 results instead of 1)
+    void keepsToTheLoopback()
+    {
+#ifndef Q_OS_LINUX
+        QSKIP("reads /proc/net");
+#else
+        if (!mx::netpolicy::loopbackOnly()) QSKIP("MX_LOOPBACK_ONLY is not 1 (ctest sets it for every test)");
+        RatsNodeConfig c = localCfg(freshDir(QStringLiteral("loopback-only")));   // every interface, as the program asks
+        c.dht = true;                                                              // with librats' routers on the internet
+        RatsNode n;
+        QString err;
+        QVERIFY2(n.start(c, &err), qPrintable(err));
+        const quint16 port = n.listenPort();
+        QVERIFY(port != 0);
+        QVERIFY2(waitFor([&] { return !ownUdpAddresses(port, false).isEmpty() || !ownUdpAddresses(port, true).isEmpty(); }, 5000),
+                 "no UDP socket of the node");
+        QCOMPARE(ownUdpAddresses(port, false), QStringList{QStringLiteral("0100007F")});   // 127.0.0.1
+        QCOMPARE(ownUdpAddresses(port, true), QStringList());                            // no [::]
+        QCOMPARE(n.dhtPort(), quint16(0));                                                 // no DHT without a router here
+        n.stop();
+        QVERIFY(n.waitStopped(3000));
+#endif
+    }
+    // [net-612] librats marked a message seen (by its origin and sequence number) before it was validated: a copy that
+    // failed (broken on its way, or made up by a peer with another's sequence number) hid the good copy that came after
+    // it. Now only a valid copy is marked; a broken one is dropped and the good one is still taken
+    void brokenCopyDoesNotHideTheGoodOne()
+    {
+        librats::Node receiver(gossipConfig(true)), forger(gossipConfig(false));
+        auto *ps = receiver.add_subsystem(std::make_unique<librats::PubSub>());
+        auto *fg = forger.add_subsystem(std::make_unique<GossipForger>());
+        std::mutex mu;
+        QList<QByteArray> got;
+        ps->set_validator("t1", [](const librats::PeerId &, const std::string &, librats::ByteView d) {
+            const QByteArray b(reinterpret_cast<const char *>(d.data()), qsizetype(d.size()));
+            return b.startsWith("signed:") ? librats::ValidationResult::Accept : librats::ValidationResult::Reject;
+        });
+        ps->subscribe("t1", [&](const librats::PeerId &, const std::string &, librats::ByteView d) {
+            std::lock_guard<std::mutex> l(mu);
+            got << QByteArray(reinterpret_cast<const char *>(d.data()), qsizetype(d.size()));
+        });
+        QVERIFY(receiver.start());
+        QVERIFY(forger.start());
+        forger.connect("127.0.0.1", receiver.listen_port());
+        QVERIFY(waitFor([&] { return fg->net && !fg->net->connected_peers().empty(); }, 10000));
+        const librats::PeerId to = receiver.local_id();
+        librats::PeerId origin = forger.local_id();            // any node's: the ID is origin and sequence number
+        const auto send = [&](quint64 seq, const QByteArray &data) {
+            const librats::Bytes f = GossipForger::publishFrame(origin, seq, "t1", data);
+            return fg->net->send(to, librats::MessageType::Gossip, librats::ByteView(f.data(), f.size()));
+        };
+        QVERIFY(send(7, "broken on its way"));                // fails the validator
+        QTest::qWait(300);
+        QVERIFY(send(7, "signed: the good copy"));
+        QVERIFY(send(8, "signed: the next one"));
+        QVERIFY(waitFor([&] { std::lock_guard<std::mutex> l(mu); return got.contains("signed: the next one"); }, 10000));
+        QTest::qWait(300);
+        std::lock_guard<std::mutex> l(mu);
+        QCOMPARE(got, (QList<QByteArray>{"signed: the good copy", "signed: the next one"}));
+    }
     void initTestCase() { mx::registerMetaTypes(); }
 
     void startStopCycles()
@@ -198,6 +342,7 @@ private slots:
 #else
         QFETCH(QString, bind);
         QFETCH(bool, v6);
+        if (const char *why = bind.isEmpty() ? whyNotEveryInterface() : nullptr) QSKIP(why);
         const QList<quint16> before = ownUdpPorts(true);               // a node of a row before may still be closing
         RatsNodeConfig c = localCfg(freshDir(QStringLiteral("dht-family")));
         c.bindAddress = bind;
@@ -242,6 +387,7 @@ private slots:
         QFETCH(QString, bind);
         QFETCH(QString, remembered);
         QFETCH(bool, dials);
+        if (const char *why = bind.isEmpty() ? whyNotEveryInterface() : nullptr) QSKIP(why);
         RatsNode a;                                                    // every interface: listens on [::] and 0.0.0.0
         QVERIFY(a.start(localCfg(freshDir(QStringLiteral("fam-a")))));
         const QString db = freshDir(QStringLiteral("fam-b"));

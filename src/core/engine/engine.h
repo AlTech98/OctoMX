@@ -106,6 +106,11 @@ public:
     QString download(const DownloadRequest &req) override;
     QString downloadHit(const SearchHit &hit, const QString &saveDir = QString(), bool askFiles = false) override;
     QString downloadUri(const QString &uri, const QString &saveDir = QString()) override;
+    void setStartMode(int ifExists, bool again) override;   // [ask-612]
+    void clearStartMode() override;
+    QList<HereFile> hereFor(const DownloadRequest &req) const override;
+    QList<HereFile> hereForHit(const SearchHit &hit) const override;
+    void answerExisting(const QString &id, int answer) override;
     QList<TransferInfo> downloads() const override;
     TransferInfo transfer(const QString &id) const override;
     void pause(const QString &id) override;

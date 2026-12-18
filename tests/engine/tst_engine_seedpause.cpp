@@ -487,17 +487,30 @@ void TstEngineSeedPause::seedLimitResumes()
         if (c.be->addTorrent(QString(), readFile(s.torrentFiles.first()), env.root + QStringLiteral("/leech"), false, {}, &e) != tid) return false;
         return QTest::qWaitFor([&] { return !c.be->snapshot(tid).id.isEmpty(); }, 10000) && reported(c);
     };
+    // [small-612] `ms` counts while the seed does not seed (paused, or its row says the limit holds): that is what these
+    // rows look for. While it seeds, a new leecher on a loaded machine may take longer than that to start and connect
+    // (seen under wine with Linux suites beside it: 30 s and the leecher's torrent had not started): up to 180 s then
     auto leech = [&](int ms) {
         int tick = 0;
-        return QTest::qWaitFor([&] {
+        bool got = false;
+        QElapsedTimer refused;
+        (void)QTest::qWaitFor([&] {   // what it ended on is in `got`
             if (tick++ % 12 == 0) {
                 c.ctl->addPeer(tid, b->endpoint());
                 b->ctl->addPeer(tid, c.endpoint());
             }
             // the leecher is a new one: what it has came from this seed. On a slow machine the seed can send all that its
             // limit allows between two looks, and then nothing grows any more
-            return grows(c, tid, 250) > 0 || c.be->snapshot(tid).totalDone > 0;
-        }, ms);
+            if (grows(c, tid, 250) > 0 || c.be->snapshot(tid).totalDone > 0)
+                return got = true;
+            const bool seeds = !b->be->snapshot(tid).paused && !env.info(id).statusText.startsWith(QStringLiteral("Complete, not seeding"));
+            if (seeds)
+                refused.invalidate();
+            else if (!refused.isValid())
+                refused.start();
+            return refused.isValid() && refused.elapsed() > ms;
+        }, qMax(ms, 180000));
+        return got;
     };
     const auto sent = [&] { return b->be->snapshot(tid).uploadedBytes; };
     auto sides = [&] {

@@ -100,6 +100,7 @@ enum class PublishReason : quint16 {
     Ed3kNotReachable,       // the source record is withheld: not reachable and no relay (listed by name only)
     Ed3kFirstStores,        // Waiting: the first stores after a start are spread over 4 hours (due = when)
     Ed3kStoreQueue,         // Waiting: its source record is stored (again) at `due`
+    Ed3kStoreFailed,        // [net-612] Waiting: the last try to store its source record failed; tried again at `due`
 };
 
 // What other users did with this file on this network. -1 / an invalid time: the plugin does not count it (yet).

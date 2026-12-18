@@ -357,6 +357,7 @@ struct FakeTorrent {
     QList<TransferSource> channels;      // [engine-4] TorrentSnapshot::channels (DHT, trackers ...)
     QBitArray downloading;               // [ui-i] the pieces the simulated peers send in the next step
     int checksDone = 0;                  // [ver-1] rechecks that ended (TorrentSnapshot::checksDone)
+    qint64 dropSerial = 0;               // [drop-612] TorrentSnapshot::dropSerial: the answers given to dropFiles()
     int numPieces() const { return int((payload.size() + pieceLength - 1) / pieceLength); }
 };
 
@@ -455,6 +456,7 @@ public:
     void removeTorrent(const QString &id, bool deleteFiles) override
     {
         if (!active.contains(id)) return;
+        if (wordsAsked.remove(id)) wordsLeft.insert(id, wordFolder.isEmpty() ? active.value(id).savePath : wordFolder);   // [own2-612]
         if (deleteFiles)
             for (const TorrentFile &f : active.value(id).files) QFile::remove(QDir(active.value(id).savePath).filePath(f.path));
         active.remove(id);
@@ -485,6 +487,15 @@ public:
         }
     }
     void reannounce(const QString &id) override { reannounces << id; }   // [eng-1]
+    // [drop-612] the drops the engine asked for, in order; the test answers each (answerDrop: "nothing now")
+    QList<QPair<QString, QList<int>>> drops;
+    void dropFiles(const QString &id, const QList<int> &files) override { drops << qMakePair(id, files); }
+    void answerDrop(const QString &id)
+    {
+        if (!active.contains(id)) return;
+        active[id].dropSerial = ++m_dropSerials;
+        emit events->torrentChanged(id);
+    }
     QStringList reannounces;
     // [eng-1] a torrent the swarm learns later (peers come back): its metadata arrives now
     void giveMetadata(const QString &id)
@@ -501,6 +512,28 @@ public:
         emit events->torrentMetadata(id);
     }
     QStringList torrents() const override { return active.keys(); }
+    // [own2-612] what the test says libtorrent wrote of a torrent and which files it made (none: not answered)
+    QHash<QString, FileOrigins> origins;
+    int originAsks = 0;
+    FileOrigins fileOrigins(const QString &id) override
+    {
+        ++originAsks;
+        return active.contains(id) ? origins.value(id) : FileOrigins();
+    }
+    // [own2-612] TorrentBackend::leftWord: what `origins` says when the engine hears that the torrent left (a test sets
+    // what libtorrent wrote until then)
+    // (the folder it was in, or wordFolder: a torrent of the same id in another folder)
+    QSet<QString> wordsAsked;
+    QHash<QString, QString> wordsLeft;
+    QString wordFolder;
+    void wantLeftWord(const QString &id) override { if (active.contains(id)) wordsAsked.insert(id); }
+    FileOrigins leftWord(const QString &id) override
+    {
+        if (!wordsLeft.contains(id)) return {};
+        FileOrigins w = origins.value(id);
+        w.savePath = wordsLeft.take(id);
+        return w;
+    }
     TorrentSnapshot snapshot(const QString &id) const override
     {
         TorrentSnapshot s;
@@ -513,6 +546,7 @@ public:
         s.channels = t.channels;
         s.peersTotal = t.swarmTotal;   // [eng-1]
         s.checksDone = t.checksDone;   // [ver-1]
+        s.dropSerial = t.dropSerial;   // [drop-612]
         s.uploadedBytes = t.uploaded;  // [ui-l]
         s.uploadedSession = t.uploadedSession;
         s.seededPath = t.seededPath;
@@ -622,6 +656,7 @@ public:
     }
 
 private:
+    qint64 m_dropSerials = 0;   // [drop-612]
     void step()
     {
         for (auto it = active.begin(); it != active.end(); ++it) {

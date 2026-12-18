@@ -1,0 +1,23 @@
+--- a/src/librats/subsystems/pubsub.cpp
++++ b/src/librats/subsystems/pubsub.cpp
+@@ -298,13 +298,19 @@
+ void PubSub::recv_publish(const PeerId& from, ByteView frame, const PeerId& origin, uint64_t seqno,
+                           const std::string& topic, ByteView data) {
+     const std::string id = make_id(origin, seqno);
+-    if (!mark_seen(id)) return;  // already processed → stop the loop
++    // OctoMX: marked seen once a copy is found valid, not before. A copy that fails (broken on its way, or made up by a
++    // peer with another's origin and sequence number) did hide the good one that came after it.
++    {
++        std::lock_guard<std::mutex> lock(mcache_mutex_);
++        if (seen_.count(id)) return;  // already processed → stop the loop
++    }
+ 
+     switch (validate(origin, topic, data)) {
+         case ValidationResult::Accept: break;
+         case ValidationResult::Reject:
+         case ValidationResult::Ignore: return;
+     }
++    if (!mark_seen(id)) return;  // a valid copy taken meanwhile (another thread)
+ 
+     cache_message(id, topic, frame.to_bytes());
+     deliver_local(origin, topic, data);

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "ui/exist_ask.h"   // [ask-612]
 #include "ui/pages/search_page.h"
 
 #include <QtCore/QDir>
@@ -1145,6 +1146,7 @@ void SearchTab::openBundleDialog(const SearchHit &h)
     req.sources = h.sources;
     req.wantedFiles = dlg.selectedIndexes();
     req.saveDir = m_saveDir;   // [ui-l]
+    WindowStart ws(m_core);   // [ask-612]
     if (m_core->transfers()->download(req).isEmpty())   // [qa-1] never silent
         m_main->reportDownloadProblem(h.fileName, tr("The download could not be started."));
 }
@@ -1228,6 +1230,7 @@ void SearchTab::downloadIndex(const QModelIndex &viewIndex)
         // [ui-e] file list unknown (e.g. a torrent only a web index listed, or the index names some of its files): the download starts at once,
         // its Transfers row appears now and fetches the torrent; files can be picked there later
         // (Select Files...). Owner report: waiting for the list looked like "nothing happens".
+        WindowStart ws(m_core);   // [ask-612]
         if (m_core->transfers()->downloadHit(h, m_saveDir, true).isEmpty()) {   // [ask-files]
             m_main->reportDownloadProblem(h.fileName, tr("The download could not be started."));
             return;
@@ -1242,10 +1245,25 @@ void SearchTab::downloadIndex(const QModelIndex &viewIndex)
     }
     if (h.isBundle && h.files.size() > 1) {
         openBundleDialog(h);
-    } else if (m_core->transfers()->downloadHit(h, m_saveDir, true).isEmpty()) {   // [ask-files]
-        // the core says why through TransferService::downloadNotStarted (MainWindow shows it); this
-        // covers a core that refuses silently
-        m_main->reportDownloadProblem(h.fileName, tr("The download could not be started."));
+    } else {
+        // [ask-612] a file that is here already (the library, a finished download): asked first; the start itself runs
+        // as a start of the window (a new torrent that meets files in its folder waits for the user)
+        TransferService *ts = m_core->transfers();
+        const QPersistentModelIndex row(src);
+        QPointer<SearchTab> self(this);
+        const QString dir = m_saveDir;
+        const auto run = [ts, h, dir, self, row](bool again) {
+            Q_UNUSED(again)   // the start mode says it (startChecked: WindowStart with again)
+            const QString id = ts->downloadHit(h, dir, true);   // [ask-files]
+            if (!self)
+                return id;
+            if (id.isEmpty())   // the core says why through downloadNotStarted; this covers a core that refuses silently
+                self->m_main->reportDownloadProblem(h.fileName, tr("The download could not be started."));
+            else if (row.isValid())
+                self->markDownloading(row);
+            return id;
+        };
+        startChecked(this, m_core, {CheckedStart{ts->hereForHit(h), run, h.key}});
         return;
     }
     markDownloading(src);
@@ -1260,6 +1278,7 @@ void SearchTab::startWholeBundle(const QString &why)
     const SearchHit h = m_bundlePendingHit;
     m_bundlePendingHit = SearchHit();
     emit statusChanged();
+    WindowStart ws(m_core);   // [ask-612]
     if (m_core->transfers()->downloadHit(h).isEmpty())
         m_main->reportDownloadProblem(h.fileName, tr("The download could not be started."));
     else
@@ -1328,7 +1347,10 @@ void SearchTab::manuallyResumeSelected()
         const QPersistentModelIndex row(src);
         const QString folder = dlg.folderBox()->folder();
         savefolder::startChecked(this, m_core->settings(), folder, h.size, [=] {
-            withFolder(folder, [&] { m_core->transfers()->downloadHit(h, folder, true); });   // [ask-files]
+            withFolder(folder, [&] {
+                WindowStart ws(m_core);   // [ask-612]
+                m_core->transfers()->downloadHit(h, folder, true);   // [ask-files]
+            });
             if (row.isValid())
                 markDownloading(row);
         });
@@ -1585,6 +1607,7 @@ void SearchTab::openTorrentFiles(const ParentTorrent &pt, const SearchHit &row)
         }
         req.wantedFiles = ticked;
         req.saveDir = m_saveDir;   // [ui-l]
+        WindowStart ws(m_core);   // [ask-612]
         if (m_core->transfers()->download(req).isEmpty())
             m_main->reportDownloadProblem(name, tr("The download could not be started."));
     }, s_otherFilesHook);

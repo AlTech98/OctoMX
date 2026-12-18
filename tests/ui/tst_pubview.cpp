@@ -219,7 +219,7 @@ private slots:
     void everyReasonHasWords()
     {
         const QList<PublishReason> reasons = allReasons();
-        QCOMPARE(reasons.size(), 45);   // [seed-611] bt.keptTorrent, bt.otherFileUnshared, bt.endedWithRow; [net-611] folderNetworkOff, bt.otherFileFolderOff
+        QCOMPARE(reasons.size(), 46);   // [seed-611] bt.keptTorrent, bt.otherFileUnshared, bt.endedWithRow; [net-611] folderNetworkOff, bt.otherFileFolderOff; [net-612] ed3k.storeFailed
         QHash<QString, QString> textOf;
         for (PublishReason r : reasons)
             for (PublishState s : {PublishState::Waiting, PublishState::Off, PublishState::NotPossible}) {

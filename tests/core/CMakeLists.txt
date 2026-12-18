@@ -34,6 +34,7 @@ if(TEST core_profile_sweep)
     set_tests_properties(core_profile_sweep PROPERTIES TIMEOUT 600)
 endif()
 mx_core_test(tst_hashing)          # [hash-1] background hashing: pause, limit, giving way, never twice
+mx_core_test(tst_disk_load)        # [hash-612] hashing that adapts by itself: one controller per disk, fake disk and clock
 mx_core_test(tst_search)
 mx_core_test(tst_parent_files_core)   # [parent-files] the file list of any torrent
 mx_core_test(tst_search_scale)   # [search-1] the merger with many results: the same rows as before, a cost per hit

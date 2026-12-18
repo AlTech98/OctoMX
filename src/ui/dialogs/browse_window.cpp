@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "ui/exist_ask.h"   // [ask-612]
 #include "ui/dialogs/browse_window.h"
 
 #include <QtGui/QShortcut>
@@ -366,6 +367,7 @@ void BrowseWindow::download(const QList<int> &entries)
     }
     int n = 0;
     for (int e : wanted) {
+        WindowStart ws(m_core);   // [ask-612]
         const QString id = m_core->transfers()->downloadHit(hitFor(m_user, m_model->entry(e)));
         if (!id.isEmpty())
             ++n;

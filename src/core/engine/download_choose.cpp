@@ -96,6 +96,7 @@ bool Download::takeChoice(const QList<int> &idxIn)
     markDirty(true);
     updateStatus();
     m_host->finished(this);   // → rebalance: it takes its place in the queue now (a paused one stays paused)
+    if (m_existStage == 1) lookExisting();   // [ask-612] the files chosen: are some of them in its folder already?
     return true;
 }
 

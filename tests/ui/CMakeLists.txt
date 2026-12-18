@@ -16,6 +16,14 @@ mx_ui_test(tst_format)
 mx_ui_test(tst_search_model)
 mx_ui_test(tst_transfer_model)
 mx_ui_test(tst_piece_bar)   # [ui-i] the download bar as a map of the file
+# [small-612] a screen that holds the test's window at every scale (1500 x 420 px at 300 %): Qt's offscreen screen
+# is 800 x 600, and the scales from 200 % were skipped. The file is named from the test's folder: a drive letter's
+# colon would end the platform's arguments on Windows
+file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/piece_bar_screen.json
+     "{\"synchronousWindowSystemEvents\": false, \"windowFrameMargins\": false, \"screens\": [{\"name\": \"large\", \"x\": 0, \"y\": 0, \"width\": 2000, \"height\": 1200, \"logicalDpi\": 96, \"logicalBaseDpi\": 96, \"dpr\": 1}]}\n")
+set_tests_properties(ui_tst_piece_bar PROPERTIES
+    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen:configfile=piece_bar_screen.json;LC_ALL=C.UTF-8;MX_DEMO_FROZEN=1;MX_PORT_MAPPING=0;MX_OS_ROOT=${CMAKE_BINARY_DIR}/os-root")
 mx_ui_test(tst_colors)
 mx_ui_test(tst_smoke)
 mx_ui_test(tst_perf)

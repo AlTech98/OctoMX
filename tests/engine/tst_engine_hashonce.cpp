@@ -106,6 +106,7 @@ private slots:
             DownloadRequest r;
             r.uri = torrents.at(i);
             r.saveDir = saveDir;
+            r.ifExists = int(IfExists::UseMine);   // [ask-612] the files there are taken up (a new name is the default)
             const QString id = env.engine->download(r);
             QVERIFY(!id.isEmpty());
             QVERIFY2(env.waitDone(id, 60000), qPrintable(env.info(id).statusText));

@@ -79,6 +79,9 @@ public:
     bool keepWithoutRow(const QString &id) override;
     bool takeRowBack(const QString &id) override;
     QList<int> foreignFiles(const QString &id, const QList<int> &indexes) override;   // [seed-611]
+    FileOrigins fileOrigins(const QString &id) override;   // [own2-612]
+    void wantLeftWord(const QString &id) override;   // [own2-612]
+    FileOrigins leftWord(const QString &id) override;
     bool holdsTorrent(const QString &id) const override;
     void removeLeftPartFiles(const QStringList &folders, const QStringList &infoHashes) override;
     DhtCounts dhtCounts() const override { return m_dhtCounts; }   // [iss-47] round 3
@@ -150,6 +153,10 @@ public:
     bool renameTorrentFiles(const QString &id, const QMap<int, QString> &paths, QString *error) override;   // [iss-12] bt_rename.cpp
     bool followRenamedFile(const QString &from, const QString &to) override;
     void setKnownFiles(KnownFiles knownFiles) override;   // [iss-12] bt_rename.cpp
+    void setNamesGate(NamesGate gate) override;           // [ask-612] bt_rename.cpp
+    bool hasNamesGate() const override { return true; }   // [ask-612]
+    bool namesWait(const QString &id) const override;
+    bool decideNames(const QString &id, const QMap<int, QString> &names) override;
     void injectPiece(const QString &id, int piece, const QByteArray &data) override;
     bool seedLocalFile(const QString &path, QString *error) override { return startSeed(path, error, false); }
     QObject *torrentEvents() override { return m_events; }
@@ -163,7 +170,7 @@ public:
     // WorkerSink (called on the main thread)
     void wTorrentAdded(const TorrentSnapshot &snap, const QString &seededPath) override;
     void wTorrentMetadata(const QString &id, const QByteArray &pieceHashes, const TorrentSnapshot &snap,
-                          const std::shared_ptr<const lt::torrent_info> &ti, bool decide = false) override;
+                          const std::shared_ptr<const lt::torrent_info> &ti, bool decide = false, bool engine = false) override;
     void wNamesDecided(const QString &id, const TorrentSnapshot &snap, const QString &text) override;   // [iss-12]
     void wLibraryBatch(const QList<RestoredSeed> &seeds, const QList<QPair<QString, QString>> &notRestored) override;   // [iss-9]
     void wRenamed(const QString &id, bool ok, const QString &error, const TorrentSnapshot &snap) override;   // [iss-12]
@@ -196,6 +203,7 @@ public:
     void wFlushed(const QString &id) override;
     void wTorrentFinished(const TorrentSnapshot &snap) override;
     void wTorrentRemoved(const QString &id) override;
+    void wLeftWord(const QString &id, const FileOrigins &word) override { m_leftWords.insert(id, word); }   // [own2-612]
     void wTorrentError(const QString &id, const QString &text) override;
     void wStorageMoved(const QString &id, const QString &path, bool ok, const QString &error) override;
     void wTrackers(const QString &id, const TorrentTrackers &trackers) override;   // [trk-1]
@@ -315,6 +323,24 @@ private:
     BtPlugin *openSide() const;   // the plugin of the open session (this one, or the parent of the hidden side)
     void overlayNames(TorrentSnapshot &s) const;   // the decided names until the worker has them (m_namesOverlay)
     KnownFiles m_knownFiles;   // on the open side
+    // [ask-612] the engine holds the decision of a torrent's names (TorrentBackend::setNamesGate): on the open side; per
+    // side the torrents it holds (true: the session asked for the names already, false: not yet) and the names the
+    // engine gave before the session asked
+    NamesGate m_namesGate;
+    QHash<QString, bool> m_namesGated;
+    QHash<QString, QMap<int, QString>> m_namesGiven;
+    // the gate's answer (1 held, 0 no download holds it, -1 the engine does not know yet, or there is no gate); fromUrl: the
+    // address a fetched .torrent came from, while it is added
+    int gateAnswer(const QString &id, const QString &fromUrl = QString()) const;
+    void decideGiven(const QString &id, const QMap<int, QString> &given);   // the session asked: the names now
+    // a torrent whose names wait while no download holds them (the gate answers 0 for kOrphanMs): decided here, after a
+    // look at its folder off the main thread (a file of its names there gets a free name beside it)
+    QTimer m_orphanTimer;
+    QHash<QString, qint64> m_orphanSince;   // id -> since when (m_clock) the gate answers 0
+    QSet<QString> m_orphanLooking;
+    void gateNoted();                       // a torrent was held: the timer runs
+    void checkOrphans();
+    QString m_addingFromUrl;                // [ask-612] fetchUrl(): the address of the .torrent being added
     QHash<QString, QMap<int, QString>> m_namesOverlay;   // decided at the metadata, not in the worker's snapshots yet
     QSet<QString> m_renaming;                         // [iss-12] a rename runs
     // the library files seeded as torrents: canonical path → id, and [iss-9] the other way (one lookup per id).
@@ -349,6 +375,7 @@ private:
     QSet<QString> m_seedWanted;                   // [net-3] canonical paths that may be seeded (bt/seedLibrary)
     QSet<QString> m_offline;                      // [iss-47] B6 canonical paths of shared files whose folder is offline
     QHash<QString, TorrentTrace> m_traces;        // [iss-47] the worker's, as it last told them
+    QHash<QString, FileOrigins> m_leftWords;      // [own2-612] TorrentBackend::leftWord, until the engine takes it
     DhtCounts m_dhtCounts;                        // [iss-47] round 3
     QHash<QString, QList<std::function<void(const AnnounceResult &)>>> m_announceAsked;   // [iss-51] id -> who waits
     bool m_haveShared = false;

@@ -5,6 +5,7 @@
 // FILE_SHARE_DELETE; on Windows the file is really open so). What is proven here:
 //   * the delete does not give up after one more try: the other files go at once, the one in use when it is freed, the
 //     folders when they are empty; a file the user put there meanwhile stays; the outcome comes once, when it is done;
+//   * [own2-612] a folder of it that another program has open (so that it cannot go now) goes by a later try;
 //   * when it is given up for now, the outcome says so, and the incomplete file is never hashed or offered: while the
 //     delete waits, after the next start, and after the delete was dropped by the 7-day rule;
 //   * the next start takes it without a word once it is free; a quit in the middle does not wait for the tries;
@@ -166,6 +167,22 @@ struct Hold {
         if (h == INVALID_HANDLE_VALUE) qWarning("cannot hold the file open: %lu", GetLastError());
 #endif
         g_holding = true;
+    }
+    // [own2-612] a folder open as a listing of it is under wine, or a command prompt's current folder (without
+    // FILE_SHARE_DELETE: it cannot go while open); Linux: the seam
+    bool startFolder(const QString &dir)
+    {
+        g_held = QDir::cleanPath(dir);
+#ifdef Q_OS_WIN
+        h = CreateFileW(reinterpret_cast<LPCWSTR>(QDir::toNativeSeparators(dir).utf16()), FILE_LIST_DIRECTORY, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                        nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+        if (h == INVALID_HANDLE_VALUE) {
+            qWarning("cannot hold the folder open: %lu", GetLastError());
+            return false;
+        }
+#endif
+        g_holding = true;
+        return true;
     }
     void release()
     {
@@ -351,6 +368,34 @@ private slots:
         QVERIFY2(entriesUnder(r.inc).isEmpty(), qPrintable(QStringLiteral("left: ") + entriesUnder(r.inc).join(QStringLiteral(", "))));
         QVERIFY2(watch.broken.isEmpty(), qPrintable(watch.broken));
         QCOMPARE(r.withheldSize(r.big1), qint64(-2));   // gone: not withheld any more
+    }
+
+    // [own2-612] a folder of the delete that another program has open so that it cannot go now (wine: a listing of it,
+    // also OctoMX's own look at withheld files, sweepRecords(); Windows: a command prompt in it): its files go at once,
+    // the folder by a later try once it is freed, and the delete stays written down until then. Before, it stayed
+    // without a word, and so did every folder above it (the gate's quitBeforeTorrentLeft under wine: 47 of 49)
+    void heldFolderGoesWhenFreed()
+    {
+        Rig r(QStringLiteral("delwait-folder"));
+        QVERIFY(r.up(1000 * 1000));
+        QVERIFY2(r.add(), "no file list or no file on the disk in 60 s");
+        Hold hold;
+        QVERIFY(hold.startFolder(r.top));
+        QSignalSpy deleted(r.env.engine.get(), &TransferService::downloadFilesDeleted);
+        r.env.engine->removeDownload(r.id, FileRemoval::Delete);
+        QVERIFY2(QTest::qWaitFor([&] { return !deleted.isEmpty(); }, 60000), "no outcome");
+        QTest::qWait(300);
+        QVERIFY2(filesOnly(entriesUnder(r.top)).isEmpty(), qPrintable(QStringLiteral("left: ") + entriesUnder(r.top).join(QStringLiteral(", "))));
+        QVERIFY(QFileInfo(r.top).isDir());   // held: it cannot go yet
+        QVERIFY2(seen(QStringLiteral("removed later")) >= 1, "the folder that is open elsewhere is not tried again");
+        QVERIFY2(QFileInfo::exists(r.journal), "the delete is not written down while its folder waits");
+        hold.release();
+        QVERIFY2(QTest::qWaitFor([&] { return !QFileInfo::exists(r.journal); }, 30000), "the delete is still written down");
+        QTest::qWait(300);
+        QVERIFY2(entriesUnder(r.inc).isEmpty(), qPrintable(QStringLiteral("left: ") + entriesUnder(r.inc).join(QStringLiteral(", "))));
+        QVERIFY(seen(QStringLiteral("removed the folders of")) >= 1);
+        QCOMPARE(deleted.size(), 1);   // the outcome once, at the first pass (nothing failed)
+        QVERIFY2(deleted.first().at(4).toStringList().isEmpty(), qPrintable(deleted.first().at(4).toStringList().join(QStringLiteral(", "))));
     }
 
     // a file the user puts into the folder while the delete waits stays (and its folder with it); the rest goes
@@ -596,27 +641,52 @@ private slots:
         QVERIFY(r.up(1000 * 1000));
         QVERIFY(r.add());
         QVERIFY2(QTest::qWaitFor([&] { return r.env.engine->transfer(r.id).done > 2 * 1024 * 1024; }, 60000), "nothing received");
+        // [own2-612] the download goes on while it is looked at: what its files take grows between two looks, under wine
+        // by many MiB at once (GetCompressedFileSizeW gives a file's length there, and a block written far into a file
+        // makes it that long: the gate's 4 MiB failed so). Each look is compared with the files' sizes taken right
+        // before and right after it
+        // (and a file of the torrent can appear between two looks: on the x86_64 Mac of the 6.12 run the second list
+        // was longer. A later look holds every path of an earlier one)
+        const auto holdsAll = [](const QStringList &later, const QStringList &earlier) {
+            for (const QString &p : earlier)
+                if (!later.contains(p)) return false;
+            return true;
+        };
+        const DownloadDiskInfo first = r.env.engine->diskInfo(r.id);
+#ifndef MX_DEL611_OLD
+        const auto allocatedNow = [](const QStringList &paths) {
+            qint64 n = 0;
+            for (const QString &p : paths) n += trash::allocatedSize(p);
+            return n;
+        };
+        const qint64 beforeDi = allocatedNow(first.paths);
+#endif
         const DownloadDiskInfo di = r.env.engine->diskInfo(r.id);
         qint64 apparent = 0;
         for (const QString &p : di.paths) apparent += QFileInfo(p).size();
         qInfo("%lld paths, %lld bytes, apparent %lld", qint64(di.paths.size()), di.bytes, apparent);
         QVERIFY(!di.paths.isEmpty());
+        QVERIFY2(holdsAll(di.paths, first.paths), qPrintable(di.paths.join(QLatin1Char('\n'))));
         for (const QString &p : di.paths) QVERIFY2(!QFileInfo(p).isDir(), qPrintable(QStringLiteral("a folder: ") + p));
         QVERIFY(di.paths.contains(QDir::cleanPath(r.big1)));
 #ifndef MX_DEL611_OLD
-        qint64 allocated = 0;
-        for (const QString &p : di.paths) allocated += trash::allocatedSize(p);
+        const qint64 allocated = allocatedNow(di.paths);
         // what the files take now (a torrent's files are allocated in full when "preallocate" is on, the default; a
         // sparse file counts only what was written: tst_uij deleteHelpers)
-        QVERIFY2(di.bytes > 0 && qAbs(di.bytes - allocated) <= 4 * 1024 * 1024, qPrintable(QString::number(di.bytes)));
+        qInfo("what the files take: %lld before the look, %lld by the look, %lld after it", beforeDi, di.bytes, allocated);
+        QVERIFY2(di.bytes > 0 && di.bytes >= beforeDi - 4 * 1024 * 1024 && di.bytes <= allocated + 4 * 1024 * 1024,
+                 qPrintable(QString::number(di.bytes)));
         // the same look off the main thread (the question opens at once and fills in): the main thread is not held by
         // it, the answer is the same, one entry per id in their order (a gone id: nothing known)
         QObject context;
         QList<DownloadDiskInfo> later;
         bool called = false;
+        qint64 afterLater = -1;   // [own2-612] taken as the answer comes
+        const qint64 beforeLater = allocatedNow(di.paths);
         QElapsedTimer held;
         held.start();
         r.env.engine->diskInfoLater({QStringLiteral("no-such-download"), r.id}, &context, [&](const QList<DownloadDiskInfo> &l) {
+            afterLater = allocatedNow(l.value(1).paths);   // its own list: a file may have appeared
             later = l;
             called = true;
         });
@@ -626,8 +696,9 @@ private slots:
         qInfo("the call held the main thread %lld ms; the answer came after %lld ms", heldMs, held.elapsed());
         QCOMPARE(later.size(), 2);
         QVERIFY(!later.at(0).known && later.at(0).paths.isEmpty());
-        QCOMPARE(later.at(1).paths, di.paths);
-        QVERIFY(qAbs(later.at(1).bytes - di.bytes) <= 4 * 1024 * 1024);
+        QVERIFY2(holdsAll(later.at(1).paths, di.paths), qPrintable(later.at(1).paths.join(QLatin1Char('\n'))));
+        qInfo("what the files take: %lld before the call, %lld by the answer, %lld as it came", beforeLater, later.at(1).bytes, afterLater);
+        QVERIFY(later.at(1).bytes >= beforeLater - 4 * 1024 * 1024 && later.at(1).bytes <= afterLater + 4 * 1024 * 1024);
         // a context that is gone first: no call
         bool calledGone = false;
         {

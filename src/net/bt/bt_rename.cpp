@@ -10,10 +10,12 @@
 #include "mx/log_text.h"
 #include "mx/trash.h"
 
+#include <QtCore/QCoreApplication>
 #include <QtCore/QDir>
 #include <QtCore/QFileInfo>
 #include <QtCore/QJsonDocument>
 #include <QtCore/QJsonObject>
+#include <QtCore/QThreadPool>
 #include <QtCore/QTimer>
 
 #include <algorithm>
@@ -774,15 +776,62 @@ void Worker::holdForNames(Torrent &t, lt::add_torrent_params &atp)
         t.waitIh = atp.ti ? atp.ti->info_hashes() : atp.info_hashes;
         m_namesWait->add(t.waitIh);
         t.inNamesWait = true;
+        t.namesWaitSeq = ++m_namesWaitSeq;   // [frag-611] see namesWaitEnds
     }
     qCInfo(lcBt) << "torrent" << t.id.left(8) << "downloads nothing until the names of its files are decided";
 }
 
 void Worker::leaveNamesWait(Torrent &t)
 {
+    if (std::exchange(t.leaveWaitAtDownloading, false))
+        applyStreamPeers();   // [frag-611] finished torrents may dial again
     if (!std::exchange(t.inNamesWait, false))
         return;
     m_namesWait->remove(t.waitIh);
+}
+
+// [frag-611] The names are in effect, and libtorrent applies the priorities with a job of its disk thread: until then the
+// torrent is finished for it and tells its peers it is upload-only. A source closes such a connection (libtorrent's
+// close_redundant_connections, the default: "uninteresting upload-only peer", or "upload-only" from a seed), and a
+// finished torrent dials a source that is no seed again and again; a connection ended outside NamesWait is dialled again
+// only after min_reconnect_time (60 s, longer after each). So the torrent stays in NamesWait until libtorrent reports it
+// downloading and 5 s more (a close already on its way). Without that report it is looked at after 30 s (it may have
+// nothing to download), and then every 5 s while libtorrent has not taken the priorities, 5 minutes at most and not
+// with an error: [late-612] it left after 30 s whatever libtorrent had, and a disk job later than that (a loaded
+// computer) let it dial its source while still finished, the source closed the connection as upload-only, and the
+// download began 60 s after the priorities came
+void Worker::namesWaitEnds(Torrent &t, bool downloading, qint64 lookUntil)
+{
+    constexpr int kAfterDownloadingMs = 5000;
+    constexpr int kLongestMs = 30000;
+    constexpr qint64 kLookMs = 5 * 60 * 1000;
+    if (!t.inNamesWait)
+        return;
+    if (!downloading)
+        t.leaveWaitAtDownloading = true;
+    const bool again = lookUntil > 0;
+    if (!again)
+        lookUntil = m_clock.elapsed() + kLookMs;
+    QTimer::singleShot(downloading || again ? kAfterDownloadingMs : kLongestMs, this,
+                       [this, id = t.id, seq = t.namesWaitSeq, downloading, lookUntil] {
+        Torrent *x = find(id);
+        if (!x || x->removing || x->namesHeld || !x->inNamesWait || x->namesWaitSeq != seq)
+            return;
+        if (!downloading && x->leaveWaitAtDownloading && x->inSession && x->h.is_valid()) {   // [late-612]
+            const lt::torrent_status st = x->h.status({});
+            if (!st.errc && wishInFlight(*x) && m_clock.elapsed() < lookUntil) {   // still finished for libtorrent
+                namesWaitEnds(*x, false, lookUntil);
+                return;
+            }
+            if (!st.errc && !st.is_finished) {   // it downloads: as at the report (a close may be on its way)
+                x->leaveWaitAtDownloading = false;
+                namesWaitEnds(*x, true);
+                applyStreamPeers();
+                return;
+            }
+        }
+        leaveNamesWait(*x);
+    });
 }
 
 void Worker::removeStage(Torrent &t)
@@ -995,7 +1044,7 @@ void Worker::namesApplied(Torrent &t)
     t.namingTries = 0;
     t.namingChanges.clear();
     removeStage(t);
-    leaveNamesWait(t);
+    namesWaitEnds(t, false);   // [frag-611] not before libtorrent has the priorities
     if (!t.namingError.isEmpty()) {   // it waited after a failed step: the row's error goes
         t.namingError.clear();
         post([sink = m_sink, id = t.id] { sink->wTorrentError(id, QString()); });
@@ -1009,7 +1058,17 @@ void Worker::namesApplied(Torrent &t)
         if (noteAbsent(t, t.ti->layout(), want, save))
             persistRecord(t);
     }
-    t.h.prioritize_files(want);
+    // [frag-611] test seam of tst_engine_names: MX_TEST_NAMES_LATE=<ms> gives libtorrent the priorities that long later (a
+    // disk job of libtorrent's that waits: the torrent is still finished for it meanwhile)
+    if (const int late = Q_LIKELY(!qEnvironmentVariableIsSet("MX_TEST_NAMES_LATE")) ? 0 : qEnvironmentVariableIntValue("MX_TEST_NAMES_LATE"); late > 0) {
+        qCInfo(lcBt) << "MX_TEST_NAMES_LATE: torrent" << t.id.left(8) << "gets its priorities in" << late << "ms";
+        QTimer::singleShot(late, this, [this, id = t.id, want] {
+            if (Torrent *x = find(id); x && !x->removing && x->inSession)
+                x->h.prioritize_files(want);
+        });
+    } else {
+        t.h.prioritize_files(want);
+    }
     t.prioGiven = true;
     metadataPriorities(t, &want);   // libtorrent's own list has them only after a disk job
     // libtorrent took it for finished (nothing was wanted) and let its seeds go: they may be connected at once
@@ -1045,6 +1104,154 @@ BtPlugin *BtPlugin::openSide() const
 void BtPlugin::setKnownFiles(KnownFiles knownFiles)
 {
     openSide()->m_knownFiles = std::move(knownFiles);
+}
+
+// [ask-612] see TorrentBackend::setNamesGate
+void BtPlugin::setNamesGate(NamesGate gate)
+{
+    openSide()->m_namesGate = std::move(gate);
+}
+
+int BtPlugin::gateAnswer(const QString &id, const QString &fromUrl) const
+{
+    const BtPlugin *open = openSide();
+    return open->m_namesGate ? open->m_namesGate(id, fromUrl) : -1;   // no engine: nobody can tell
+}
+
+void BtPlugin::gateNoted()
+{
+    if (!m_orphanTimer.isActive())
+        m_orphanTimer.start();
+}
+
+// [ask-612] A torrent whose names wait (m_namesGated, the session asked) while the gate answers 0 for kOrphanMs: no
+// download holds it any more (its row went, or it never held it: a stop at the wrong moment, a record of a row that is
+// gone). Nobody can be asked: its folder is looked at off the main thread, and a file or folder of its names that is
+// there gets a free name beside it ("name (2).ext"); nothing of the user's is written into. The other torrents' and rows'
+// files get free names on top, as at any decision (decideGiven)
+void BtPlugin::checkOrphans()
+{
+    constexpr qint64 kOrphanMs = 10000;
+    if (m_namesGated.isEmpty()) {
+        m_orphanTimer.stop();
+        m_orphanSince.clear();
+        return;
+    }
+    const qint64 now = m_clock.elapsed();
+    QStringList due;
+    for (auto it = m_namesGated.cbegin(); it != m_namesGated.cend(); ++it) {
+        const QString &id = it.key();
+        const auto s = m_snap.constFind(id);
+        if (!it.value() || s == m_snap.cend() || !s->hasMetadata || m_orphanLooking.contains(id) || gateAnswer(id) != 0) {
+            m_orphanSince.remove(id);
+            continue;
+        }
+        const qint64 since = m_orphanSince.value(id, -1);
+        if (since < 0)
+            m_orphanSince.insert(id, now);
+        else if (now - since >= kOrphanMs)
+            due << id;
+    }
+    for (const QString &id : std::as_const(due)) {
+        m_orphanSince.remove(id);
+        const TorrentSnapshot s = m_snap.value(id);
+        QList<QPair<int, QString>> files;
+        for (int i = 0; i < s.files.size(); ++i) {
+            const QString p = cleanRel(QDir::fromNativeSeparators(s.files.at(i).path));
+            if (!p.startsWith(QLatin1String(".pad/")) && !p.contains(QLatin1String("/.pad/")))
+                files << qMakePair(i, p);
+        }
+        const QString save = QDir::cleanPath(QDir::fromNativeSeparators(s.savePath));
+        if (files.isEmpty() || save.isEmpty())
+            continue;
+        qCInfo(lcBt) << "torrent" << id.left(8) << "waits for its names, and no download holds them: they are decided here";
+        m_orphanLooking.insert(id);
+        QPointer<BtPlugin> self(this);
+        QThreadPool::globalInstance()->start([self, id, files, save] {
+            QMap<int, QString> names;
+            int in = 0;
+            for (const auto &f : files) {
+                const QFileInfo fi(save + QLatin1Char('/') + f.second);
+                if (!fi.exists() && !fi.isSymLink())
+                    continue;
+                ++in;
+                const QString dirRel = f.second.contains(QLatin1Char('/')) ? f.second.section(QLatin1Char('/'), 0, -2) : QString();
+                const QString dir = dirRel.isEmpty() ? save : save + QLatin1Char('/') + dirRel;
+                const QString leaf = f.second.section(QLatin1Char('/'), -1);
+                const QString free = names::freeName(dir, leaf);
+                if (free != leaf)
+                    names.insert(f.first, dirRel.isEmpty() ? free : dirRel + QLatin1Char('/') + free);
+            }
+            QMetaObject::invokeMethod(QCoreApplication::instance(), [self, id, names, in] {
+                if (!self)
+                    return;
+                self->m_orphanLooking.remove(id);
+                if (!self->m_namesGated.value(id) || self->gateAnswer(id) != 0)
+                    return;   // held again meanwhile (its row came back), or gone
+                qCInfo(lcBt) << "torrent" << id.left(8) << in << "file(s) of its names are in its folder:" << names.size()
+                             << "get free names beside them";
+                self->decideNames(id, names);
+            });
+        });
+    }
+}
+
+bool BtPlugin::namesWait(const QString &id) const
+{
+    if (const BtPlugin *h = hiddenSide(id))
+        return h->m_namesGated.contains(id);
+    return m_namesGated.contains(id);
+}
+
+bool BtPlugin::decideNames(const QString &id, const QMap<int, QString> &names)
+{
+    if (BtPlugin *h = hiddenSide(id))
+        return h->decideNames(id, names);
+    const auto it = m_namesGated.constFind(id);
+    if (it == m_namesGated.cend())
+        return false;
+    const bool asked = it.value();
+    m_namesGated.remove(id);
+    const auto s = m_snap.constFind(id);
+    if (!asked || s == m_snap.cend() || !s->hasMetadata) {   // the session asks later (wTorrentMetadata): these are used then
+        m_namesGiven.insert(id, names);
+        return true;
+    }
+    decideGiven(id, names);
+    return true;
+}
+
+// The names of a held torrent now: the engine's, and on top the free names of the files of other rows and torrents
+// (freeNames, as at any decision); the worker puts them in effect (Worker::decideNames) before a byte is written
+void BtPlugin::decideGiven(const QString &id, const QMap<int, QString> &given)
+{
+    auto s = m_snap.find(id);
+    if (s == m_snap.end() || !s->hasMetadata)
+        return;
+    QMap<int, QPair<QString, qint64>> files;
+    for (int i = 0; i < s->files.size(); ++i) {
+        const QString p = cleanRel(QDir::fromNativeSeparators(s->files.at(i).path));
+        if (p.startsWith(QLatin1String(".pad/")) || p.contains(QLatin1String("/.pad/")))
+            continue;
+        files.insert(i, qMakePair(given.contains(i) ? cleanRel(given.value(i)) : p, s->files.at(i).size));
+    }
+    QStringList told;
+    QMap<int, QString> all;
+    for (auto it = given.cbegin(); it != given.cend(); ++it)
+        if (files.contains(it.key()))
+            all.insert(it.key(), cleanRel(it.value()));
+    const QMap<int, QString> free = freeNames(id, s->savePath, files, &told);
+    for (auto it = free.cbegin(); it != free.cend(); ++it)
+        all.insert(it.key(), it.value());
+    const QString text = namesNotice(told);
+    if (!all.isEmpty()) {
+        m_namesOverlay.insert(id, all);
+        overlayNames(*s);
+    }
+    qCInfo(lcBt) << "torrent" << id.left(8) << "names decided by the engine:" << given.size() << "given," << free.size() << "free names";
+    Worker *w = m_worker;
+    toWorker([w, id, all, text] { w->decideNames(id, all, text); });
+    noteChanged(id);
 }
 
 // [iss-12] see TorrentBackend::setKnownFiles. The other torrents are those of both sessions as the facade has them
