@@ -435,6 +435,12 @@ private:
         QString stage, namingText;
         QString namingError;      // why it waits (the row's error text until the steps succeed)
         QMap<int, QString> namingChanges;
+        // [mine-612] a file it does not want got a free name: libtorrent decided at its check whether the pieces such a
+        // file shares with wanted files go to its part file (only for a file that is not there), under the old name,
+        // where the user's file is. partsCheck: a check decides again under the new names before a priority is given;
+        // partsWait: libtorrent's check still runs, the names take effect when it has ended (namesApplied)
+        bool partsCheck = false;
+        bool partsWait = false;
         lt::info_hash_t waitIh;   // [iss-12] in m_namesWait (see NamesWait) from its add until its names are in effect
         bool inNamesWait = false;
         bool recountAfterNames = false;   // see recountPeers

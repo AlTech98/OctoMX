@@ -21,8 +21,35 @@
 //   ownFilesNoQuestion      the files this torrent's earlier row made here (removed, its files kept): no question, no
 //                           "(2)", what is there whole is not fetched again
 //   finishedIsHere          [B] a finished download of the torrent: hereFor names its file
+//   untickedMineShared      [mine-612] a complete file of the torrent at its own path in the shared incoming folder,
+//                           the user's (no row of it); the torrent added again without it: the file stays shared the
+//                           whole time and untouched, and no second file of it ("(2)") is made beside it
+//   untickedMineFinishedRow [mine-612] the same with the row of the download that made it still there, finished, and
+//                           the .torrent as the window sends it (no hash): that row is widened, no second row (6.12 made
+//                           one, which stayed at "Verifying..."). For the file it is a guard only: file 1 is wanted then
+//                           and stays the row's complete, shared file (it passes without the second check too)
+//   untickedMineQueued      [mine-612] the same while the queue holds the download (one at a time, another one runs)
+//   untickedMineMagnet      [mine-612] the same from a magnet link with its seed connected: it does not wait after its
+//                           names are decided (the check that keeps the part file in use ends its connections)
+//   rev2TorrentIdOfFile     [mine-612] the reviewer's row: the id read from a .torrent is the one addTorrent gives (v1,
+//                           v2-only, hybrid), nothing for files that are no torrent; the same .torrent twice: one row
+//   rev2StaleIdCache        [mine-613] the reviewer's row: a .torrent replaced at the same path by another torrent of the
+//                           same size and time after the window's look: its request makes its own row, not A's
+//   hybridMagnetThenFile    [mine-612] a hybrid torrent's row from a magnet link of its v1 hash, then its .torrent: one row
+//   goneTorrentFileFails    [mine-612] a queued download of a .torrent whose file is deleted before it starts fails (as
+//                           in 6.12: no magnet link made from the hash, which a private torrent could never use)
+//   lostStageRestart        [mine-612] the engine's record says "names held" (existStage 1) while the session has
+//                           them and the torrent downloads (a power cut lost the engine's stage-3 record, the worker's
+//                           record was synced): after the start its incomplete files are held from the library
+//   untickedWhileRunning    [mine-612] a file unticked while the download runs, part of it on the disk: libtorrent still
+//                           writes the pieces it shares with wanted files into it, so it stays held from the library
+//                           (never hashed, never offered) until the download has ended
+#include <QtCore/QCborValue>
 #include <QtCore/QElapsedTimer>
 #include <QtCore/QTimer>
+#include <QtCore/QUrl>
+
+#include "core/dao.h"
 
 #include "exist_rig.h"
 
@@ -47,6 +74,139 @@ class TestExist : public QObject {
             QTest::qWait(100);
         }
         return last;
+    }
+
+    // [mine-612] file 1 complete at its own path, shared by the library: put there by the user (rowKept false), or by a
+    // download of it whose row is still there, finished (rowKept true). Then the torrent is added from its .torrent with
+    // files 0 and 2 (each shares a piece with file 1); A comes only after a while (the operator's download sat without
+    // peers). Watched every 20 ms from the add until 3 s after the end: file 1 never busy, always shared; no other file of
+    // file 1's name made ("(2)")
+    // magnet: from a magnet link with A given at once (its metadata comes from A; the connection is there while the names
+    // are decided, and the download goes on at once after them)
+    // queued: one download at a time, another one runs: it waits in the queue first (its torrent is added only when it
+    // has its place, so its names are never decided while the queue holds it)
+    void untickedMine(bool rowKept, bool magnet = false, bool queued = false)
+    {
+        Rig r(rowKept ? QStringLiteral("exist_mine_row") : magnet ? QStringLiteral("exist_mine_magnet")
+                      : queued ? QStringLiteral("exist_mine_queued") : QStringLiteral("exist_mine"), true);
+        r.env.settings.setValue(QString(keys::transfers::ShareCompleted), true);
+        const QString path1 = r.inTorrent(1);
+        if (!rowKept) {
+            UserFile mine;
+            mine.put(path1, r.data.at(1));   // the torrent's own bytes, complete
+        }
+        QVERIFY(r.up());
+        QString first;
+        if (rowKept) {
+            first = r.start(r.magnet({1}), true);
+            QVERIFY(r.peer(r.tid));
+            QVERIFY2(r.waitDone(first), qPrintable(r.row(first)));
+            r.a.be->removeTorrent(r.tid, false);   // A leaves: the second download has no peer until it is given A again
+            QVERIFY(waitEvent(QStringLiteral("A without the torrent"), [&] { return !r.a.be->torrents().contains(r.tid); }, 30000));
+        }
+        Library *lib = r.env.library.get();
+        const QString abs1 = QFileInfo(path1).absoluteFilePath();
+        auto shared = [&] {
+            for (const SharedFile &sf : lib->sharedFiles())
+                if (QFileInfo(sf.path).absoluteFilePath() == abs1) return true;
+            return false;
+        };
+        QVERIFY2(waitEvent(QStringLiteral("file 1 shared"), shared, 60000), qPrintable(r.row(first)));
+        const QByteArray before = readFile(path1);
+        const QDateTime mtime = QFileInfo(path1).lastModified();
+        QCOMPARE(before, r.data.at(1));
+        const QString dir = r.inc + QLatin1Char('/') + kTorrentName;
+        const QString stem = QFileInfo(kFiles.at(1)).completeBaseName();
+        QString busyAt, unsharedAt, secondAt, second;
+        QElapsedTimer clock;
+        clock.start();
+        auto look = [&](const char *phase) {
+            const QString at = QStringLiteral("%1 at %2 ms").arg(QLatin1String(phase)).arg(clock.elapsed());
+            if (busyAt.isEmpty() && lib->isBusy(path1)) busyAt = at;
+            if (unsharedAt.isEmpty() && !shared()) unsharedAt = at;
+            if (secondAt.isEmpty())
+                for (const QString &e : QDir(dir).entryList(QDir::Files | QDir::Hidden | QDir::System))
+                    if (e != kFiles.at(1) && e.startsWith(stem)) {
+                        secondAt = at;
+                        second = QStringLiteral("%1 (%2 bytes long)").arg(e).arg(QFileInfo(QDir(dir).filePath(e)).size());
+                    }
+        };
+        QString other;
+        if (queued) {
+            r.env.settings.setValue(QString(keys::transfers::MaxDownloads), 1);
+            other = r.start(r.singleFile(), false);   // no peer for it yet: it holds the one place
+            QVERIFY(!other.isEmpty());
+        }
+        DownloadRequest q = magnet ? r.magnet({0, 2}) : r.torrentFile({0, 2});
+        // rowKept: the .torrent as the window sends it (a drop, a double-click: no hash), here as a file: URL: the row of
+        // the torrent widens
+        if (rowKept) q.uri = QUrl::fromLocalFile(q.uri).toString();
+        const QString id = r.start(q, true);
+        QVERIFY(!id.isEmpty());
+        qInfo("the second request: row %s (the first %s)", qPrintable(id), qPrintable(first));
+        if (rowKept) QCOMPARE(id, first);   // [mine-612] not a second row of the torrent
+        if (magnet) QVERIFY(r.peer(r.tid));
+        if (queued) {   // 5 s in the queue (its torrent is not added before it has its place), then the other one completes
+            QElapsedTimer inQueue;
+            inQueue.start();
+            while (inQueue.elapsed() < 5000) {
+                look("queued");
+                QTest::qWait(20);
+            }
+            qInfo("queued: %s; its torrent in the session: %d", qPrintable(r.row(id)), int(r.b.be->torrents().contains(r.tid)));
+            QVERIFY(r.peer(r.singleTid));
+            QVERIFY2(waitEvent(QStringLiteral("the other download complete"), [&] {
+                look("queued");
+                return r.env.engine->transfer(other).state == TransferState::Completed;
+            }, 60000), qPrintable(r.row(other)));
+        }
+        // without a peer: the names decided, then 5 s
+        QVERIFY2(waitEvent(QStringLiteral("names decided"), [&] {
+            look("without a peer");
+            const TorrentSnapshot sn = r.b.be->snapshot(r.tid);
+#ifdef MX_BT_NAMES_GATE
+            const bool answered = r.env.engine->transfer(id).existWait == 0;
+#else
+            const bool answered = true;   // 6.11: built against it
+#endif
+            return sn.hasMetadata && sn.files.size() == kFiles.size() && sn.files.at(0).priority > 0 && !r.env.engine->transfer(id).id.isEmpty()
+                   && answered;
+        }, 60000), qPrintable(r.row(id)));
+        QElapsedTimer quiet;
+        quiet.start();
+        while (!magnet && quiet.elapsed() < 5000) {
+            look("without a peer");
+            QTest::qWait(20);
+        }
+        qInfo("without a peer: %s; file 1 busy: %s, not shared: %s", qPrintable(r.row(id)), qPrintable(busyAt), qPrintable(unsharedAt));
+
+        // A again: the download runs to its end
+        QString err;
+        QVERIFY(r.a.be->torrents().contains(r.tid) || !r.a.be->addTorrent(QString(), r.tor, r.env.root + QStringLiteral("/seed"), false, {}, &err).isEmpty());
+        QVERIFY(waitEvent(QStringLiteral("A seeds"), [&] { return r.a.be->snapshot(r.tid).finished; }, 60000));
+        if (!magnet) r.b.ctl->addPeer(r.tid, r.a.endpoint());
+        QElapsedTimer run;
+        run.start();
+        const bool done = waitEvent(QStringLiteral("files 0 and 2 complete"), [&] {
+            look("downloading");
+            return readFile(r.inTorrent(0)) == r.data.at(0) && readFile(r.inTorrent(2)) == r.data.at(2)
+                   && r.env.engine->transfer(id).state == TransferState::Completed;
+        }, 120000);
+        qInfo("complete %lld ms after A was given", run.elapsed());
+        if (magnet) QVERIFY2(run.elapsed() < 30000, "the download waited (a connection ended by the second check dialled again late?)");
+        quiet.restart();
+        while (quiet.elapsed() < 3000) {
+            look("after the end");
+            QTest::qWait(20);
+        }
+        qInfo("at the end: %s; disk: %s", qPrintable(r.row(id)), qPrintable(entriesUnder(r.inc).join(QLatin1String(", "))));
+        qInfo("file 1 busy: %s; not shared: %s; a second file of it: %s %s", qPrintable(busyAt), qPrintable(unsharedAt), qPrintable(secondAt), qPrintable(second));
+        QVERIFY2(done, qPrintable(r.row(id)));
+        QVERIFY2(readFile(path1) == before, "file 1 was changed");
+        QCOMPARE(QFileInfo(path1).lastModified(), mtime);
+        QVERIFY2(busyAt.isEmpty(), qPrintable(QStringLiteral("file 1 was held from the networks: ") + busyAt));
+        QVERIFY2(unsharedAt.isEmpty(), qPrintable(QStringLiteral("file 1 was not shared: ") + unsharedAt));
+        QVERIFY2(secondAt.isEmpty(), qPrintable(QStringLiteral("a second file of file 1 was made: ") + second + QStringLiteral(", ") + secondAt));
     }
 
 private slots:
@@ -293,6 +453,272 @@ private slots:
         QVERIFY2(sent < kSizes.at(1) + kSizes.at(2) + 2 * kPiece, qPrintable(QStringLiteral("sent %1 bytes the second time").arg(sent)));
     }
 
+    void untickedMineShared() { untickedMine(false); }
+    void untickedMineFinishedRow() { untickedMine(true); }
+    void untickedMineMagnet() { untickedMine(false, true); }
+    void untickedMineQueued() { untickedMine(false, false, true); }
+
+    void goneTorrentFileFails()
+    {
+        Rig r(QStringLiteral("exist_gone_file"));
+        r.env.settings.setValue(QString(keys::transfers::MaxDownloads), 1);
+        QVERIFY(r.up());
+        const QString holder = r.start(r.singleFile(), false);   // no peer for it: it holds the one place
+        QVERIFY(!holder.isEmpty());
+        const DownloadRequest q = r.torrentFile();
+        const QString id = r.start(q, true);
+        QVERIFY(!id.isEmpty() && id != holder);
+        QTest::qWait(1000);
+        QVERIFY(QFile::remove(q.uri));
+        r.env.engine->removeDownload(holder, FileRemoval::Keep);
+        const bool failed = waitEvent(QStringLiteral("the row fails"), [&] { return r.env.engine->transfer(id).state == TransferState::Error; }, 30000);
+        qInfo("the row: %s; its torrent in the session: %d", qPrintable(r.row(id)), int(r.b.be->torrents().contains(r.tid)));
+        QVERIFY2(failed, qPrintable(r.row(id)));
+        QVERIFY(!r.b.be->torrents().contains(r.tid));
+    }
+
+    void lostStageRestart()
+    {
+        const QByteArray minuteWas = qgetenv("MX_TEST_MINUTE_MS");
+        qputenv("MX_TEST_MINUTE_MS", "6000");
+        struct Minute { QByteArray was; ~Minute() { if (was.isEmpty()) qunsetenv("MX_TEST_MINUTE_MS"); else qputenv("MX_TEST_MINUTE_MS", was); } } minute{minuteWas};
+        Rig r(QStringLiteral("exist_lost_stage"), true, true);
+        r.env.settings.setValue(QString(keys::transfers::ShareCompleted), true);
+        QVERIFY(r.up());
+        r.b.ctl->setRateLimits(16 * 1024, 0);   // the whole torrent takes about 40 s
+        const QString id = r.start(r.torrentFile(), true);
+        QVERIFY(!id.isEmpty());
+        QVERIFY(r.peer(r.tid));
+        QVERIFY2(waitEvent(QStringLiteral("names decided, file 0 written in part"), [&] {
+            const TorrentSnapshot sn = r.b.be->snapshot(r.tid);
+            return r.env.engine->transfer(id).existWait == 0 && sn.files.size() == kFiles.size() && sn.files.at(0).done > 0
+                   && !r.b.be->namesWait(r.tid);
+        }, 60000), qPrintable(r.row(id)));
+        r.env.engineDown(true);
+        // the engine's record as a power cut may leave it: the stage of the look (1), the session's names decided
+        DownloadsDao dao(r.env.db.get());
+        DownloadRecord rec;
+        QVERIFY(dao.get(id, &rec));
+        QVariantMap m = QCborValue::fromCbor(rec.engineState).toVariant().toMap();
+        QVariantMap e = m.value(QStringLiteral("exist")).toMap();
+        qInfo("the engine's record had: %s", qPrintable(QString::fromUtf8(QCborValue::fromVariant(e).toDiagnosticNotation().toUtf8())));
+        e.insert(QStringLiteral("s"), 1);
+        e.remove(QStringLiteral("given"));
+        m.insert(QStringLiteral("exist"), e);
+        rec.engineState = QCborValue::fromVariant(m).toCbor();
+        QVERIFY(dao.upsert(rec));
+        r.env.library->setBusyPaths({});   // a new start: nothing of the engine before is left in the library
+        r.env.engineUp(r.b.be, r.b.plugin.get());
+        QVERIFY2(waitEvent(QStringLiteral("the row back"), [&] { return !r.env.engine->transfer(id).id.isEmpty(); }, 30000), "the row did not come back");
+        qInfo("after the start: %s; the session holds its names: %d", qPrintable(r.row(id)), int(r.b.be->namesWait(r.tid)));
+        Library *lib = r.env.library.get();
+        const QString path0 = r.inTorrent(0);
+        QString freeAt;
+        QElapsedTimer clock;
+        clock.start();
+        while (clock.elapsed() < 8000 && r.b.be->snapshot(r.tid).files.value(0).done < kSizes.at(0)) {
+            if (freeAt.isEmpty() && QFileInfo::exists(path0) && !lib->isBusy(path0))
+                freeAt = QStringLiteral("%1 ms (%2 of %3 bytes)").arg(clock.elapsed()).arg(r.b.be->snapshot(r.tid).files.value(0).done).arg(kSizes.at(0));
+            QTest::qWait(20);
+        }
+        qInfo("file 0, incomplete: not held at %s; the row: %s", qPrintable(freeAt), qPrintable(r.row(id)));
+        QVERIFY2(clock.elapsed() >= 8000, "file 0 complete too soon: the rate limit did not hold");
+        QVERIFY2(freeAt.isEmpty(), qPrintable(QStringLiteral("the incomplete file 0 was not held from the library: ") + freeAt));
+    }
+
+    void untickedWhileRunning()
+    {
+        // a minute of the library's rescan is 6 s here: it looks at the folder again without a push
+        const QByteArray minuteWas = qgetenv("MX_TEST_MINUTE_MS");
+        qputenv("MX_TEST_MINUTE_MS", "6000");
+        struct Minute { QByteArray was; ~Minute() { if (was.isEmpty()) qunsetenv("MX_TEST_MINUTE_MS"); else qputenv("MX_TEST_MINUTE_MS", was); } } minute{minuteWas};
+        Rig r(QStringLiteral("exist_untick"), true, true);
+        r.env.settings.setValue(QString(keys::transfers::ShareCompleted), true);
+        QVERIFY(r.up());
+        r.b.ctl->setRateLimits(24 * 1024, 0);   // the whole torrent takes about 25 s
+        const QString id = r.start(r.torrentFile(), true);
+        QVERIFY(!id.isEmpty());
+        QVERIFY(r.peer(r.tid));
+        const QString path1 = r.inTorrent(1);
+        // part of file 1 on the disk, not all of it
+        QVERIFY2(waitEvent(QStringLiteral("a part of file 1 written"), [&] {
+            const TorrentSnapshot sn = r.b.be->snapshot(r.tid);
+            return sn.files.size() == kFiles.size() && sn.files.at(1).done > 0;
+        }, 60000), qPrintable(r.row(id)));
+        const qint64 had = r.b.be->snapshot(r.tid).files.at(1).done;
+        QVERIFY2(had < kSizes.at(1), "file 1 complete already: the rate limit did not hold");
+        r.env.engine->setWantedFiles(id, {0, 2});
+        qInfo("file 1 unticked at %lld of %lld bytes", had, kSizes.at(1));
+        Library *lib = r.env.library.get();
+        const QString abs1 = QFileInfo(path1).absoluteFilePath();
+        QString freeAt, sharedAt, hashedAt;
+        QSignalSpy hashed(lib, &Library::fileHashed);
+        QElapsedTimer clock;
+        clock.start();
+        auto look = [&](const char *phase) {
+            const QString at = QStringLiteral("%1 at %2 ms").arg(QLatin1String(phase)).arg(clock.elapsed());
+            if (freeAt.isEmpty() && QFileInfo::exists(path1) && !lib->isBusy(path1)) freeAt = at;
+            if (sharedAt.isEmpty())
+                for (const SharedFile &sf : lib->sharedFiles())
+                    if (QFileInfo(sf.path).absoluteFilePath() == abs1) sharedAt = at;
+            if (hashedAt.isEmpty())
+                for (const QList<QVariant> &h : std::as_const(hashed))
+                    if (QFileInfo(h.at(0).value<SharedFile>().path).absoluteFilePath() == abs1) hashedAt = at;
+        };
+        const bool done = waitEvent(QStringLiteral("files 0 and 2 complete"), [&] {
+            look("downloading");
+            return r.env.engine->transfer(id).state == TransferState::Completed;
+        }, 120000);
+        const qint64 doneMs = clock.elapsed();
+        qInfo("complete %lld ms after the untick; %s", doneMs, qPrintable(r.row(id)));
+        QElapsedTimer quiet;
+        quiet.start();
+        while (quiet.elapsed() < 8000) {   // more than a rescan after the end
+            look("after the end");
+            QTest::qWait(20);
+        }
+        qInfo("file 1: not held at %s; shared at %s; hashed at %s; on the disk: %s", qPrintable(freeAt), qPrintable(sharedAt),
+              qPrintable(hashedAt), qPrintable(entriesUnder(r.inc).join(QLatin1String(", "))));
+        QVERIFY2(done, qPrintable(r.row(id)));
+        QVERIFY2(doneMs > 9000, "the download ended less than a rescan and a half after the untick: the row shows nothing");
+        QVERIFY2(sharedAt.isEmpty(), qPrintable(QStringLiteral("the unticked, incomplete file 1 was offered: ") + sharedAt));
+        QVERIFY2(hashedAt.isEmpty(), qPrintable(QStringLiteral("the unticked, incomplete file 1 was hashed: ") + hashedAt));
+        QVERIFY2(freeAt.isEmpty() || !QFileInfo::exists(path1) || readFile(path1) == r.data.at(1),
+                 qPrintable(QStringLiteral("the unticked, incomplete file 1 was not held from the library: ") + freeAt));
+    }
+
+    // [rev2 mine-612b] review row: torrentIdOfFile against the id addTorrent gives, for v1, v2-only and hybrid torrents,
+    // and what it does with files that are not torrents; then the engine: the same .torrent twice makes one row
+    void rev2TorrentIdOfFile()
+    {
+        Rig r(QStringLiteral("exist_rev2_idof"));
+        QVERIFY(r.up());
+        const QString src = r.env.root + QStringLiteral("/kinds/Kinds Folder");
+        writeFile(src + QStringLiteral("/a.bin"), randomBytes(70000, 501));
+        writeFile(src + QStringLiteral("/b.bin"), randomBytes(50001, 502));
+        struct Kind { const char *name; lt::create_flags_t flags; };
+        const Kind kinds[] = {{"v1", lt::create_torrent::v1_only}, {"v2", lt::create_torrent::v2_only}, {"hybrid", {}}};
+        QStringList bad;
+        for (const Kind &k : kinds) {
+            lt::create_torrent ct(mxtest::torrentFiles(QDir::toNativeSeparators(src).toStdString()), 16384, k.flags);
+            lt::set_piece_hashes(ct, QDir::toNativeSeparators(QFileInfo(src).absolutePath()).toStdString());
+            std::vector<char> out;
+            lt::bencode(std::back_inserter(out), ct.generate());
+            const QString file = r.env.root + QStringLiteral("/kinds/%1.torrent").arg(QLatin1String(k.name));
+            writeFile(file, QByteArray(out.data(), int(out.size())));
+            const QString of = r.b.be->torrentIdOfFile(file);
+            QString err;
+            const QString added = r.b.be->addTorrent(file, QByteArray(), r.env.root + QStringLiteral("/kinds-save-%1").arg(QLatin1String(k.name)), true, {}, &err);
+            qInfo("%s: torrentIdOfFile %s, addTorrent %s %s", k.name, qPrintable(of), qPrintable(added), qPrintable(err));
+            if (of.isEmpty() || of != added) bad << QLatin1String(k.name);
+            r.b.be->removeTorrent(added, false);
+        }
+        // not torrents
+        const QString junk = r.env.root + QStringLiteral("/kinds/junk.torrent");
+        writeFile(junk, randomBytes(4000, 9));
+        const QString big = r.env.root + QStringLiteral("/kinds/big.torrent");
+        writeFile(big, QByteArray(11 * 1000 * 1000, 'd'));
+        const QString nearBig = r.env.root + QStringLiteral("/kinds/near.torrent");
+        writeFile(nearBig, QByteArray("d4:infod") + QByteArray(9 * 1000 * 1000, '0'));
+        const QString empty = r.env.root + QStringLiteral("/kinds/empty.torrent");
+        writeFile(empty, QByteArray());
+        QDir().mkpath(r.env.root + QStringLiteral("/kinds/dir.torrent"));
+        for (const QString &f : {junk, big, nearBig, empty, r.env.root + QStringLiteral("/kinds/dir.torrent"), r.env.root + QStringLiteral("/kinds/missing.torrent")}) {
+            QElapsedTimer t;
+            t.start();
+            const QString of = r.b.be->torrentIdOfFile(f);
+            qInfo("%s: \"%s\" in %lld ms", qPrintable(QFileInfo(f).fileName()), qPrintable(of), t.elapsed());
+            if (!of.isEmpty()) bad << QFileInfo(f).fileName();
+        }
+        // the engine: the v2-only .torrent twice, then the hybrid twice: one row each
+        for (const char *k : {"v2", "hybrid"}) {
+            DownloadRequest q;
+            q.uri = r.env.root + QStringLiteral("/kinds/%1.torrent").arg(QLatin1String(k));
+            const QString id1 = r.env.engine->download(q);
+            QTest::qWait(1500);
+            const QString id2 = r.env.engine->download(q);
+            qInfo("%s twice: %s, %s; rows %lld", k, qPrintable(id1), qPrintable(id2), qint64(r.env.engine->downloads().size()));
+            if (id1.isEmpty() || id1 != id2) bad << QStringLiteral("%1 twice").arg(QLatin1String(k));
+        }
+        QVERIFY2(bad.isEmpty(), qPrintable(bad.join(QStringLiteral(", "))));
+    }
+
+    // [mine-612] a hybrid torrent (v1 and v2) whose row came from a magnet link of its v1 hash, then its .torrent opened:
+    // the same row (the session knows the torrent by its truncated v2 hash, the link by the v1 hash)
+    void hybridMagnetThenFile()
+    {
+        Rig r(QStringLiteral("exist_hybrid"));
+        QVERIFY(r.up());
+        const QString src = r.env.root + QStringLiteral("/hybrid/Hybrid Sample Folder");
+        writeFile(src + QStringLiteral("/a.bin"), randomBytes(70000, 601));
+        writeFile(src + QStringLiteral("/b.bin"), randomBytes(50001, 602));
+        lt::create_torrent ct(mxtest::torrentFiles(QDir::toNativeSeparators(src).toStdString()), 16384, {});
+        lt::set_piece_hashes(ct, QDir::toNativeSeparators(QFileInfo(src).absolutePath()).toStdString());
+        std::vector<char> out;
+        lt::bencode(std::back_inserter(out), ct.generate());
+        const QString file = r.env.root + QStringLiteral("/hybrid/Hybrid Sample.torrent");
+        writeFile(file, QByteArray(out.data(), int(out.size())));
+        QString v1;
+        const QString best = r.b.be->torrentIdOfFile(file, &v1);
+        QVERIFY(best.size() == 40 && v1.size() == 40 && v1 != best);
+        DownloadRequest m;
+        m.uri = QStringLiteral("magnet:?xt=urn:btih:%1&dn=Hybrid+Sample+Folder").arg(v1);
+        const QString id1 = r.env.engine->download(m);
+        QVERIFY(!id1.isEmpty());
+        QString err;   // A seeds it: the magnet row gets its metadata (a row widens only then)
+        QVERIFY(!r.a.be->addTorrent(QString(), QByteArray(out.data(), int(out.size())), r.env.root + QStringLiteral("/hybrid"), false, {}, &err).isEmpty());
+        QVERIFY(QTest::qWaitFor([&] { return r.b.be->torrents().contains(v1); }, 30000));
+        r.b.ctl->addPeer(v1, r.a.endpoint());
+        QVERIFY2(waitEvent(QStringLiteral("the magnet row has its metadata and its names"), [&] {
+            return r.b.be->snapshot(v1).hasMetadata && r.env.engine->transfer(id1).existWait == 0 && !r.b.be->namesWait(v1);
+        }, 60000), qPrintable(r.row(id1)));
+        qInfo("before the .torrent: %s; its hash %s; the session has %s", qPrintable(r.row(id1)), r.env.engine->transfer(id1).hashes.btih.toHex().left(8).constData(),
+              qPrintable(r.b.be->torrents().join(QLatin1Char(' '))));
+        DownloadRequest q;
+        q.uri = file;
+        const QString id2 = r.env.engine->download(q);
+        qInfo("v1 %s, best %s: magnet row %s, .torrent row %s; rows %lld", qPrintable(v1.left(8)), qPrintable(best.left(8)), qPrintable(id1),
+              qPrintable(id2), qint64(r.env.engine->downloads().size()));
+        QCOMPARE(id2, id1);
+        QCOMPARE(r.env.engine->downloads().size(), qsizetype(1));
+    }
+
+    // [rev2 mine-612c] the reviewer's row (the id cache, removed in mine-613): a .torrent replaced at the same path by ANOTHER torrent of the same size, with the
+    // same time (a copy that keeps the time, a coarse clock): which row does the request reach?
+    void rev2StaleIdCache()
+    {
+        Rig r(QStringLiteral("exist_rev2_stale"));
+        QVERIFY(r.up());
+        const DownloadRequest q = r.torrentFile();
+        const QString path = q.uri;
+        const QDateTime t0 = QFileInfo(path).lastModified();
+        const QString id1 = r.env.engine->download(qEnvironmentVariableIsSet("REV2_SAMEPATH") ? q : r.magnet());   // the row of A: from its magnet
+        QVERIFY(!id1.isEmpty());
+        QVERIFY(waitEvent(QStringLiteral("row 1 has its torrent"), [&] { return r.env.engine->transfer(id1).hashes.btih.size() == 20; }, 30000));
+        QVERIFY(r.peer(r.tid));
+        QVERIFY(waitEvent(QStringLiteral("row 1 has its metadata"), [&] { return r.b.be->snapshot(r.tid).hasMetadata; }, 30000));
+        // torrent B: the same names and sizes, other bytes
+        for (int i = 0; i < kFiles.size(); ++i)
+            writeFile(r.env.root + QStringLiteral("/seedB/") + kTorrentName + QLatin1Char('/') + kFiles.at(i), randomBytes(kSizes.at(i), quint32(7100 + i)));
+        const QByteArray torB = makeTorrent(r.env.root + QStringLiteral("/seedB/") + kTorrentName);
+        const QString tidB = idOf(torB);
+        qInfo("A %s (%lld bytes), B %s (%lld bytes)", qPrintable(r.tid.left(8)), qint64(r.tor.size()), qPrintable(tidB.left(8)), qint64(torB.size()));
+        if (torB.size() != r.tor.size()) QSKIP("the two .torrent files differ in size");
+        // the window's look first (it fills the cache when it had not been filled), then the file is replaced
+        (void)r.env.engine->hereFor(q);
+        writeFile(path, torB);
+        {
+            QFile f(path);
+            QVERIFY(f.open(QIODevice::ReadWrite));
+            QVERIFY(f.setFileTime(t0, QFileDevice::FileModificationTime));
+        }
+        const QList<HereFile> here = r.env.engine->hereFor(q);
+        const QString id2 = r.env.engine->download(q);
+        QTest::qWait(1500);
+        qInfo("B at the same path, size and time: hereFor %lld, download gives %s (row 1 %s); rows %lld; B in the session %d",
+              qint64(here.size()), qPrintable(id2), qPrintable(id1), qint64(r.env.engine->downloads().size()), int(r.b.be->torrents().contains(tidB)));
+        QVERIFY2(id2 != id1, "the request for torrent B reached the row of torrent A");
+    }
 #ifdef MX_BT_NAMES_GATE
     void finishedIsHere()
     {

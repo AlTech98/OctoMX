@@ -4492,6 +4492,7 @@ void Download::tryPromote()
             m_torrentId = id;
             m_promoteTorrent.clear();
             m_fallbackTorrent.clear();
+            m_existArmed = false;   // [mine-612] the session decided its names (it was added for its metadata): no look comes
             m_rec.wantedFiles = {idx};
             m_rec.savePath = target;
             m_restoreHeld.clear();
@@ -7622,13 +7623,28 @@ QStringList Download::busyPaths() const
     if (m_torrent || !m_torrentId.isEmpty() || !m_promoteTorrent.isEmpty()) {
         // [bundle-1] widened: the files it had complete stay shared, only the others are busy (not its whole folder)
         const bool kept = !m_widenKept.isEmpty() && m_torrent && m_torrent->hasMetadata();
-        if (!m_rec.savePath.isEmpty() && !kept) out << m_rec.savePath;
-        if (m_torrent && m_torrent->hasMetadata()) {
+        // [mine-612] its files are known: those, under the names decided, not its whole folder (a file of the user's in
+        // it stays shared: one at a name of the torrent that got a free name, or any other). A file it does not want is
+        // one of them: libtorrent writes the pieces it shares with wanted files into it. While the session holds its
+        // names (the look, the question: existStage 1 or 2, and the backend says it holds them) nothing of it is
+        // written and the files at its names are not its own: none. The stage alone is not enough: a record of the
+        // engine lost at a power cut after the session had the names says 1 or 2 while the torrent downloads. The names
+        // it decided are taken before the session's snapshot has them (the user's file is at the old name a moment
+        // longer), and a rename of a file in it that runs, under its new name too
+        const bool known = m_torrent && m_torrent->hasMetadata();
+        if (known && (m_existStage == 1 || m_existStage == 2)) {
+            TorrentBackend *be = m_host->backend();
+            if (be && !m_torrentId.isEmpty() && be->namesWait(m_torrentId)) return out;
+        }
+        if (!m_rec.savePath.isEmpty() && !kept && !known) out << m_rec.savePath;
+        if (known && m_renaming && !m_renameToAbs.isEmpty()) out << m_renameToAbs;
+        if (known) {
             const TorrentSnapshot &sn = m_torrent->snap();
             for (int i = 0; i < sn.files.size(); ++i) {
                 const TorrentFile &f = sn.files.at(i);
                 if (kept && m_widenKept.contains(i) && f.size > 0 && f.done >= f.size) continue;
-                out << QDir(sn.savePath).filePath(f.path);
+                const QString given = m_existStage == 3 ? m_existGiven.value(i) : QString();
+                out << QDir(sn.savePath).filePath(given.isEmpty() ? f.path : given);
             }
         }
     }

@@ -255,7 +255,10 @@ public:
     // [wine-612] the names of its torrent's files are not decided yet: it is new and has not added its torrent, or its
     // folder is still to be looked at (1) or the user's answer waits (2). Until then nothing of it is written, and what
     // an earlier row of its torrent left (EngineHost::ownClaims) still has to be told from the user's files
-    bool namesUndecided() const { return m_existArmed || m_existStage == 1 || m_existStage == 2; }
+    // [mine-612] armed counts until the download has its torrent's store (startTorrent clears it then, a promotion too;
+    // a record of a download promoted in 6.12 keeps the flag until it runs): a download that waits before its start
+    // (paused, queued, restored) has its torrent's id from the request already, and is undecided all the same
+    bool namesUndecided() const { return (m_existArmed && !m_torrent) || m_existStage == 1 || m_existStage == 2; }
     bool namesHeldFor(const QString &tid, const QString &fromUrl = QString()) const;
     bool answerExisting(int answer);   // int(IfExists): NewName or UseMine; false: it does not wait
     // [safe-1] the safe quit: beginShutdown() closes every source, gives the reservations back and

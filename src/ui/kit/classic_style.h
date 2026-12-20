@@ -17,6 +17,11 @@ namespace mx::ui {
 // descent are larger at the same line spacing): the windows whose height holds only by a few pixels show on Linux
 // with 2. 0 = off; call before the first window.
 void setTallerIndicatorRowsForTests(int px);
+// [small-613] tests only (mx_langfit --narrower-combos): every combo box's text field `px` pixels narrower than the style
+// gives it. macOS gives the same combo box a text field 7 px narrower than Linux and Windows (its fit runs: "I am
+// firewalled ..." has 150 px there, 157 here, the text 253 px on both); with 7 the combo boxes whose items fit only by a
+// few pixels show on Linux. 0 = off; call before the first window.
+void setNarrowerComboFieldsForTests(int px);
 
 class ClassicStyle : public QProxyStyle {
     Q_OBJECT

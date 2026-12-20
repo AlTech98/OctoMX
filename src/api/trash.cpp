@@ -314,6 +314,24 @@ Outcome removeFile(const QString &path, const Expect *expect, QString *error, bo
 #endif
 }
 
+bool deletePending(const QString &path)
+{
+#ifdef Q_OS_WIN
+    const QString abs = QDir::cleanPath(QFileInfo(path).absoluteFilePath());
+    Handle h(CreateFileW(longForm(abs).c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                         OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS, nullptr));
+    if (h.valid() || GetLastError() != ERROR_ACCESS_DENIED) return false;
+    // ERROR_ACCESS_DENIED is also a refused right: only the NT status tells a delete pending (0xC0000056)
+    using LastStatus = LONG(WINAPI *)();
+    static const auto last = reinterpret_cast<LastStatus>(
+        reinterpret_cast<void *>(GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "RtlGetLastNtStatus")));
+    return last && last() == LONG(0xC0000056);
+#else
+    Q_UNUSED(path)
+    return false;
+#endif
+}
+
 bool removeEmptyDir(const QString &dir, bool *notEmpty, bool *held)
 {
     if (notEmpty) *notEmpty = false;

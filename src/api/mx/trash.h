@@ -56,6 +56,10 @@ Outcome removeFile(const QString &path, const Expect *expect, QString *error = n
 // [own2-612] because another program has it open so that it cannot go now (Windows: a listing or a current folder
 // opened without FILE_SHARE_DELETE; with MX_OS_ROOT also g_seamHeld): a later try may take it
 bool removeEmptyDir(const QString &dir, bool *notEmpty = nullptr, bool *held = nullptr);
+// [own3-613] a name that is still there only because what it names is being deleted (Windows: a delete without POSIX
+// semantics, pending until another program's handle closes; the object cannot be opened, STATUS_DELETE_PENDING).
+// Elsewhere a removed name does not stay: false; also false for a file or folder that is simply there
+bool deletePending(const QString &path);
 
 struct Result {
     QStringList deleted;     // deleted for good

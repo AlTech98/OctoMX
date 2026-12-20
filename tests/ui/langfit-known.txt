@@ -9,11 +9,6 @@ settings-other	OVERLAP	settingsPage_other/mx::ui::StaticText
 settings-advanced	CUT	advancedList/mx::ui::StaticText
 dlg-about	OVERLAP	aboutUpdateStatus
 dlg-file-download	OVERLAP	QLabel QLabel
-# macOS only (a fourth field "macos"): its combo boxes need 2 to 3 px more than the classic layout gives these three
-# in English at 100 % (found by the first English run on a Mac, 6.12; the same in 6.11). To widen them: later
-settings-appearance-interface	CUT	set_ui_smoothFonts	macos
-settings-throttle	CUT	set_bandwidth_graphAverageSec	macos
-wizard-welcome	CUT	wizLanguage	macos
 # long temporary paths of the test profile (their length depends on the machine)
 wizard-wizFinishPage	CUT	wizFinishPage/wizSummary
 dlg-delete-files	CUT	deleteTarget

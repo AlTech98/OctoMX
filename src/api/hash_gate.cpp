@@ -87,6 +87,12 @@ int HashGate::attach(std::unique_lock<std::mutex> &l, const QString &path)
     return int(m_disks.size()) - 1;
 }
 
+HashGate::Waited HashGate::lastWait() const
+{
+    std::lock_guard<std::mutex> l(m_mutex);
+    return m_lastWait;
+}
+
 int HashGate::diskCount() const
 {
     std::lock_guard<std::mutex> l(m_mutex);
@@ -308,17 +314,36 @@ bool HashGate::pace(const Job &job, qint64 bytes, qint64 workUs, qint64 readUs)
         d->freeAtUs = qMax(d->freeAtUs, start - workUs) + bytes * 1000000 / diskRate;
         diskPaidUs = d->freeAtUs;
     }
+    Waited w;   // [hash-612d] what it waits for, for the tests (lastWait)
+    w.diskRate = diskRate;
     for (;;) {
         if (m_cancelled || job.cancelled) return false;
         if (job.prompt || mustWaitLocked(job)) return true;   // a pause is the caller's to handle
         // every change (a download that started or ended, another limit) is looked at again at once
         qint64 until = job.asked ? start : start + restUs(m_load, workUs, readUs);
-        if (limitNow > 0 && m_limit == limitNow) until = qMax(until, paidUs);
+        w.restUs = until - start;
+        w.limitUs = w.diskUs = w.holdUs = 0;
+        if (limitNow > 0 && m_limit == limitNow) {
+            until = qMax(until, paidUs);
+            w.limitUs = paidUs - start;
+        }
         // the rest after a block, the user's limit and the disk's: the latest of them, never their sum
-        if (diskRate > 0 && m_byDisk && d->load.rate() == diskRate) until = qMax(until, diskPaidUs);
-        if (d && !job.prompt && m_byDisk) until = qMax(until, d->holdUntilUs);
+        if (diskRate > 0 && m_byDisk && d->load.rate() == diskRate) {
+            until = qMax(until, diskPaidUs);
+            w.diskUs = diskPaidUs - start;
+        }
+        if (d && !job.prompt && m_byDisk) {
+            until = qMax(until, d->holdUntilUs);
+            w.holdUs = qMax<qint64>(0, d->holdUntilUs - start);
+        }
         const qint64 now = nowUs();
-        if (until <= now) return true;
+        if (until <= now) {
+            w.untilUs = until - start;
+            w.tookUs = now - start;
+            m_lastWait = w;
+            return true;
+        }
+        ++w.waits;
         m_cond.wait_for(l, std::chrono::microseconds(until - now));
     }
 }

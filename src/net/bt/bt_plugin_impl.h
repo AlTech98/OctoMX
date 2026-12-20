@@ -156,6 +156,7 @@ public:
     void setNamesGate(NamesGate gate) override;           // [ask-612] bt_rename.cpp
     bool hasNamesGate() const override { return true; }   // [ask-612]
     bool namesWait(const QString &id) const override;
+    QString torrentIdOfFile(const QString &path, QString *v1 = nullptr) const override;   // [mine-612]
     bool decideNames(const QString &id, const QMap<int, QString> &names) override;
     void injectPiece(const QString &id, int piece, const QByteArray &data) override;
     bool seedLocalFile(const QString &path, QString *error) override { return startSeed(path, error, false); }

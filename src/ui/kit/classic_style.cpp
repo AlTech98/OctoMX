@@ -33,11 +33,17 @@ using namespace chrome;
 
 namespace {
 int g_tallerIndicatorRows = 0;   // [lang-5] setTallerIndicatorRowsForTests()
+int g_narrowerComboFields = 0;   // [small-613] setNarrowerComboFieldsForTests()
 } // namespace
 
 void setTallerIndicatorRowsForTests(int px)
 {
     g_tallerIndicatorRows = qBound(0, px, 8);
+}
+
+void setNarrowerComboFieldsForTests(int px)
+{
+    g_narrowerComboFields = qBound(0, px, 16);
 }
 
 ClassicStyle::ClassicStyle() : QProxyStyle(QStyleFactory::create(QStringLiteral("Windows")))
@@ -749,6 +755,17 @@ QSize ClassicStyle::sizeFromContents(ContentsType ct, const QStyleOption *opt, c
 
 QRect ClassicStyle::subControlRect(ComplexControl cc, const QStyleOptionComplex *opt, SubControl sc, const QWidget *w) const
 {
+    static thread_local bool narrowing = false;
+    if (g_narrowerComboFields > 0 && !narrowing && cc == CC_ComboBox && sc == SC_ComboBoxEditField) {   // [small-613] tests only
+        narrowing = true;
+        QRect r = subControlRect(cc, opt, sc, w);
+        narrowing = false;
+        if (opt->direction == Qt::RightToLeft)
+            r.setLeft(r.left() + g_narrowerComboFields);
+        else
+            r.setRight(r.right() - g_narrowerComboFields);
+        return r;
+    }
     // [theme-1] thin scroll bars have no arrow buttons: the groove is the whole bar
     if (cc == CC_ScrollBar && themes::shape().thinScrollBar) {
         if (const auto *sb = qstyleoption_cast<const QStyleOptionSlider *>(opt)) {

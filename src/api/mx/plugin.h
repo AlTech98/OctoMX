@@ -614,6 +614,15 @@ public:
     // (info-hash hex) or an empty string + *error. Adding an existing torrent returns its id.
     virtual QString addTorrent(const QString &uri, const QByteArray &torrentFile, const QString &saveDir,
                                bool paused, const QList<int> &wantedFiles, QString *error) = 0;
+    // [mine-612] the id addTorrent() would give a .torrent file of this computer (read, not added); empty when it cannot
+    // be read as a torrent. *v1: of a hybrid torrent (v1 and v2) also its v1 hash in hex, by which a magnet link knows
+    // it; else empty. The engine finds a row of the same torrent with them (a .torrent opened again)
+    virtual QString torrentIdOfFile(const QString &path, QString *v1 = nullptr) const
+    {
+        Q_UNUSED(path)
+        if (v1) v1->clear();
+        return QString();
+    }
     // [i2p-1] How a torrent uses I2P (I2pMode). addTorrentI2p() is addTorrent() with the mode known from
     // the start: an "Only" torrent never touches the open internet, also not for its metadata, and a link
     // to a .torrent on the web is refused for it. A backend without I2P refuses "Only".

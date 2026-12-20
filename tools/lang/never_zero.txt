@@ -11,3 +11,4 @@ Restart these %n downloads from the beginning?	transfers_page.cpp restartQuestio
 Your %n running downloads continue after the restart.	update_ui.cpp: only when downloads run, 1 has its own text: 2 or more
 Remove the %n finished downloads from the list?	exist_dialogs.cpp clearTexts(): 1 has its own text; Transfers, Clear Complete asks only when a finished download leaves the list: 2 or more
 %n of them are torrents: each goes on seeding while its files are shared, and is in the list again when you add it again.	exist_dialogs.cpp clearTexts(): no torrent has no text, 1 has its own text: 2 or more
+%n of them are torrents that have stopped seeding (seed limit, paused or seeding off): they stay stopped, and each is in the list again when you add it again.	exist_dialogs.cpp clearTexts(): no stopped torrent has no text, 1 has its own text: 2 or more

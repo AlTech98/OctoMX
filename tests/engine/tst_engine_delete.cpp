@@ -458,6 +458,45 @@ private slots:
         QVERIFY(r.env.engine->downloads().isEmpty());
     }
 
+    // [own3-613] the look at the records of files that may be gone (sweepRecords) at the start leaves out the files the
+    // delete of the last session is taking: it listed their folders while the delete removed them, and a folder being
+    // listed cannot go on Windows (under wine 6.12's gate kept "Disc 01" so). As quitBeforeTorrentLeft
+    void sweepLeavesTheDelete()
+    {
+        Rig r(QStringLiteral("del-sweep"));
+        r.env.tuning.removeEventDelayMs = 60000;
+        QVERIFY(r.up(2 * 1000 * 1000));
+        QVERIFY(r.add(0));
+        QVERIFY(QTest::qWaitFor([&] { return !filesOnly(entriesUnder(r.inc)).isEmpty(); }, 10000));
+        bool removed = false;
+        QObject::connect(r.b.ev, &TorrentEvents::torrentRemoved, r.b.ev, [&](const QString &t) {
+            if (t == r.f.tid) removed = true;
+        });
+        r.env.engine->removeDownload(r.id, FileRemoval::Delete);
+        QVERIFY(r.waitLeft(10000));
+        r.env.engineDown(true);
+        const QString journal = r.env.root + QStringLiteral("/pending-deletes.json");
+        QVERIFY2(QFileInfo::exists(journal), "the delete was not written down");
+        QVERIFY(QTest::qWaitFor([&] { return removed; }, 30000));
+        r.b.plugin->stop();
+        QVERIFY(r.b.start());
+        r.env.tuning.removeEventDelayMs = 0;
+        int sweeps = 0;
+        QStringList askedWhileDeleting;
+        engine::g_recordSweepHook = [&](const QStringList &paths) {
+            ++sweeps;
+            if (QFileInfo::exists(journal)) askedWhileDeleting << paths;
+        };
+        const auto unhook = qScopeGuard([] { engine::g_recordSweepHook = nullptr; });
+        r.env.engineUp(r.b.be, r.b.plugin.get());
+        QVERIFY2(QTest::qWaitFor([&] { return !QFileInfo::exists(journal); }, 15000), "still written down");
+        QTest::qWait(300);
+        qInfo("looks at the records: %d; files of the delete asked about while it ran: %lld", sweeps, qint64(askedWhileDeleting.size()));
+        QVERIFY(sweeps >= 1);
+        QVERIFY2(askedWhileDeleting.isEmpty(), qPrintable(QStringLiteral("asked about while the delete ran: ") + askedWhileDeleting.mid(0, 3).join(QStringLiteral(", "))));
+        QVERIFY2(entriesUnder(r.inc).isEmpty(), qPrintable(QStringLiteral("left: ") + entriesUnder(r.inc).join(QStringLiteral(", "))));
+    }
+
     // quitting in the moment between the torrent's removal and the delete (the engine's 300 ms for the disk thread)
     void quitBeforeDelete()
     {

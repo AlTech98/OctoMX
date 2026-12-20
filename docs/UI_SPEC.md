@@ -2497,7 +2497,12 @@ Fidelity checks must treat these as intentional (the classic forms stay reachabl
   download from the list?` / `Remove the <n> finished downloads from the list?`, `Its files stay on the disk:
   nothing is deleted.` / `Their files stay ...`, and with torrents among them `It is a torrent: it goes on
   seeding while its files are shared, and it is in the list again when you add it again.` (`One of them is a
-  torrent: ...`, `<n> of them are torrents: each goes on seeding ...`). Buttons `Clear` / `Cancel` (the
+  torrent: ...`, `<n> of them are torrents: each goes on seeding ...`). Since 6.13 [mine-612] only the torrents
+  that will seed without their row are counted there; those that have stopped (seed limit, paused, or seeding
+  of finished downloads off) get a paragraph of their own below it: `It is a torrent that has stopped seeding
+  (seed limit, paused or seeding off): it stays stopped, and it is in the list again when you add it again.`
+  (`One of them is a torrent that has stopped seeding ...`, `<n> of them are torrents that have stopped
+  seeding ...: they stay stopped, and each is in the list again ...`). Buttons `Clear` / `Cancel` (the
   default button; Enter and Esc cancel), no "do not ask again" and no setting; a classic message box as the
   remove question. With no finished download the button clears the finished uploads as before, without a
   question. The button keeps its place and name; its tip ends `(nothing is deleted; you are asked first)`.

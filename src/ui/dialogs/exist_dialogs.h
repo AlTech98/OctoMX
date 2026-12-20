@@ -98,17 +98,19 @@ struct ClearTexts {
     QString title;
     QString question;    // "Remove the 3 finished downloads from the list?"
     QString keep;        // their files stay, nothing is deleted
-    QString torrents;    // torrents among them: they go on seeding, they come back when added again (may be empty)
+    QString torrents;    // torrents among them that go on seeding, they come back when added again (may be empty)
+    QString stopped;     // [mine-612] torrents among them that have stopped seeding: they stay stopped (may be empty)
     QString clearButton;
 };
 // finished: the downloads that leave the list (finished, also those the filter hides); torrents: those among them that
-// are torrents
-ClearTexts clearTexts(int finished, int torrents);
+// are torrents and go on seeding without their row; stopped: [mine-612] the torrents among them that do not (stopped at
+// the seed limit, seeding paused by the user, or seeding of finished torrents off)
+ClearTexts clearTexts(int finished, int torrents, int stopped = 0);
 
 class ClearCompleteDialog : public QDialog {
     Q_OBJECT
 public:
-    ClearCompleteDialog(int finished, int torrents, QWidget *parent = nullptr);
+    ClearCompleteDialog(int finished, int torrents, int stopped, QWidget *parent = nullptr);
     const ClearTexts &texts() const { return m_texts; }
     QPushButton *clearButton() const { return m_clear; }
     QPushButton *cancelButton() const { return m_cancel; }

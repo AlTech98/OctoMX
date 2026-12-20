@@ -1059,15 +1059,20 @@ QString TransfersPage::s_dirTitle;
 void TransfersPage::clearComplete()
 {
     TransferService *ts = core()->transfers();
-    int finished = 0, torrents = 0;
+    // [mine-612] a torrent goes on seeding without its row only as it seeds now: one stopped at the seed limit or paused
+    // by the user (sharing 0), or all of them while seeding of finished torrents is off, stay stopped
+    const bool seedOn = !core()->settings() || core()->settings()->b(keys::bt::SeedCompleted);
+    int finished = 0, torrents = 0, stopped = 0;
     for (const TransferInfo &t : ts->downloads()) {
         if (t.state != TransferState::Completed && t.state != TransferState::Seeding && t.state != TransferState::Cancelled)
             continue;
         ++finished;
-        if (!t.hashes.btih.isEmpty() && t.state != TransferState::Cancelled) ++torrents;
+        if (t.hashes.btih.isEmpty() || t.state == TransferState::Cancelled) continue;
+        if (!seedOn || t.sharing == 0) ++stopped;
+        else ++torrents;
     }
     if (finished > 0) {
-        ClearCompleteDialog dlg(finished, torrents, this);
+        ClearCompleteDialog dlg(finished, torrents, stopped, this);
         if (!dlg.ask())
             return;
     }

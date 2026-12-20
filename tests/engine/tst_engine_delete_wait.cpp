@@ -6,6 +6,9 @@
 //   * the delete does not give up after one more try: the other files go at once, the one in use when it is freed, the
 //     folders when they are empty; a file the user put there meanwhile stays; the outcome comes once, when it is done;
 //   * [own2-612] a folder of it that another program has open (so that it cannot go now) goes by a later try;
+//     [own3-613] after the tries of a session, at the next start (at most 3 starts, never through a link);
+//   * [own3-613] the look at the records of files that may be gone leaves out what a delete is taking while it runs,
+//     and looks at what it gave up for now;
 //   * when it is given up for now, the outcome says so, and the incomplete file is never hashed or offered: while the
 //     delete waits, after the next start, and after the delete was dropped by the 7-day rule;
 //   * the next start takes it without a word once it is free; a quit in the middle does not wait for the tries;
@@ -21,6 +24,7 @@
 #include <QtTest/QTest>
 
 #include <atomic>
+#include <climits>
 
 #include <QtCore/QDateTime>
 #include <QtCore/QDirIterator>
@@ -29,6 +33,9 @@
 #include <QtCore/QMutex>
 #include <QtCore/QProcess>
 #include <QtCore/QScopeGuard>
+#include <QtCore/QSemaphore>
+#include <QtCore/QThread>
+#include <QtCore/QThreadPool>
 #include <QtCore/QTimer>
 #include <QtTest/QSignalSpy>
 
@@ -149,6 +156,51 @@ int seen(const QString &needle)
         if (m.contains(needle)) ++n;
     return n;
 }
+
+// [own3-613] records of withheld files on made-up drives (a noted root that is a folder of the test): the look's seam
+// (engine::g_recordLookHook) plays a drive that answers slowly. Half of the files are there
+QStringList writeRecords(const QString &root, const QString &drive, int n, QVariantList *files)
+{
+    QStringList paths;
+    const QString dir = root + QStringLiteral("/") + drive + QStringLiteral("/Sample Course");
+    QDir().mkpath(dir);
+    for (int i = 0; i < n; ++i) {
+        const QString p = dir + QStringLiteral("/Sample Lecture %1.bin").arg(i, 2, 10, QLatin1Char('0'));
+        if (i % 2 == 0) writeFile(p, QByteArray(10, 'z'));
+        *files << QVariantMap{{QStringLiteral("path"), p}, {QStringLiteral("size"), 10}, {QStringLiteral("mtime"), 1000},
+                              {QStringLiteral("owner"), QStringLiteral("d000000000000000%1").arg(i % 10)},
+                              {QStringLiteral("torrent"), QString(40, QLatin1Char('a'))},
+                              {QStringLiteral("root"), root + QStringLiteral("/") + drive}};
+        paths << p;
+    }
+    return paths;
+}
+void writeWithheld(const QString &root, const QVariantList &files)
+{
+    writeFile(root + QStringLiteral("/withheld-files.json"),
+              QJsonDocument::fromVariant(QVariantMap{{QStringLiteral("v"), 1}, {QStringLiteral("files"), files}}).toJson());
+}
+struct Looks {
+    QMutex m;
+    QList<QPair<qint64, QString>> at;   // when (ms since the start), which file
+    int sweep = 0;
+    QList<int> sweepOf;                 // the look each one belongs to
+    QElapsedTimer t;
+    void add(const QString &p)
+    {
+        QMutexLocker l(&m);
+        at << qMakePair(t.elapsed(), p);
+        sweepOf << sweep;
+    }
+    int count(const QString &under, qint64 from = 0, qint64 to = LLONG_MAX)
+    {
+        QMutexLocker l(&m);
+        int n = 0;
+        for (const auto &x : std::as_const(at))
+            if (x.second.startsWith(under) && x.first >= from && x.first < to) ++n;
+        return n;
+    }
+};
 
 // a file in use: the seam refuses to delete it and a folder that holds it (and on Windows the file is open without
 // FILE_SHARE_DELETE, which the delete meets itself)
@@ -398,6 +450,358 @@ private slots:
         QVERIFY2(deleted.first().at(4).toStringList().isEmpty(), qPrintable(deleted.first().at(4).toStringList().join(QStringLiteral(", "))));
     }
 
+    // [rev2 own3-613] review row: after the tries of the session a folder of the delete is still held; the folders-only
+    // entry waits for the next start. A file the user puts into that folder meanwhile: is it shared?
+    void rev2HeldFolderUserFile()
+    {
+        Rig r(QStringLiteral("delwait-rev2-userfile"));
+        shortTries(r);
+        QVERIFY(r.up(1000 * 1000));
+        QVERIFY2(r.add(), "no file list or no file on the disk in 60 s");
+        Hold hold;
+        QVERIFY(hold.startFolder(r.top));
+        r.env.engine->removeDownload(r.id, FileRemoval::Delete);
+        QVERIFY2(QTest::qWaitFor([&] { return seen(QStringLiteral("empty folders of it stay")) >= 1; }, 60000), "no outcome");
+        QTest::qWait(500);
+        const QString mine = r.top + QStringLiteral("/My Own Copy.bin");
+        writeFile(mine, randomBytes(300 * 1000, 77));
+        const QString abs = QFileInfo(mine).absoluteFilePath();
+        QElapsedTimer t;
+        t.start();
+        bool listed = false;
+        while (t.elapsed() < 20000 && !listed) {
+            listed = listedByLibrary(r.env.library.get(), abs);
+            QTest::qWait(100);
+        }
+        qInfo("the user's file in the held folder: busy %d, listed %d after %lld ms; journal %d", int(r.env.library->isBusy(abs)), int(listed),
+              t.elapsed(), int(QFileInfo::exists(r.journal)));
+        QVERIFY2(listed, "the user's file in the folder was not shared within 20 s");
+        hold.release();
+    }
+
+    // [rev2 own3-613] review row: the folder of a folders-only entry, re-created by the user before the next start:
+    // filled, it stays with its file; empty, it goes
+    void rev2RecreatedFolder_data()
+    {
+        QTest::addColumn<bool>("filled");
+        QTest::newRow("filled") << true;
+        QTest::newRow("empty") << false;
+    }
+    void rev2RecreatedFolder()
+    {
+        QFETCH(bool, filled);
+        Rig r(QStringLiteral("delwait-rev2-recreated-%1").arg(filled ? 1 : 0));
+        shortTries(r);
+        QVERIFY(r.up(1000 * 1000));
+        QVERIFY2(r.add(), "no file list or no file on the disk in 60 s");
+        Hold hold;
+        QVERIFY(hold.startFolder(r.top));
+        r.env.engine->removeDownload(r.id, FileRemoval::Delete);
+        QVERIFY2(QTest::qWaitFor([&] { return seen(QStringLiteral("tried again at the next start")) >= 1; }, 60000), "not put off");
+        QTest::qWait(300);
+        QVERIFY(QFileInfo::exists(r.journal));
+        hold.release();
+        r.env.engineDown(true);
+        QVERIFY(QDir(r.top).removeRecursively());
+        QVERIFY(QDir().mkpath(r.top));
+        const QString mine = r.top + QStringLiteral("/Sample Lecture 01.bin");   // the same name as the torrent's first file
+        if (filled) writeFile(mine, QByteArrayLiteral("the user's own notes"));
+        r.env.engineUp(r.b.be, r.b.plugin.get());
+        QVERIFY2(QTest::qWaitFor([&] { return !QFileInfo::exists(r.journal); }, 30000), "still written down");
+        QTest::qWait(500);
+        qInfo("folder there %d, file there %d", int(QFileInfo(r.top).isDir()), int(QFileInfo::exists(mine)));
+        if (filled) {
+            QVERIFY(QFileInfo(r.top).isDir());
+            QCOMPARE(readFile(mine), QByteArrayLiteral("the user's own notes"));
+            // [own3-613] the user's file under a removed name does not keep the entry: one try at this start, nothing
+            // said to be removed
+            QCOMPARE(seen(QStringLiteral("trying again the empty folders of")), 1);
+            QCOMPARE(seen(QStringLiteral("removed the folders of")), 0);
+        } else {
+            QVERIFY(!QFileInfo::exists(r.top));
+        }
+    }
+
+    // [own3-613] a folder still held after the tries of the session stays written down: the next start removes it once
+    // it is free. Before, the entry was dropped and the folder stayed for good
+    void heldFolderNextStart()
+    {
+        Rig r(QStringLiteral("delwait-folder-start"));
+        shortTries(r);
+        QVERIFY(r.up(1000 * 1000));
+        QVERIFY2(r.add(), "no file list or no file on the disk in 60 s");
+        Hold hold;
+        QVERIFY(hold.startFolder(r.top));
+        QSignalSpy deleted(r.env.engine.get(), &TransferService::downloadFilesDeleted);
+        r.env.engine->removeDownload(r.id, FileRemoval::Delete);
+        QVERIFY2(QTest::qWaitFor([&] { return seen(QStringLiteral("tried again at the next start")) >= 1
+                                              || (!deleted.isEmpty() && !QFileInfo::exists(r.journal)); }, 60000), "no outcome");
+        QTest::qWait(500);
+        QVERIFY2(filesOnly(entriesUnder(r.top)).isEmpty(), qPrintable(QStringLiteral("left: ") + entriesUnder(r.top).join(QStringLiteral(", "))));
+        QVERIFY(QFileInfo(r.top).isDir());
+        QVERIFY2(QFileInfo::exists(r.journal), "not written down: the folder stays for good");
+        hold.release();
+        r.restart();
+        QVERIFY2(QTest::qWaitFor([&] { return !QFileInfo::exists(r.journal); }, 30000), "still written down");
+        QTest::qWait(300);
+        QVERIFY2(entriesUnder(r.inc).isEmpty(), qPrintable(QStringLiteral("left: ") + entriesUnder(r.inc).join(QStringLiteral(", "))));
+        QVERIFY(seen(QStringLiteral("trying again the empty folders of")) >= 1);
+        QCOMPARE(deleted.size(), 1);
+    }
+
+    // [own3-613] it ends: a folder held at every start is tried at 3 starts, then the entry goes with a line and the
+    // folder stays (also once it is free)
+    void heldFolderEnds()
+    {
+        Rig r(QStringLiteral("delwait-folder-ends"));
+        shortTries(r);
+        QVERIFY(r.up(1000 * 1000));
+        QVERIFY2(r.add(), "no file list or no file on the disk in 60 s");
+        Hold hold;
+        QVERIFY(hold.startFolder(r.top));
+        r.env.engine->removeDownload(r.id, FileRemoval::Delete);
+        const QString later = QStringLiteral("tried again at the next start");
+        QVERIFY2(QTest::qWaitFor([&] { return seen(later) >= 1; }, 60000), "not put off to the next start");
+        for (int start = 1; start <= 3; ++start) {
+            QVERIFY2(QFileInfo::exists(r.journal), qPrintable(QStringLiteral("not written down before start %1").arg(start)));
+            r.restart();
+            QVERIFY2(QTest::qWaitFor([&] { return seen(later) >= start + 1; }, 30000), qPrintable(QStringLiteral("start %1 did not try").arg(start)));
+            QTest::qWait(200);
+        }
+        QVERIFY(QFileInfo::exists(r.journal));
+        r.restart();
+        QVERIFY2(QTest::qWaitFor([&] { return seen(QStringLiteral("still held after 3 starts")) >= 1; }, 30000), "it did not end");
+        QVERIFY2(QTest::qWaitFor([&] { return !QFileInfo::exists(r.journal); }, 10000), "still written down");
+        hold.release();
+        r.restart();
+        QTest::qWait(1500);
+        QVERIFY(QFileInfo(r.top).isDir());   // not tried again
+        QCOMPARE(seen(QStringLiteral("trying again the empty folders of")), 3);
+    }
+
+    // [own3-613] the next start never removes a folder through a link: the download's folder was moved away and a link put
+    // in its place, an empty folder of the same name is in the folder it points to
+    void heldFolderNotThroughLink()
+    {
+#ifdef Q_OS_WIN
+        QSKIP("QFile::link makes a shortcut on Windows, no folder link");
+#else
+        Rig r(QStringLiteral("delwait-folder-link"));
+        shortTries(r);
+        QVERIFY(r.up(1000 * 1000));
+        QVERIFY2(r.add(), "no file list or no file on the disk in 60 s");
+        const QString notes = r.top + QStringLiteral("/notes");
+        QVERIFY(QTest::qWaitFor([&] { return QFileInfo(notes).isDir(); }, 30000));
+        Hold hold;
+        QVERIFY(hold.startFolder(notes));
+        r.env.engine->removeDownload(r.id, FileRemoval::Delete);
+        QVERIFY2(QTest::qWaitFor([&] { return seen(QStringLiteral("tried again at the next start")) >= 1; }, 60000), "not put off to the next start");
+        QTest::qWait(300);
+        QVERIFY(QFileInfo::exists(r.journal));
+        hold.release();
+        r.env.engineDown(true);
+        const QString elsewhere = r.env.root + QStringLiteral("/elsewhere/Sample Lecture Pack");
+        QVERIFY(QDir().mkpath(QFileInfo(elsewhere).absolutePath()));
+        QVERIFY(QDir().rename(r.top, elsewhere));
+        QVERIFY(QFile::link(elsewhere, r.top));
+        QVERIFY(QFileInfo(r.top + QStringLiteral("/notes")).isDir());   // through the link
+        r.env.engineUp(r.b.be, r.b.plugin.get());
+        QVERIFY2(QTest::qWaitFor([&] { return !QFileInfo::exists(r.journal); }, 30000), "still written down");
+        QTest::qWait(300);
+        QVERIFY(seen(QStringLiteral("trying again the empty folders of")) >= 1);
+        QVERIFY2(QFileInfo(elsewhere + QStringLiteral("/notes")).isDir(), "a folder was removed through the link");
+        QVERIFY(QFileInfo(r.top).isSymLink());
+#endif
+    }
+
+    // [own3-613] the look at the records of files that may be gone leaves out the files a delete is taking while it runs
+    // and looks at the one it gave up for now
+    void sweepAfterDeleteGivesUp()
+    {
+        Rig r(QStringLiteral("delwait-sweep"));
+        r.env.tuning.deleteRetryMs = {1500, 1500};   // about 3 s of tries: the look comes every second meanwhile
+        r.env.tuning.withheldCheckMs = 200;
+        r.env.tuning.recordSweepMs = 300;
+        QVERIFY(r.up(1000 * 1000));
+        QVERIFY2(r.add(), "no file list or no file on the disk in 60 s");
+        const QString gaveUp = QStringLiteral("they stay hidden and are tried again at the next start");
+        int whileTrying = 0, after = 0;
+        const QString held = QDir::cleanPath(r.big1);
+        engine::g_recordSweepHook = [&](const QStringList &paths) {
+            for (const QString &p : paths)
+                if (QDir::cleanPath(p).compare(held, Qt::CaseInsensitive) == 0) ++(seen(gaveUp) > 0 ? after : whileTrying);
+        };
+        const auto unhook = qScopeGuard([] { engine::g_recordSweepHook = nullptr; });
+        Hold hold;
+        hold.start(r.big1);
+        r.env.engine->removeDownload(r.id, FileRemoval::Delete);
+        QVERIFY2(QTest::qWaitFor([&] { return seen(gaveUp) >= 1; }, 60000), "not given up");
+        QVERIFY2(QTest::qWaitFor([&] { return after >= 1; }, 10000), "the file given up for now is not looked at");
+        qInfo("asked about the file in use: %d times while it was tried, %d after", whileTrying, after);
+        QCOMPARE(whileTrying, 0);
+        hold.release();
+    }
+
+    // [own3-613] a drive that answers slowly: the rest of its records waits (not looked at, nothing of them ends) while
+    // the other drive's records are looked at in each look; it is asked again only after the back-off. Before, every
+    // look asked each of its records (a share that is gone: one wait of the system per record, every 10 minutes)
+    void sweepSlowDriveLeftForLater()
+    {
+        Env env(QStringLiteral("delwait-slowdrive"), true);
+        QVariantList files;
+        const QStringList slow = writeRecords(env.root, QStringLiteral("drive-slow"), 3, &files);
+        const QStringList fast = writeRecords(env.root, QStringLiteral("drive-fast"), 4, &files);
+        writeWithheld(env.root, files);
+        env.tuning.recordSweepMs = 300;
+        env.tuning.recordSlowMs = 400;
+        env.tuning.recordBackoffMs = 5000;
+        const QString slowDir = env.root + QStringLiteral("/drive-slow/");
+        const QString fastDir = env.root + QStringLiteral("/drive-fast/");
+        Looks looks;
+        looks.t.start();
+        engine::g_recordLookHook = [&](const QString &path) {
+            looks.add(path);
+            if (path.startsWith(slowDir)) QThread::msleep(1000);
+        };
+        const auto unhook = qScopeGuard([] { engine::g_recordLookHook = nullptr; });
+        env.engineUp();
+        QVERIFY2(QTest::qWaitFor([&] { return looks.count(slowDir) >= 1; }, 10000), "the slow drive is not looked at");
+        qint64 first = 0;
+        {
+            QMutexLocker l(&looks.m);
+            for (const auto &x : std::as_const(looks.at))
+                if (x.second.startsWith(slowDir)) { first = x.first; break; }
+        }
+        QTest::qWait(int(first + 4000 - looks.t.elapsed()));   // inside the back-off (5 s from its answer)
+        const int slowIn = looks.count(slowDir), fastIn = looks.count(fastDir);
+        QVERIFY2(QTest::qWaitFor([&] { return looks.count(slowDir) >= 2; }, 10000), "the slow drive is not asked again after its back-off");
+        qint64 second = 0;
+        {
+            QMutexLocker l(&looks.m);
+            int k = 0;
+            for (const auto &x : std::as_const(looks.at))
+                if (x.second.startsWith(slowDir) && ++k == 2) { second = x.first; break; }
+        }
+        QTest::qWait(2000);
+        const int slowAfter = looks.count(slowDir, second);
+        engine::g_recordLookHook = nullptr;
+        env.engineDown(true);
+        qInfo("slow drive: asked %d times in the first 4 s, again after %lld ms (%d then); the other drive: %d looks",
+              slowIn, second - first, slowAfter, fastIn);
+        QCOMPARE(slowIn, 1);
+        QVERIFY2(fastIn >= 2 * fast.size(), "the other drive's records were not looked at meanwhile");
+        QVERIFY(second - first >= 5000);
+        QCOMPARE(slowAfter, 1);
+        QVERIFY(seen(QStringLiteral("a drive answered slowly")) >= 2);
+        // nothing of the slow drive ended: every record is still there
+        const QByteArray json = readFile(env.root + QStringLiteral("/withheld-files.json"));
+        for (const QString &x : slow + fast) QVERIFY2(json.contains(x.toUtf8()), qPrintable(x));
+    }
+
+    // [own3-613] a look ends after its time budget; the next one starts with the records it did not reach, so that every
+    // record is looked at in turn. Before, one look took them all, however long
+    void sweepBudgetGoesOn()
+    {
+        Env env(QStringLiteral("delwait-budget"), true);
+        QVariantList files;
+        const QStringList all = writeRecords(env.root, QStringLiteral("drive-one"), 8, &files);
+        writeWithheld(env.root, files);
+        env.tuning.recordSweepMs = 300;
+        env.tuning.recordSlowMs = 5000;    // no drive is slow here
+        env.tuning.recordBudgetMs = 1000;  // four records of 300 ms
+        Looks looks;
+        looks.t.start();
+        engine::g_recordSweepHook = [&](const QStringList &) {
+            QMutexLocker l(&looks.m);
+            ++looks.sweep;
+        };
+        engine::g_recordLookHook = [&](const QString &path) {
+            looks.add(path);
+            QThread::msleep(300);
+        };
+        const auto unhook = qScopeGuard([] {
+            engine::g_recordLookHook = nullptr;
+            engine::g_recordSweepHook = nullptr;
+        });
+        env.engineUp();
+        QVERIFY2(QTest::qWaitFor([&] { QMutexLocker l(&looks.m); return looks.at.size() >= 16; }, 30000), "fewer looks than asked");
+        engine::g_recordLookHook = nullptr;
+        engine::g_recordSweepHook = nullptr;
+        env.engineDown(true);
+        QHash<int, int> perSweep;
+        QStringList firstRound;
+        for (int i = 0; i < looks.at.size(); ++i) {
+            ++perSweep[looks.sweepOf.at(i)];
+            if (firstRound.size() < all.size()) {
+                QVERIFY2(!firstRound.contains(looks.at.at(i).second), "a record looked at twice before every other one was");
+                firstRound << looks.at.at(i).second;
+            }
+        }
+        int most = 0;
+        for (int n : std::as_const(perSweep)) most = qMax(most, n);
+        qInfo("%lld looks in %lld looks of the records, at most %d in one", qint64(looks.at.size()), qint64(perSweep.size()), most);
+        QVERIFY2(most <= 5, "a look went on after its time budget");
+        QCOMPARE(firstRound.size(), all.size());
+        QVERIFY(seen(QStringLiteral("left for a later look")) >= 1);
+    }
+
+    // [own3-613] a look that waits for a drive that does not answer: the update's wait for the shared pool ends at once
+    // (the look is not on it), and the end of the engine waits for it only briefly; the look ends later without harm and
+    // its result goes nowhere. Before, the shared pool held the look: the update's wait ran into its limit
+    void sweepBlockedQuitAndUpdate()
+    {
+        Env env(QStringLiteral("delwait-blocked"), true);
+        QVariantList files;
+        writeRecords(env.root, QStringLiteral("drive-gone"), 2, &files);
+        writeRecords(env.root, QStringLiteral("drive-here"), 2, &files);
+        writeWithheld(env.root, files);
+        env.tuning.recordSweepMs = 300;
+        const QString goneDir = env.root + QStringLiteral("/drive-gone/");
+        QSemaphore release;
+        std::atomic<int> in{0}, out{0};
+        engine::g_recordLookHook = [&](const QString &path) {
+            if (!path.startsWith(goneDir)) return;
+            ++in;
+            (void)release.tryAcquire(1, 60000);   // a share that answers after the system's wait
+            ++out;
+        };
+        const auto unhook = qScopeGuard([&] {
+            release.release(10);
+            (void)QTest::qWaitFor([&] { return out.load() == in.load(); }, 60000);
+            engine::g_recordLookHook = nullptr;
+        });
+        env.engineUp();
+        QVERIFY2(QTest::qWaitFor([&] { return in.load() >= 1; }, 10000), "the look did not reach the drive");
+        QElapsedTimer t;
+        t.start();
+        const bool poolFree = QThreadPool::globalInstance()->waitForDone(3000);   // as UpdateController::finishOnExit
+        const qint64 poolMs = t.elapsed();
+        t.restart();
+        env.engineDown(true);
+        const qint64 downMs = t.elapsed();
+        t.restart();
+        const bool poolFreeAfter = QThreadPool::globalInstance()->waitForDone(3000);
+        qInfo("with a look waiting for a drive: the shared pool free %d in %lld ms, the engine ended in %lld ms, the pool free %d after",
+              int(poolFree), poolMs, downMs, int(poolFreeAfter));
+        QVERIFY2(poolFree, "the update's wait for the shared pool waits for the look");
+        QVERIFY(poolFreeAfter);
+        QVERIFY2(downMs < 5000, "the end of the engine waited for the look");
+        QCOMPARE(seen(QStringLiteral("still waits for a drive")), 1);
+        // the drive answers: the look stops before its next record, nothing reaches an engine
+        release.release(10);
+        QVERIFY(QTest::qWaitFor([&] { return out.load() == in.load(); }, 10000));
+        QTest::qWait(500);
+        QCOMPARE(in.load(), 1);
+        // a new engine looks as before
+        engine::g_recordLookHook = nullptr;
+        int sweeps = 0;
+        engine::g_recordSweepHook = [&](const QStringList &) { ++sweeps; };
+        const auto unhook2 = qScopeGuard([] { engine::g_recordSweepHook = nullptr; });
+        env.engineUp();
+        QVERIFY(QTest::qWaitFor([&] { return sweeps >= 2; }, 10000));
+        env.engineDown(true);
+    }
+
     // a file the user puts into the folder while the delete waits stays (and its folder with it); the rest goes
     void userFileStays()
     {
@@ -528,13 +932,21 @@ private slots:
             f.seek(f.size());
             f.write(QByteArray(4096, 'x'));
         }
-        const qint64 size = QFileInfo(r.big1).size();
-        (void)QTest::qWaitFor([&] { return seen(QStringLiteral("as it left the session")) > 0; }, 6000);   // the old code writes no such line
+        const qint64 written = QFileInfo(r.big1).size();
 #ifdef MX_DEL611_OLD
+        (void)QTest::qWaitFor([&] { return seen(QStringLiteral("as it left the session")) > 0; }, 6000);   // the old code writes no such line
         QTest::qWait(65000);   // the old minute check
 #else
+        // [own3-613] the engine's word that the torrent left (3 s late here; under wine and load libtorrent's removal itself
+        // may take seconds): waited for, not a fixed time
+        QVERIFY2(QTest::qWaitFor([&] { return seen(QStringLiteral("as it left the session")) > 0; }, 60000), "the torrent did not leave");
         QTest::qWait(1500);    // a window: the checks (200 ms here) must not let it be shared
 #endif
+        // [own3-613] the stamp is the file as libtorrent left it: its last writes may land after the test's (a block further
+        // in makes it longer: wine), so not the size read above but the file now; and never one before the test's write
+        const qint64 size = QFileInfo(r.big1).size();
+        qInfo("after the test's write %lld bytes, when the torrent had left %lld", written, size);
+        QVERIFY(size >= written);
         QVERIFY2(watch.broken.isEmpty(), qPrintable(watch.broken));
         QCOMPARE(r.withheldSize(r.big1), size);
         hold.release();

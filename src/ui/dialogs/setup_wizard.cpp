@@ -22,6 +22,7 @@
 #include <QtWidgets/QComboBox>
 #include <QtWidgets/QLineEdit>
 #include <QtWidgets/QRadioButton>
+#include <QtWidgets/QStyleOptionComboBox>
 #include <QtWidgets/QTreeWidget>
 #include <QtWidgets/QVBoxLayout>
 
@@ -251,7 +252,18 @@ QWizardPage *SetupWizard::makeWelcome()
         m_language->setCurrentIndex(qMax(0, i));
     }
     m_language->setFixedHeight(S(21));
-    m_language->setMinimumWidth(S(150));
+    {   // [small-613] as wide as its longest item needs with the text field the style gives (macOS: 7 px less than Linux
+        // and Windows, where the size the combo box asks for is enough; there "System language (English)" was cut)
+        QStyleOptionComboBox opt;
+        opt.initFrom(m_language);
+        opt.frame = true;
+        opt.rect = QRect(0, 0, S(400), S(21));
+        const int margins = opt.rect.width() - m_language->style()->subControlRect(QStyle::CC_ComboBox, &opt, QStyle::SC_ComboBoxEditField, m_language).width();
+        int widest = 0;
+        for (int i = 0; i < m_language->count(); ++i)
+            widest = qMax(widest, m_language->fontMetrics().horizontalAdvance(m_language->itemText(i)));
+        m_language->setMinimumWidth(qMax(S(150), widest + margins));
+    }
     m_language->setToolTip(tr("The language of OctoMX's windows. System language: the language of your system when OctoMX has it, else English."));
     m_languageAtStart = translation::nextStartLanguage(m_core->settings());
     connect(m_language, &QComboBox::activated, this, [this](int i) {

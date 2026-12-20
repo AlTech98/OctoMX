@@ -19,7 +19,9 @@
 //                          question
 //   clearCompleteAsks      [clear-612] (#62) Transfers ▸ Clear Complete asks first: how many finished downloads leave the
 //                          list (one, many; torrents among them or not); Cancel (the default, also Esc and Enter) leaves
-//                          every row; Clear takes the finished rows and only them
+//                          every row; Clear takes the finished rows and only them. [mine-612] torrents that have
+//                          stopped seeding (seed limit or paused: sharing 0; all while seeding is off) have their own
+//                          sentence: they stay stopped
 //   clearCompleteCounts    none finished: no question (it does what it did); rows the filter hides are counted
 //   pictures               MX_EXIST_SHOTS=<folder>: both questions, classic and modern dark
 #include <QtCore/QFile>
@@ -31,6 +33,7 @@
 #include <QtWidgets/QPushButton>
 
 #include "uib_helpers.h"
+#include "mx/settings_keys.h"
 #include "ui/dialogs/exist_dialogs.h"
 #include "ui/exist_ask.h"
 #include "ui/kit/core_text.h"
@@ -140,8 +143,9 @@ class TstExist : public QObject {
         m_app.mw->showPage(QStringLiteral("transfers"));
         return qobject_cast<TransfersPage *>(m_app.mw->page(QStringLiteral("transfers")));
     }
-    // the download list holds only these: finished rows (the first `torrents` of them torrents) and one that runs
-    QStringList clearRows(int finished, int torrents, const QString &prefix)
+    // the download list holds only these: finished rows (the first `torrents` of them torrents, the `stopped` after them
+    // torrents that do not seed: sharing 0) and one that runs
+    QStringList clearRows(int finished, int torrents, const QString &prefix, int stopped = 0)
     {
         TransferService *ts = m_app.core->transfers();
         ts->clearCompleted();
@@ -150,9 +154,10 @@ class TstExist : public QObject {
         QStringList ids;
         for (int i = 0; i < finished; ++i) {
             TransferInfo t = finishedRow(prefix + QString::number(i), QStringLiteral("Sample %1 Clip %2.bin").arg(prefix).arg(i), char('K' + i));
-            if (i < torrents) {
+            if (i < torrents + stopped) {
                 t.hashes.btih = QByteArray(20, char('t' + i));
                 t.networks = {Net::BitTorrent};
+                t.sharing = i < torrents ? 1 : 0;
             }
             mockInsertDownload(m_app.core, t);
             ids << t.id;
@@ -500,18 +505,29 @@ private slots:
     {
         QTest::addColumn<int>("finished");
         QTest::addColumn<int>("torrents");
-        QTest::newRow("one") << 1 << 0;
-        QTest::newRow("one torrent") << 1 << 1;
-        QTest::newRow("many") << 4 << 0;
-        QTest::newRow("many, one torrent") << 4 << 1;
-        QTest::newRow("many, torrents") << 4 << 3;
+        QTest::addColumn<int>("stopped");
+        QTest::addColumn<bool>("seedOff");
+        QTest::newRow("one") << 1 << 0 << 0 << false;
+        QTest::newRow("one torrent") << 1 << 1 << 0 << false;
+        QTest::newRow("many") << 4 << 0 << 0 << false;
+        QTest::newRow("many, one torrent") << 4 << 1 << 0 << false;
+        QTest::newRow("many, torrents") << 4 << 3 << 0 << false;
+        QTest::newRow("one stopped torrent") << 1 << 0 << 1 << false;
+        QTest::newRow("many, one stopped") << 4 << 2 << 1 << false;
+        QTest::newRow("many, stopped") << 4 << 1 << 3 << false;
+        QTest::newRow("seeding off") << 4 << 0 << 2 << true;   // two rows that would seed, seeding is off: both stopped
     }
     void clearCompleteAsks()
     {
         QFETCH(int, finished);
         QFETCH(int, torrents);
+        QFETCH(int, stopped);
+        QFETCH(bool, seedOff);
         TransferService *ts = m_app.core->transfers();
-        const QStringList ids = clearRows(finished, torrents, QStringLiteral("cc"));
+        Settings *st = m_app.core->settings();
+        const QVariant seedWas = st->value(QString(keys::bt::SeedCompleted));
+        st->setValue(QString(keys::bt::SeedCompleted), !seedOff);
+        const QStringList ids = seedOff ? clearRows(finished, stopped, QStringLiteral("cc")) : clearRows(finished, torrents, QStringLiteral("cc"), stopped);
         int asked = 0;
         ClearTexts texts;
         ClearCompleteDialog::s_execHook = [&](ClearCompleteDialog *d) {
@@ -537,12 +553,24 @@ private slots:
         else
             QCOMPARE(texts.torrents, QStringLiteral("%1 of them are torrents: each goes on seeding while its files are shared, and is in "
                                                     "the list again when you add it again.").arg(torrents));
+        if (stopped == 0)
+            QVERIFY(texts.stopped.isEmpty());
+        else if (finished == 1)
+            QCOMPARE(texts.stopped, QStringLiteral("It is a torrent that has stopped seeding (seed limit, paused or seeding off): it stays "
+                                                   "stopped, and it is in the list again when you add it again."));
+        else if (stopped == 1)
+            QCOMPARE(texts.stopped, QStringLiteral("One of them is a torrent that has stopped seeding (seed limit, paused or seeding off): "
+                                                   "it stays stopped, and it is in the list again when you add it again."));
+        else
+            QCOMPARE(texts.stopped, QStringLiteral("%1 of them are torrents that have stopped seeding (seed limit, paused or seeding "
+                                                   "off): they stay stopped, and each is in the list again when you add it again.")
+                                        .arg(stopped));
         QCOMPARE(texts.clearButton, QStringLiteral("Clear"));
         for (const QString &id : ids)   // Cancel: every row stays
             QVERIFY(!ts->transfer(id).id.isEmpty());
         // the dialog itself: Cancel is the default and has the focus; Enter and Esc leave the list as it is
         for (int key : {int(Qt::Key_Return), int(Qt::Key_Escape)}) {
-            ClearCompleteDialog d(finished, torrents, m_app.mw);
+            ClearCompleteDialog d(finished, torrents, stopped, m_app.mw);
             QVERIFY(d.cancelButton()->isDefault() && !d.clearButton()->isDefault());
             d.show();
             QVERIFY(QTest::qWaitForWindowExposed(&d));
@@ -562,6 +590,7 @@ private slots:
         QVERIFY(!ts->transfer(QStringLiteral("ccrun")).id.isEmpty());
         ClearCompleteDialog::s_execHook = nullptr;
         ts->removeDownload(QStringLiteral("ccrun"), FileRemoval::Keep);
+        st->setValue(QString(keys::bt::SeedCompleted), seedWas.isValid() ? seedWas : QVariant(true));
     }
 
     void clearCompleteCounts()
@@ -639,9 +668,9 @@ private slots:
                 grab(&d, QStringLiteral("here-many"));
             }
             {   // [clear-612]
-                ClearCompleteDialog one(1, 0, m_app.mw);
+                ClearCompleteDialog one(1, 0, 0, m_app.mw);
                 grab(&one, QStringLiteral("clear-one"));
-                ClearCompleteDialog many(150, 148, m_app.mw);
+                ClearCompleteDialog many(150, 148, 0, m_app.mw);
                 grab(&many, QStringLiteral("clear-many"));
             }
         }

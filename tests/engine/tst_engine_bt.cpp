@@ -87,6 +87,7 @@ private slots:
     void httpOnlyInjection();
     void uploadedEverAndInThisSession();
     void promotionWithRealLibtorrent();
+    void promotedFileStaysBusy();   // [mine-612]
     void moveTorrentStorage();   // [engine-3]
     void sequentialWithRealLibtorrent();   // [dl-1]
     void firstLastWithRealLibtorrent();    // [dl-1]
@@ -274,6 +275,87 @@ void TstEngineBt::promotionWithRealLibtorrent()
     QVERIFY2(fromPeer <= data.size() - verifiedBefore + 4LL * L, "verified data was downloaded again");
     QVERIFY(QFileInfo(env.info(id).savePath).absolutePath() == QFileInfo(env.root + QStringLiteral("/incoming/x")).absolutePath());
     QCOMPARE(trackersOf(env, id), QStringList{tracker});   // [trk-1]
+}
+
+// [mine-612] (the review's row) a download of another network promoted to a torrent writes its file in the shared
+// incoming folder through libtorrent. Until it completes, the library must not read or offer that file (busy): the
+// download was armed for a look at its folder when it was added (every new download is) and never looked, the
+// promotion added its torrent itself. A minute of the library's rescan is 6 s here (it finds the file without a push)
+void TstEngineBt::promotedFileStaysBusy()
+{
+    constexpr qint64 P = hash::Ed2kHasher::PartSize;
+    const QByteArray minuteWas = qgetenv("MX_TEST_MINUTE_MS");
+    qputenv("MX_TEST_MINUTE_MS", "6000");
+    struct Minute { QByteArray was; ~Minute() { if (was.isEmpty()) qunsetenv("MX_TEST_MINUTE_MS"); else qputenv("MX_TEST_MINUTE_MS", was); } } minute{minuteWas};
+    Env env(QStringLiteral("bt-mine-promote"), true);
+    env.settings.setValue(QString(keys::transfers::ShareCompleted), true);
+    const QByteArray data = randomBytes(3 * P + 777, 59);
+    const QString src = env.root + QStringLiteral("/seed/promo.bin");
+    writeFile(src, data);
+    BtNode a(env.root + QStringLiteral("/nodeA"));
+    QVERIFY(a.start());
+    QSignalSpy ready(a.ev, &BitTorrentEvents::seedReady);
+    QString err;
+    QVERIFY2(a.be->seedLocalFile(src, &err), qPrintable(err));
+    QVERIFY(QTest::qWaitFor([&] { return !ready.isEmpty(); }, 60000));
+    const QString tid = ready.first().at(1).toString();
+    BtNode b(env.root + QStringLiteral("/nodeB"), true);
+    QVERIFY(b.start());
+    b.ctl->setRateLimits(1024 * 1024, 0);   // the torrent part takes a while
+    auto *ed = env.addPlugin(Net::ED2K, NetworkPlugin::CanFetchRanges | NetworkPlugin::CanFindSources);
+    auto *links = env.addPlugin(Net::Overlay, NetworkPlugin::CanHashLinks);
+    ed->hashSetOnFind << qMakePair(P, ed2kParts(data));
+    SourceConfig c;
+    c.data = data;
+    c.bytesPerSec = 3 << 20;
+    c.stallAfterBytes = true;
+    c.stallAt = P + 2 * 1024 * 1024;
+    const SearchSource s = ed->addSource(QStringLiteral("ed2k://promo"), c, QStringLiteral("30.0.0.1:4662"));
+    env.engineUp(b.be, b.plugin.get());
+    struct Down { Env &e; ~Down() { e.engineDown(true); } } down{env};
+    DownloadRequest r;
+    r.name = QStringLiteral("promo.bin");
+    r.size = data.size();
+    r.hashes = hashesOf(data, 2);
+    r.sources = {s};
+    const QString id = env.engine->download(r);
+    QVERIFY(QTest::qWaitFor([&] { return env.info(id).done >= P; }, 30000));
+    FileHashes all = r.hashes;
+    all.btih = QByteArray::fromHex(tid.toLatin1());
+    links->emitHashLinks(r.hashes, all, data.size());
+    QVERIFY(QTest::qWaitFor([&] { return b.be->torrents().contains(tid); }, 10000));
+    b.ctl->addPeer(tid, a.endpoint());
+    QVERIFY(QTest::qWaitFor([&] { return env.engine->debugInfo(id).value(QStringLiteral("store")).toString() == QLatin1String("torrent"); }, 30000));
+    Library *lib = env.library.get();
+    QString notBusyAt, sharedAt, hashedAt;
+    QSignalSpy hashed(lib, &Library::fileHashed);
+    QElapsedTimer clock;
+    clock.start();
+    const QString target = QFileInfo(env.info(id).savePath).absoluteFilePath();
+    qInfo("promoted: the torrent writes %s; armed: %s", qPrintable(target),
+          qPrintable(env.engine->debugInfo(id).value(QStringLiteral("exist")).toString()));
+    // the seed goes away in the middle: the file stays as it is, incomplete (a torrent without peers for a while)
+    QVERIFY(QTest::qWaitFor([&] { return b.be->snapshot(tid).totalDone > 2 * P; }, 60000));
+    a.be->removeTorrent(tid, false);
+    qInfo("the seed left at %lld of %lld bytes", b.be->snapshot(tid).totalDone, qint64(data.size()));
+    while (env.info(id).state != TransferState::Completed && clock.elapsed() < 40000) {
+        const qint64 done = b.be->snapshot(tid).totalDone;
+        if (done < data.size()) {
+            if (notBusyAt.isEmpty() && QFileInfo::exists(target) && !lib->isBusy(target))
+                notBusyAt = QStringLiteral("%1 ms (%2 of %3 bytes)").arg(clock.elapsed()).arg(done).arg(data.size());
+            for (const SharedFile &sf : lib->sharedFiles())
+                if (sharedAt.isEmpty() && QFileInfo(sf.path).absoluteFilePath() == target)
+                    sharedAt = QStringLiteral("%1 ms (%2 of %3 bytes)").arg(clock.elapsed()).arg(done).arg(data.size());
+            for (const QList<QVariant> &h : std::as_const(hashed))
+                if (hashedAt.isEmpty() && QFileInfo(h.at(0).value<SharedFile>().path).absoluteFilePath() == target)
+                    hashedAt = QStringLiteral("%1 ms (%2 of %3 bytes)").arg(clock.elapsed()).arg(done).arg(data.size());
+        }
+        QTest::qWait(20);
+    }
+    qInfo("the incomplete promoted file: not busy at %s; shared at %s; hashed at %s", qPrintable(notBusyAt), qPrintable(sharedAt), qPrintable(hashedAt));
+    qInfo("at the end of the look: %s, %lld of %lld bytes", qPrintable(env.info(id).statusText), b.be->snapshot(tid).totalDone, qint64(data.size()));
+    QVERIFY2(notBusyAt.isEmpty(), qPrintable(QStringLiteral("the promoted file was not busy while the torrent wrote it: ") + notBusyAt));
+    QVERIFY2(sharedAt.isEmpty(), qPrintable(QStringLiteral("the incomplete promoted file was shared: ") + sharedAt));
 }
 
 // [engine-3] TransferService::setDownloadTarget on a running torrent: libtorrent move_storage with a

@@ -110,7 +110,10 @@ private slots:
     void cleanup() { Publisher::s_clockShift = 0; }
 
     // a start with the same files, node and address: nothing the index node holds is stored again; later by a
-    // clock: only what ended (sources live 5 h, keywords 24 h until 2026-12-20 and are stored again 2 h before)
+    // clock: only what ended (sources live 5 h; keywords 24 h until 2026-12-20 00:00 UTC and 7 days from then,
+    // stored again 2 h before their end). The rows follow the life that holds on the day the test runs: on
+    // 2026-12-20 the rows "a day less 1 h later" and "a day later" still expected the keywords of the 24 h rule
+    // and failed on every machine, while the program had switched as the specification says
     void restartStoresOnlyWhatEnded_data()
     {
         QTest::addColumn<int>("later");                        // seconds between the two starts (the clock moved)
@@ -120,8 +123,10 @@ private slots:
         QTest::newRow("3 h later") << 3 * 3600 << false << false;
         QTest::newRow("4 h later") << 4 * 3600 << true << false;        // sources again 10 min before 4 h
         QTest::newRow("a day less 4 h later") << 20 * 3600 << true << false;   // the sources ended
-        QTest::newRow("a day less 1 h later") << 23 * 3600 << true << true;    // the keywords 2 h before their end
-        QTest::newRow("a day later") << 24 * 3600 << true << true;
+        const int life = int(signedLifeAt(QDateTime::currentSecsSinceEpoch()));   // 24 h, or 7 days
+        if (life > 24 * 3600) QTest::newRow("a day later") << 24 * 3600 << true << false;   // 7-day keywords: not yet
+        QTest::newRow("the keywords' life less 1 h later") << life - 3600 << true << true;   // 2 h before their end
+        QTest::newRow("the keywords' life later") << life << true << true;
         QTest::newRow("clock set back a day") << -24 * 3600 << true << true;   // written in the future: not there
     }
     void restartStoresOnlyWhatEnded()

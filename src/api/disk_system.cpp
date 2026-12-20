@@ -225,11 +225,15 @@ private:
 // The PhysicalDisk counters by their English names, which every language of Windows knows
 // (PdhAddEnglishCounterW); their raw values are running totals. Turned off by a policy or a broken registry:
 // the query fails and the controller uses the read time.
+// [hash-613] pdh.dll is loaded from the system folder at the first use of the counters (only while hashing by the
+// disk is on), never at the program's start; not there or not loadable: no counters, the read time decides. It was
+// a load-time import before: every start loaded it, and a Windows without it would not have started the program.
 class WinDisks final : public DiskSystem {
 public:
+    explicit WinDisks(std::wstring pdhName = L"pdh.dll") : m_pdhName(std::move(pdhName)) {}
     ~WinDisks() override
     {
-        if (m_query) PdhCloseQuery(m_query);
+        if (m_query) m_pdh.closeQuery(m_query);
     }
 
     Disk diskOf(const QString &path) override
@@ -303,26 +307,27 @@ public:
         if (!disk.counters) return false;
         std::lock_guard<std::mutex> l(m_mutex);
         if (!m_query && !m_failed) {
-            m_failed = PdhOpenQueryW(nullptr, 0, &m_query) != ERROR_SUCCESS
-                       || PdhAddEnglishCounterW(m_query, L"\\PhysicalDisk(*)\\Disk Read Bytes/sec", 0, &m_c[0]) != ERROR_SUCCESS
-                       || PdhAddEnglishCounterW(m_query, L"\\PhysicalDisk(*)\\Disk Write Bytes/sec", 0, &m_c[1]) != ERROR_SUCCESS
-                       || PdhAddEnglishCounterW(m_query, L"\\PhysicalDisk(*)\\Disk Reads/sec", 0, &m_c[2]) != ERROR_SUCCESS
-                       || PdhAddEnglishCounterW(m_query, L"\\PhysicalDisk(*)\\Disk Writes/sec", 0, &m_c[3]) != ERROR_SUCCESS;
+            m_failed = !loadPdh()
+                       || m_pdh.openQuery(nullptr, 0, &m_query) != ERROR_SUCCESS
+                       || m_pdh.addEnglishCounter(m_query, L"\\PhysicalDisk(*)\\Disk Read Bytes/sec", 0, &m_c[0]) != ERROR_SUCCESS
+                       || m_pdh.addEnglishCounter(m_query, L"\\PhysicalDisk(*)\\Disk Write Bytes/sec", 0, &m_c[1]) != ERROR_SUCCESS
+                       || m_pdh.addEnglishCounter(m_query, L"\\PhysicalDisk(*)\\Disk Reads/sec", 0, &m_c[2]) != ERROR_SUCCESS
+                       || m_pdh.addEnglishCounter(m_query, L"\\PhysicalDisk(*)\\Disk Writes/sec", 0, &m_c[3]) != ERROR_SUCCESS;
             if (m_failed && m_query) {
-                PdhCloseQuery(m_query);
+                m_pdh.closeQuery(m_query);
                 m_query = nullptr;
             }
         }
-        if (!m_query || PdhCollectQueryData(m_query) != ERROR_SUCCESS) return false;
+        if (!m_query || m_pdh.collectQueryData(m_query) != ERROR_SUCCESS) return false;
         // instances are "0 C:", "1 D: E:", "_Total": the disk's number first
         const std::wstring prefix = disk.key.toStdWString();
         quint64 v[4] = {};
         for (int i = 0; i < 4; ++i) {
             DWORD size = 0, count = 0;
-            if (PdhGetRawCounterArrayW(m_c[i], &size, &count, nullptr) != PDH_STATUS(PDH_MORE_DATA) || size == 0) return false;
+            if (m_pdh.getRawCounterArray(m_c[i], &size, &count, nullptr) != PDH_STATUS(PDH_MORE_DATA) || size == 0) return false;
             std::vector<char> buf(size);
             auto *items = reinterpret_cast<PDH_RAW_COUNTER_ITEM_W *>(buf.data());
-            if (PdhGetRawCounterArrayW(m_c[i], &size, &count, items) != ERROR_SUCCESS) return false;
+            if (m_pdh.getRawCounterArray(m_c[i], &size, &count, items) != ERROR_SUCCESS) return false;
             bool found = false;
             for (DWORD k = 0; k < count && !found; ++k) {
                 const std::wstring name = items[k].szName ? items[k].szName : L"";
@@ -359,6 +364,38 @@ public:
     }
 
 private:
+    template <typename F>
+    static bool resolve(HMODULE dll, const char *name, F *out)
+    {
+        *out = reinterpret_cast<F>(reinterpret_cast<void *>(GetProcAddress(dll, name)));
+        return *out != nullptr;
+    }
+
+    // under m_mutex; once: a failure is kept (m_failed), the library stays loaded for the process's life
+    bool loadPdh()
+    {
+        HMODULE dll = LoadLibraryExW(m_pdhName.c_str(), nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+        if (!dll) return false;
+        if (!resolve(dll, "PdhOpenQueryW", &m_pdh.openQuery) || !resolve(dll, "PdhAddEnglishCounterW", &m_pdh.addEnglishCounter)
+            || !resolve(dll, "PdhCollectQueryData", &m_pdh.collectQueryData)
+            || !resolve(dll, "PdhGetRawCounterArrayW", &m_pdh.getRawCounterArray) || !resolve(dll, "PdhCloseQuery", &m_pdh.closeQuery)) {
+            FreeLibrary(dll);
+            m_pdh = {};
+            return false;
+        }
+        return true;
+    }
+
+    struct Pdh {
+        decltype(&PdhOpenQueryW) openQuery = nullptr;
+        decltype(&PdhAddEnglishCounterW) addEnglishCounter = nullptr;
+        decltype(&PdhCollectQueryData) collectQueryData = nullptr;
+        decltype(&PdhGetRawCounterArrayW) getRawCounterArray = nullptr;
+        decltype(&PdhCloseQuery) closeQuery = nullptr;
+    };
+
+    const std::wstring m_pdhName;
+    Pdh m_pdh;
     std::mutex m_mutex;
     QHash<QString, Disk> m_byVolume;
     PDH_HQUERY m_query = nullptr;
@@ -530,5 +567,12 @@ std::shared_ptr<DiskSystem> DiskSystem::real()
 #endif
     return one;
 }
+
+#if defined(MX_DISK_TEST_HOOKS) && defined(Q_OS_WIN)
+std::shared_ptr<DiskSystem> DiskSystem::realForTest(const wchar_t *pdhName)
+{
+    return std::make_shared<WinDisks>(pdhName);
+}
+#endif
 
 } // namespace mx

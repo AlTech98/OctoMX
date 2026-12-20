@@ -12,6 +12,7 @@
 
 #include <QtCore/QCoreApplication>
 #include <QtCore/QDir>
+#include <QtCore/QFile>
 #include <QtCore/QFileInfo>
 #include <QtCore/QJsonDocument>
 #include <QtCore/QJsonObject>
@@ -22,6 +23,8 @@
 #include <cstdlib>
 #include <filesystem>
 #include <system_error>
+
+#include <libtorrent/load_torrent.hpp>
 
 #include <libtorrent/alert_types.hpp>
 #include <libtorrent/session.hpp>
@@ -995,8 +998,12 @@ void Worker::namingStep(Torrent &t, bool ok, const QString &why)
         return;
     }
     if (ok && t.naming == 1) {
-        for (auto it = t.namingChanges.cbegin(); it != t.namingChanges.cend(); ++it)
+        const std::vector<lt::download_priority_t> want = wantedPriorities(t);   // [mine-612]
+        for (auto it = t.namingChanges.cbegin(); it != t.namingChanges.cend(); ++it) {
             t.h.rename_file(lt::file_index_t(it.key()), QDir::toNativeSeparators(it.value()).toStdString());
+            if (std::size_t(it.key()) < want.size() && want[std::size_t(it.key())] == lt::dont_download)
+                t.partsCheck = true;
+        }
         t.naming = 2;
         t.h.move_storage(QDir::toNativeSeparators(t.rec.savePath).toStdString(), lt::move_flags_t::reset_save_path_unchecked);
         return;
@@ -1044,6 +1051,39 @@ void Worker::namesApplied(Torrent &t)
     t.namingTries = 0;
     t.namingChanges.clear();
     removeStage(t);
+    // [mine-612] a file it does not want has a free name now (one of the user's was at its old name): libtorrent checks
+    // the torrent again before it gets a priority, and so keeps what it writes of that file (the pieces it shares with
+    // wanted files) in its part file; without that it made the file under the new name, as long as the torrent (Linux:
+    // hollow; Windows: up to the last piece written), beside the user's. Nothing of the torrent was written yet: the
+    // check reads only what is under its names (files the user said to use). A check of libtorrent's that still runs
+    // decided under the old names and libtorrent does not start another meanwhile (torrent::force_recheck: a check
+    // that runs, not paused, or one that reads its resume data): the names take effect when it has ended (the
+    // state_changed_alert). A paused one waiting in its check takes the new check at once.
+    // Not Worker::recheck(): that is the user's Verify File (counted for the engine, checksAsked, and a paused torrent
+    // is run for it). libtorrent's force_recheck ends the torrent's connections (NamesWait brings its seeds back) and
+    // puts it last in libtorrent's queue: its place is given back. The order holds: the check is asked in this turn of
+    // the worker, before the priorities below; libtorrent takes both in that order on its thread, the torrent is in its
+    // check from then on and fetches nothing until the check (initialize, under the new names) has ended. A check
+    // asked after a piece came would be too late: the piece is in the file under the new name then (tst_engine_exist
+    // untickedMineMagnet: a check 1 s after the priorities made the "(2)" file)
+    t.partsWait = false;
+    if (t.partsCheck && t.inSession && t.h.is_valid()) {
+        const lt::torrent_status st = t.h.status({});
+        const bool checkRuns = st.state == lt::torrent_status::checking_resume_data
+                               || (st.state == lt::torrent_status::checking_files && !(st.flags & lt::torrent_flags::paused) && !st.errc);
+        if (checkRuns) {
+            t.partsWait = true;
+            qCInfo(lcBt) << "torrent" << t.id.left(8) << "a file it does not want got a free name: its check that runs ends first";
+            return;
+        }
+        t.partsCheck = false;
+        const lt::queue_position_t place = st.queue_position;
+        t.h.force_recheck();
+        if (place >= lt::queue_position_t{0})
+            t.h.queue_position_set(place);
+        qCInfo(lcBt) << "torrent" << t.id.left(8) << "a file it does not want got a free name: checked again, its part file keeps"
+                     << "what it shares with wanted files";
+    }
     namesWaitEnds(t, false);   // [frag-611] not before libtorrent has the priorities
     if (!t.namingError.isEmpty()) {   // it waited after a failed step: the row's error goes
         t.namingError.clear();
@@ -1194,6 +1234,25 @@ void BtPlugin::checkOrphans()
             });
         });
     }
+}
+
+// [mine-612] see TorrentBackend::torrentIdOfFile: as addTorrent reads a .torrent (libtorrent's limits), the id as it
+// gives it
+QString BtPlugin::torrentIdOfFile(const QString &path, QString *v1) const
+{
+    if (v1) v1->clear();
+    QFile f(path);
+    const lt::load_torrent_limits limits;
+    if (!f.open(QIODevice::ReadOnly) || f.size() <= 0 || f.size() > limits.max_buffer_size)
+        return QString();
+    const QByteArray bytes = f.readAll();
+    lt::error_code ec;
+    const lt::add_torrent_params atp = lt::load_torrent_buffer(lt::span<char const>(bytes.constData(), bytes.size()), ec, limits);
+    if (ec || !atp.ti || !atp.ti->is_valid())
+        return QString();
+    const lt::info_hash_t ih = atp.ti->info_hashes();
+    if (v1 && ih.has_v1() && ih.has_v2()) *v1 = toHex(ih.v1);
+    return hexId(ih);
 }
 
 bool BtPlugin::namesWait(const QString &id) const

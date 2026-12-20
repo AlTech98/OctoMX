@@ -14372,6 +14372,21 @@ Close it and start it again to see the new language.</source>
         </translation>
     </message>
     <message>
+        <source>It is a torrent that has stopped seeding (seed limit, paused or seeding off): it stays stopped, and it is in the list again when you add it again.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>One of them is a torrent that has stopped seeding (seed limit, paused or seeding off): it stays stopped, and it is in the list again when you add it again.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message numerus="yes">
+        <source>%n of them are torrents that have stopped seeding (seed limit, paused or seeding off): they stay stopped, and each is in the list again when you add it again.</source>
+        <translation>
+            <numerusform>%n of them are torrents that have stopped seeding (seed limit, paused or seeding off): they stay stopped, and each is in the list again when you add it again.</numerusform>
+            <numerusform>%n of them are torrents that have stopped seeding (seed limit, paused or seeding off): they stay stopped, and each is in the list again when you add it again.</numerusform>
+        </translation>
+    </message>
+    <message>
         <source>Clear</source>
         <translation type="unfinished"></translation>
     </message>

@@ -1086,10 +1086,15 @@ trash::Result removeStamped(const QStringList &paths, const Stamps &stamps, cons
 // handle closes) is in *wait: a later try removes it. [own2-612] So is one that holds only such names but is open in
 // another program so that it cannot go now (Windows: a listing of it; also OctoMX's own look at withheld files,
 // sweepRecords(), under wine), and a folder above it: before, both stayed without a word
-void pruneEmpty(const QStringList &dirs, const QStringList &deleted, const std::atomic<bool> *stop, QStringList *pruned, QStringList *wait)
+// [own3-613] goneBefore: names earlier tries (or the last session) removed there; one counts only while it really is
+// being deleted (trash::deletePending): a file the user put there under that name is the user's
+void pruneEmpty(const QStringList &dirs, const QStringList &deleted, const std::atomic<bool> *stop, QStringList *pruned, QStringList *wait,
+                const QStringList &goneBefore = {})
 {
     QSet<QString> gone;
     for (const QString &p : deleted) gone.insert(pathKey(p));
+    for (const QString &p : goneBefore)
+        if (trash::deletePending(p)) gone.insert(pathKey(p));
     QStringList sorted = dirs;
     std::sort(sorted.begin(), sorted.end(), [](const QString &a, const QString &b) { return a.size() > b.size(); });
     for (const QString &dir : std::as_const(sorted)) {
@@ -1204,6 +1209,18 @@ DisposeDone runDispose(const DisposeJob &job, const std::atomic<bool> *stop, con
     } else if (!paths.isEmpty()) {
         out.folder = QFileInfo(paths.first()).absolutePath();
     }
+    if (job.dirsOnly) {   // [own3-613] never through a link, never outside its folder
+        const QString save = QDir::cleanPath(QDir::fromNativeSeparators(job.save));
+        QHash<QString, bool> linkCache;
+        QStringList own;
+        for (const QString &d : std::as_const(prune)) {
+            const QString c = QDir::cleanPath(QDir::fromNativeSeparators(d));
+            if (!save.isEmpty() && below(save, c) && !linkBetween(save, c, linkCache)) own << c;
+        }
+        prune = own;
+        paths.clear();
+        out.folder = job.save;
+    }
     out.listed = int(paths.size());
     out.listMs = t.restart();
     // [del-611] for good, file by file (a folder in paths is refused), each only as it was looked at; a stamp of an
@@ -1214,7 +1231,7 @@ DisposeDone runDispose(const DisposeJob &job, const std::atomic<bool> *stop, con
         if (it != stamps.constEnd() && !it->fresh && !it->link && !it->proves()) out.unproven.prepend(paths.takeAt(i));
     }
     out.result = removeStamped(paths, stamps, stop, &out.skipped);
-    pruneEmpty(prune, out.result.deleted, stop, &out.pruned, &out.waitDirs);
+    pruneEmpty(prune, out.result.deleted, stop, &out.pruned, &out.waitDirs, job.goneBefore);
     out.disposeMs = t.elapsed();
     out.stopped = (stop && stop->load()) || cut;
     return out;

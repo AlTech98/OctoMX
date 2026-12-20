@@ -76,6 +76,18 @@ talk to the real networks and are meant for manual checks; use them only with le
 Windows test executables run under Wine; QTest prints nothing to a pipe there, use
 `-o result.txt,txt`.
 
+A crash of Wine, not of OctoMX (seen with Wine 10.0): one font at one pixel size drawn first smoothed
+(`QFont::PreferAntialias`) and then unsmoothed (`QFont::NoAntialias`) in the same process ends in a heap error
+in Wine's DirectWrite (`fontface_release_cache_entry` from `dwritefontface_Release`, called by Qt's
+`QWindowsFontDatabase::releaseHandle`). A program of 30 lines with nothing of OctoMX shows it: the default font
+at 22 px, three texts smoothed and then three unsmoothed into a `QImage`, crashes every time with the
+`offscreen`, `windows` and `windows:nodirectwrite` platforms; it passes with the order reversed, at 11 px, and
+with `-platform windows:fontengine=gdi`. In OctoMX the smoothing of all fonts follows one rule per run (Smooth
+font edges and the scale, both take effect after a restart), so a run that starts at its scale does not mix
+them; a test that changes the scale inside one process can (tst_piece_bar's scales from 200 %: the list's font
+smoothed beside the application font of the 100 % start resized to the same size). Under Wine such a crash
+is this, not a fault of the code under test: the code that fails is Wine's own DirectWrite.
+
 ## 5. Release packages
 
 `tools/release.sh` builds both platforms from scratch, packages them into `dist/` and verifies

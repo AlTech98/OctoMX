@@ -172,6 +172,45 @@ QString samePath(const QString &p)
 {
     return QDir::cleanPath(QDir::fromNativeSeparators(QFileInfo(p).absoluteFilePath()));
 }
+// [own3-613] a folders-only delete of an earlier session is tried at this many starts (and within its 7 days), then its
+// empty folders stay
+constexpr int kFolderStarts = 3;
+// [own3-613] of these paths, the names right inside one of these folders
+QStringList namesIn(const QStringList &dirs, const QStringList &paths)
+{
+    QSet<QString> keys;
+    for (const QString &d : dirs) keys.insert(engine::pathKey(d));
+    QStringList out;
+    for (const QString &p : paths)
+        if (keys.contains(engine::pathKey(QFileInfo(p).path()))) out << p;
+    out.removeDuplicates();
+    return out;
+}
+} // namespace
+
+namespace engine {
+std::function<void(const QStringList &paths)> g_recordSweepHook;   // [own3-613]
+std::function<void(const QString &path)> g_recordLookHook;         // [own3-613]
+}
+
+namespace {
+// [own3-613] the drive a record's slowness is counted for: the one noted for it; without a note (records of 6.10) the
+// drive letter or share by its name, elsewhere its folder (never more than that: a slow folder leaves no other one out)
+QString recordGroup(const QString &path, const QString &noted)
+{
+    if (!noted.isEmpty()) return mx::normalizedRoot(noted);
+    const QString p = QDir::fromNativeSeparators(path);
+    if (p.startsWith(QLatin1String("//"))) {
+        const int server = p.indexOf(QLatin1Char('/'), 2);
+        const int share = server < 0 ? -1 : p.indexOf(QLatin1Char('/'), server + 1);
+        return share < 0 ? p : p.left(share);
+    }
+    if (p.size() >= 2 && p.at(1) == QLatin1Char(':')) return p.left(2).toUpper() + QLatin1Char('/');
+    return QFileInfo(p).absolutePath();
+}
+// [own3-613] how long the end of an engine waits for a look at the records that still runs (it only reads and works on
+// copies): then it is left to the end of the program, its result never used
+constexpr int kRecordLookEndMs = 1000;
 } // namespace
 
 struct DownloadEngine::Private : public engine::EngineHost {
@@ -960,6 +999,10 @@ struct DownloadEngine::Private : public engine::EngineHost {
         // the next start
         int tries = 0;                        // tries of this session that failed
         bool dirsOnly = false;                // only the download's folders that were not empty yet (nothing failed)
+        // [own3-613] dirsOnly: names its tries removed in those folders (they are still its own while a handle elsewhere
+        // keeps them), and the starts that took it up (kFolderStarts)
+        QStringList names;
+        int starts = 0;
         QStringList deletedBefore;            // what the tries before removed
         QStringList failedBefore, errorsBefore;     // what they could not remove and no later try takes (refused)
         // [del2] when in doubt, the file stays
@@ -1016,6 +1059,13 @@ struct DownloadEngine::Private : public engine::EngineHost {
     qint64 lastKeptCheck = 0;
     qint64 lastRecordSweep = 0;   // [del-611] sweepRecords()
     bool sweepingRecords = false;
+    // [own3-613] the look runs on a thread of its own, never on the shared pool (whose end the update waits for): a drive
+    // that does not answer holds only it. recordStop: the engine is gone, the look stops before its next record
+    QThreadPool *recordPool = nullptr;
+    std::shared_ptr<std::atomic<bool>> recordStop = std::make_shared<std::atomic<bool>>(false);
+    QHash<QString, qint64> recordLooked;   // [own3-613] a record's last answer (engine::nowMs()): the oldest come first
+    QHash<QString, qint64> slowDrives;     // [own3-613] a drive that answered slowly: not asked before this time
+    bool sweepPutOff = false;     // [own3-613] it left out files a delete was taking: again once no delete runs
     bool deletesOfNewer = false;  // [del-611] pending-deletes.json is of a newer OctoMX: never written, nothing carried out
     // [hot-603b] files of torrents that were not complete when their row left the list with its files kept: never hashed,
     // listed or offered while they stay as they were (same size and time); a download that writes one of them again
@@ -1725,24 +1775,101 @@ struct DownloadEngine::Private : public engine::EngineHost {
     void sweepRecords()
     {
         if (sweepingRecords || stopped) return;
-        lastRecordSweep = nowMs();
+        // [own3-613] the tick's clock (engine::nowMs, monotonic): with the epoch here the tick's "every 10 minutes" never
+        // came, only the look at the start
+        lastRecordSweep = engine::nowMs();
         struct Ask {
             QString key;
             QStringList paths;
             QString root;
             qint64 size = -1, mtimeMs = 0;
             bool restricts = false;
+            bool kept = false;     // [own3-613] a kept download's record (else a withheld file's)
+            QString group;         // [own3-613] its drive (recordGroup)
+            qint64 looked = 0;     // [own3-613] its last answer
         };
         QList<Ask> withheldAsks, keptAsks;   // [del-611] a withheld entry keeps a file from being offered: Ask::restricts
-        for (auto it = withheld.cbegin(); it != withheld.cend(); ++it)
-            if (it->stamped()) withheldAsks << Ask{it.key(), {it.key()}, it->root, it->size, it->mtimeMs, true};
-        for (const KeptDownload &k : std::as_const(kept)) keptAsks << Ask{k.rec.id, k.paths, k.root};
-        if (withheldAsks.isEmpty() && keptAsks.isEmpty()) return;
+        // [own3-613] not the files a delete is taking now (at the start: the deletes of the last session, beside this
+        // look): its look would list their folders while the delete removes them, and a folder being listed cannot go
+        // on Windows (wine: the gate's quitBeforeTorrentLeft). They stay withheld and are looked at once no delete runs
+        // (one given up for now is not running: its files are looked at as any)
+        QSet<QString> takers, taking;
+        const auto taker = [&](const PendingDelete &p) {
+            takers.insert(p.id);
+            for (const QString &x : p.planned ? p.plan.busy : p.paths) taking.insert(x);
+        };
+        for (const PendingDelete &p : std::as_const(pendingDeletes)) taker(p);
+        for (const PendingDelete &p : std::as_const(soon)) taker(p);
+        for (const PendingDelete &p : std::as_const(disposing)) taker(p);
+        for (const PendingDelete &p : std::as_const(lookAgain)) taker(p);
+        sweepPutOff = false;
+        for (auto it = withheld.cbegin(); it != withheld.cend(); ++it) {
+            if (!it->stamped()) continue;
+            if (takers.contains(it->owner) || taking.contains(it.key())) {
+                sweepPutOff = true;
+                continue;
+            }
+            withheldAsks << Ask{it.key(), {it.key()}, it->root, it->size, it->mtimeMs, true, false, {}, 0};
+        }
+        for (const KeptDownload &k : std::as_const(kept)) keptAsks << Ask{k.rec.id, k.paths, k.root, -1, 0, false, true, {}, 0};
+        // [own3-613] a drive that answered slowly waits out its time; the records not looked at for longest come first (a
+        // look cut by its time budget goes on where it stopped)
+        const qint64 now = engine::nowMs();
+        for (auto it = slowDrives.begin(); it != slowDrives.end();)
+            it = it.value() <= now ? slowDrives.erase(it) : std::next(it);
+        QHash<QString, qint64> looked;
+        QList<Ask> asks;
+        int later = 0;
+        for (QList<Ask> *list : {&withheldAsks, &keptAsks}) {
+            QList<Ask> stay;
+            for (Ask &a : *list) {
+                const QString lk = (a.kept ? QStringLiteral("k\n") : QStringLiteral("w\n")) + a.key;
+                a.looked = recordLooked.value(lk);
+                if (a.looked) looked.insert(lk, a.looked);
+                a.group = recordGroup(a.paths.value(0), a.root);
+                if (slowDrives.contains(a.group)) {
+                    ++later;
+                    continue;
+                }
+                stay << a;
+                asks << a;
+            }
+            *list = stay;
+        }
+        recordLooked = looked;   // (records that ended are forgotten)
+        std::stable_sort(asks.begin(), asks.end(), [](const Ask &a, const Ask &b) { return a.looked < b.looked; });
+        if (engine::g_recordSweepHook) {
+            QStringList asked;
+            for (const Ask &a : std::as_const(withheldAsks)) asked << a.key;
+            engine::g_recordSweepHook(asked);
+        }
+        if (asks.isEmpty()) return;
         sweepingRecords = true;
         const QString home = ctx.profileDir;
-        const auto look = [home](const QList<Ask> &asks) {
-            QList<RecordFate> out;
+        // [own3-613] on the thread: copies only (the asks, the profile folder, limits), nothing of the engine; it stops
+        // before the next record once the engine is gone (stop), and its result reaches the engine through the watcher
+        // (a child of it: a result after its end goes nowhere)
+        struct Out {
+            QList<RecordFate> withheld, kept;
+            QStringList slow;   // drives that answered slowly
+            int left = 0;       // records not reached (a slow drive, the time budget)
+        };
+        const int slowMs = tune.recordSlowMs, budgetMs = tune.recordBudgetMs;
+        // the test seam is copied here, on the main thread: the look's thread reads no global, also not after main has returned
+        const auto look = [home, slowMs, budgetMs, stop = recordStop, hook = engine::g_recordLookHook](const QList<Ask> &asks) {
+            Out out;
+            QSet<QString> slow;
+            QElapsedTimer all;
+            all.start();
             for (const Ask &a : asks) {
+                if (stop->load()) break;
+                if (slow.contains(a.group) || all.elapsed() > budgetMs) {
+                    ++out.left;
+                    continue;
+                }
+                QElapsedTimer one;
+                one.start();
+                if (hook) hook(a.paths.value(0));
                 RecordFate f;
                 f.key = a.key;
                 for (const QString &p : a.paths) {
@@ -1754,19 +1881,53 @@ struct DownloadEngine::Private : public engine::EngineHost {
                 }
                 if (!f.there && !a.paths.isEmpty())
                     f.fate = a.root.isEmpty() ? engine::fateWithoutNote(a.paths.first(), home, a.restricts) : fileFate(a.paths.first(), a.size, a.mtimeMs, a.root);
-                out << f;
+                (a.kept ? out.kept : out.withheld) << f;   // (an answer, slow or not, is used)
+                if (one.elapsed() > slowMs && !slow.contains(a.group)) {
+                    slow.insert(a.group);
+                    out.slow << a.group;
+                }
             }
             return out;
         };
-        using Both = QPair<QList<RecordFate>, QList<RecordFate>>;
-        auto *w = new QFutureWatcher<Both>(q);
-        QObject::connect(w, &QFutureWatcherBase::finished, q, [this, w] {
-            const Both r = w->result();
+        if (!recordPool) {
+            recordPool = new QThreadPool;
+            recordPool->setMaxThreadCount(1);
+            recordPool->setExpiryTimeout(-1);   // its thread stays: one left to the end of the program touches nothing more
+        }
+        auto *w = new QFutureWatcher<Out>(q);
+        QObject::connect(w, &QFutureWatcherBase::finished, q, [this, w, later] {
+            const Out r = w->result();
             w->deleteLater();
             sweepingRecords = false;
-            if (!stopped) applyRecordFates(r.first, r.second);
+            if (stopped) return;
+            const qint64 at = engine::nowMs();
+            for (const RecordFate &f : r.withheld) recordLooked.insert(QStringLiteral("w\n") + f.key, at);
+            for (const RecordFate &f : r.kept) recordLooked.insert(QStringLiteral("k\n") + f.key, at);
+            for (const QString &g : r.slow) {
+                slowDrives.insert(g, at + tune.recordBackoffMs);
+                qCInfo(lcEngine) << "a drive answered slowly (over" << tune.recordSlowMs << "ms): its records of files are looked at again in"
+                                 << tune.recordBackoffMs / 1000 << "s:" << userText(g);
+            }
+            if (r.left > 0)   // (those of a drive that waits out its time were told when it began)
+                qCInfo(lcEngine) << "records of files looked at:" << r.withheld.size() + r.kept.size() << "and" << r.left + later
+                                 << "left for a later look (a slow drive or the time of a look)";
+            applyRecordFates(r.withheld, r.kept);
         });
-        w->setFuture(QtConcurrent::run([look, withheldAsks, keptAsks] { return Both(look(withheldAsks), look(keptAsks)); }));
+        w->setFuture(QtConcurrent::run(recordPool, [look, asks] { return look(asks); }));
+    }
+    // [own3-613] the end of the engine: a look that still runs stops before its next record; waited for briefly, then left
+    // to the end of the program (it reads only, at the user's paths and the profile folder, never the program's folder)
+    void endRecordLook()
+    {
+        recordStop->store(true);
+        if (!recordPool) return;
+        if (recordPool->waitForDone(kRecordLookEndMs)) {
+            delete recordPool;
+        } else {
+            qCWarning(lcEngine) << "a look at the records of files still waits for a drive: left to the end of the program";
+            // (not deleted: its destructor would wait for the drive)
+        }
+        recordPool = nullptr;
     }
     void applyRecordFates(const QList<RecordFate> &forWithheld, const QList<RecordFate> &forKept)
     {
@@ -1863,6 +2024,9 @@ struct DownloadEngine::Private : public engine::EngineHost {
     void deleteBusy(QSet<QString> &busy) const
     {
         const auto add = [&busy](const PendingDelete &p) {
+            // [own3-613] one that only removes empty folders takes nothing: hiding its plan's top folder would keep what
+            // the user (or another download) puts there from being shared until it ends (up to 3 starts)
+            if (p.dirsOnly) return;
             for (const QString &x : p.planned ? p.plan.busy : p.paths) busy.insert(x);
         };
         for (const PendingDelete &p : pendingDeletes) add(p);
@@ -1938,6 +2102,9 @@ struct DownloadEngine::Private : public engine::EngineHost {
                 m.insert(QStringLiteral("paths"), p.paths);
                 m.insert(QStringLiteral("prune"), p.pruneDirs);
                 m.insert(QStringLiteral("stamps"), engine::stampsToVariant(p.stamps));
+                // [own3-613] a folders-only entry (no paths): read by 6.12 and 6.11 as any, without these two
+                if (p.dirsOnly && !p.names.isEmpty()) m.insert(QStringLiteral("names"), p.names);
+                if (p.dirsOnly && p.starts > 0) m.insert(QStringLiteral("starts"), p.starts);
             }
             l << m;
         };
@@ -1982,6 +2149,7 @@ struct DownloadEngine::Private : public engine::EngineHost {
         };
         for (const QString &x : p.paths) if (!inside(x)) return QStringLiteral("damaged (a path outside its folder)");
         for (const QString &x : p.pruneDirs) if (!torrent || !inside(x)) return QStringLiteral("damaged (a folder outside its folder)");
+        for (const QString &x : p.names) if (!inside(x)) return QStringLiteral("damaged (a path outside its folder)");   // [own3-613]
         for (auto it = p.stamps.cbegin(); it != p.stamps.cend(); ++it)
             if (!inside(it.key())) return QStringLiteral("damaged (a path outside its folder)");
         return {};
@@ -2195,14 +2363,28 @@ struct DownloadEngine::Private : public engine::EngineHost {
                 p.paths = m.value(QStringLiteral("paths")).toStringList();
                 p.pruneDirs = m.value(QStringLiteral("prune")).toStringList();
                 p.stamps = engine::stampsFromVariant(m.value(QStringLiteral("stamps")).toMap());
+                // [own3-613] only folders left (also one 6.12 wrote while it waited to try them again): tried at this
+                // start too, at most kFolderStarts starts
+                p.dirsOnly = p.paths.isEmpty() && !p.pruneDirs.isEmpty();
+                if (p.dirsOnly) {
+                    p.names = m.value(QStringLiteral("names")).toStringList();
+                    p.starts = m.value(QStringLiteral("starts")).toInt() + 1;
+                }
             }
             bool missing = false;
-            const QString bad = resumeProblem(m, p, now, machine, &missing);
+            QString bad = resumeProblem(m, p, now, machine, &missing);
             // [del-611] its folder is not there (the canon cannot match): deleted, or on a drive that is away (#47). Told
             // apart off the main thread; it waits meanwhile and stays written down
             if (missing) {
                 p.notAfter = p.at + engine::kWriteAllowanceMs;
                 folderMissing << p;
+                continue;
+            }
+            if (p.dirsOnly && bad.isEmpty() && p.starts > kFolderStarts)
+                bad = QStringLiteral("still held after %1 starts").arg(kFolderStarts);
+            if (!bad.isEmpty() && p.dirsOnly) {   // [own3-613]
+                qCInfo(lcEngine) << p.pruneDirs.size() << "empty folders of the delete of" << p.id << userText(p.name)
+                                 << "stay, not tried again:" << userText(bad) << "; first" << userText(p.pruneDirs.first());
                 continue;
             }
             if (!bad.isEmpty()) {
@@ -2227,8 +2409,9 @@ struct DownloadEngine::Private : public engine::EngineHost {
                 qCInfo(lcEngine) << "not finishing the delete of" << p.id << "of the last session: it is downloading again";
                 continue;
             }
-            qCInfo(lcEngine) << "finishing the delete of" << p.id << userText(p.name) << "of the last session";
-            if (be && !p.torrentId.isEmpty() && be->torrents().contains(p.torrentId)) {
+            qCInfo(lcEngine) << (p.dirsOnly ? "trying again the empty folders of the delete of" : "finishing the delete of") << p.id
+                             << userText(p.name) << "of the last session";
+            if (!p.dirsOnly && be && !p.torrentId.isEmpty() && be->torrents().contains(p.torrentId)) {   // [own3-613] (not for folders)
                 removingTorrents.insert(p.torrentId);
                 be->wantLeftWord(p.torrentId);   // [own2-612]
                 be->removeTorrent(p.torrentId, false);
@@ -2309,6 +2492,35 @@ struct DownloadEngine::Private : public engine::EngineHost {
     // [bundle-1] the download of the list whose torrent the request asks for (all of it, some files of it, or one file of
     // it through a source "inside" it: SearchMerger::relinkAll), if that download can want more: *want = the files
     // asked for (empty = all), *srcs = the request's sources for that download (a file's sources mapped onto that file)
+    // [mine-612] a .torrent of this computer (from the window: a drop, Add Link, Open, the command line, a double-click;
+    // a file: URL is a path by then, resolveDownloadRequest) comes without the torrent's hash: the row of the same
+    // torrent is found by the ids the backend reads from the file (it is widened or here already, as for a magnet link)
+    // instead of a second row of that torrent. Only to find that row: a new row is made from the request as before (its
+    // hash comes when its torrent is added; a .torrent gone before that is an error, no magnet link without trackers)
+    // The file is read each time (at most 10 MB, parsed in milliseconds): no cache. [mine-613] A cache by path, size and
+    // time sent the request for another torrent written at the same path with the same size and time (a copy that keeps
+    // the time) to the row of the first one (tst_engine_exist rev2StaleIdCache)
+    QList<QByteArray> torrentIdsOfFile(const DownloadRequest &req) const
+    {
+        if (!ctx.torrents || req.hashes.btih.size() == 20 || !req.uri.endsWith(QLatin1String(".torrent"), Qt::CaseInsensitive)) return {};
+        const QFileInfo fi(req.uri);
+        if (!fi.isFile()) return {};   // a link of the web: its id is known once it is fetched
+        QString v1;
+        const QString best = ctx.torrents->torrentIdOfFile(fi.absoluteFilePath(), &v1);
+        QList<QByteArray> ids;
+        for (const QString &h : {best, v1})
+            if (h.size() == 40) ids << QByteArray::fromHex(h.toLatin1());
+        return ids;
+    }
+    Download *fileTorrentDownload(const DownloadRequest &req, QList<int> *want, QList<SearchSource> *srcs) const
+    {
+        for (const QByteArray &id : torrentIdsOfFile(req)) {
+            DownloadRequest m = req;
+            m.hashes.btih = id;
+            if (Download *x = torrentDownloadFor(m, want, srcs)) return x;
+        }
+        return nullptr;
+    }
     Download *torrentDownloadFor(const DownloadRequest &req, QList<int> *want, QList<SearchSource> *srcs) const
     {
         TorrentBackend *be = ctx.torrents;
@@ -2837,6 +3049,8 @@ struct DownloadEngine::Private : public engine::EngineHost {
         }
         job.paths = p.paths;
         job.pruneDirs = p.pruneDirs;
+        job.dirsOnly = p.dirsOnly;   // [own3-613]
+        job.goneBefore = p.names;
         if (p.planned) {
             job.stamps = p.stamps;
             job.limits.claims = claimsBesides(p.id);
@@ -2979,6 +3193,7 @@ struct DownloadEngine::Private : public engine::EngineHost {
                 next.paths.clear();
                 next.pruneDirs = done.waitDirs;
                 next.deletedBefore = r.deleted;
+                next.names = namesIn(done.waitDirs, r.deleted + done.pruned + p.names);   // [own3-613]
                 next.tries = p.tries + 1;
                 next.dirsOnly = true;
                 next.quiet = true;   // nothing failed: the user is told now
@@ -2987,8 +3202,22 @@ struct DownloadEngine::Private : public engine::EngineHost {
                                  << userText(done.waitDirs.first());
                 runSoon(next, qMax(0, tune.deleteRetryMs.at(p.tries)));
             } else {
-                qCInfo(lcEngine) << p.id << done.waitDirs.size() << "empty folders of it stay (held by another program); first"
-                                 << userText(done.waitDirs.first());
+                // [own3-613] written down: the next start tries them once more (kFolderStarts starts, 7 days)
+                PendingDelete later = p;
+                later.paths.clear();
+                later.stamps.clear();
+                later.pruneDirs = done.waitDirs;
+                later.names = namesIn(done.waitDirs, r.deleted + done.pruned + p.names);
+                later.deletedBefore.clear();
+                later.failedBefore.clear();
+                later.errorsBefore.clear();
+                later.tries = 0;
+                later.dirsOnly = true;
+                later.quiet = true;
+                dropWaiting(later);
+                waiting << later;
+                qCInfo(lcEngine) << p.id << done.waitDirs.size() << "empty folders of it stay for now (held by another program),"
+                                 << "tried again at the next start; first" << userText(done.waitDirs.first());
             }
         }
         saveDeletes();
@@ -3013,7 +3242,9 @@ struct DownloadEngine::Private : public engine::EngineHost {
         const QStringList first = r.deleted.mid(0, 3);
         const QStringList failedFirst = r.failed.mid(0, 3);
         const QStringList errorsFirst = r.errors.mid(0, 3);
-        qCInfo(lcEngine) << (p.dirsOnly ? "removed the folders of" : p.again ? "looked again at the data of" : "deleted the data of") << p.id
+        // [own3-613] a folders-only try that removed none: not "removed"
+        qCInfo(lcEngine) << (p.dirsOnly ? (done.pruned.isEmpty() ? "tried the empty folders of" : "removed the folders of")
+                                        : p.again ? "looked again at the data of" : "deleted the data of") << p.id
                          << userText(p.name) << "in" << userText(done.folder) << ":" << r.deleted.size() << "deleted," << done.skipped
                          << "not taken (changed or another download's)," << done.pruned.size() << "empty folders removed," << r.failed.size()
                          << "failed; first" << userText(first) << "failed" << userText(failedFirst) << userText(errorsFirst) << "(looked at in"
@@ -3055,7 +3286,9 @@ struct DownloadEngine::Private : public engine::EngineHost {
                 lastKeptCheck = now;
                 pruneKept();
             }
-            if (now - lastRecordSweep > tune.recordSweepMs) sweepRecords();   // [del-611]
+            // [del-611] [own3-613] also once the deletes it left files of for are done
+            const bool deletesRun = !pendingDeletes.isEmpty() || !soon.isEmpty() || !disposing.isEmpty() || !lookAgain.isEmpty();
+            if (now - lastRecordSweep > tune.recordSweepMs || (sweepPutOff && !deletesRun)) sweepRecords();
             if (now - lastDiskCheck > 10000) {
                 lastDiskCheck = now;
                 checkDiskSpace();
@@ -3434,6 +3667,7 @@ DownloadEngine::DownloadEngine(const EngineContext &ctx, QObject *parent)
 DownloadEngine::~DownloadEngine()
 {
     d->stopped = true;
+    d->endRecordLook();   // [own3-613]
     d->tickTimer.stop();
     if (d->ctx.library) {
         d->ctx.library->setPartialProvider({}, {});
@@ -3689,6 +3923,7 @@ QString DownloadEngine::runningMarkPath(const QString &profileDir)
 void DownloadEngine::shutdown()
 {
     if (d->stopped) return;
+    d->recordStop->store(true);   // [own3-613] a look at the records ends before its next record
     QElapsedTimer t;
     t.start();
     beginShutdown();
@@ -4004,7 +4239,9 @@ QString DownloadEngine::download(const DownloadRequest &reqIn)
     if (i2p != I2pMode::Only) {
         QList<int> want;
         QList<SearchSource> srcs;
-        if (Download *x = d->torrentDownloadFor(req, &want, &srcs)) {
+        Download *x = d->torrentDownloadFor(req, &want, &srcs);
+        if (!x) x = d->fileTorrentDownload(req, &want, &srcs);   // [mine-612]
+        if (x) {
             const QList<int> more = x->missingFiles(want);
             // [ask-files] it waits for the user's choice already: the window is offered again (with the file asked for)
             if (x->choosingFiles() == 2) {
@@ -4204,16 +4441,19 @@ QList<HereFile> DownloadEngine::hereFor(const DownloadRequest &reqIn) const
 {
     QList<HereFile> out;
     DownloadRequest req = reqIn;
-    if (!resolveDownloadRequest(req, nullptr) || req.hashes.isEmpty()) return out;
+    if (!resolveDownloadRequest(req, nullptr)) return out;
     const QString name = req.name;
     // a finished download of the same torrent (the files of it that are asked for are complete) or of the same file
     QList<int> want;
     QList<SearchSource> srcs;
-    if (Download *x = d->torrentDownloadFor(req, &want, &srcs); x && x->isFinished() && x->missingFiles(want).isEmpty()) {
-        if (!x->record().savePath.isEmpty())
-            out << HereFile{QDir::cleanPath(x->record().savePath), name.isEmpty() ? x->record().name : name, x->id(), true};
+    Download *t = req.hashes.isEmpty() ? nullptr : d->torrentDownloadFor(req, &want, &srcs);
+    if (!t) t = d->fileTorrentDownload(req, &want, &srcs);   // [mine-612] a .torrent of this computer
+    if (t && t->isFinished() && t->missingFiles(want).isEmpty()) {
+        if (!t->record().savePath.isEmpty())
+            out << HereFile{QDir::cleanPath(t->record().savePath), name.isEmpty() ? t->record().name : name, t->id(), true};
         return out;
     }
+    if (req.hashes.isEmpty()) return out;
     for (const Download *x : std::as_const(d->list)) {
         if (!x->isFinished() || x->hidden() || x->record().savePath.isEmpty() || !x->hashes().matches(req.hashes)) continue;
         out << HereFile{QDir::cleanPath(x->record().savePath), name.isEmpty() ? x->record().name : name, x->id(), !x->torrentId().isEmpty()};

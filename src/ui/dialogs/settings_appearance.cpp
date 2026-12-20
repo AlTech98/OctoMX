@@ -466,13 +466,15 @@ void buildAppearancePages(SettingsDialog *d)
         PageKit k(d, d->addPage(QStringLiteral("appearance/interface"), QObject::tr("Interface"), QStringLiteral("appearance")));
         Form f(k);
         f.group(QObject::tr("Interface Size"));
-        QComboBox *scale = f.combo(keys::ui::Scale, QObject::tr("Interface size:"), 110, 150);
+        QComboBox *scale = f.combo(keys::ui::Scale, QObject::tr("Interface size:"), 110, 154);   // [small-613] 154: macOS
         for (int i = 0; i < scale->count(); ++i)
             scale->setItemText(i, scaleChoiceLabel(scale->itemData(i).toString()));
         // [qa-2] tool tips on the new controls
         scale->setToolTip(QObject::tr("How large OctoMX draws its windows, text and icons. A size too large for the screen is reduced. "
                                       "Takes effect after a restart (OctoMX asks when you close Settings)."));
-        f.combo(keys::ui::SmoothFonts, QObject::tr("Smooth font edges:"), 110, 150)
+        // [small-613] 154, not 150: macOS gives a combo box's text 7 px less than Linux and Windows, and "Automatic
+        // (above 100 %)" needs 124 there (153 at least); the size above as wide, so that the two stay one column
+        f.combo(keys::ui::SmoothFonts, QObject::tr("Smooth font edges:"), 110, 154)
             ->setToolTip(QObject::tr("Antialiased text. Automatic: on above 100 %, off at 100 % (the classic look). "
                                      "Takes effect after a restart."));
         f.text(QObject::tr("Automatic follows the display's scale setting (Windows: Settings > Display > "

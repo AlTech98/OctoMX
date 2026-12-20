@@ -188,6 +188,10 @@ ContentVerdict deleteByContent(const QString &save, const QString &path, const C
 bool contentFits(const std::function<bool(qint64, char *, qint64)> &read, qint64 size, const ContentRule &rule,
                  const std::atomic<bool> *stop, QString *why);   // the rule through a reader (Windows)
 extern std::function<void(const QString &path)> g_contentReadHook;   // tests: after the first block of a file is read
+// [own3-613] tests: the withheld files a look at the records of files that may be gone asks about (main thread)
+extern std::function<void(const QStringList &paths)> g_recordSweepHook;
+// [own3-613] tests: on the look's thread, before each record is looked at (its first path): a drive that answers slowly
+extern std::function<void(const QString &path)> g_recordLookHook;
 
 struct DisposeJob {
     QString id, name;
@@ -207,6 +211,11 @@ struct DisposeJob {
     // [del-611] a delete of an earlier session that is looked at now: without a drive that tells itself from any other
     // (no identity: a network share, a file system without one) nothing of it is deleted (DisposeDone::unproven)
     bool resumed = false;
+    // [own3-613] only the folders a delete left (pruneDirs; paths empty): each only below save with no link on the way
+    // (a folder renamed away and a link put in its place between two tries or two starts), and only when empty
+    bool dirsOnly = false;
+    QStringList goneBefore;        // [own3-613] names its earlier tries removed in those folders: still its own while they
+                                   // are being deleted (trash::deletePending), never a file of the user's by that name
 };
 
 struct DisposeDone {

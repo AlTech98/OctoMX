@@ -69,6 +69,16 @@ public:
     qint64 diskRate(const Job &job) const;               // tests: bytes a second, 0 = no limit of the disk's
     DiskLoad::State diskState(const Job &job) const;     // tests
     int diskCount() const;                               // tests: controllers made (0 while the control was off)
+    // tests: what the last pace() that let its job go on waited for; every deadline counted from its start, in us
+    // (0: that deadline did not apply), and how long it really took
+    struct Waited {
+        qint64 restUs = 0, limitUs = 0, diskUs = 0, holdUs = 0;
+        qint64 untilUs = 0;     // the latest of them: what it waited for
+        qint64 tookUs = 0;      // from its start until it let the job go on (the clock's oversleep is in here)
+        qint64 diskRate = 0;    // the disk's rate it used (bytes a second), 0 = none
+        int waits = 0;          // how often it waited on the condition variable
+    };
+    Waited lastWait() const;
 
     // True while the job has to stand still: the caller closes the file and calls wait().
     bool mustWait(const Job &job) const;
@@ -98,6 +108,7 @@ private:
     qint64 m_limit = 0;
     qint64 m_freeAtUs = 0;                       // the speed limit: when the bytes so far are paid for
     bool m_byDisk = false;
+    Waited m_lastWait;
     std::shared_ptr<DiskSystem> m_system;
     std::vector<std::unique_ptr<Disk>> m_disks;  // index = Job::disk; never shrinks while the gate lives
 };

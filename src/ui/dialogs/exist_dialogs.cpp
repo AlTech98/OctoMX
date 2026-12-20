@@ -291,7 +291,7 @@ AlreadyHereDialog::Choice AlreadyHereDialog::ask()
 
 std::function<int(ClearCompleteDialog *)> ClearCompleteDialog::s_execHook;
 
-ClearTexts clearTexts(int finished, int torrents)
+ClearTexts clearTexts(int finished, int torrents, int stopped)
 {
     ClearTexts r;
     r.title = QObject::tr("Clear Complete");
@@ -309,12 +309,23 @@ ClearTexts clearTexts(int finished, int torrents)
     else if (torrents > 1)
         r.torrents = QObject::tr("%n of them are torrents: each goes on seeding while its files are shared, and is in the "
                                  "list again when you add it again.", nullptr, torrents);
+    // [mine-612] a torrent that does not seed now does not seed without its row either (bt_norow.cpp: the seed limit,
+    // the user's pause and the setting hold it as before)
+    if (stopped > 0 && finished == 1)
+        r.stopped = QObject::tr("It is a torrent that has stopped seeding (seed limit, paused or seeding off): it stays "
+                                "stopped, and it is in the list again when you add it again.");
+    else if (stopped == 1)
+        r.stopped = QObject::tr("One of them is a torrent that has stopped seeding (seed limit, paused or seeding off): it "
+                                "stays stopped, and it is in the list again when you add it again.");
+    else if (stopped > 1)
+        r.stopped = QObject::tr("%n of them are torrents that have stopped seeding (seed limit, paused or seeding off): they "
+                                "stay stopped, and each is in the list again when you add it again.", nullptr, stopped);
     r.clearButton = QObject::tr("Clear");
     return r;
 }
 
-ClearCompleteDialog::ClearCompleteDialog(int finished, int torrents, QWidget *parent)
-    : QDialog(parent), m_texts(clearTexts(finished, torrents))
+ClearCompleteDialog::ClearCompleteDialog(int finished, int torrents, int stopped, QWidget *parent)
+    : QDialog(parent), m_texts(clearTexts(finished, torrents, stopped))
 {
     setObjectName(QStringLiteral("clearCompleteDialog"));
     setWindowTitle(literalTitle(m_texts.title));
@@ -323,7 +334,7 @@ ClearCompleteDialog::ClearCompleteDialog(int finished, int torrents, QWidget *pa
     QLabel *icon = iconLabel(this, false);
     QList<WrapLabel *> labels;
     labels << block(this, m_texts.question, false, "clearQuestion") << block(this, m_texts.keep, false, "clearKeep")
-           << block(this, m_texts.torrents, false, "clearTorrents");
+           << block(this, m_texts.torrents, false, "clearTorrents") << block(this, m_texts.stopped, false, "clearStopped");
     labels.removeAll(nullptr);
     m_clear = new PushButton(m_texts.clearButton, this);
     m_clear->setObjectName(QStringLiteral("clearCompleteYes"));

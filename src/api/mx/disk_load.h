@@ -48,6 +48,11 @@ public:
     virtual qint64 nowMs();     // a steady clock (a fake one in the tests)
 
     static std::shared_ptr<DiskSystem> real();
+#if defined(MX_DISK_TEST_HOOKS) && defined(Q_OS_WIN)
+    // [hash-613] tests only: a new real system that loads the counters' library by this name (one that is not
+    // there: the path without counters)
+    static std::shared_ptr<DiskSystem> realForTest(const wchar_t *pdhName);
+#endif
 };
 
 // One disk. step() every half second while something is read from it:

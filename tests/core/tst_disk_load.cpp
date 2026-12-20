@@ -23,6 +23,9 @@
 #include <fcntl.h>
 #include <unistd.h>
 #endif
+#if defined(Q_OS_WIN)
+#include <qt_windows.h>
+#endif
 
 #include <condition_variable>
 #include <deque>
@@ -207,6 +210,9 @@ qint64 oversleepMs(qint64 ms)
 
 QStringList g_log;
 QtMessageHandler g_prev = nullptr;
+#if defined(Q_OS_WIN)
+bool g_pdhAtStart = false;   // [hash-613] pdh.dll was in the process before any test ran
+#endif
 void catchLog(QtMsgType t, const QMessageLogContext &ctx, const QString &msg)
 {
     if (ctx.category && QByteArray(ctx.category) == "mx.hash") g_log << msg;
@@ -218,6 +224,13 @@ class TstDiskLoad : public QObject {
     Q_OBJECT
 
 private slots:
+    void initTestCase()
+    {
+#if defined(Q_OS_WIN)
+        g_pdhAtStart = GetModuleHandleW(L"pdh.dll") != nullptr;
+#endif
+    }
+
     // ------------------------------------------------------------------ the controller, one disk
     void quietGoesToFullSpeed()
     {
@@ -869,7 +882,19 @@ private slots:
         t.start();
         QVERIFY(g.pace(a, bytes, 50000, 0));
         const qint64 ms = t.elapsed();
-        qInfo("rate %lld, %lld bytes: %lld ms on the test's clock; a wait of 150 ms takes %lld ms more on this machine", rate, bytes, ms, over);
+        const HashGate::Waited w = g.lastWait();
+        qInfo("rate %lld (the gate's %lld), %lld bytes; deadlines from the block's start: rest %lld us, limit %lld us, "
+              "disk %lld us, hold %lld us; it waited for %lld us and took %lld us in %d wait(s), %lld ms on the test's "
+              "clock; a wait of 150 ms takes %lld ms more on this machine",
+              rate, w.diskRate, bytes, w.restUs, w.limitUs, w.diskUs, w.holdUs, w.untilUs, w.tookUs, w.waits, ms, over);
+        // [hash-613] the deadlines themselves, exact and free of the clock: the later of the two, not their sum
+        QCOMPARE(w.diskRate, rate);
+        QCOMPARE(w.limitUs, qint64(0));
+        QCOMPARE(w.holdUs, qint64(0));
+        QCOMPARE(w.restUs, qint64(150000));
+        QVERIFY2(w.diskUs >= 149000 && w.diskUs <= 150000, qPrintable(QString::number(w.diskUs)));
+        QCOMPARE(w.untilUs, qMax(w.restUs, w.diskUs));   // the sum would be 300 ms
+        QVERIFY(w.tookUs >= w.untilUs);
         // on the wall clock: not before the deadline, and not later than the deadline plus what this machine
         // oversleeps such a wait plus 120 ms (the sum would take 150 ms more, and oversleep as well)
         QVERIFY2(ms >= 149 && ms < 150 + over + 120, qPrintable(QStringLiteral("%1 ms, oversleep %2 ms").arg(ms).arg(over)));
@@ -1031,6 +1056,41 @@ private slots:
     }
 
     // ------------------------------------------------------------------ the real system (where it runs)
+    void pdhLoadedAtFirstUseOnly()
+    {
+        // [hash-613] pdh.dll was a load-time import: every start loaded it (and a Windows without it would not have
+        // started the program). Now it is loaded when the disk's counters are first asked for, which only hashing
+        // by the disk does.
+#if !defined(Q_OS_WIN)
+        QSKIP("Windows only");
+#elif !defined(MX_DISK_TEST_HOOKS)
+        QSKIP("needs MX_TEST_HOOKS");
+#else
+        QVERIFY2(!g_pdhAtStart, "pdh.dll was loaded before the first test: an import of the program");
+        QVERIFY(GetModuleHandleW(L"pdh.dll") == nullptr);   // no test before this one asks the real system
+        DiskSystem::Disk d;   // a disk with a number, as diskOf gives it where the volume is on one disk
+        d.key = QStringLiteral("0");
+        d.kind = QStringLiteral("ssd");
+        d.counters = true;
+        DiskCounters c;
+        // a library that is not there: no counters (the read time decides), asked again: the same, no crash
+        const auto none = DiskSystem::realForTest(L"mx-no-such-pdh.dll");
+        QVERIFY(!none->counters(d, &c));
+        QVERIFY(!none->counters(d, &c));
+        quint64 r = 0, w = 0;
+        none->ownBytes(&r, &w);   // the rest of the system still answers
+        none->memoryShort();
+        QVERIFY(GetModuleHandleW(L"pdh.dll") == nullptr);
+        // the real name: loaded at this first use (whether the counters answer depends on the Windows: under wine
+        // the PhysicalDisk object is missing)
+        const auto real = DiskSystem::realForTest(L"pdh.dll");
+        const bool answered = real->counters(d, &c);
+        qInfo("pdh.dll loaded at first use: %s; disk 0's counters answered: %s", GetModuleHandleW(L"pdh.dll") ? "yes" : "no",
+              answered ? "yes" : "no");
+        QVERIFY(GetModuleHandleW(L"pdh.dll") != nullptr);
+#endif
+    }
+
     void realSystemCostAndPrivacy()
     {
         QTemporaryDir dir;
@@ -1056,6 +1116,8 @@ private slots:
             sys->memoryShort();
         }
         const double us = double(t.nsecsElapsed()) / 1000.0 / n;
+        // [hash-613] whether the counters answered (with "counters yes" above: no, the read time decides)
+        qInfo("the disk's counters answered: %s", sys->counters(d, &c) ? "yes" : "no");
         qInfo("one step asks the system in %.0f us: %.4f %% of one core at two steps a second", us, us * 2 / 1e6 * 100);
         QVERIFY2(us < 5000, qPrintable(QString::number(us)));
 #if defined(Q_OS_LINUX)

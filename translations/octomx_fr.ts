@@ -14436,6 +14436,21 @@ Fermez-le et démarrez-le de nouveau pour voir la nouvelle langue.</translation>
         </translation>
     </message>
     <message>
+        <source>It is a torrent that has stopped seeding (seed limit, paused or seeding off): it stays stopped, and it is in the list again when you add it again.</source>
+        <translation>C&apos;est un torrent qui n&apos;est plus en partage (limite de partage, pause ou partage désactivé) : il reste arrêté, et il revient dans la liste quand vous l&apos;ajoutez de nouveau.</translation>
+    </message>
+    <message>
+        <source>One of them is a torrent that has stopped seeding (seed limit, paused or seeding off): it stays stopped, and it is in the list again when you add it again.</source>
+        <translation>L&apos;un d&apos;eux est un torrent qui n&apos;est plus en partage (limite de partage, pause ou partage désactivé) : il reste arrêté, et il revient dans la liste quand vous l&apos;ajoutez de nouveau.</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n of them are torrents that have stopped seeding (seed limit, paused or seeding off): they stay stopped, and each is in the list again when you add it again.</source>
+        <translation>
+            <numerusform>%n d&apos;entre eux sont des torrents qui ne sont plus en partage (limite de partage, pause ou partage désactivé) : ils restent arrêtés, et chacun revient dans la liste quand vous l&apos;ajoutez de nouveau.</numerusform>
+            <numerusform>%n d&apos;entre eux sont des torrents qui ne sont plus en partage (limite de partage, pause ou partage désactivé) : ils restent arrêtés, et chacun revient dans la liste quand vous l&apos;ajoutez de nouveau.</numerusform>
+        </translation>
+    </message>
+    <message>
         <source>Clear</source>
         <translation>Retirer</translation>
     </message>

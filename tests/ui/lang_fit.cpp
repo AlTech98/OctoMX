@@ -24,6 +24,9 @@
 //            allows (applyUiScale), as in the program. "1280x800 at 150 %" is a laptop the fit run under wine found
 // --taller-boxes <px>  [lang-5] every check box and radio button that many pixels taller: macOS measures their rows
 //            20 px where Linux has 18, so 2 finds on Linux the windows whose height holds only by a few pixels
+// --narrower-combos <px>  [small-613] every combo box's text field that many pixels narrower: macOS gives it 7 px less
+//            than Linux and Windows (the same combo box, the same text width), so 7 finds on Linux the combo boxes whose
+//            items fit only by a few pixels
 // --theme <id>  [net-611] the theme of the run (classic, classic-light, modern-dark, modern-light; default: the
 //            profile's, classic)
 // --outline  [mac-fit] the font drawn as macOS draws it: its outlines without hinting at 100 % too (Linux and
@@ -926,11 +929,15 @@ void runAll(Core *core, MainWindow *mw)
         h2.torrentRow = true;
         dialog(new AlreadyHereDialog({h, h2}, mw), QStringLiteral("dlg-already-here-many"));
     }
-    // [clear-612] Transfers ▸ Clear Complete asks first: one download, one torrent, many with one torrent, many torrents
-    dialog(new ClearCompleteDialog(1, 0, mw), QStringLiteral("dlg-clear-complete-one"));
-    dialog(new ClearCompleteDialog(1, 1, mw), QStringLiteral("dlg-clear-complete-torrent"));
-    dialog(new ClearCompleteDialog(150, 1, mw), QStringLiteral("dlg-clear-complete-many-one-torrent"));
-    dialog(new ClearCompleteDialog(150, 148, mw), QStringLiteral("dlg-clear-complete-many"));
+    // [clear-612] Transfers ▸ Clear Complete asks first: one download, one torrent, many with one torrent, many torrents;
+    // [mine-612] torrents that have stopped seeding: one, one of many, many beside seeding ones
+    dialog(new ClearCompleteDialog(1, 0, 0, mw), QStringLiteral("dlg-clear-complete-one"));
+    dialog(new ClearCompleteDialog(1, 1, 0, mw), QStringLiteral("dlg-clear-complete-torrent"));
+    dialog(new ClearCompleteDialog(150, 1, 0, mw), QStringLiteral("dlg-clear-complete-many-one-torrent"));
+    dialog(new ClearCompleteDialog(150, 148, 0, mw), QStringLiteral("dlg-clear-complete-many"));
+    dialog(new ClearCompleteDialog(1, 0, 1, mw), QStringLiteral("dlg-clear-complete-stopped"));
+    dialog(new ClearCompleteDialog(150, 1, 1, mw), QStringLiteral("dlg-clear-complete-many-one-stopped"));
+    dialog(new ClearCompleteDialog(150, 100, 48, mw), QStringLiteral("dlg-clear-complete-many-stopped"));
     if (!t.id.isEmpty()) {
         dialog(new EditTrackersDialog(core->transfers(), t, mw), QStringLiteral("dlg-edit-trackers"));
         dialog(new EditManyTrackersDialog(core->transfers(), {t, t}, mw), QStringLiteral("dlg-edit-many-trackers"));
@@ -1025,10 +1032,12 @@ int main(int argc, char **argv)
     const QCommandLineOption oOutline(QStringLiteral("outline"), QStringLiteral("outlines without hinting, as macOS"));
     const QCommandLineOption oTaller(QStringLiteral("taller-boxes"), QStringLiteral("check box and radio button rows that many px taller"),
                                      QStringLiteral("px"), QStringLiteral("0"));
+    const QCommandLineOption oNarrower(QStringLiteral("narrower-combos"), QStringLiteral("combo box text fields that many px narrower"),
+                                       QStringLiteral("px"), QStringLiteral("0"));
     const QCommandLineOption oWider(QStringLiteral("wider"), QStringLiteral("glyph width in percent"), QStringLiteral("pct"), QStringLiteral("100"));
     const QCommandLineOption oScreen(QStringLiteral("screen"), QStringLiteral("screen size"), QStringLiteral("WxH"), QStringLiteral("2560x1600"));
     const QCommandLineOption oTheme(QStringLiteral("theme"), QStringLiteral("theme id"), QStringLiteral("id"));
-    cl.addOptions({oLang, oScale, oShots, oReport, oStrict, oOnly, oStrictU, oKnown, oMarkup, oWider, oOutline, oScreen, oTaller, oTheme});
+    cl.addOptions({oLang, oScale, oShots, oReport, oStrict, oOnly, oStrictU, oKnown, oMarkup, oWider, oOutline, oScreen, oTaller, oNarrower, oTheme});
     cl.parse(rawArgs);
     g.lang = cl.value(oLang);
     g.scale = cl.value(oScale).toInt();
@@ -1043,6 +1052,7 @@ int main(int argc, char **argv)
     setGlyphWidthForTests(cl.value(oWider).toInt());   // [mac-fit] before the first font is made
     setOutlineGlyphsForTests(cl.isSet(oOutline));
     setTallerIndicatorRowsForTests(cl.value(oTaller).toInt());   // [lang-5]
+    setNarrowerComboFieldsForTests(cl.value(oNarrower).toInt());   // [small-613]
     MarkupWatch watch;   // counts only in a --markup run (no other name holds its mark)
     qputenv("MX_UI_SCALE", QByteArray::number(g.scale));
     qputenv("MX_DEMO_FROZEN", "1");

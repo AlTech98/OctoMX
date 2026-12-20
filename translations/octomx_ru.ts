@@ -14632,6 +14632,22 @@ Close it and start it again to see the new language.</source>
         </translation>
     </message>
     <message>
+        <source>It is a torrent that has stopped seeding (seed limit, paused or seeding off): it stays stopped, and it is in the list again when you add it again.</source>
+        <translation>Это торрент, раздача которого остановлена (предел раздачи, раздача приостановлена или выключена): он остается остановленным и снова появится в списке, если вы добавите его еще раз.</translation>
+    </message>
+    <message>
+        <source>One of them is a torrent that has stopped seeding (seed limit, paused or seeding off): it stays stopped, and it is in the list again when you add it again.</source>
+        <translation>Один из них торрент, раздача которого остановлена (предел раздачи, раздача приостановлена или выключена): он остается остановленным и снова появится в списке, если вы добавите его еще раз.</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n of them are torrents that have stopped seeding (seed limit, paused or seeding off): they stay stopped, and each is in the list again when you add it again.</source>
+        <translation>
+            <numerusform>%n из них торренты, раздача которых остановлена (предел раздачи, раздача приостановлена или выключена): они остаются остановленными, и каждый снова появится в списке, если вы добавите его еще раз.</numerusform>
+            <numerusform>%n из них торренты, раздача которых остановлена (предел раздачи, раздача приостановлена или выключена): они остаются остановленными, и каждый снова появится в списке, если вы добавите его еще раз.</numerusform>
+            <numerusform>%n из них торренты, раздача которых остановлена (предел раздачи, раздача приостановлена или выключена): они остаются остановленными, и каждый снова появится в списке, если вы добавите его еще раз.</numerusform>
+        </translation>
+    </message>
+    <message>
         <source>Clear</source>
         <translation>Убрать</translation>
     </message>

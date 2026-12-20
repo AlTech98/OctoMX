@@ -5,4 +5,5 @@ engine_engine_cutmove	Linux only (not built on macOS): cutmove_shim.c makes rena
 netpolicy_netns	Linux only (not built on macOS): a user network namespace with dummy adapters (unshare -rn, ip)
 ed2k_netguard	Linux only (not built on macOS): the network guard is put into connect(), sendto() and the resolver with LD_PRELOAD
 ui_langfit_de_100_macrows	for Linux only: it makes the check box rows of Linux as tall as those of macOS (2 px more); on the Mac they are already, and ui_langfit_de_100 checks them there
+ui_langfit_en_100_maccombos	for Linux only: it makes the combo box text fields of Linux as narrow as those of macOS (7 px less); on the Mac they are already, and ui_langfit_en_100 checks them there
 overlay_tst_rats_node_every_interface	Linux only (not built on macOS): two rows about a node on every interface, run where the loopback is the only network (unshare -rn); elsewhere MX_LOOPBACK_ONLY=1 keeps every test node to the loopback

@@ -567,6 +567,13 @@ void TstEngineWiden::insideThenWhole_data()
     // as its last written block (on Linux it has the torrent's length): here it is cut after its last written block
     // while the download is paused (libtorrent has let go of it), before it is removed with its data kept
     QTest::newRow("partialKeptShort") << QStringLiteral("partialKeptShort");
+    // [mine-612] the whole torrent's download waits 20 s before its start, armed for the look at its folder and with its
+    // torrent's id from the hit: the kept partial stays held from the library (never shared incomplete), and the download
+    // takes it up in the same folder (no "(2)"). It starts paused (the reviewer's row), waits in the queue behind another
+    // download, or starts paused and the program restarts (its record restored with "armed")
+    QTest::newRow("partialKeptShortPaused") << QStringLiteral("partialKeptShortPaused");
+    QTest::newRow("partialKeptShortQueued") << QStringLiteral("partialKeptShortQueued");
+    QTest::newRow("partialKeptShortRestart") << QStringLiteral("partialKeptShortRestart");
 }
 
 // [wine-612] the length a file of the torrent has on Windows: up to the end of its last 16 KiB block with data (the
@@ -591,7 +598,14 @@ void TstEngineWiden::insideThenWhole()
 {
     QFETCH(QString, first);
     const bool partial = first.startsWith(QLatin1String("partialKept"));
-    Rig r(QStringLiteral("widen-") + first, partial);
+    // [mine-612] the second download waits before its start (see insideThenWhole_data)
+    const bool paused = first.endsWith(QLatin1String("Paused")), queued = first.endsWith(QLatin1String("Queued")),
+               restart = first.endsWith(QLatin1String("Restart")), hold = paused || queued || restart;
+    const QByteArray minuteWas = qgetenv("MX_TEST_MINUTE_MS");   // the engine's minutes as the review ran them: 6 s
+    struct Minute { QByteArray was; bool set; ~Minute() { if (!set) return; if (was.isEmpty()) qunsetenv("MX_TEST_MINUTE_MS"); else qputenv("MX_TEST_MINUTE_MS", was); } } minute{minuteWas, hold};
+    if (hold) qputenv("MX_TEST_MINUTE_MS", "6000");
+    Rig r(QStringLiteral("widen-") + first, partial, hold);
+    if (hold) r.env.settings.setValue(QString(keys::transfers::ShareCompleted), true);
     QVERIFY(r.up());
     QString id1;
     if (partial) {
@@ -599,7 +613,7 @@ void TstEngineWiden::insideThenWhole()
         id1 = r.env.engine->downloadHit(insideHit(r.f, 0));
         QVERIFY(r.peer());
         QVERIFY2(QTest::qWaitFor([&] { return r.env.engine->transfer(id1).done > kSizes.at(0) / 3; }, 60000), qPrintable(describe(r.env, r.f)));
-        if (first == QLatin1String("partialKeptShort")) {
+        if (first.startsWith(QLatin1String("partialKeptShort"))) {
             r.env.engine->pause(id1);
             QVERIFY(QTest::qWaitFor([&] { return r.b.be->snapshot(r.f.tid).paused; }, 20000));
             QTest::qWait(500);
@@ -622,7 +636,55 @@ void TstEngineWiden::insideThenWhole()
     qInfo("before: %s; disk: %s; in the session: %d", qPrintable(describe(r.env, r.f)), qPrintable(r.inc.isEmpty() ? QString() : filesUnder(r.inc).join(QStringLiteral(", "))),
           int(r.b.be->torrents().contains(r.f.tid)));
     const qint64 upBefore = r.settledUploadByA();
+    if (paused || restart) r.env.settings.setValue(QString(keys::transfers::StartPaused), true);
+    QString holder;
+    if (queued) {   // one download at a time: a magnet link nobody has holds the place
+        r.env.settings.setValue(QString(keys::transfers::MaxDownloads), 1);
+        DownloadRequest q;
+        q.uri = QStringLiteral("magnet:?xt=urn:btih:%1&dn=Sample+Holder").arg(QString(40, QLatin1Char('a')));
+        holder = r.env.engine->download(q);
+        QVERIFY(!holder.isEmpty());
+    }
     const QString id2 = r.env.engine->downloadHit(bundleHit(r.f));
+    if (hold) {
+        QVERIFY(!id2.isEmpty());
+        if (restart) {   // its record as stored, armed: a new start of the program
+            QTest::qWait(1000);
+            r.env.engineDown(true);
+            r.env.engineUp(r.b.be, r.b.plugin.get());
+            QVERIFY(QTest::qWaitFor([&] { return !r.env.engine->transfer(id2).id.isEmpty(); }, 30000));
+        }
+        const QString part0 = QFileInfo(r.inc + QLatin1Char('/') + kTorrentName + QLatin1Char('/') + kFiles.at(0)).absoluteFilePath();
+        Library *lib = r.env.library.get();
+        QString freeAt, sharedAt;
+        QElapsedTimer c;
+        c.start();
+        auto look = [&](const char *ph) {
+            if (r.env.engine->transfer(id2).state == TransferState::Completed) return;   // [mine-612] complete: its to share
+            const QString at = QStringLiteral("%1 %2 ms (%3 bytes)").arg(QLatin1String(ph)).arg(c.elapsed()).arg(QFileInfo(part0).size());
+            if (freeAt.isEmpty() && QFileInfo::exists(part0) && !lib->isBusy(part0)) freeAt = at;
+            if (sharedAt.isEmpty())
+                for (const SharedFile &sf : lib->sharedFiles())
+                    if (QFileInfo(sf.path).absoluteFilePath() == part0) sharedAt = at;
+        };
+        while (c.elapsed() < 20000) { look("paused"); QTest::qWait(20); }
+        qInfo("held 20 s: %s; in the session: %d", qPrintable(describe(r.env, r.f)), int(r.b.be->torrents().contains(r.f.tid)));
+        r.env.settings.setValue(QString(keys::transfers::StartPaused), false);
+        if (queued) r.env.engine->removeDownload(holder, FileRemoval::Keep);
+        else r.env.engine->resume(id2);
+        QVERIFY(QTest::qWaitFor([&] { look("starting"); return r.b.be->torrents().contains(r.f.tid); }, 30000));
+        r.b.ctl->addPeer(r.f.tid, r.a.endpoint());
+        const bool done = QTest::qWaitFor([&] { look("running"); return r.env.engine->transfer(id2).state == TransferState::Completed; }, 120000);
+        const qint64 e = c.elapsed();
+        while (c.elapsed() < e + 20000) { look("after"); QTest::qWait(20); }
+        qInfo("rev2: done %d; the kept partial: not busy at %s; shared at %s; row %s; disk: %s", int(done), qPrintable(freeAt), qPrintable(sharedAt),
+              qPrintable(describe(r.env, r.f)), qPrintable(filesUnder(r.inc).join(QStringLiteral(", "))));
+        QVERIFY2(sharedAt.isEmpty(), qPrintable(QStringLiteral("the kept incomplete partial was shared: ") + sharedAt));
+        QVERIFY2(!describe(r.env, r.f).contains(QLatin1String("(2)")), "a second folder");
+        QVERIFY2(done, qPrintable(describe(r.env, r.f)));   // [mine-613] it completed, every file as the torrent has it
+        QVERIFY(r.whole(0) && r.whole(1) && r.whole(2));
+        return;
+    }
     QTest::qWait(1500);
     qInfo("at once: id %s (first %s); %s; disk: %s", qPrintable(id2.left(8)), qPrintable(id1.left(8)), qPrintable(describe(r.env, r.f)),
           qPrintable(filesUnder(r.inc).join(QStringLiteral(", "))));

@@ -36,3 +36,10 @@ add_test(NAME ui_langfit_de_100_macrows COMMAND mx_langfit --lang de --scale 100
 set_tests_properties(ui_langfit_de_100_macrows PROPERTIES
     ENVIRONMENT "LC_ALL=C.UTF-8;MX_DEMO_FROZEN=1;MX_PORT_MAPPING=0;MX_OVERLAY_DISCOVERY=0;MX_OS_ROOT=${CMAKE_BINARY_DIR}/os-root"
     TIMEOUT 300)
+# [small-613] the fit detector with the combo boxes of macOS: a text field 7 px narrower than on Linux and Windows (the
+# Mac's English run of 6.12 found three items cut by 2 to 3 px that fit here). English at 100 %, where it found them
+add_test(NAME ui_langfit_en_100_maccombos COMMAND mx_langfit --lang en --scale 100 --strict --narrower-combos 7
+         --known ${CMAKE_CURRENT_SOURCE_DIR}/langfit-known.txt)
+set_tests_properties(ui_langfit_en_100_maccombos PROPERTIES
+    ENVIRONMENT "LC_ALL=C.UTF-8;MX_DEMO_FROZEN=1;MX_PORT_MAPPING=0;MX_OVERLAY_DISCOVERY=0;MX_OS_ROOT=${CMAKE_BINARY_DIR}/os-root"
+    TIMEOUT 300)

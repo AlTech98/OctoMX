@@ -14436,6 +14436,21 @@ Feche-o e inicie-o de novo para ver o novo idioma.</translation>
         </translation>
     </message>
     <message>
+        <source>It is a torrent that has stopped seeding (seed limit, paused or seeding off): it stays stopped, and it is in the list again when you add it again.</source>
+        <translation>É um torrent que parou de semear (limite de semeadura, pausado ou semeadura desativada): ele continua parado, e volta à lista quando você o adicionar de novo.</translation>
+    </message>
+    <message>
+        <source>One of them is a torrent that has stopped seeding (seed limit, paused or seeding off): it stays stopped, and it is in the list again when you add it again.</source>
+        <translation>Um deles é um torrent que parou de semear (limite de semeadura, pausado ou semeadura desativada): ele continua parado, e volta à lista quando você o adicionar de novo.</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n of them are torrents that have stopped seeding (seed limit, paused or seeding off): they stay stopped, and each is in the list again when you add it again.</source>
+        <translation>
+            <numerusform>%n deles é um torrent que parou de semear (limite de semeadura, pausado ou semeadura desativada): ele continua parado, e volta à lista quando você o adicionar de novo.</numerusform>
+            <numerusform>%n deles são torrents que pararam de semear (limite de semeadura, pausados ou semeadura desativada): eles continuam parados, e cada um volta à lista quando você o adicionar de novo.</numerusform>
+        </translation>
+    </message>
+    <message>
         <source>Clear</source>
         <translation>Limpar</translation>
     </message>

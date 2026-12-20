@@ -266,6 +266,10 @@ gone  # number [del-611]
 w.id  # id [del-611]
 k.rec.id  # id [del-611]
 noted  # number [del-611]
+tune.recordSlowMs  # number [own3-613]: ms after which a drive's answer is slow
+tune.recordBackoffMs / 1000  # number [own3-613]: seconds before a slow drive is asked again
+r.left  # number [own3-613]: records a look did not reach
+later  # number [own3-613]: records of drives that wait out their time
 int(withheld.size()) - before  # number [del-611]
 doc.value(QStringLiteral("v")).toInt()  # version [del-611] of pending-deletes.json
 failedTries  # number [del-611]

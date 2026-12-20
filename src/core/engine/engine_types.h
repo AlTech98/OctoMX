@@ -58,6 +58,12 @@ struct Tuning {
     // [del-611] records of files that may be gone (withheld files, kept downloads) are looked at off the main thread at
     // the start and then this often: deleted with their folder: they end; on a drive that is away: they stay
     int     recordSweepMs = 600000;
+    // [own3-613] one look at them: a drive (or share) whose answer took longer than recordSlowMs is left for the rest of
+    // that look and asked again only after recordBackoffMs (a share that is gone costs one wait of the system an hour);
+    // a look ends after recordBudgetMs, the records it did not reach come first at the next one
+    int     recordSlowMs = 2000;
+    int     recordBudgetMs = 20000;
+    int     recordBackoffMs = 3600000;
     // [merge-1] sources matched only by name and size (candidates) of a network that no verified unit
     // confirmed yet: at most this many units of the judge in flight / unverified at once (the waste
     // cap), and that network is dropped from the download after this many different sources failed

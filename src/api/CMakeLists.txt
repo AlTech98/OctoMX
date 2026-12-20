@@ -133,7 +133,8 @@ if(APPLE)
 endif()
 if(WIN32)
     target_link_libraries(mxapi PRIVATE ws2_32 crypt32 bcrypt advapi32 user32)   # static libcrypto needs them
-    target_link_libraries(mxapi PRIVATE pdh)   # [hash-612] the disks' performance counters
+    # [hash-612] the disks' performance counters: pdh.dll, loaded at first use ([hash-613] not linked, so that it is
+    # no import of the program: a start never loads it)
 endif()
 if(APPLE)
     target_link_libraries(mxapi PRIVATE "-framework IOKit" "-framework CoreFoundation")   # [hash-612] the disks' statistics
@@ -143,4 +144,5 @@ endif()
 if(MX_TEST_HOOKS)
     target_compile_definitions(mxapi PUBLIC MX_UPDATE_TEST_HOOKS=1)
     target_compile_definitions(mxapi PUBLIC MX_FILE_IDENTITY_TEST_HOOKS=1)   # [frag-611] mx::setTestNoBirthTimes
+    target_compile_definitions(mxapi PUBLIC MX_DISK_TEST_HOOKS=1)   # [hash-613] mx::DiskSystem::realForTest
 endif()

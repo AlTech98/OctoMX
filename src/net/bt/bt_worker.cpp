@@ -4480,6 +4480,10 @@ void Worker::handleAlert(lt::alert *a)
             }
             else if (isChecking(sa->prev_state))   // out of a check (also one that did not end with torrent_checked)
                 t->checkRunning = false;
+            if (t->partsWait && !isChecking(sa->state) && !t->removing && t->naming == 0) {   // [mine-612] see namesApplied
+                namesApplied(*t);
+                break;
+            }
             // [iss-12] out of the finished state it was in while its names were decided: see namesApplied
             if (t->recountAfterNames && sa->state == lt::torrent_status::downloading) {
                 t->recountAfterNames = false;

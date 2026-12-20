@@ -814,7 +814,8 @@ void buildTransferPages(SettingsDialog *d)
         // time continuously and has no processing interval to set
         k.hline(215, 298, 305);
         k.label(QObject::tr("BW Graph Rolling Avg. Duration"), 220, 313, 174, Qt::AlignRight);
-        QComboBox *avg = k.combo(QString(), 397, 308, 81, 21);
+        // [small-613] 84, not 81: macOS gives a combo box's text 7 px less than Linux and Windows, "16 seconds" needs 54
+        QComboBox *avg = k.combo(QString(), 397, 308, 84, 21);
         for (const char *s : {"1", "2", "4", "8", "16"})
             avg->addItem(QObject::tr("%n second(s)", nullptr, QByteArray(s).toInt()),
                          QString::fromLatin1(s));

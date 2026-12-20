@@ -112,7 +112,10 @@ struct UserFile {
 
 class Rig {
 public:
-    explicit Rig(const QString &name) : env(name), a(env.root + QStringLiteral("/nodeA")), b(env.root + QStringLiteral("/nodeB"))
+    // withLibrary: the library runs and shares the incoming folder; limitLan: B's rate limits hold for A on the loopback
+    // ([mine-612])
+    explicit Rig(const QString &name, bool withLibrary = false, bool limitLan = false)
+        : env(name, withLibrary), a(env.root + QStringLiteral("/nodeA")), b(env.root + QStringLiteral("/nodeB"), limitLan)
     {
         for (int i = 0; i < kFiles.size(); ++i) {
             data << randomBytes(kSizes.at(i), quint32(6100 + i));
@@ -165,6 +168,16 @@ public:
     {
         DownloadRequest r;
         r.uri = magnetOf(tid, kTorrentName);
+        r.wantedFiles = want;
+        return r;
+    }
+    // [mine-612] the folder torrent from its .torrent file: its files are known without a peer
+    DownloadRequest torrentFile(const QList<int> &want = {})
+    {
+        const QString p = env.root + QStringLiteral("/Sample Show Season 2.torrent");
+        if (!QFileInfo::exists(p)) writeFile(p, tor);
+        DownloadRequest r;
+        r.uri = p;
         r.wantedFiles = want;
         return r;
     }
