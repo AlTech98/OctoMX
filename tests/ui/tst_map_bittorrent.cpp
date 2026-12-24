@@ -8,6 +8,7 @@
 #include <QtWidgets/QApplication>
 #include <QtWidgets/QMenu>
 #include <QtWidgets/QPushButton>
+#include <QtWidgets/QSplitter>
 
 #include "uib_helpers.h"
 #include "mx/maps/bittorrent_map.h"
@@ -38,6 +39,7 @@ class TstMapBittorrent : public QObject {
     {
         m_dir = std::make_unique<QTemporaryDir>();
         m_app.start(m_dir->path());
+        m_app.mw->resize(SS(1024, 689));       // start() takes pixels: at 200 % the panes would begin squeezed and stay so
         m_app.mw->showPage(QStringLiteral("networks"));
         QVERIFY(page()->selectSubTab(QStringLiteral("bittorrent")));
         QVERIFY(tab()->panes());
@@ -245,7 +247,38 @@ private slots:
             }
             QCOMPARE(int(ids(canvas("btMapRing")).size()), inTable(false));
             QVERIFY(!canvas("btMapBuckets")->hits().isEmpty());
+            // the three numbers beside each graph of the messages do not touch (its height: mapdraw::history)
+            const MapCanvas *messages = canvas("btMapMessages");
+            const QFontMetrics fm(messages->font());
+            const int plot = messages->contentsRect().height() / 2 - 2 * fm.height() - S(8);
+            const auto size = [](const QWidget *w) { return QStringLiteral("%1x%2 ").arg(w->width()).arg(w->height()); };
+            QVERIFY2(plot / 2 >= fm.ascent(), qPrintable(size(m_app.mw) + size(tab()) + size(tab()->panes()) + size(messages) + QString::number(fm.ascent())));
         }
+    }
+
+    void thePanesKeepTheirSizes()
+    {
+        auto share = [this](const char *name) {
+            const QList<int> l = tab()->findChild<QSplitter *>(QLatin1String(name))->sizes();
+            return qRound(100.0 * l.at(0) / (l.at(0) + l.at(1)));
+        };
+        auto near = [](int a, int b) { return qAbs(a - b) <= 3; };
+        QVERIFY2(near(share("btMapAcross"), 30), qPrintable(QString::number(share("btMapAcross"))));
+        QVERIFY2(near(share("btMapDown"), 65), qPrintable(QString::number(share("btMapDown"))));
+        QVERIFY2(near(share("btMapTop"), 45), qPrintable(QString::number(share("btMapTop"))));
+        // what the user made of them is there again after a start
+        auto *down = tab()->findChild<QSplitter *>(QStringLiteral("btMapDown"));
+        const int all = down->sizes().at(0) + down->sizes().at(1);
+        down->setSizes({all / 2, all - all / 2});
+        QVERIFY(near(share("btMapDown"), 50));
+        emit down->splitterMoved(all / 2, 1);
+        m_app.stop();
+        m_app.start(m_dir->path());
+        m_app.mw->showPage(QStringLiteral("networks"));
+        QVERIFY(page()->selectSubTab(QStringLiteral("bittorrent")));
+        QTest::qWait(20);
+        QVERIFY2(near(share("btMapDown"), 50), qPrintable(QString::number(share("btMapDown"))));
+        QVERIFY2(near(share("btMapTop"), 45), qPrintable(QString::number(share("btMapTop"))));
     }
 
     void aFullMapIsDrawnInTime()

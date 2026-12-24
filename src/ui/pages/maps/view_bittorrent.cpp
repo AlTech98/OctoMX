@@ -13,6 +13,7 @@
 #include <QtGui/QPainter>
 #include <QtWidgets/QHeaderView>
 #include <QtWidgets/QMenu>
+#include <QtWidgets/QSplitter>
 
 #include <algorithm>
 #include <climits>
@@ -163,6 +164,36 @@ private:
     QList<LookupRow> m_rows;
 };
 
+// Two halves by their share of the room (per mille). A QSplitter that gets its sizes before it is laid out has no room
+// yet: it squeezes them to the smallest ones and keeps that proportion.
+class PaneSplitter : public QSplitter {
+public:
+    using QSplitter::QSplitter;
+    void setShare(int perMille) { m_share = perMille; apply(); }
+    int takeShare()      // the user moved the handle
+    {
+        const QList<int> l = sizes();
+        const int all = l.value(0) + l.value(1);
+        if (all > 0) m_share = qBound(1, qRound(1000.0 * l.value(0) / all), 999);
+        return m_share;
+    }
+
+protected:
+    void resizeEvent(QResizeEvent *e) override
+    {
+        QSplitter::resizeEvent(e);
+        apply();
+    }
+
+private:
+    void apply()
+    {
+        const int all = (orientation() == Qt::Horizontal ? width() : height()) - handleWidth();
+        if (count() == 2 && all > 0) setSizes({int(qint64(all) * m_share / 1000), all - int(qint64(all) * m_share / 1000)});
+    }
+    int m_share = 500;
+};
+
 // the ring with the buttons of the tables above it; they are there only when there is more than one
 class RingBox : public QWidget {
 public:
@@ -280,11 +311,9 @@ public:
         m_lookupPane = new MapPane(lookupCaption(0, 0), m_lookups);
         down->addWidget(m_lookupPane);
         across->addWidget(down);
-        across->setStretchFactor(0, 3);
-        across->setStretchFactor(1, 7);
-        restore(top, {S(100), S(100)});
-        restore(down, {S(190), S(100)});
-        restore(across, {S(300), S(700)});
+        restore(top, 45);        // the four words of the messages' legend need the wider half
+        restore(down, 65);
+        restore(across, 30);
         return across;
     }
 
@@ -342,18 +371,19 @@ public:
     }
 
 private:
-    ProportionalSplitter *splitter(Qt::Orientation o, const QString &name, QWidget *parent)
+    PaneSplitter *splitter(Qt::Orientation o, const QString &name, QWidget *parent)
     {
-        auto *s = new ProportionalSplitter(o, parent);
+        auto *s = new PaneSplitter(o, parent);
         s->setObjectName(name);
         s->setChildrenCollapsible(false);
         return s;
     }
-    void restore(ProportionalSplitter *s, const QList<int> &sizes)
+    void restore(PaneSplitter *s, int percent)
     {
-        const QByteArray st = core()->settings()->value(keys::ui::splitterKey(s->objectName())).toByteArray();
-        if (st.isEmpty() || !s->restoreState(st)) s->setSizes(sizes);
-        connect(s, &QSplitter::splitterMoved, this, [this, s] { core()->settings()->setValue(keys::ui::splitterKey(s->objectName()), s->saveState()); });
+        const QString key = keys::ui::splitterKey(s->objectName());
+        const int saved = core()->settings()->value(key).toByteArray().toInt();       // 0: none
+        s->setShare(saved > 0 && saved < 1000 ? saved : percent * 10);
+        connect(s, &QSplitter::splitterMoved, this, [this, s, key] { core()->settings()->setValue(key, QByteArray::number(s->takeShare())); });
     }
 
     bool isOld(const MapNode &n) const { return m_map.taken - n.since >= kOldMs; }
@@ -562,7 +592,8 @@ private:
                 p.fillRect(QRect(x, plot.bottom() + 1 - height(inUse), wide, height(inUse)), color(oldKey()));
                 p.fillRect(QRect(x + wide, plot.bottom() + 1 - height(extra), narrow, height(extra)), color(spareKey()));
                 p.setPen(text);
-                if (fm.horizontalAdvance(QString::number(inUse)) <= pitch)
+                // the two-digit ones stand at different heights: they may be a little wider than their bar
+                if (fm.horizontalAdvance(QString::number(inUse)) <= pitch + S(2))
                     draw::text(&p, QRect(x - S(4), place.top() - fm.height(), next - x + S(8), fm.height()), Qt::AlignHCenter, QString::number(inUse));
                 const QString what = i + 1 < use.size() ? tr("Bits shared with your ID: %1").arg(i) : tr("Bits shared with your ID: %1 or more").arg(i);
                 hits << MapHit{QString(), QRectF(x, r.top(), next - x, r.height()),
