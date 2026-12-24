@@ -5143,6 +5143,10 @@ void Worker::handleAlert(lt::alert *a)
     case lt::dht_reply_alert::alert_type:
         diagAlert(a);
         break;
+    case lt::dht_stats_alert::alert_type:   // [maps-1]
+    case lt::dht_live_nodes_alert::alert_type:
+        mapAlert(a);
+        break;
     case lt::session_stats_alert::alert_type: {
         auto *sa = static_cast<lt::session_stats_alert *>(a);
         const auto c = sa->counters();
@@ -5208,6 +5212,7 @@ void Worker::handleAlert(lt::alert *a)
             m_lastRecv = recv;
             m_lastSent = sent;
             m_lastStatsMs = now;
+            tellMapCounters(c);   // [maps-1]
             updateStatus();
         }
         break;

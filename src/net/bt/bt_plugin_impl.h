@@ -86,6 +86,12 @@ public:
     bool holdsTorrent(const QString &id) const override;
     void removeLeftPartFiles(const QStringList &folders, const QStringList &infoHashes) override;
     DhtCounts dhtCounts() const override { return m_dhtCounts; }   // [iss-47] round 3
+    // [maps-1] bt_map.cpp
+    bool hasMap() const override { return true; }
+    void setMapWatched(bool on) override;
+    NetworkMap networkMap() const override { return m_map; }
+    QList<MapCounter> mapCounters() const override { return m_mapCounters; }
+    void askMapForTests();   // now, instead of at the next second
     // [load-604] the snapshots of both sessions in place (the same torrents as torrents())
     void forEachTorrent(const std::function<void(const TorrentSnapshot &)> &fn) const override
     {
@@ -216,6 +222,8 @@ public:
     void wLog(const QString &text) override;
     void wTraces(const QHash<QString, TorrentTrace> &traces) override;   // [iss-47]
     void wDhtCounts(const DhtCounts &c) override { m_dhtCounts = c; }   // [iss-47] round 3
+    void wMap(const NetworkMap &m) override;   // [maps-1]
+    void wMapCounters(const QList<MapCounter> &c) override { m_mapCounters = c; }
     void wAnnounced(const QString &id, const AnnounceResult &r) override;   // [iss-51]
     void wAccount(qint64 wireDown, qint64 wireUp, qint64 payloadDown, qint64 payloadUp) override;
     void wWaiting(qint64 down, qint64 up) override;   // [bw-2]
@@ -392,6 +400,8 @@ private:
     QHash<QString, TorrentTrace> m_traces;        // [iss-47] the worker's, as it last told them
     QHash<QString, FileOrigins> m_leftWords;      // [own2-612] TorrentBackend::leftWord, until the engine takes it
     DhtCounts m_dhtCounts;                        // [iss-47] round 3
+    NetworkMap m_map;                             // [maps-1] the worker's last one
+    QList<MapCounter> m_mapCounters;
     QHash<QString, QList<std::function<void(const AnnounceResult &)>>> m_announceAsked;   // [iss-51] id -> who waits
     bool m_haveShared = false;
     QHash<QString, QString> m_libraryDupes;       // [net-3] shared file -> the download torrent that is the same

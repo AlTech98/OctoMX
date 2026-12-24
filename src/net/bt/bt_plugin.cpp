@@ -194,6 +194,7 @@ void BtPlugin::stop()
     const int wait = m_quitHurry ? 3000 : 120000;
     toWorkerBlocking([w, wait] { w->goOffline(wait); });
     QCoreApplication::sendPostedEvents(this, QEvent::MetaCall);
+    m_map = NetworkMap();   // [maps-1]
 }
 
 void BtPlugin::prepareStop(bool closeNow)

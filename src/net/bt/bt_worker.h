@@ -27,12 +27,14 @@
 
 #include <libtorrent/add_torrent_params.hpp>
 #include <libtorrent/fwd.hpp>
+#include <libtorrent/span.hpp>
 #include <libtorrent/torrent_handle.hpp>
 #include <libtorrent/torrent_status.hpp>
 
 #include "bt_common.h"
 #include "mx/dht_counts.h"
 #include "mx/torrent_announce.h"
+#include "bt_map.h"   // [maps-1]
 #include "bt_pacing.h"
 #include "bt_up_memory.h"
 #include "mx/plugin.h"
@@ -93,6 +95,8 @@ public:
     virtual void wLog(const QString &text) = 0;
     virtual void wTraces(const QHash<QString, TorrentTrace> &traces) { Q_UNUSED(traces) }   // [iss-47] audit point 4
     virtual void wDhtCounts(const DhtCounts &c) { Q_UNUSED(c) }   // [iss-47] round 3, with the status
+    virtual void wMap(const NetworkMap &m) { Q_UNUSED(m) }        // [maps-1] while it is watched
+    virtual void wMapCounters(const QList<MapCounter> &c) { Q_UNUSED(c) }   // [maps-1] once a second
     virtual void wAnnounced(const QString &id, const AnnounceResult &r) { Q_UNUSED(id) Q_UNUSED(r) }   // [iss-51] -> announceNow
     // [glue-3] wire = peer traffic + DHT + tracker bytes since the last call; payload = file data
     virtual void wAccount(qint64 wireDown, qint64 wireUp, qint64 payloadDown, qint64 payloadUp) = 0;
@@ -159,6 +163,8 @@ public:
     void setRateLimits(int downBps, int upBps);
     void setUserNodes(const QStringList &nodes, const QStringList &trackers);
     void addDhtNode(const QString &host, int port);
+    void setMapWatched(bool on);   // [maps-1] bt_map.cpp
+    void askMap();
 
     void addTorrent(const AddRequest &req);
     void releaseTorrent(const QString &id);        // [i2p-1]
@@ -837,6 +843,17 @@ private:
     void libDhtTick(qint64 nowMs);
     qint64 libDhtGapMs() const;
     void applyDhtBudget();
+    // [maps-1] bt_map.cpp: the DHT for the Networks page
+    void mapAlert(lt::alert *a);
+    void tellMap();
+    void tellMapCounters(lt::span<std::int64_t const> c);
+    bool m_mapWatched = false;
+    QTimer *m_mapTimer = nullptr;
+    qint64 m_mapAskedMs = -1;            // m_clock: asked, the answer is not complete; -1: nothing asked
+    QList<DhtTable> m_mapTables;         // of the answer that is coming in
+    MapMemory m_mapMemory;
+    QList<int> m_mapMetrics;
+    qint64 m_dhtStored = 0;
     std::unordered_map<lt::torrent_handle, QString> m_byHandle;
     std::map<QString, UpRow> m_up;
     UpMemory m_upMem;   // [iss-1] ids of the upload rows, counts of ended ones (bounded, see bt_up_memory.h)

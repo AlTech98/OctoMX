@@ -24,6 +24,8 @@ add_library(mxnet_bt STATIC
     bt_norow.cpp   # [seed-611]
     bt_drop.cpp   # [frag-611]
     bt_probe.cpp   # [parent-files]
+    bt_map.h
+    bt_map.cpp   # [maps-1]
 )
 target_include_directories(mxnet_bt PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(mxnet_bt
