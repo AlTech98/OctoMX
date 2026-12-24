@@ -1,6 +1,8 @@
 # Network map: the OctoMX network
 
-Status: proposal, nothing is built. Overview: [README.md](README.md). What all maps share:
+Status: built. The types are in [octomx_map.h](../../../src/api/mx/maps/octomx_map.h), the reader in
+[overlay_map.cpp](../../../src/net/overlay/overlay_map.cpp), the view in
+[view_octomx.cpp](../../../src/ui/pages/maps/view_octomx.cpp). Overview: [README.md](README.md). What all maps share:
 [shared-design.md](shared-design.md).
 
 ![the OctoMX network](mockups/octomx.png)
@@ -16,10 +18,12 @@ All data in the picture is invented.
 ## The panes
 
 1. **Users online.** Inside the dotted line those with a link to you, outside those known through others. The size is the
-   number of shared files. Hotlist users have their own colour. The colour of a line says who opened the link, a dotted line
-   is a relayed one.
-2. **Messages per minute** by kind: presence, room list, rooms, searches, relayed, hash links.
-3. **Chat rooms** by users, the joined ones in another colour. A double click joins.
+   number of shared files. Hotlist users have their own colour. The colour of a line says who opened the link. The line of a
+   relayed link has a third colour and is broken: the legend has no broken lines, so the colour is needed as well.
+2. **Messages per minute** by kind: presence, room list, rooms, searches, relayed, hash links. The number is the mean of the
+   last five minutes, and at least 1 when any came. The tool tip has the exact sums of five minutes and of an hour.
+3. **Chat rooms** by users, the joined ones in another colour. A double click joins; on a joined room it opens the room on
+   the Chat page. The picture has the 40 largest rooms and all joined ones.
 4. **Users,** the list, with the menu of a user as everywhere (Browse, Message, Add to Hotlist, Ignore).
 
 ## In the tab
@@ -31,24 +35,34 @@ For a linked user the menu has `Disconnect` beside the entries of a user. See [t
 
 | On the screen | Source in the code | There today |
 |---|---|---|
-| Links: address, direction, TCP, UDP or relayed, since when, last heard | `PeerState` in [overlay_plugin_impl.h](../../../src/net/overlay/overlay_plugin_impl.h) | Yes |
+| Links: address, direction, TCP, UDP, relayed or I2P | `RatsNode::peers()`, as the list of peers had it. The transport of a link can change while it is up | Yes |
+| Links: since when, last heard | `PeerState` in [overlay_plugin_impl.h](../../../src/net/overlay/overlay_plugin_impl.h) | Yes |
 | Users: name, files, program, online since, linked or not | `UserInfo`, same file | Yes |
 | Rooms and their users | `roomList()`, fed by the room list others publish | Yes |
 | Hotlist | `onHotlist()` | Yes |
-| Messages by kind | `RatsNode::meter()` counts bytes only | **New** |
+| Messages by kind | `countMessage()` in [overlay_map.cpp](../../../src/net/overlay/overlay_map.cpp); `RatsNode::meter()` counts bytes only | New, built |
 
 ## New code
 
-Two arrays of counters, filled in `OverlayPlugin::onTopic()` after the checks of signature and repetition, and in
-`publishSigned()`. The kinds are the topics of [PROTOCOL.md](../../../src/net/overlay/PROTOCOL.md): `mx/presence`,
-`mx/rooms`, `mx/search`, `mx/relay`, `mx/hashlinks` and all rooms together.
+`countMessage()` fills the counters. It is called in `OverlayPlugin::onTopic()` after the checks of signature and repetition,
+in `publishSigned()`, and at the three places of `overlay_chat.cpp` that publish without `publishSigned()` (a message of a
+room, its topic and its message of the day). The kinds are the topics of [PROTOCOL.md](../../../src/net/overlay/PROTOCOL.md):
+`mx/presence`, `mx/rooms`, `mx/search`, `mx/relay`, `mx/hashlinks` and all rooms together.
 
-Received counts each message once, although several neighbours bring the same one. That is what a person expects. The bytes
-in the bandwidth graph count every copy.
+- Received counts each message once, although several neighbours bring the same one. That is what a person expects. The bytes
+  in the bandwidth graph count every copy.
+- "Rooms" has the messages of every room that pass through this computer, also of rooms the user is not in.
+- Sent counts what this computer wrote itself, not what it passes on. Without a link nothing counts as sent.
+- The presences a new link hands over in one go (`pres_sync`) are no messages of the topic and are not counted.
+- The open and the hidden identity have counters with names of their own, so the history of one never shows in the other's
+  picture. The hidden one has no searches and no hash links.
 
-Snapshot: node `kind` user, `state` linked, known through others; `via` stays empty; `size` = files; `inbound`, `transport`,
-`since`, `heard` from the link, else from the presence. A link whose hello has not been verified yet has no user, so it is a
-node of its own kind, `connecting`.
+Snapshot: node `kind` user, connecting or room. A user is `linked` or known through others; `via` stays empty; `size` = files;
+`inbound`, `transport`, `since`, `heard` from the link, else from the presence. A link whose hello has not been verified yet
+has no user, so it is a node of its own kind, `connecting`. The `id` of a link is the id of its row in the list of peers, a
+user known through others has `user:` and the user id, a room `room:` and its id. The place comes from the user id, so a user
+stays at the same angle when a link opens or closes. For a relayed link the list says "through another user" in place
+of an address.
 
 ## Limits and honesty
 
@@ -63,15 +77,22 @@ node of its own kind, `connecting`.
   user.
 - **While the network runs hidden over I2P,** the map has the hidden identity only. Addresses are the I2P ones, and there are
   no searches. This follows from asking the running node and nothing else, and a test makes sure of it.
+- An open address that somebody announced inside the hidden network is left out of the map.
 - An ignored user stays in the picture, in gray.
+- More than 2,000 nodes: all links and rooms stay, then the users of the Hotlist, then those with the most files. The picture
+  says how many of how many it shows.
 
 ## Tests
 
-`tests/overlay`: three nodes in a row, so the first sees the third through the second; a relayed link; an inbound link; a
-user who leaves with and without a word; message counts with the same message from two neighbours; the hidden mode shows no
-open address (`tests/i2p/tst_i2p_privacy.cpp`).
+[tst_octomx_map.cpp](../../../tests/overlay/tst_octomx_map.cpp), with real nodes on this computer: three nodes in a row, so
+the first sees the third through the second, with links opened by each side; reading the map 200 times sends nothing; a user
+who leaves without a word; message counts, with a repeated and a broken message; a relayed link; a link without a hello; more
+users than the limit; the hidden mode shows no open address (with the fake I2P router of `tests/i2p`).
 
-## Open questions
+[tst_map_octomx.cpp](../../../tests/ui/tst_map_octomx.cpp), with the demo: picture and list, the menu, rooms, hidden addresses,
+Pause, the panes without a map, every scale and theme, 2,000 users.
 
-1. Should names be shown for users known through others too? With 30 users it is readable, with 300 it is not. Proposal:
-   Hotlist users always, others when there is room.
+## Decided
+
+Names: users of the Hotlist and linked ones first, the others when there are at most 100 of them and there is room. Nobody is
+nameless for good: the tool tip and the list have every name.

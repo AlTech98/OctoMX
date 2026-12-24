@@ -64,3 +64,10 @@ set_tests_properties(overlay_tst_netsettings_ovl PROPERTIES ENVIRONMENT "QT_QPA_
                      TIMEOUT 900)   # [i2p-2] at least 3 times what it needs on a slow machine (measured here under a full ctest: 59 s)
 mx_overlay_test(tst_overlay_ignore)
 target_link_libraries(tst_overlay_ignore PRIVATE mxcore)
+
+# [maps-1] the network's map: links, users, messages by kind, the hidden identity (a fake SAM bridge), nothing is sent
+mx_overlay_test(tst_octomx_map)
+target_sources(tst_octomx_map PRIVATE ${CMAKE_SOURCE_DIR}/tests/i2p/fake_sam.h ${CMAKE_SOURCE_DIR}/tests/i2p/net_record.h)
+target_include_directories(tst_octomx_map PRIVATE ${CMAKE_SOURCE_DIR}/tests/i2p)
+target_link_libraries(tst_octomx_map PRIVATE ${CMAKE_DL_LIBS})
+set_target_properties(tst_octomx_map PROPERTIES ENABLE_EXPORTS ON)   # net_record.h stands in for the library's functions

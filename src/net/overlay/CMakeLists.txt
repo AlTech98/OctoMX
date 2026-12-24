@@ -94,6 +94,7 @@ set(MX_OVERLAY_SOURCES
     overlay_transfer.h
     overlay_transfer.cpp
     overlay_probe.cpp     # [diag-1] Connection Test: diagnostics + "probe my ports"
+    overlay_map.cpp       # [maps-1] the network's map
 )
 if(NOT EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/overlay_plugin.cpp)
     set(MX_OVERLAY_SOURCES)   # bootstrap: rats part only

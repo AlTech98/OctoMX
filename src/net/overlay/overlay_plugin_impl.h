@@ -6,6 +6,7 @@
 //   overlay_users.cpp     private messages, browse, whois, hotlist presence
 //   overlay_search.cpp    overlay keyword search, find-sources, hash links (registry + LRU)
 //   overlay_transfer.cpp  RangeSource (download side) + upload slots/queue (serve side)
+//   overlay_map.cpp       the network's map on the Networks page, messages by kind
 #pragma once
 
 #include "overlay_plugin.h"
@@ -116,6 +117,10 @@ public:
     // [diag-1] Connection Test (overlay_probe.cpp)
     PluginDiagnostics diagnostics() const override;
     bool probePorts(quint32 token, const QList<PortProbe> &ports) override;
+    // [maps-1] the network's map (overlay_map.cpp)
+    bool hasMap() const override { return true; }
+    NetworkMap networkMap() const override;
+    QList<MapCounter> mapCounters() const override;
 
     // ---- ChatBackend
     void refreshRoomList() override;
@@ -264,6 +269,8 @@ private:
     QByteArray makeEnvelope(const QString &topic, const QJsonObject &body) const;
     void publishSigned(const QString &topic, const QJsonObject &body);
     void subscribeTopic(const QString &topic, int maxBytes);
+    void countMessage(const QString &topic, bool sent);   // [maps-1]
+    qint64 m_mapMessages[2][6][2] = {};                   // [open / hidden][octomxmap::Messages][received / sent]
     void announcePresence();
     // [i2p-3] false: older than what is known of the user (nothing of it was taken); replayed: from pres_sync
     bool onPresence(const QString &userId, const QJsonObject &body, bool bye, bool replayed = false);

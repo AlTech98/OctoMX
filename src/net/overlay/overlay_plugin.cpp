@@ -1063,6 +1063,7 @@ void OverlayPlugin::publishSigned(const QString &topic, const QJsonObject &body)
     }
     m_seen.insert(jStr(body, "id", 64));
     m_node->publish(topic, env);
+    countMessage(topic, true);   // [maps-1]
 }
 
 void OverlayPlugin::subscribeTopic(const QString &topic, int maxBytes)
@@ -1081,6 +1082,7 @@ void OverlayPlugin::onTopic(const QString &topic, const QString &, const QByteAr
     if (!parseEnvelope(topic, data, maxBytesForTopic(topic), true, &uid, &body)) return;
     if (uid == m_userId || !speaks(topic)) return;
     if (!m_seen.insert(jStr(body, "id", 64))) return;
+    countMessage(topic, false);   // [maps-1]
     notePeerClock(uid, jInt(body, "ts", 0));   // [i2p-1]
     if (topic == QLatin1String(kTopicPresence)) {
         const QString t = jStr(body, "t", 16);

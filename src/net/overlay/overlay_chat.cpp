@@ -309,6 +309,7 @@ void OverlayPlugin::sendRoomMessage(const QString &roomId, const QString &text, 
     if (!m_running) return;
     m_seen.insert(jStr(b, "id", 64));
     m_node->publish(r->topicStr, env);
+    countMessage(r->topicStr, true);   // [maps-1]
 }
 
 void OverlayPlugin::setTopic(const QString &roomId, const QString &topic)
@@ -329,6 +330,7 @@ void OverlayPlugin::setTopic(const QString &roomId, const QString &topic)
     if (!m_running) return;
     m_seen.insert(jStr(b, "id", 64));
     m_node->publish(r->topicStr, env);
+    countMessage(r->topicStr, true);   // [maps-1]
 }
 
 void OverlayPlugin::setMotd(const QString &roomId, const QString &motd)
@@ -349,6 +351,7 @@ void OverlayPlugin::setMotd(const QString &roomId, const QString &motd)
     if (!m_running) return;
     m_seen.insert(jStr(b, "id", 64));
     m_node->publish(r->topicStr, env);
+    countMessage(r->topicStr, true);   // [maps-1]
 }
 
 // ----------------------------------------------------------------------------------- inbound
