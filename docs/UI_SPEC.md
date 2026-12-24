@@ -1394,7 +1394,7 @@ rather than removing it. Proposed relabellings (old → new):
 
 ### 8.2 Networks
 * [maps-1] A strip of tabs: `Overview` and one tab per network, `OctoMX` `BitTorrent` `eD2k` `Kad` `Gnutella` `Soulseek`
-  `ed3k` `Rats` `Web`, in this order, in two rows when the names do not fit one. They replace the two sub-tabs of WinMX
+  `ed3k` `Rats` `Web` `HTTP` `I2P`, in this order, in two rows when the names do not fit one. They replace the two sub-tabs of WinMX
   (`WinMX Peer Network`, `OpenNap Protocol Networks`). A square on each tab has the colour of the network's state, the tool
   tip has it in words. The tab is kept by name (`ui/networksTab`). Design: `docs/designs/network-maps/tabs.md`.
 * `Overview`: lamp (green when at least one network can search and download, yellow while connecting, red when nothing

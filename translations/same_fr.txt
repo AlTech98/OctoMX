@@ -127,3 +127,21 @@ image
 # the torrent count of a BitTorrent index line: "torrent" is the same in French, the rest are places
 %1 torrents, %2, %3
 %1 torrents, %2, %3/%4
+# the maps of the Networks page: names, units and words this language uses as they are
+ultrapeer
+direct
+Push
+Ping, pong
+ID %1
+ID
+Contact
+Bits
+Version
+> 2 h
+> 1 h
+< 1 h
+ping
+obfuscation
+compression
+Messages
+messages

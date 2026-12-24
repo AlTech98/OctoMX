@@ -1,6 +1,6 @@
 # Network maps: the shared design
 
-Status: the shared part is built (types, core, canvas), the maps are not. Building one: [building-a-tab.md](building-a-tab.md). Overview: [README.md](README.md). The page and its tabs: [tabs.md](tabs.md).
+Status: built (types, core, canvas), and used by all maps. Building another one: [building-a-tab.md](building-a-tab.md). Overview: [README.md](README.md). The page and its tabs: [tabs.md](tabs.md).
 
 ## What is there already
 

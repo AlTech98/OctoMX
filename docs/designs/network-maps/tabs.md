@@ -1,6 +1,6 @@
 # The Networks page: one tab per network
 
-Status: built, without the maps. Overview: [README.md](README.md). What the pictures share:
+Status: built, with the maps. Overview: [README.md](README.md). What the pictures share:
 [shared-design.md](shared-design.md).
 
 **Decided on 24 December 2026:** the tabs `OctoMX Peer Network` and `Other Protocol Networks` go. In their place comes
@@ -19,8 +19,8 @@ check list, and the old tabs are removed only when every row of them is done.
 - The order is fixed. A network that is switched off keeps its tab, because the tab is where it is switched on.
 - A small square on each tab has the colour of the network's state, with the colours of today's list (`serverConnected`,
   `serverConnecting`, `serverDisconnected`, `inactiveText`). The tool tip says the state in words. `Overview` has none.
-- **HTTP and I2P get their tab when there is something to put in it** ([steps](#steps)). Neither has a row of servers today, so
-  until then their line on `Overview` shows as much as the old tabs do.
+- **HTTP and I2P** had no row of servers in the old tabs. HTTP's tab lists the servers of the running downloads and has no picture;
+  I2P's has the charts of the router and the contacts.
 - **Width:** twelve tabs have 92 pixels each at 1104, and 66 at 800. The strip goes to two rows of six when the widest name
   does not fit. Names of networks are not translated, so only `Overview` differs between languages. `TabStrip` needs both the
   second row and the square.
@@ -105,7 +105,7 @@ They come first or last in the list with their own word in the column `Kind`, an
 | Lamp, headline, detail, with the note that others can hardly reach you | `Overview` |
 | `Connect`, `Disconnect` (all networks) | `Overview` |
 | `Connection Test...` | `Overview` |
-| The I2P line | `Overview`, later also the I2P tab |
+| The I2P line | `Overview` and the I2P tab |
 | Screen name and `Change` | `Overview` |
 | Connection type | `Overview` |
 | The fields of the status bar and their tool tips | Unchanged on every tab: they are about the whole program |
@@ -207,6 +207,8 @@ old functions to make this easier.
   `tst_set1_colors`, `tst_smoke`, `lang_fit`. What they check stays, only the place differs.
 
 ## Steps
+
+All three are done.
 
 1. **The tabs with what is there today,** without a map: `Overview`, OctoMX, BitTorrent, eD2k, Kad, Gnutella, Soulseek, ed3k,
    Rats, Web. The old tabs go in the same step. It can be released alone.

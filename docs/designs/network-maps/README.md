@@ -1,6 +1,6 @@
 # Network maps: a tab and a picture for every network
 
-Status: the tabs and the shared part of the maps are built, the maps are not. Written on 23 December 2026, changed on 24 December 2026 (tabs), against 6.13. The branch is
+Status: built, apart from what the file of a network names as a later step. Written on 23 December 2026, changed on 24 December 2026 (tabs), against 6.13. The branch is
 `feature/network-maps`.
 
 ## What it is for

@@ -168,3 +168,21 @@ Version %1
 ed3k (QUIC)
 # [ask-612] "name" in "folder": the same word in this language
 %1 in %2
+# the maps of the Networks page: names, units and words this language uses as they are
+Timeouts
+Ping: %1 ms
+Push
+ID %1
+ID
+Bits
+Version
+> 2 h
+> 1 h
+< 1 h
+ID: %1
+Version: %1
+Relay
+Peer
+Link:
+in %1 min
+in %1

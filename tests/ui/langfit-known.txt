@@ -36,3 +36,6 @@ box-ed3k-node-lists	UNTRANSLATED	qt_msgbox_buttonbox/QPushButton text "Cancel"
 dlg-shared-leave	UNTRANSLATED	qt_msgbox_buttonbox/QPushButton text "Yes"
 wizard-welcome	UNTRANSLATED	QWidget/wiz
 wizard-wizScreenName	UNTRANSLATED	QWidget/wizBack
+# [maps-1] the tabs of two networks: names, the same in every language (their tool tips start with the name)
+main-networks	UNTRANSLATED	networksTabs/subtab_rats
+main-networks	UNTRANSLATED	networksTabs/subtab_web

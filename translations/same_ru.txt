@@ -57,3 +57,9 @@ Whois: %1
 bt: bittorrent
 emule: ed2k
 edonkey: ed2k
+# the maps of the Networks page: names, units and words this language uses as they are
+Push
+Ping, pong
+ID %1
+ID
+ID: %1

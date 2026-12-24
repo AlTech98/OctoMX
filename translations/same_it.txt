@@ -175,3 +175,20 @@ VDSL
 (%n complete)
 # [ask-612] "name" in "folder": the same word in this language
 %1 in %2
+# the maps of the Networks page: names, units and words this language uses as they are
+ultrapeer
+Ping: %1 ms
+Push
+Ping, pong
+ID %1
+ID
+> 2 h
+> 1 h
+< 1 h
+ping
+ID: %1
+Relay
+relay %1
+Peer
+Link:
+server

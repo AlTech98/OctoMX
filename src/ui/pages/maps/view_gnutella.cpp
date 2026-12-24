@@ -195,7 +195,7 @@ QWidget *GnutellaView::createPanes(QWidget *parent)
     m_messages->setPainter([this](QPainter &p, const QRect &r, QList<MapHit> &hits) { paintMessages(p, r, hits); });
     auto *messages = new MapPane(QObject::tr("Messages in the last minute"), m_messages, right);
     messages->setLegend({{keyOf(keys::colors::TransferComplete), QObject::tr("received"), Shape::Square},
-                         {keyOf(keys::colors::TransferConnecting), QObject::tr("sent"), Shape::Square}});
+                         {keyOf(keys::colors::TransferConnecting), QObject::tr("sent", "messages"), Shape::Square}});
     m_table = canvas("gnutTable");
     m_table->setPainter([this](QPainter &p, const QRect &r, QList<MapHit> &hits) { paintTable(p, r, hits); });
     auto *table = new MapPane(QObject::tr("Search table for the ultrapeers"), m_table, right);

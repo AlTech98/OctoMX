@@ -30,3 +30,4 @@ src/ui/kit/theme_manager.cpp:} else if (ThemePtr t = readCached(builtinPath(id),
 src/ui/kit/theme_manager.cpp:e.info = readCached(fi.filePath(), true, &e.error);	a theme text: the theme file's own (outside, shown as written through themes::plainText) or the built-in themes' (translated by translated()), errors are tr() of theme_file.cpp / theme_manager.cpp, not a lower layer's
 src/ui/pages/shared_delete.cpp:t.details += QLatin1Char(' ') + stays;	the dialog's own texts (tr()), not a lower layer's [del-611]
 src/ui/pages/shared_delete.cpp:t.details += QLatin1Char(' ') + QObject::tr("%n other file(s) in the chosen folders that the list does not show stay on the disk.",	the dialog's own texts (tr()), not a lower layer's [del-611]
+src/ui/models/server_model.cpp:&& QString(a.description) == QString(b.description);	two rows compared, nothing shown

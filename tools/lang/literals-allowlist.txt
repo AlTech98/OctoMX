@@ -439,3 +439,11 @@ src/app/main.cpp	Use a theme: its id (classic = the classic look), or an .octoth
 src/ui/pages/shared_page.cpp	Delete Folder: linked folders below the chosen folders, not entered and left as they are:
 # [del-611] transfers_page.cpp: a log line (a download finished while the remove question was open), English like the log
 src/ui/pages/transfers_page.cpp	remove: a chosen download finished while the question was open: asked again, nothing deleted
+# the maps of the Networks page: texts of the lower layers, in core_texts_gen.h and shown through coreText()
+src/ui/pages/networks/network_tab.cpp	Ready
+src/ui/pages/maps/view_ed2k.cpp	%1 min ago
+src/ui/pages/maps/view_ed2k.cpp	No answer
+src/ui/pages/maps/view_kad.cpp	Bootstrap node
+src/ui/pages/maps/view_soulseek.cpp	Not logged in to Soulseek
+# view_kad.cpp: an address and the name of the network with its version, the same in every language
+src/ui/pages/maps/view_kad.cpp	%1, Kad %2

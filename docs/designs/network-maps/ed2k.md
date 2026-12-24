@@ -1,6 +1,6 @@
 # Network map: eD2k servers
 
-Status: built. The texts are English until the translations come in one pass. Overview: [README.md](README.md). What all maps share:
+Status: built. Overview: [README.md](README.md). What all maps share:
 [shared-design.md](shared-design.md).
 
 ![eD2k servers](mockups/ed2k.png)

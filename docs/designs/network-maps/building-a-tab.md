@@ -24,8 +24,8 @@ says which, and what to keep to, so that several networks can be built at the sa
 `network_map.*`, `mock_core.cpp` and the files of another network. A helper only one view needs goes into that view. When the frame
 has a real fault, say so in the report instead of changing it.
 
-**Translations** come in one pass after all maps are in. Until then `lang_checks` and the tests that look for untranslated texts
-fail for the new texts, and only for those. Reuse an existing text where one fits; `NetworksPage::tr("Connect")` keeps its translation.
+**Translations** of the first eleven maps came in one pass after all of them were in. A new text needs one in every shipped language
+(`docs/TRANSLATING.md`); until then `lang_checks` fails. Reuse an existing text where one fits; `NetworksPage::tr("Connect")` keeps its translation.
 
 ## How a view works
 
@@ -48,7 +48,7 @@ class KadView : public NetworkView {
 - Addresses and IDs go through `shownAddress()`, in tool tips too. Texts from outside go through `mapText()` in the plugin.
 - An empty map has a sentence instead of a black box (`MapCanvas::setMessage()`); the frame does `... is switched off.` itself. It
   calls `showMessage()` before every `showMap()`.
-- HTTP and I2P have no tab until `httpTabReady()` / `i2pTabReady()` in their view says so.
+- HTTP and I2P have a tab because `httpTabReady()` / `i2pTabReady()` in their view says so.
 
 ## Rules for the plugin
 
