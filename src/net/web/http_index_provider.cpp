@@ -33,6 +33,7 @@ void SearchBackend::markOk(int latencyMs, int results)
     m_health.lastWhy.clear();
     m_health.lastKind = FailKind::None;
     m_health.lastResultCount = results;
+    m_day.note(true, now.toMSecsSinceEpoch());   // [maps-1]
     emit healthChanged();
 }
 
@@ -56,6 +57,7 @@ void SearchBackend::markFailed(const TypedText &error, int latencyMs, int minBac
     const qint64 secs = qMax<qint64>(minBackoffSec, backoffSecs(m_health.consecutiveFailures));
     m_health.backoffUntil = now.addSecs(secs);
     m_health.state = BackendState::BackingOff;
+    m_day.note(false, now.toMSecsSinceEpoch());   // [maps-1]
     emit healthChanged();
 }
 
@@ -379,6 +381,7 @@ void HttpIndexProvider::startPage(Job *j)
     auto timer = std::make_shared<QElapsedTimer>();
     timer->start();
     qCDebug(lcWeb) << m_def.id << "GET" << userText(req.url().toString(QUrl::RemoveUserInfo));
+    if (!j->probe && j->pagesDone == 0) emit asked(j->searchId);   // [maps-1]
     j->reply = send(req, j->def.method, body, j->def.maxBytes, [this, serial, timer](QNetworkReply *r, bool tooLarge) {
         pageFinished(serial, r, tooLarge, timer->elapsed());
     });

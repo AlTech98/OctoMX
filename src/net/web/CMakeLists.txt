@@ -16,6 +16,8 @@ add_library(mxnet_web STATIC
     http_index_provider.cpp
     hit_builder.h
     hit_builder.cpp
+    web_map.h
+    web_map.cpp
     web.qrc
 )
 target_include_directories(mxnet_web PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})

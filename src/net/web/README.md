@@ -16,6 +16,7 @@ returns `SearchHit`s that the BitTorrent module downloads from the magnet / info
 | `transforms.*` | size parsing, info-hash (hex/base32/magnet), dates, HTML entities, magnets, bundle rule. |
 | `hit_builder.*` | record → `SearchHit`, query filter, adult filter, de-duplication (`HitMerger`). |
 | `web_plugin.cpp`, `web_search_plugin.h` | the `NetworkPlugin` facade. |
+| `web_map.*` | the map of the Networks page: notes of the last searches and the last day, in memory only. |
 | `providers/providers.json` | built-in providers, compiled in as `:/mx/web/providers.json`. |
 
 ## Where providers come from
@@ -35,7 +36,8 @@ A malformed provider is skipped and a log message is written. A malformed file n
 User toggles from the Networks page (`connectServer`/`disconnectServer`) are stored in the setting
 `web/providerEnabled` (`{id: bool}`). They override the `enabled` value from the files.
 `removeServer` deletes a user file under `providers.d/` that defines only that provider. Any other
-provider is disabled instead.
+provider is disabled instead. `ServerEntry::isStatic` is set for exactly the providers it deletes, so the
+Networks page offers Remove only for them.
 
 ### Which built-in providers are enabled by default (one place)
 

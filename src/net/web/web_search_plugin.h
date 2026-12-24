@@ -14,6 +14,7 @@
 #include "http_index_provider.h"
 #include "mx/plugin.h"
 #include "search_backend.h"
+#include "web_map.h"
 
 class QNetworkAccessManager;
 
@@ -55,6 +56,12 @@ public:
     void search(const SearchQuery &q) override;
     void cancelSearch(quint32 queryId) override;
     void searchFull(quint32 queryId) override;   // [search-1]
+
+    // [maps-1] the map of the Networks page (web_map.cpp)
+    bool hasMap() const override { return true; }
+    NetworkMap networkMap() const override;
+    NetworkMap mapAt(qint64 now) const;      // tests: at this time
+    void forgetMapRuns() override { m_log.forget(); }
 
     // --- module-internal API (tests, future backends)
     QList<SearchBackend *> backends() const { return m_backends; }
@@ -98,6 +105,14 @@ private:
     void probeFailingNow(const QStringList &ids);
     bool persistedEnabled(const QString &id, bool def) const;
     void persistEnabled(const QString &id, bool on);
+    // [maps-1] notes for the map (web_map.cpp)
+    void noteSearch(const ActiveSearch *s);
+    void noteAsked(SearchBackend *b, quint32 searchId);
+    void noteRows(SearchBackend *b, quint32 searchId);
+    void noteMore(SearchBackend *b, quint32 searchId);
+    void noteFinished(SearchBackend *b, quint32 searchId, bool ok, const QString &error);
+    void noteGone(SearchBackend *b);
+    void noteEnd(quint32 searchId, const ActiveSearch *s, bool outOfTime);
     QStringList trackers() const;
     FilterOptions filterFor(SearchBackend *b) const;
 
@@ -114,6 +129,9 @@ private:
     bool m_running = false;
     bool m_probing = false;
     NetworkStatus m_lastStatus;
+    SearchLog m_log;           // [maps-1]
+    qint64 m_countsSince = QDateTime::currentMSecsSinceEpoch();
+    QSet<QString> m_removable; // [maps-1] the indexes removeServer() really removes
 };
 
 } // namespace mx::web

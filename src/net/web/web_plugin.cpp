@@ -142,9 +142,18 @@ void WebSearchPlugin::reloadProviders()
         if (!qobject_cast<HttpIndexProvider *>(b)) { keep << b; continue; }   // non-HTTP backends stay
         b->cancelAll();
         for (ActiveSearch *s : std::as_const(m_searches)) s->pending.remove(b);
+        noteGone(b);   // [maps-1]
         b->deleteLater();
     }
     m_backends = keep;
+    // [maps-1] a file of providers.d with one definition: removeServer() deletes it. Any other index is only switched off
+    m_removable.clear();
+    for (qsizetype i = 1; i < files.size(); ++i) {   // the first is <dataDir>/providers.json, which nobody deletes
+        QFile f(files.at(i));
+        if (f.size() > 1024 * 1024 || !f.open(QIODevice::ReadOnly)) continue;
+        const QList<QJsonObject> objs = providerObjects(f.readAll(), nullptr);
+        if (objs.size() == 1) m_removable.insert(objs.first().value(QLatin1String("id")).toString());
+    }
     // [audit-611] the on/off of a provider that no definition names any more goes (only when every file was read
     // without a fault: a file that could not be read may name it again)
     if (m_ctx.settings && set.messages.isEmpty()) {
@@ -178,8 +187,10 @@ void WebSearchPlugin::wireBackend(SearchBackend *b)
         SearchCut c = cut;
         c.net = Net::Web;
         if (c.source.isEmpty()) c.source = b->displayName();
+        noteMore(b, id);   // [maps-1]
         emit searchCut(id, c);
     });
+    connect(b, &SearchBackend::asked, this, [this, b](quint32 id) { noteAsked(b, id); });   // [maps-1]
 }
 
 void WebSearchPlugin::addBackend(SearchBackend *b)
@@ -486,7 +497,7 @@ QList<ServerEntry> WebSearchPlugin::servers() const
         e.name = b->displayName();
         e.address = b->address();
         TypedText desc = TypedText::outside(b->description());   // the index's host name
-        e.isStatic = b->isUserDefined();
+        e.isStatic = b->isUserDefined() && m_removable.contains(b->id());   // [maps-1] Remove is offered where it removes
         const BackendHealth &h = b->health();
         e.pingMs = h.lastLatencyMs;
         // [core-5] the last answer's result count is no "files" figure of the index: description only
@@ -507,8 +518,10 @@ void WebSearchPlugin::connectServer(const QString &id)
 {
     SearchBackend *b = backend(id);
     if (!b) return;
+    // [maps-1] on already ("Try Now", a double click): it is asked once, and what is known of it stays until it answers
+    const bool askOnly = b->isEnabled() && b->canProbe();
     b->setEnabled(true);
-    b->resetHealth();
+    if (!askOnly) b->resetHealth();
     persistEnabled(id, true);
     if (m_running) b->probe();
     m_statusTimer.start();
@@ -520,6 +533,7 @@ void WebSearchPlugin::disconnectServer(const QString &id)
     if (!b) return;
     b->setEnabled(false);
     b->cancelAll();
+    noteGone(b);   // [maps-1]
     for (auto it = m_searches.begin(); it != m_searches.end(); ++it) {
         if (it.value()->pending.remove(b) && it.value()->pending.isEmpty()) {
             const quint32 sid = it.key();
@@ -657,6 +671,7 @@ void WebSearchPlugin::search(const SearchQuery &q)
         if (!searchable(b) || !b->accepts(bq)) continue;   // [small-604] #52 not one that is failing
         s->pending.insert(b);
     }
+    noteSearch(s);   // [maps-1] also when no index is asked: the map says why
     if (s->pending.isEmpty()) {
         delete s;
         emit logMessage(QStringLiteral("Web search: no index available (all disabled or not answering)"));
@@ -693,6 +708,7 @@ void WebSearchPlugin::onResults(SearchBackend *b, quint32 searchId, const QList<
 {
     ActiveSearch *s = m_searches.value(searchId);
     if (!s) return;
+    noteRows(b, searchId);   // [maps-1]
     const FilterOptions opt = filterFor(b);
     const QStringList tr = trackers();
     QList<int> changed;
@@ -726,6 +742,7 @@ void WebSearchPlugin::onResults(SearchBackend *b, quint32 searchId, const QList<
     if (dropped > 0) {
         // [iss-2] web/maxResults (or this index's share of it while others still answer) dropped rows
         s->dropped[b] += dropped;
+        noteMore(b, searchId);   // [maps-1]
         SearchCut c;
         c.net = Net::Web;
         c.source = b->displayName();
@@ -750,6 +767,7 @@ void WebSearchPlugin::onFinished(SearchBackend *b, quint32 searchId, bool ok, co
     ActiveSearch *s = m_searches.value(searchId);
     if (!s) return;
     s->pending.remove(b);
+    noteFinished(b, searchId, ok, error);   // [maps-1]
     qCInfo(lcWeb) << "search" << searchId << b->id() << (ok ? "ok" : "failed") << error
                   << s->perBackend.value(b->id()) << "hits" << s->started.elapsed() << "ms";
     if (s->pending.isEmpty()) finishSearch(searchId);
@@ -760,6 +778,7 @@ void WebSearchPlugin::finishSearch(quint32 searchId)
     ActiveSearch *s = m_searches.take(searchId);
     if (!s) return;
     for (SearchBackend *b : std::as_const(s->pending)) b->cancel(searchId);
+    noteEnd(searchId, s, m_running);   // [maps-1] what is pending now ran out of time, unless the network stops
     delete s;
     emit searchDone(searchId);
 }
@@ -769,6 +788,7 @@ void WebSearchPlugin::cancelSearch(quint32 queryId)
     ActiveSearch *s = m_searches.take(queryId);
     if (!s) return;
     for (SearchBackend *b : std::as_const(m_backends)) b->cancel(queryId);
+    noteEnd(queryId, s, false);   // [maps-1]
     delete s;
 }
 

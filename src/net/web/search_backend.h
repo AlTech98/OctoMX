@@ -12,6 +12,7 @@
 #include <QtCore/QVariantMap>
 
 #include "mx/types.h"
+#include "web_map.h"   // [maps-1]
 
 namespace mx::web {
 
@@ -103,6 +104,7 @@ public:
     virtual bool canProbe() const { return false; }
 
     const BackendHealth &health() const { return m_health; }
+    const DayFields &day() const { return m_day; }   // [maps-1] resetHealth() leaves it alone
     // True while the backend is in back-off after failures.
     bool isBackingOff() const { return m_health.backoffUntil.isValid() && QDateTime::currentDateTimeUtc() < m_health.backoffUntil; }
     // [small-604] its last request failed (in back-off or waiting for the probe that tries it again)
@@ -122,6 +124,7 @@ public:
 signals:
     void results(quint32 searchId, const QList<mx::web::TorrentRecord> &records);
     void finished(quint32 searchId, bool ok, const QString &error);
+    void asked(quint32 searchId);   // [maps-1] its first request of this search leaves now (optional)
     // [iss-2] this backend had more matches than it delivered (also emitted from cancel()); the
     // plugin fills in net and source
     void cut(quint32 searchId, const mx::SearchCut &cut);
@@ -134,6 +137,7 @@ protected:
     void markFailed(const TypedText &error, int latencyMs = -1, int minBackoffSec = 0, FailKind kind = FailKind::Broken);
 
     BackendHealth m_health;
+    DayFields m_day;
     bool m_enabled = true;
 };
 
