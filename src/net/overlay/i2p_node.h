@@ -75,6 +75,7 @@ private:
     struct Link {
         QString id, address;
         bool inbound = false;
+        qint64 sinceMs = 0;                                      // [maps-1] when it became a link
         QPointer<QTcpSocket> sock;
         QByteArray in;
         bool hello = false, full = false;

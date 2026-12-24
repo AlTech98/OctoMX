@@ -215,6 +215,8 @@ void NetworksPage::setAddressesHidden(bool on)
     core()->settings()->setValue(QStringLiteral("ui/networkMapHideAddresses"), on);
     setHideAddresses(on);
     for (NetworkTab *t : std::as_const(m_tabs)) t->redraw();
+    applyReach();                            // the states and their tool tips, which can name a server
+    m_overview->list()->viewport()->update();
 }
 
 void NetworksPage::refreshStatus()

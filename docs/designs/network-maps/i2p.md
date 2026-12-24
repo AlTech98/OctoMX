@@ -48,7 +48,7 @@ second, which `readRouter()` in [i2p_router.cpp](../../../src/api/i2p_router.cpp
 | Known routers, tunnels passed on, reachability, traffic | `routers=`, `transit=`, `net=`, `down=`, `up=`, `passed=` | Read (`i2pmap::Figures`) |
 | State, error, tunnel settings | `I2pStatus`, `I2pTunnels` in [i2p.h](../../../src/api/mx/i2p.h) | Yes |
 | Trackers inside I2P | `i2p/trackers` in the settings | Yes |
-| Contacts on the OctoMX network | `I2pNode` in [i2p_node.h](../../../src/net/overlay/i2p_node.h) hands them to `I2p::setMapContacts()` | **The hook in `I2pNode` is missing** |
+| Contacts on the OctoMX network | `I2pNode` in [i2p_node.h](../../../src/net/overlay/i2p_node.h) hands them to `I2p::setMapContacts()` | Connected |
 | Torrent peers over I2P | [bt_i2p.h](../../../src/net/bt/bt_i2p.h) has the settings of the session only, no peers | No |
 | Each tunnel: which address, direction, length, age, state | Nothing | **New, in the router program** |
 

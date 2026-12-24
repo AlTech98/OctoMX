@@ -85,4 +85,4 @@ absurd number of users; reading the map sends nothing. `tests/ui/tst_map_ed2k.cp
 
 ## Decided
 
-`Connect` asks no question. On a dot it is only in the menu, a double click there does nothing. A double click in the list connects.
+`Connect` asks no question. On a dot it is only in the menu; a double click there goes to its row in the list and connects nothing. A double click in the list connects.

@@ -119,6 +119,14 @@ private slots:
         a->chat->sendPrivateMessage(b->me(), QStringLiteral("hello you"));
         QVERIFY(waitFor([&] { return got(rx, QStringLiteral("hello room")) && got(rx, QStringLiteral("hello you")); }, 15000));
 
+        // [maps-1] the I2P tab lists the other one as a contact, by an address inside I2P
+        QList<mx::MapNode> contacts;
+        for (const mx::MapNode &n : a.i2p->networkMap().nodes)
+            if (n.kind == mx::i2pmap::Contact) contacts << n;
+        QCOMPARE(contacts.size(), 1);
+        QCOMPARE(contacts.first().address, b.p()->node()->i2pAddress());
+        QVERIFY(contacts.first().since > 0);
+
         // chat only: no files, and nobody is asked for any
         QCOMPARE(a.p()->capabilities(), int(mx::NetworkPlugin::CanChat));
         QSignalSpy no(a.p(), &mx::NetworkPlugin::browseFailed);

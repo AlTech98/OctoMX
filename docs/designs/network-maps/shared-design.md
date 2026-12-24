@@ -176,7 +176,7 @@ watching.
 
 ### Picture and list belong together
 
-A click on a dot selects the row, a click on a row marks the dot with a ring. The menu is the same in both: what the
+A click on a dot selects the row, a double click also puts the keyboard on the list, and a click on a row marks the dot with a ring. The menu is the same in both: what the
 tab offers for that kind of node (`Connect`, `Disconnect`, ...), `Copy Address`, `Copy ID`, `Hide Addresses`, `Save Picture...`.
 `Hide Addresses` replaces addresses and IDs of others and of the user in the whole view, also in tool tips.
 

@@ -10,6 +10,7 @@
 #include <QtWidgets/QMenu>
 #include <QtWidgets/QMessageBox>
 
+#include "mx/ed3k_links.h"
 #include "mx/i2p.h"
 #include "mx/services.h"
 #include "mx/settings_keys.h"
@@ -19,6 +20,7 @@
 #include "ui/kit/draw.h"
 #include "ui/kit/fit_need.h"
 #include "ui/kit/list_view.h"
+#include "ui/kit/plain_text.h"
 #include "ui/kit/scale.h"
 #include "ui/kit/selection_menu.h"
 #include "ui/kit/tips.h"
@@ -324,6 +326,7 @@ void NetworkTab::refreshState()
         const QString more = m_view->headerWords(s->networkMap(net()));
         if (!more.isEmpty()) text += QStringLiteral(", ") + more;
     }
+    text = networkTextWithoutAddresses(s, net(), text);
     m_color = ServerModel::stateColor(state);
     static_cast<StateSquare *>(m_square)->setColor(m_color);
     m_state->setText(text);
@@ -417,6 +420,12 @@ void NetworkTab::selectNode(const QString &id)
         m_list->selectRow(i);
     else
         m_list->clearSelection();
+}
+
+void NetworkTab::goToNode(const QString &id)
+{
+    selectNode(id);
+    m_list->setFocus(Qt::OtherFocusReason);
 }
 
 void NetworkTab::showNodeMenu(const QString &id, const QPoint &globalPos)
@@ -519,8 +528,16 @@ void NetworkTab::addServer()
 {
     ServerDialog dlg(net() == Net::ED2K ? NetworksPage::tr("Add Server") : tr("Add to %1").arg(networkTabTitle(net())), this);
     dlg.setKind(m_can.defaultPort, m_can.can(NetworkActions::AddByLink));
-    if (dlg.exec() == QDialog::Accepted && !dlg.address().isEmpty())
+    const bool byLink = m_can.can(NetworkActions::AddByLink);
+    while (dlg.exec() == QDialog::Accepted && !dlg.address().isEmpty()) {
+        if (byLink && !isEd3kNodeLink(dlg.address())) {   // the window comes back with what was typed
+            QMessageBox::warning(this, NetworksPage::tr("OctoMX"),
+                                 MainWindow::tr("Not an ed3k node link OctoMX can use: %1").arg(oneLine(dlg.address()).left(100)));
+            continue;
+        }
         core()->network()->addServer(net(), dlg.address(), dlg.name());
+        return;
+    }
 }
 
 void NetworkTab::editServer()

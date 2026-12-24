@@ -52,6 +52,7 @@ void NetworkView::addCanvas(MapCanvas *canvas, bool rows)
         return;
     m_rowCanvases << canvas;
     connect(canvas, &MapCanvas::picked, m_tab, &NetworkTab::selectNode);
+    connect(canvas, &MapCanvas::activated, m_tab, &NetworkTab::goToNode);
     connect(canvas, &MapCanvas::menuAt, m_tab, &NetworkTab::showNodeMenu);
 }
 

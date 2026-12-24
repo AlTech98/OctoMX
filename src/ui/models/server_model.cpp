@@ -2,6 +2,8 @@
 #include "ui/kit/core_text.h"
 #include "ui/models/server_model.h"
 
+#include <algorithm>
+
 #include "mx/services.h"
 #include "ui/kit/colors.h"
 #include "ui/kit/format.h"
@@ -28,6 +30,33 @@ QString shownAddress(const QString &address)
 {
     //: Networks page: in place of an address or ID while "Hide Addresses" is on
     return s_hideAddresses && !address.isEmpty() ? QObject::tr("hidden") : address;
+}
+
+QString withoutAddresses(const QString &text, const QStringList &addresses)
+{
+    if (!s_hideAddresses || text.isEmpty())
+        return text;
+    QStringList all;                         // each with its port, then without: a server without a name is called by its host
+    for (const QString &a : addresses) {
+        if (a.isEmpty()) continue;
+        all << a;
+        const qsizetype port = a.lastIndexOf(QLatin1Char(':'));
+        if (port > 0) all << a.left(port);
+    }
+    std::sort(all.begin(), all.end(), [](const QString &a, const QString &b) { return a.size() > b.size(); });
+    QString t = text;
+    for (const QString &a : std::as_const(all))
+        t.replace(a, shownAddress(a), Qt::CaseInsensitive);
+    return t;
+}
+
+QString networkTextWithoutAddresses(const NetworkService *net, Net n, const QString &text)
+{
+    if (!s_hideAddresses || n == Net::Unknown)
+        return text;
+    QStringList l;
+    for (const ServerEntry &e : net->servers(n)) l << e.address;
+    return withoutAddresses(text, l);
 }
 
 ServerModel::ServerModel(mx::NetworkService *net, mx::Net n, QObject *parent) : QAbstractTableModel(parent), m_net(net), m_of(n)
@@ -213,7 +242,8 @@ QString ServerModel::rowName(const NetRow &r)
 {
     if (r.hasServer) {
         const ServerEntry &e = r.server;
-        return oneLine(e.name.isEmpty() ? netName(e.net) : e.ownName ? coreText(e.name) : e.name);   // [iss-13] one line
+        // [iss-13] one line
+        return oneLine(e.name.isEmpty() ? netName(e.net) : e.ownName ? coreText(e.name) : withoutAddresses(e.name, {e.address}));
     }
     return oneLine(r.node.name);
 }

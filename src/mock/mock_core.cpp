@@ -382,6 +382,7 @@ public:
     {
         m_settings->setValue(keys::enabledKey(n), on);
         setState(n, on ? ConnState::Disconnected : ConnState::Disabled, on ? MX_TR("Not connected") : MX_TR("Disabled"));
+        if (m_watchedMaps.contains(n)) emit networkMapChanged(n);   // [maps-1]
     }
     bool isEnabled(Net n) const override
     {

@@ -8,6 +8,7 @@
 #include <QtWidgets/QCheckBox>
 #include <QtWidgets/QLineEdit>
 #include <QtWidgets/QMenu>
+#include <QtWidgets/QMessageBox>
 #include <QtWidgets/QPushButton>
 #include <QtWidgets/QRadioButton>
 
@@ -19,6 +20,7 @@
 #include "ui/kit/theme.h"
 #include "ui/kit/widgets.h"
 #include "ui/models/network_list_model.h"
+#include "ui/pages/maps/map_canvas.h"
 #include "ui/pages/maps/network_view.h"
 #include "ui/pages/networks/network_tab.h"
 #include "ui/pages/networks/overview_tab.h"
@@ -218,8 +220,83 @@ private slots:
         page()->setAddressesHidden(true);
         for (int r = 0; r < m->rowCount(); ++r)
             QVERIFY(!m->index(r, 1).data().toString().contains(QLatin1Char(':')));
+        // a server without a name is called by its address, in its row and in the state of its network
+        NetRow r;
+        r.hasServer = true;
+        r.server.net = Net::ED2K;
+        r.server.address = QStringLiteral("192.0.2.9:4661");
+        for (const char *name : {"192.0.2.9:4661", "192.0.2.9"}) {
+            r.server.name = QString::fromLatin1(name);
+            QVERIFY2(!ServerModel::rowName(r).contains(QLatin1String("192.")), qPrintable(ServerModel::rowName(r)));
+        }
+        r.server.name = QStringLiteral("Client 2.7.10.2");   // a version is no address
+        QCOMPARE(ServerModel::rowName(r), r.server.name);
+        const QString state = QStringLiteral("Connected to %1 (HighID)");
+        QVERIFY(!networkTextWithoutAddresses(net(), Net::ED2K, state.arg(address)).contains(address.section(QLatin1Char(':'), 0, 0)));
         page()->setAddressesHidden(false);
         QCOMPARE(m->index(0, 1).data().toString(), address);
+        QCOMPARE(networkTextWithoutAddresses(net(), Net::ED2K, state.arg(address)), state.arg(address));
+    }
+
+    // a double click on a dot goes to its row and connects nothing
+    void doubleClickOnTheMap()
+    {
+        m_app.mw->activateWindow();
+        page()->selectSubTab(QStringLiteral("ed2k"));
+        NetworkTab *t = page()->tab(Net::ED2K);
+        t->list()->clearSelection();
+        QSignalSpy changed(net(), &NetworkService::serversChanged);
+        bool found = false;
+        for (MapCanvas *c : t->findChildren<MapCanvas *>())
+            for (const MapHit &h : c->hits()) {
+                if (h.id.isEmpty() || !t->model()->indexOf(h.id).isValid()) continue;
+                // the smallest thing under the mouse is the one meant, which can be another dot
+                QTest::mouseDClick(c, Qt::LeftButton, {}, (h.area.center() + c->contentsRect().topLeft()).toPoint());
+                found = true;
+                break;
+            }
+        QVERIFY(found);
+        QCOMPARE(t->list()->selectedSourceRows().size(), 1);
+        QCOMPARE(m_app.mw->focusWidget(), static_cast<QWidget *>(t->list()));
+        QVERIFY(changed.isEmpty());
+    }
+
+    // a wrong ed3k link: the user is told, and the window comes back with it
+    void aWrongLinkIsSaid()
+    {
+        page()->selectSubTab(QStringLiteral("ed3k"));
+        NetworkTab *t = page()->tab(Net::Ed3k);
+        const qsizetype before = net()->servers(Net::Ed3k).size();
+        const QString wrong = QStringLiteral("ed3k:node?id=12&ep=nowhere");
+        int step = 0;
+        QString said, again;
+        QTimer clicks;
+        connect(&clicks, &QTimer::timeout, this, [&] {
+            QWidget *w = QApplication::activeModalWidget();
+            if (auto *box = qobject_cast<QMessageBox *>(w)) {
+                said = box->text();
+                step = 2;
+                box->accept();
+            } else if (auto *d = qobject_cast<ServerDialog *>(w)) {
+                auto *host = d->findChild<QLineEdit *>(QStringLiteral("serverHost"));
+                if (step == 0) {
+                    host->setText(wrong);
+                    step = 1;
+                    d->accept();
+                } else if (step == 2) {
+                    again = host->text();
+                    step = 3;
+                    d->reject();
+                }
+            }
+        });
+        clicks.start(20);
+        t->findChild<QPushButton *>(QStringLiteral("btnSrvAdd_ed3k"))->click();
+        clicks.stop();
+        QCOMPARE(step, 3);
+        QVERIFY2(said.contains(wrong), qPrintable(said));
+        QCOMPARE(again, wrong);
+        QCOMPARE(net()->servers(Net::Ed3k).size(), before);
     }
 
     void theTabIsKeptByName()

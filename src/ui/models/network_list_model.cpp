@@ -113,7 +113,7 @@ QVariant NetworkListModel::data(const QModelIndex &i, int role) const
     case Qt::DisplayRole:
         switch (i.column()) {
         case Network: return s.net == Net::Ed3k ? QObject::tr("ed3k (preview)") : netName(s.net);
-        case State: return oneLine(ServerModel::networkStateText(s, enabled));
+        case State: return oneLine(networkTextWithoutAddresses(m_net, s.net, ServerModel::networkStateText(s, enabled)));
         case Closed: return closed ? oneLine(coreText(m_reach.value(s.net).rowWords)) : QString();
         default: return {};
         }

@@ -88,5 +88,8 @@ private:
 bool hideAddresses();
 void setHideAddresses(bool on);
 QString shownAddress(const QString &address);    // the address, or "hidden"
+// a text that can name a server by its address, with each of these addresses (also without its port) as "hidden"
+QString withoutAddresses(const QString &text, const QStringList &addresses);
+QString networkTextWithoutAddresses(const mx::NetworkService *net, mx::Net n, const QString &text);   // those of its servers
 
 } // namespace mx::ui

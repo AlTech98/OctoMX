@@ -86,7 +86,21 @@ I2pNode::I2pNode(mx::I2p *i2p, QObject *parent) : RatsNode(parent), m_i2p(i2p)
 {
     m_tick.setInterval(1000);
     connect(&m_tick, &QTimer::timeout, this, &I2pNode::tick);
-    if (i2p) connect(i2p, &mx::I2p::changed, this, &I2pNode::update);
+    if (!i2p) return;
+    connect(i2p, &mx::I2p::changed, this, &I2pNode::update);
+    // [maps-1] the links of this node in the list of the I2P tab
+    i2p->setMapContacts(this, [this] {
+        QList<mx::MapNode> l;
+        for (const auto &p : std::as_const(m_peers)) {
+            mx::MapNode n;
+            n.id = p->id;
+            n.address = p->address;
+            n.inbound = p->inbound;
+            n.since = p->sinceMs;
+            l << n;
+        }
+        return l;
+    });
 }
 
 I2pNode::~I2pNode() { I2pNode::stop(); }
@@ -400,6 +414,7 @@ void I2pNode::onFrame(const std::shared_ptr<Link> &l, char type, const QByteArra
             const bool mine = !l->inbound;
             if (mine != (m_nodeId < l->id)) return dropLink(l, QStringLiteral("double"));
         }
+        l->sinceMs = nowMs();
         m_peers.insert(l->id, l);
         m_contacts[l->address].seenMs = nowMs();
         if (old) {

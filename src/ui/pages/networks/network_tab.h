@@ -50,6 +50,7 @@ public:
 
 public slots:
     void selectNode(const QString &id);            // from the map; empty: nothing
+    void goToNode(const QString &id);              // a double click on the map: its row, with the keyboard on the list
     void showNodeMenu(const QString &id, const QPoint &globalPos);
     void showMenu(const QModelIndex &viewIndex, const QPoint &globalPos);
     void addServer();

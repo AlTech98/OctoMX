@@ -49,7 +49,8 @@ public:
     virtual void extendMenu(QMenu *menu, const QList<NetRow> &rows) { Q_UNUSED(menu) Q_UNUSED(rows) }
 
 protected:
-    // clicks, double clicks and menus of the canvas go to the list of the tab. Canvases whose ids are no rows are only
+    // clicks, double clicks (the row, with the keyboard on the list; nothing is connected) and menus of the canvas go
+    // to the list of the tab. Canvases whose ids are no rows are only
     // registered for showMessage() with rows = false
     void addCanvas(MapCanvas *canvas, bool rows = true);
     QList<QPointer<MapCanvas>> m_canvases, m_rowCanvases;
