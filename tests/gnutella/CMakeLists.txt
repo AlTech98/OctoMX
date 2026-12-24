@@ -47,3 +47,9 @@ if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/tst_gnutella_tls.cpp)
     add_test(NAME gnutella_tls COMMAND tst_gnutella_tls)
     set_tests_properties(gnutella_tls PROPERTIES TIMEOUT 300)
 endif()
+
+# [maps-1] the network map: who answered, messages by kind, the search table; reading it sends nothing
+add_executable(tst_gnutella_map tst_gnutella_map.cpp)
+target_link_libraries(tst_gnutella_map PRIVATE mxnet_gnutella gnutella_test_support Qt6::Test Qt6::Network)
+add_test(NAME gnutella_map COMMAND tst_gnutella_map)
+set_tests_properties(gnutella_map PROPERTIES TIMEOUT 120)

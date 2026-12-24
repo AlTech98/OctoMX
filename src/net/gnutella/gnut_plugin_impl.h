@@ -10,6 +10,7 @@
 #include "gnut_browse.h"
 #include "gnut_connection.h"
 #include "gnut_hostcache.h"
+#include "gnut_map.h"   // [maps-1]
 #include "gnut_qrp.h"
 #include "gnut_source.h"
 #include "gnut_trace.h"
@@ -75,6 +76,11 @@ public:
     mx::PluginDiagnostics diagnostics() const override;
     QList<mx::MemoryUse> memoryUse() const override;   // [iss-11]
     void recheckConnectivity() override;
+    // [maps-1] gnut_map.cpp
+    bool hasMap() const override { return true; }
+    mx::NetworkMap networkMap() const override;
+    QList<mx::MapCounter> mapCounters() const override;
+    void forgetMapRuns() override { m_mapSearches.clear(); }
 
     // ---- introspection for tests / probe
     QVariantMap debugStats() const;
@@ -355,6 +361,11 @@ private:
     int m_answeredSinceLog = 0, m_hitsSinceLog = 0;   // [iss-6] for the summary line
     Stats m_statsLogged;                              // [share-gnut] the counters at the last summary line
     qint64 m_answeredLogSecs = 0;
+    // [maps-1] gnut_map.h
+    std::shared_ptr<MessageCounts> m_messageCounts = std::make_shared<MessageCounts>();
+    MapSearches m_mapSearches;
+    mutable QByteArray m_mapCells;                    // the search table in parts, made again for a new generation
+    mutable quint32 m_mapCellsOf = 0;
 };
 
 } // namespace mx::gnut

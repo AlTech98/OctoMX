@@ -59,6 +59,7 @@ void GnutellaPlugin::search(const mx::SearchQuery &q)
     s.guids << guid;
     rememberGuid(m_queryGuids, m_queryGuidOrder, guid, q.id);
     auto it = m_searches.insert(q.id, s);
+    if (!q.background) m_mapSearches.started(q.id, q.text + QLatin1Char(' ') + q.text2, QDateTime::currentMSecsSinceEpoch());   // [maps-1]
     sendSearch(*it);
     log(QStringLiteral("search #%1 \"%2\" sent to %3 ultrapeers").arg(QString::number(q.id), userText(s.words.join(QLatin1Char(' '))), QString::number(it->sentTo.size())));
 }
@@ -79,13 +80,18 @@ void GnutellaPlugin::sendSearch(SearchState &s, UltrapeerConnection *only)
         c->send(m);
         s.sentTo.insert(c->address().key());
     }
+    m_mapSearches.asked(s.q.id, int(s.sentTo.size()));   // [maps-1]
 }
 
 void GnutellaPlugin::cancelSearch(quint32 queryId)
 {
     auto it = m_searches.find(queryId);
     if (it == m_searches.end()) return;
-    if (!it->done) { it->done = true; emit searchDone(queryId); }
+    if (!it->done) {
+        it->done = true;
+        m_mapSearches.ended(queryId, QDateTime::currentMSecsSinceEpoch());   // [maps-1]
+        emit searchDone(queryId);
+    }
 }
 
 // [search-1] the search's list is full: the ultrapeers that guide the query hear "enough" (0xFFFF, as for a search
@@ -225,6 +231,9 @@ void GnutellaPlugin::onQueryHit(UltrapeerConnection *c, const Message &m)
     auto sit = m_searches.find(searchId);
     if (sit == m_searches.end() || sit->done) return;
     SearchState &s = *sit;
+    const int hitsBefore = s.hits;
+    m_mapSearches.answered(searchId, {base.userId(), c->id(), m.hops, base.firewalled, qh.busyKnown && qh.busy, base.vendor,
+                                      base.addr.isValid() ? base.addr.toString() : QString()}, QDateTime::currentMSecsSinceEpoch());   // [maps-1]
     for (const HitResult &r : qh.results) {
         if (s.hits >= s.q.maxResults) break;
         if (!hitPassesFilter(s, r)) continue;
@@ -254,6 +263,7 @@ void GnutellaPlugin::onQueryHit(UltrapeerConnection *c, const Message &m)
         ++s.hits;
         s.lastHit.restart();
     }
+    m_mapSearches.addResults(searchId, base.userId(), s.hits - hitsBefore);   // [maps-1]
     if (!s.pending.isEmpty() && !m_hitFlushTimer.isActive()) m_hitFlushTimer.start();
 }
 
@@ -297,6 +307,7 @@ void GnutellaPlugin::searchTick()
             if (quiet || el > kSearchMaxMs || noNet || s.hits >= s.q.maxResults) {
                 if (!s.pending.isEmpty()) flushSearchHits();
                 s.done = true;
+                m_mapSearches.ended(it.key(), QDateTime::currentMSecsSinceEpoch());   // [maps-1]
                 log(QStringLiteral("search #%1 done: %2 results").arg(it.key()).arg(s.hits));
                 emit searchDone(it.key());
             }

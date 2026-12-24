@@ -197,6 +197,7 @@ void GnutellaPlugin::startConnection(const HostPort &h, bool manual)
     cfg.handshakeTimeoutMs = qMin(connectTimeoutMs(), 10000) + 5000;   // dead hosts are common: fail fast
     cfg.meter = m_ctx.limiter;   // [glue-3] ultrapeer traffic in the bandwidth graph
     cfg.prepare = [this](QTcpSocket *s) { prepareSocket(s); };   // [net-2]
+    cfg.counts = m_messageCounts;   // [maps-1]
     // [enc-1] TLS to hosts known to take it (prefer) or to every host (require)
     if (tlsMode() != TlsMode::Off && ensureTls()) {
         cfg.tls = m_tls;

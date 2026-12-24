@@ -6,6 +6,7 @@
 #include <functional>
 
 #include "gnut_headers.h"
+#include "gnut_map.h"   // [maps-1]
 #include "gnut_message.h"
 #include "gnut_tls.h"
 #include "gnut_util.h"
@@ -36,6 +37,7 @@ struct HandshakeConfig {
     bool advertiseTls = false;
     // [net-2] proxy / chosen adapter for the link (mx/net_policy.h)
     std::function<void(QTcpSocket *)> prepare;
+    std::shared_ptr<MessageCounts> counts;   // [maps-1] messages by kind, of all links together
 };
 
 class UltrapeerConnection : public QObject {
@@ -58,6 +60,7 @@ public:
     QString remoteIpSeen() const { return m_remoteIp; }         // our IP as the ultrapeer sees it
     const HeaderBlock &response() const { return m_response; }
     qint64 connectedMs() const { return m_connected.isValid() ? m_connected.elapsed() : 0; }
+    qint64 linkedAt() const { return m_linkedAt; }              // [maps-1] ms since 1970; 0 = not yet
     qint64 handshakeMs() const { return m_handshakeMs; }
     bool compressedIn() const { return bool(m_inflater); }
     bool compressedOut() const { return bool(m_deflater); }
@@ -121,6 +124,7 @@ private:
     QTimer m_timeout, m_pingTimer;
     QElapsedTimer m_started, m_connected, m_lastRx;
     qint64 m_handshakeMs = 0;
+    qint64 m_linkedAt = 0;               // [maps-1]
     QByteArray m_pingGuid;
     QElapsedTimer m_pingSent;
     int m_pingMs = -1;

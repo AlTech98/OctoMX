@@ -229,7 +229,11 @@ void GnutellaPlugin::stop()
     }
     m_conns.clear();
     for (auto it = m_searches.begin(); it != m_searches.end(); ++it)
-        if (!it->done) { it->done = true; emit searchDone(it.key()); }
+        if (!it->done) {
+            it->done = true;
+            m_mapSearches.ended(it.key(), QDateTime::currentMSecsSinceEpoch());   // [maps-1]
+            emit searchDone(it.key());
+        }
     const auto sessions = m_sessions;
     for (UploadSession *s : sessions) s->cancel();
     for (const QueueEntry &e : std::as_const(m_uploadQueue))   // [glue-3] drop the Queued rows

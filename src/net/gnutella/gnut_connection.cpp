@@ -4,6 +4,7 @@
 #include "mx/plugin.h"
 #include "mx/ui_text.h"
 
+#include <QtCore/QDateTime>
 #include <QtNetwork/QHostAddress>
 #include <QtNetwork/QTcpSocket>
 
@@ -143,6 +144,7 @@ void UltrapeerConnection::onReadyRead()
             m_state = Connected;
             m_handshakeMs = m_started.elapsed();
             m_connected.start();
+            m_linkedAt = QDateTime::currentMSecsSinceEpoch();   // [maps-1]
             m_timeout.start(15000);
             m_pingTimer.start();
             if (!tryHosts.isEmpty()) emit handshakeFailed(-1, QString(), tryHosts, 0);   // -1: harvest only
@@ -169,6 +171,7 @@ void UltrapeerConnection::processStream(const QByteArray &data)
     QPointer<UltrapeerConnection> self(this);
     while (m_framer.next(&m)) {
         ++m_msgsIn;
+        if (m_cfg.counts) ++m_cfg.counts->in[MessageCounts::kindOf(m.type)];   // [maps-1]
         if (m.type == MsgPong && m.guid == m_pingGuid && m_pingSent.isValid()) {
             m_pingMs = int(m_pingSent.elapsed());
             m_pingGuid.clear();
@@ -188,6 +191,7 @@ bool UltrapeerConnection::send(const Message &m, bool lowPriority)
     if (lowPriority && m_sock && m_sock->bytesToWrite() + m_out.size() > s_congested) { ++m_dropped; return false; }
     m_out.append(m.encode());
     ++m_msgsOut;
+    if (m_cfg.counts) ++m_cfg.counts->out[MessageCounts::kindOf(m.type)];   // [maps-1]
     if (m_state != Connected) return true;         // flushed after the handshake
     if (!m_flushScheduled) {
         m_flushScheduled = true;

@@ -22,6 +22,7 @@ add_library(mxnet_gnutella STATIC
     gnut_upload.h      gnut_upload.cpp
     gnut_source.h      gnut_source.cpp
     gnut_browse.h      gnut_browse.cpp
+    gnut_map.h         gnut_map.cpp   # [maps-1]
     gnut_plugin_impl.h
     gnut_plugin.cpp
     gnut_net.cpp
