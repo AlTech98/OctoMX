@@ -33,14 +33,15 @@ namespace {
         Database db;
         SimpleSettings settings;
         std::unique_ptr<Library> lib;
-        bool up(const QStringList &shares)
+        // waitMs: how long the first hashing may take (5,000 small files: 26 s on Linux, more than 60 s on a macOS runner)
+        bool up(const QStringList &shares, int waitMs = 60000)
         {
             if (!dir.isValid() || !db.open(dir.filePath(QStringLiteral("octomx.db")))) return false;
             settings.setValue(keys::library::WatchFolders, false);
             lib = std::make_unique<Library>(&settings, &db);
             for (const QString &s : shares) lib->addFolder(s, true);
             lib->start();
-            return lib->waitIdle(60000);
+            return lib->waitIdle(waitMs);
         }
     };
     // [mine-614j] a file nobody else can read: no permissions (POSIX), or open here sharing nothing (Windows, where a
@@ -484,7 +485,7 @@ private slots:
             writeFile(f, randomBytes(64 + i % 61, quint32(500 + i)));
             ageFile(f, -3600);
         }
-        QVERIFY(r.up({share}));
+        QVERIFY(r.up({share}, 300000));
         Library &lib = *r.lib;
         QCOMPARE(lib.fileCount(), n);
         const QString dir = QFileInfo(folder).absoluteFilePath();

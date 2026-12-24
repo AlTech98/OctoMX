@@ -29,8 +29,9 @@ mx_core_test(tst_profile_clock)   # [audit-611] the clock of a profile: only for
 mx_core_test(tst_database)
 mx_core_test(tst_library)
 if(TEST core_library)
-    # [mine-614i] the rows of files a download lets go of wait for scans, slowed readings and 2,000 files: past 120 s
-    set_tests_properties(core_library PROPERTIES TIMEOUT 600)
+    # [mine-614i] the rows of files a download lets go of wait for scans, slowed readings and thousands of files: 318 s
+    # on Linux, 435 s under wine, about 600 s on an Intel macOS runner
+    set_tests_properties(core_library PROPERTIES TIMEOUT 1500)
 endif()
 if(TARGET tst_library)
     # [mine-614j] the quit while a look of a file a download let go of hangs or answers (rev2QuitLook): one process per
