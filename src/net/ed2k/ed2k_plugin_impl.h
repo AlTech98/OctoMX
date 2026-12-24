@@ -60,6 +60,11 @@ public:
     QList<mx::MemoryUse> memoryUse() const override;   // [iss-11]
     void recheckConnectivity() override;
     void portMappingChanged(const mx::PortMapping &m) override;
+    // [maps-1] ed2k_map.cpp
+    bool hasMap() const override { return true; }
+    mx::NetworkMap networkMap() const override;
+    QList<mx::MapCounter> mapCounters() const override;
+    void forgetMapRuns() override;
 
     Ed2kCore *core() const { return m_core.get(); }   // shared with the Kad plugin and tests
     // [share-ed2k] 4 requests, sessions and bytes of eD2k uploads, per file and in all, and the counted steps

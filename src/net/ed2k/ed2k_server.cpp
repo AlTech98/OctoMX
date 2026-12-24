@@ -399,7 +399,7 @@ void ServerManager::stop()
     m_searches.clear();
     m_tcpQueue.clear();
     m_tcpActive = m_udpActive = 0;
-    for (quint32 id : ids) emit searchDone(id);
+    for (quint32 id : ids) { m_recorder.done(id); emit searchDone(id); }   // [maps-1]
     m_srcQueue.clear();
     m_udpSrcQueue.clear();
     m_offered.clear();
@@ -839,6 +839,7 @@ void ServerManager::onLoggedIn(ServerConnection *c)
     if (fresh) {
         m_offered.clear();
         m_lastOfferMs = 0;
+        m_loginAtMs = QDateTime::currentMSecsSinceEpoch();   // [maps-1]
         m_capLogged = false;
         emit log(QStringLiteral("connected to %1, %2 (ID %3)%4").arg(c->info().name.isEmpty() ? userText(c->id()) : userText(c->info().name),
                   c->lowId() ? QStringLiteral("LowID") : QStringLiteral("HighID")).arg(userText(QString::number(c->clientId())), c->obfuscated() ? QStringLiteral(", obfuscated") : QString()));
@@ -974,6 +975,7 @@ void ServerManager::search(const mx::SearchQuery &q)
         return;
     }
     // UDP global search on other servers that answered our pings (best first)
+    QStringList udpIds;   // [maps-1]
     const bool udp = m_core->cfg().b(QStringLiteral("ed2k/udpSearch"), true);
     if (udp) {
         QList<int> order = connectOrder();
@@ -983,11 +985,13 @@ void ServerManager::search(const mx::SearchQuery &q)
             if (c && sv.ip == c->info().ip && sv.port == c->info().port) continue;
             if (!sv.ping || !sv.ip) continue;
             s.udpTargets.append({sv.ip, sv.port});
+            udpIds << sv.id();
             if (++n >= 12) break;
         }
     }
     s.udpDone = s.udpTargets.isEmpty();
     m_searches.insert(s.queryId, s);
+    m_recorder.begin(q.id, q.text2.isEmpty() ? q.text : q.text + QLatin1Char(' ') + q.text2, udpIds, q.background);   // [maps-1]
     m_tcpQueue.append(s.queryId);
     m_udpActive = s.queryId;
     pumpSearch();
@@ -997,6 +1001,7 @@ void ServerManager::cancelSearch(quint32 qid)
 {
     if (!m_searches.contains(qid)) return;
     m_searches.remove(qid);
+    m_recorder.done(qid);   // [maps-1]
     m_tcpQueue.removeAll(qid);
     if (m_tcpActive == qid) m_tcpActive = 0;   // results of the running TCP search are dropped
     if (m_udpActive == qid) m_udpActive = 0;
@@ -1041,6 +1046,7 @@ void ServerManager::pumpSearch()
         it->tcpSentMs = now;
         m_tcpActive = qid;
         c->sendSearch(it->payload);
+        m_recorder.asked(qid, c->id(), true);   // [maps-1]
         return;
     }
 }
@@ -1055,7 +1061,10 @@ void ServerManager::pumpUdpSearch()
             if (now - s.lastUdpMs < 1000) continue;
             const auto t = s.udpTargets.takeFirst();
             const int i = indexOfIp(t.first, t.second);
-            if (i >= 0) sendUdp(m_servers[i], OP_GLOBSEARCHREQ, s.payload);
+            if (i >= 0) {
+                sendUdp(m_servers[i], OP_GLOBSEARCHREQ, s.payload);
+                m_recorder.asked(it.key(), m_servers[i].id(), false);   // [maps-1]
+            }
             s.lastUdpMs = now;
         } else if (now - s.lastUdpMs > 6000) {
             s.udpDone = true;
@@ -1065,7 +1074,7 @@ void ServerManager::pumpUdpSearch()
     }
 }
 
-void ServerManager::emitHits(ServerSearch &s, const QList<SearchResultEntry> &r)
+void ServerManager::emitHits(ServerSearch &s, const QList<SearchResultEntry> &r, const QString &server, bool tcp)
 {
     QList<mx::SearchHit> hits;
     for (const SearchResultEntry &e : r) {
@@ -1087,6 +1096,7 @@ void ServerManager::emitHits(ServerSearch &s, const QList<SearchResultEntry> &r)
         hits.append(toSearchHit(e, s.queryId));
         ++s.results;
     }
+    m_recorder.answered(s.queryId, server, tcp, int(r.size()), int(hits.size()));   // [maps-1]
     if (!hits.isEmpty()) emit searchHits(s.queryId, hits);
 }
 
@@ -1096,7 +1106,8 @@ void ServerManager::onSearchResults(const QList<SearchResultEntry> &r, bool more
     if (!m_tcpActive) return;
     auto it = m_searches.find(m_tcpActive);
     if (it == m_searches.end()) { m_tcpActive = 0; return; }
-    emitHits(*it, r);
+    const QString from = m_current->id();   // [maps-1]
+    emitHits(*it, r, from, true);
     ServerConnection *c = current();
     if (more && c && !it->full && it->results < it->maxResults && it->moreRequests < 5) {   // [search-1] full
         ++it->moreRequests;
@@ -1104,6 +1115,7 @@ void ServerManager::onSearchResults(const QList<SearchResultEntry> &r, bool more
         c->sendQueryMore();
         return;
     }
+    if (more) m_recorder.more(it->queryId, from);   // [maps-1]
     if (more && !it->cutSent) {
         // [iss-2] the server still has more after the pages we ask for (or after our limit)
         it->cutSent = true;
@@ -1133,6 +1145,7 @@ void ServerManager::maybeFinishSearch(quint32 qid)
     if (it == m_searches.end()) return;
     if (!it->tcpDone || !it->udpDone) return;
     m_searches.erase(it);
+    m_recorder.done(qid);   // [maps-1]
     if (m_udpActive == qid) m_udpActive = 0;
     emit searchDone(qid);
 }
@@ -1205,8 +1218,10 @@ bool ServerManager::requestCallback(quint32 lowId, quint32 serverIp, quint16 ser
 void ServerManager::publishFiles(const QList<mx::SharedFile> &files)
 {
     m_shared.clear();
+    m_overNetworkLimit = 0;   // [maps-1]
     QSet<QByteArray> present;
     for (const mx::SharedFile &f : files) {
+        if (f.hashes.ed2k.size() == 16 && f.size > MAX_FILE_SIZE) ++m_overNetworkLimit;
         if (f.hashes.ed2k.size() != 16 || f.size <= 0 || f.size > MAX_FILE_SIZE) continue;
         if (present.contains(f.hashes.ed2k)) continue;
         present.insert(f.hashes.ed2k);
@@ -1362,6 +1377,7 @@ void ServerManager::pumpOffers()
         partial += complete[i] ? 0 : 1;
     }
     m_lastOfferMs = now;
+    m_lastOfferAtMs = at;   // [maps-1]
     emit log(QStringLiteral("offered %1 file(s) to %2 (%3 total, %4 still downloading)").arg(QString::number(batch.size()),
                   c->info().name.isEmpty() ? userText(c->id()) : userText(c->info().name), QString::number(m_offered.size()),
                   QString::number(partial)));
@@ -1385,6 +1401,7 @@ void ServerManager::refreshOfferPlan()
     if (key == m_planKey) return;
     m_planKey = key;
     m_queuePos.clear();
+    m_planWaiting = m_planOver = m_planTooLarge = 0;   // [maps-1]
     if (!c) return;
     int k = 0;
     for (const OfferCandidate &o : offerCandidates(c)) {
@@ -1394,6 +1411,12 @@ void ServerManager::refreshOfferPlan()
         m_queuePos.insert(h, over ? -1 : k);
         if (!over) ++k;
     }
+    // [maps-1]
+    m_planWaiting = k;
+    m_planOver = int(m_queuePos.size()) - k;
+    if (!(key.flags & SRV_TCPFLG_LARGEFILES))
+        for (const QList<mx::SharedFile> *l : {&m_shared, &m_partial})
+            for (const mx::SharedFile &f : *l) m_planTooLarge += f.size > OLD_MAX_FILE_SIZE ? 1 : 0;
 }
 
 ServerManager::OfferState ServerManager::offerState(const QByteArray &ed2kHash)
@@ -1507,7 +1530,7 @@ void ServerManager::handleUdp(quint32 ip, quint16 port, const QByteArray &d)
         }
         if (m_udpActive) {
             auto it = m_searches.find(m_udpActive);
-            if (it != m_searches.end()) emitHits(*it, list);
+            if (it != m_searches.end()) emitHits(*it, list, m_servers[idxAny].id(), false);
         }
         break;
     }

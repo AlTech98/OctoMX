@@ -34,6 +34,8 @@ add_library(mxnet_ed2k STATIC
     ed2k_core.cpp
     ed2k_util.h
     ed2k_util.cpp
+    ed2k_map.h
+    ed2k_map.cpp
     kad/kad_id.h
     kad/kad_id.cpp
     kad/kad_wire.h

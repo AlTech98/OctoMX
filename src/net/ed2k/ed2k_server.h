@@ -4,6 +4,7 @@
 #pragma once
 
 #include "ed2k_connection.h"
+#include "ed2k_map.h"
 #include "ed2k_opcodes.h"
 #include "ed2k_search.h"
 #include "ed2k_servermet.h"
@@ -170,6 +171,11 @@ public:
 
     void handleUdp(quint32 ip, quint16 port, const QByteArray &datagram);
 
+    // [maps-1] ed2k_map.cpp: the servers, the user's files on ours and the last searches, from memory; sends nothing
+    void fillMap(mx::NetworkMap *m);
+    SearchRecorder &recorder() { return m_recorder; }
+    const SearchRecorder &recorder() const { return m_recorder; }
+
 signals:
     void changed();                         // list or state changed
     void connectedChanged();
@@ -202,7 +208,7 @@ private:
     int indexOf(const QString &id) const;
     int indexOfIp(quint32 ip, quint16 port = 0) const;
     QList<int> connectOrder() const;
-    void emitHits(ServerSearch &s, const QList<SearchResultEntry> &r);
+    void emitHits(ServerSearch &s, const QList<SearchResultEntry> &r, const QString &server, bool tcp);   // [maps-1] who sent them
     void pumpUdpSources();
     struct UdpSrcReq { quint32 ip; quint16 port; quint32 udpFlags; QByteArray hash; qint64 size; };
     QQueue<UdpSrcReq> m_udpSrcQueue;
@@ -264,6 +270,11 @@ private:
     qint64 m_lastOfferMs = 0;
     bool m_capLogged = false;             // [share-ed2k] B5 the cap was said in the log on this login
     int m_callbackRequests = 0;   // [kad-4]
+    // [maps-1]
+    SearchRecorder m_recorder;
+    qint64 m_loginAtMs = 0, m_lastOfferAtMs = 0;   // of the current server, ms since the epoch
+    int m_planWaiting = 0, m_planOver = 0, m_planTooLarge = 0;   // counts of the offer plan
+    int m_overNetworkLimit = 0;           // shared files larger than eD2k can have
     // udp pings
     int m_pingCursor = 0;
     qint64 m_lastPingMs = 0;
