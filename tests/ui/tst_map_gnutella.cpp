@@ -199,6 +199,7 @@ private slots:
     {
         auto *b = tab()->findChild<QPushButton *>(QStringLiteral("btnMapPause_gnutella"));
         QVERIFY(b && b->isVisible());
+        canvas("gnutAnswers")->grab();                 // what is still to be drawn
         const int draws = canvas("gnutAnswers")->draws();
         b->click();
         emit m_app.core->network()->networkMapChanged(Net::Gnutella);
