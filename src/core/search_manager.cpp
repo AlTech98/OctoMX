@@ -756,6 +756,7 @@ void SearchManager::clearHistory()
 {
     if (m_dao) m_dao->clearSearchHistory();
     m_memoryHistory.clear();
+    if (m_network) m_network->forgetMapRuns();   // [maps-1] the maps keep the last searches too
 }
 
 // ============================================================================ [glue-2] search by hash

@@ -220,12 +220,12 @@ class TstSet1Colors : public QObject {
             break;
         case ScNetworks:
             m_app.mw->showPage(QStringLiteral("networks"));
-            page<NetworksPage>("networks")->selectSubTab(QStringLiteral("wpn"));
+            page<NetworksPage>("networks")->selectSubTab(QStringLiteral("overview"));
             w = m_app.mw->page(QStringLiteral("networks"));
             break;
         case ScOtherNets:
             m_app.mw->showPage(QStringLiteral("networks"));
-            page<NetworksPage>("networks")->selectSubTab(QStringLiteral("other"));
+            page<NetworksPage>("networks")->selectSubTab(QStringLiteral("ed2k"));
             w = m_app.mw->page(QStringLiteral("networks"));
             break;
         case ScSearch:
@@ -309,7 +309,7 @@ class TstSet1Colors : public QObject {
             {"colors/statusLedError", {ScCraftLed}},
             {"colors/statusLedOff", {ScNetworks, ScCraftLed}},
             {"colors/listBackground", {ScOtherNets, ScSearch, ScTransfers, ScUploads, ScLibrary, ScHotlist, ScChannels, ScIgnored, ScBrowse, ScConnTest, ScCraftTransfers, ScCraftSearch, ScCraftUsers}},
-            {"colors/listText", {ScOtherNets, ScSearch, ScTransfers, ScLibrary, ScBrowse, ScConnTest, ScCraftTransfers, ScCraftSearch}},
+            {"colors/listText", {ScNetworks, ScSearch, ScTransfers, ScLibrary, ScBrowse, ScConnTest, ScCraftTransfers, ScCraftSearch}},
             {"colors/listSelectedBackground", {ScSearch, ScTransfers, ScConnTest}},
             {"colors/serverConnected", {ScOtherNets}},
             {"colors/serverConnecting", {ScOtherNets}},

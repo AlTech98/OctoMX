@@ -57,9 +57,11 @@ shot() {
 }
 
 MP3='{"search/defaultType":"MP3 Audio - Any Bitrate","ui/settingsMigrated":1}'
-shot networks_wpn      1024x689 "" "page networks" "subtab wpn" "wait 200"
-shot networks_other    1024x689 "" "page networks" "subtab other" "wait 200"
-shot networks_menu     1024x689 "" "page networks" "subtab other" "context-menu serverList 5" "wait 200"
+shot networks_wpn      1024x689 "" "page networks" "subtab overview" "wait 200"
+for t in octomx bittorrent ed2k kad gnutella soulseek ed3k rats web; do   # [maps-1] http and i2p have no tab yet
+    shot "networks_$t" 1024x689 "" "page networks" "subtab $t" "wait 200"
+done
+shot networks_menu     1024x689 "" "page networks" "subtab ed2k" "context-menu serverList_ed2k 1" "wait 200"
 shot search_idle       1024x714 "$MP3" "page search" "type searchText Linux" "wait 200"
 shot search_artist       841x660  "$MP3" "page search" "type searchText velorine" "key searchText Return" "wait 600"
 shot search_artist_1024  1024x714 "$MP3" "page search" "type searchText velorine" "key searchText Return" "wait 600" \

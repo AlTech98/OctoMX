@@ -759,7 +759,7 @@ private slots:
     void editAndImportServers()
     {
         NetworksPage *p = networks();
-        p->selectSubTab(QStringLiteral("other"));
+        p->selectSubTab(QStringLiteral("ed2k"));
         NetworkService *net = m_app.core->network();
         QVERIFY(net->editServer(Net::ED2K, QStringLiteral("203.0.113.5:4232"), QStringLiteral("203.0.113.6:4242"), QStringLiteral("Renamed")));
         bool found = false;
@@ -961,8 +961,9 @@ private slots:
     // ------------------------------------------------------------------ persistence of the sub-tab
     void networksSubTabPersists()
     {
-        networks()->selectSubTab(QStringLiteral("other"));
-        QCOMPARE(st()->value(QStringLiteral("ui/networksSubTab")).toInt(), 1);
+        QVERIFY(networks()->selectSubTab(QStringLiteral("kad")));
+        QCOMPARE(st()->value(QStringLiteral("ui/networksTab")).toString(), QStringLiteral("kad"));
+        QVERIFY(!st()->value(QStringLiteral("ui/networksSubTab")).isValid());   // [maps-1] the number of 6.13 is left alone
     }
 };
 

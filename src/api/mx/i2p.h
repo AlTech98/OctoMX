@@ -11,6 +11,7 @@
 #include <QtCore/QStringList>
 #include <QtCore/QTimer>
 
+#include "mx/network_map.h"   // [maps-1]
 #include "mx/typed_text.h"
 #include "mx/ui_text.h"
 
@@ -75,6 +76,10 @@ public:
     // [iss-10] the tunnels our destinations ask for (Settings, I2P), 1.5 s after the last change; then changed() is
     // emitted and the sessions open again
     I2pTunnels tunnels() const { return m_tunnels; }
+    // [maps-1] the I2P tab of the Networks page (src/api/i2p_map.cpp): the same rules as NetworkPlugin::networkMap()
+    bool hasMap() const;
+    NetworkMap networkMap() const;
+    QList<MapCounter> mapCounters() const;
     void setTunnelDelay(int ms) { m_tunnelsSoon.setInterval(ms); }   // tests
 
 signals:

@@ -27,6 +27,7 @@ mx_core_test(tst_file_fate)       # [seed-611] deleted, changed, or only away
 mx_core_test(tst_safe_tree)       # [del-611] the safe walk: no link, junction, mount or other drive entered
 mx_core_test(tst_profile_clock)   # [audit-611] the clock of a profile: only forward, at most 7 days a start
 mx_core_test(tst_database)
+mx_core_test(tst_map_hub)          # [maps-1] the networks' maps: read while watched, the last hour of counters
 mx_core_test(tst_library)
 if(TEST core_library)
     # [mine-614i] the rows of files a download lets go of wait for scans, slowed readings and thousands of files: 318 s

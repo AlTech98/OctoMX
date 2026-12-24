@@ -1393,32 +1393,24 @@ rather than removing it. Proposed relabellings (old → new):
   `Networks`, `Shared Files`, `Search`, `Transfers`, `Bandwidth`, `Chat`, `Hotlist`.]
 
 ### 8.2 Networks
-* Sub-tab 1 `WinMX Peer Network` → **`OctoMX Peer Network`** (the classic label with our
-  name): same page = overall status. Lamp: green when at least one network can search and
-  download (`Ready` / `It is now OK to search and download.`), yellow while bootstrapping
-  (`Finding network connections`), red when nothing connects.
-* Connection Type: keep both radios and texts nearly verbatim; meaning: *primary* = accept incoming
-  connections, run as overlay router / DHT full node / Gnutella ultrapeer-capable / eD2k High-ID;
-  *secondary* = leaf/client-only (NAT, Low-ID). Replace "File listings and search queries will be
-  routed through another user with a primary connection", still true for our overlay; keep.
+* [maps-1] A strip of tabs: `Overview` and one tab per network, `OctoMX` `BitTorrent` `eD2k` `Kad` `Gnutella` `Soulseek`
+  `ed3k` `Rats` `Web`, in this order, in two rows when the names do not fit one. They replace the two sub-tabs of WinMX
+  (`WinMX Peer Network`, `OpenNap Protocol Networks`). A square on each tab has the colour of the network's state, the tool
+  tip has it in words. The tab is kept by name (`ui/networksTab`). Design: `docs/designs/network-maps/tabs.md`.
+* `Overview`: lamp (green when at least one network can search and download, yellow while connecting, red when nothing
+  connects), headline, detail, I2P line; `Connect` / `Disconnect` for all networks, `Connection Test...`; Screen Name with
+  `Change`; the Connection Type radios (what they mean is in their tool tips). Below, a black list with a row per network: a
+  box that switches it on or off, its name, its state, and `Closed to others` (`firewalled`; empty does not mean open). A
+  double click opens the network's tab.
 * Status bar: `Online  5 Primary Connections  12 Incoming Secondary Connections  4284 / 4284 SPPM`
   → same fields with our counts. [fw-ui] The third field is `12 Transfer Peers`: it counts the download sources
   in contact (connected or waiting in their queue) and the uploads (NetworkSummary::secondary), most of them
   connections OctoMX opened, never only incoming ones; its tool tip says so.
-* Sub-tab 2 `OpenNap Protocol Networks` → **`Other Protocol Networks`**. Same black server list, one
-  row per network/server, OpenNap row grammar:
-  ```
-  [BitTorrent DHT]  router.bittorrent.com:6881   Ready (412 nodes)
-  [eD2k]            eMule Security No1 45.82.80.155:5687   Ready (512341 users, 98123456 files) High ID
-  [Kad]             (kad)                          Ready (firewalled: no, 1203 contacts)
-  [Gnutella]        12 ultrapeers                  Ready (12 ultrapeers, leaf mode)
-  [HTTP/Web seeds]  -                              Ready
-  [eD2k]            DonkeyServer No2 ...           Waiting... (-2:30)                     (yellow)
-  ```
-  Buttons `Connect` `Disconnect` `Stop Attempts` `Add` `Edit` `Remove`; `Find .WSX`/`Import .WSX`/
-  `Export .WSX` → `Find .MET` / `Import .MET` / `Export .MET` (server.met / nodes.dat import; the
-  wording keeps the classic WinMX shape). Context menu identical incl. `View Server Messages` (eD2k server
-  messages, tracker/DHT log).
+* A network's tab: state, `Enabled`, `Connect`, `Disconnect` (also stops the attempts), `Settings...`; then only the buttons
+  this network can use, on the selected rows (`Connect Selected`, `Disconnect Selected`, `Add`, `Edit`, `Remove`; eD2k also
+  `Find .MET`, `Import .MET`, `Export .MET`; ed3k `Import Nodes`; Web `Switch On`, `Switch Off`); then its map, if it has one, and
+  the black list of its servers, nodes or indexes, coloured by state and sortable. The menu of the rows has the same, with
+  `View Server Messages` (eD2k, Soulseek), `Copy Address` and `Hide Addresses`.
   [iss-11] (#42) eD2k servers: OctoMX tries the servers with the most users first (two at once) and moves to a
   bigger one that accepts the login later (`leaving ed2k-rust for eMule Sunrise: more users search there`): the
   shared files are offered where most people search. `Connect` on a chosen server leaves the current one and
@@ -1699,9 +1691,8 @@ Fidelity checks must treat these as intentional (the classic forms stay reachabl
   selected row in plain words and what to do. Then the check box `Hide my IP addresses (window and report)`
   (diag/hideAddresses, default on; [ui-h] masks the list and the explanation too, not only the report) and the buttons, right-aligned: `Test Now` (becomes `Cancel Test`
   while running), `Check Ports Online` (tooltip names the public checker; only asked on this press),
-  `Copy Report`, `Save Report...`, `Open Log Folder`, `Close`. Entry points: `Connection Test...` in the
-  Connection Status box of the OctoMX Peer Network tab (below the detail text, right) and at the end of
-  the Other Protocol Networks button row (right-aligned when there is room); Settings ▸ Internet
+  `Copy Report`, `Save Report...`, `Open Log Folder`, `Close`. Entry points: `Connection Test...` on
+  the tab Overview of the Networks page; Settings ▸ Internet
   Connection under the four jump buttons (the restart note moved down one button pitch); Transfers
   download menu `Why Is This Slow?...` (opens the window on that download); the status cell tooltip of a
   download row ends with its one-sentence diagnosis. The wizard's Test Port first checks the port is

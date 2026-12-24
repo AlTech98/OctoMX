@@ -23,6 +23,7 @@
 namespace mx {
 
 class Pinger;
+class MapHub;   // [maps-1]
 namespace netpolicy { class Monitor; }
 class I2p;
 class ProfileClock;
@@ -87,6 +88,12 @@ public:
     QList<ServerMessage> serverMessages(Net n = Net::Unknown) const override;
     void pingUser(const UserRef &u) override;
     I2p *i2p() const override { return m_i2p; }   // [i2p-1]
+    // [maps-1]
+    QList<Net> maps() const override;
+    void watchMaps(const QSet<Net> &nets) override;
+    NetworkMap networkMap(Net n) const override;
+    MapHistory mapHistory(Net n) const override;
+    void forgetMapRuns();                                    // the search history was cleared
     void setPinger(Pinger *p) { m_pinger = p; }
     void noteOwnSearch();                                    // SearchManager started a search (SPM)
     void checkSummary();                                     // emits summaryChanged if it changed
@@ -129,6 +136,7 @@ private:
     std::map<Net, std::deque<qint64>> m_incomingByNet;   // [res-1] the same per network
     std::deque<qint64> m_ownSearches;
     Pinger *m_pinger = nullptr;
+    MapHub *m_maps = nullptr;            // [maps-1]
     QTimer m_summaryTimer;
     QString m_lastSummary;
     // [net-2]

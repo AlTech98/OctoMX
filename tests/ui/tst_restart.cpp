@@ -114,7 +114,7 @@ private slots:
         int rc = run({
                          // [ui-d] Networks sub-tab, search type, list sort / column order, splitter
                          QStringLiteral("page networks"),
-                         QStringLiteral("subtab other"),
+                         QStringLiteral("subtab kad"),
                          QStringLiteral("page search"),
                          QStringLiteral("click searchVideo"),
                          QStringLiteral("sort searchResults 1 desc"),
@@ -160,7 +160,7 @@ private slots:
         rc = run({
                      QStringLiteral("expect-page transfers"),
                      QStringLiteral("expect-hotlist on"),
-                     QStringLiteral("expect-subtab networks 1"),
+                     QStringLiteral("expect-subtab networks kad"),
                      QStringLiteral("expect-choice searchFileType video"),
                      QStringLiteral("expect-setting search/defaultType video"),   // [ui-f] codes
                      QStringLiteral("expect-sort searchResults 1 desc"),

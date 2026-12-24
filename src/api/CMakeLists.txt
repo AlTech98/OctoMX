@@ -8,6 +8,9 @@ add_library(mxapi STATIC
     # [pubview] where a shared file is really published, per network
     mx/publish_info.h
     publish_info.cpp
+    # [maps-1] the maps of the Networks page
+    mx/network_map.h
+    network_map.cpp
     # [net-611] networks switched off for a folder of Shared Files
     mx/folder_nets.h
     folder_nets.cpp
@@ -95,6 +98,7 @@ add_library(mxapi STATIC
     # [i2p-1] the I2P router (a program of its own), off by default
     mx/i2p.h
     i2p_router.cpp
+    i2p_map.cpp   # [maps-1]
     # [iss-12] the names a download can be renamed to (Rename..., issue #43)
     mx/file_names.h
     file_names.cpp

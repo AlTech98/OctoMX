@@ -725,12 +725,19 @@ private slots:
     void networksMenu()
     {
         m_app.mw->showPage(QStringLiteral("networks"));
-        MxListView *l = list("serverList");
+        // [maps-1] the list of networks, then the list of every network's tab
+        Page *page = m_app.mw->page(QStringLiteral("networks"));
+        QVERIFY(page->selectSubTab(QStringLiteral("overview")));
+        MxListView *l = list("networkList");
         QTRY_VERIFY(l && l->visibleRowCount() > 3);
-        l->expandAll();
         selectAll(l);
-        const int n = l->selectionModel()->selectedRows(0).size();
-        QVERIFY(checkMenu(l, 1, QStringLiteral("Connect"), n));
+        QVERIFY(checkMenu(l, 1, QStringLiteral("Connect"), l->selectionModel()->selectedRows(0).size()));
+        uib::closeMenus();
+        QVERIFY(page->selectSubTab(QStringLiteral("ed2k")));
+        l = list("serverList_ed2k");
+        QTRY_VERIFY(l && l->visibleRowCount() > 2);
+        selectAll(l);
+        QVERIFY(checkMenu(l, 1, QStringLiteral("Connect"), l->selectionModel()->selectedRows(0).size()));
         uib::closeMenus();
     }
 

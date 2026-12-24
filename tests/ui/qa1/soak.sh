@@ -11,8 +11,11 @@ S=$OUT/soak.script; : > "$S"
 for i in $(seq 1 "$N"); do
   cat >> "$S" <<EOS
 page networks
-subtab other
-context-menu serverList 2
+subtab overview
+context-menu networkList 2
+close-menus
+subtab ed2k
+context-menu serverList_ed2k 1
 close-menus
 subtab wpn
 page shared

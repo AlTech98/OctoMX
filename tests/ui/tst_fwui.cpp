@@ -23,6 +23,9 @@
 #include "ui/kit/list_view.h"
 #include "ui/kit/widgets.h"
 #include "ui/main_window.h"
+#include "ui/models/network_list_model.h"
+#include "ui/pages/networks/network_tab.h"
+#include "ui/pages/networks/overview_tab.h"
 #include "ui/pages/networks_page.h"
 
 using namespace mx;
@@ -94,6 +97,7 @@ private:
     DiagItem item(const QString &group, const QString &id) const;
     QString rowText(Net n) const;
     QString rowTip(Net n) const;
+    QString closedText(Net n) const;
     QString summaryOf(const DiagReport &r) const;
     void setOpen(bool open);
 
@@ -164,26 +168,24 @@ DiagItem TstFwUi::item(const QString &group, const QString &id) const
     return {};
 }
 
+// [maps-1] the header of the network's tab: its state with the words about reachability
 QString TstFwUi::rowText(Net n) const
 {
-    auto *page = m_mw->findChild<NetworksPage *>();
-    const QAbstractItemModel *m = page->serverList()->model();
-    for (int r = 0; r < m->rowCount(); ++r) {
-        const QModelIndex i = m->index(r, 0);
-        if (m->data(i).toString().startsWith(QStringLiteral("[%1]").arg(netName(n)))) return m->data(i).toString();
-    }
-    return {};
+    const NetworkTab *t = m_mw->findChild<NetworksPage *>()->tab(n);
+    return t ? t->stateText() : QString();
 }
 
+// the tool tip of the network's row on Overview
 QString TstFwUi::rowTip(Net n) const
 {
-    auto *page = m_mw->findChild<NetworksPage *>();
-    const QAbstractItemModel *m = page->serverList()->model();
-    for (int r = 0; r < m->rowCount(); ++r) {
-        const QModelIndex i = m->index(r, 0);
-        if (m->data(i).toString().startsWith(QStringLiteral("[%1]").arg(netName(n)))) return m->data(i, Qt::ToolTipRole).toString();
-    }
-    return {};
+    const NetworkListModel *m = m_mw->findChild<NetworksPage *>()->overview()->model();
+    return m->indexOf(n).siblingAtColumn(NetworkListModel::Closed).data(Qt::ToolTipRole).toString();
+}
+
+QString TstFwUi::closedText(Net n) const
+{
+    const NetworkListModel *m = m_mw->findChild<NetworksPage *>()->overview()->model();
+    return m->indexOf(n).siblingAtColumn(NetworkListModel::Closed).data().toString();
 }
 
 // the summary of the report's groups; the General group without its broken rows: in a test namespace without an
@@ -251,21 +253,26 @@ void TstFwUi::closedNetworksPages()
     m_mw->showPage(QStringLiteral("networks"));
     auto *page = m_mw->findChild<NetworksPage *>();
     QVERIFY(page);
-    page->selectSubTab(QStringLiteral("other"));
+    page->selectSubTab(QStringLiteral("gnutella"));
     QVERIFY(QTest::qWaitFor([&] { return rowText(Net::Gnutella).endsWith(QLatin1String("firewalled")); }, 5000));
     // the rows that do not say it get the words; eD2k ("LowID") and Kad ("firewalled") keep theirs
-    QCOMPARE(rowText(Net::Gnutella), QStringLiteral("[Gnutella]  Connected to 3 ultrapeers, firewalled"));
-    QCOMPARE(rowText(Net::BitTorrent), QStringLiteral("[BitTorrent]  DHT: 300 nodes, 1 torrent, firewalled (UDP open)"));
-    QCOMPARE(rowText(Net::ED2K), QStringLiteral("[eD2k]  Connected to Test Server (LowID)"));
-    QCOMPARE(rowText(Net::Kad), QStringLiteral("[Kad]  Connected: 40 contacts, firewalled"));
-    QCOMPARE(rowText(Net::Overlay), QStringLiteral("[OctoMX]  Connected: 6 peers, 7 users online"));
+    QCOMPARE(rowText(Net::Gnutella), QStringLiteral("Connected to 3 ultrapeers, firewalled"));
+    QCOMPARE(rowText(Net::BitTorrent), QStringLiteral("DHT: 300 nodes, 1 torrent, firewalled (UDP open)"));
+    QCOMPARE(rowText(Net::ED2K), QStringLiteral("Connected to Test Server (LowID)"));
+    QCOMPARE(rowText(Net::Kad), QStringLiteral("Connected: 40 contacts, firewalled"));
+    QCOMPARE(rowText(Net::Overlay), QStringLiteral("Connected: 6 peers, 7 users online"));
     QVERIFY2(rowTip(Net::Kad).startsWith(QLatin1String("Your Kad port is closed and no buddy was found yet: nobody gets your files through Kad.")), qPrintable(rowTip(Net::Kad)));
     QVERIFY(rowTip(Net::Kad).contains(QLatin1String("the Connection Test names the ports")));
     QVERIFY(rowTip(Net::ED2K).startsWith(QLatin1String("LowID: your eD2k port is closed.")));
     QVERIFY(rowTip(Net::BitTorrent).contains(QLatin1String("over uTP, which still comes in")));
     QVERIFY(rowTip(Net::Overlay).isEmpty());
+    // [maps-1] the column of Overview: only the networks whose state does not say it already
+    QCOMPARE(closedText(Net::Gnutella), QStringLiteral("firewalled"));
+    QCOMPARE(closedText(Net::BitTorrent), QStringLiteral("firewalled (UDP open)"));
+    QCOMPARE(closedText(Net::ED2K), QString());
+    QCOMPARE(closedText(Net::Overlay), QString());
     // the OctoMX Peer Network page: Ready, and that others can hardly reach you
-    page->selectSubTab(QStringLiteral("wpn"));
+    page->selectSubTab(QStringLiteral("overview"));
     auto *detail = page->findChild<StaticText *>(QStringLiteral("statusDetail"));
     QVERIFY(detail);
     QVERIFY(QTest::qWaitFor([&] { return detail->text().contains(QLatin1String("hardly")); }, 5000));
@@ -289,7 +296,7 @@ void TstFwUi::openReadsAsBefore()
     setOpen(true);
     auto *page = m_mw->findChild<NetworksPage *>();
     m_mw->showPage(QStringLiteral("networks"));
-    page->selectSubTab(QStringLiteral("other"));
+    page->selectSubTab(QStringLiteral("gnutella"));
     QVERIFY(QTest::qWaitFor([&] { return !rowText(Net::Gnutella).contains(QLatin1String("firewalled")); }, 5000));
     const DiagReport r = m_core->diagnostics()->report();
     QCOMPARE(summaryOf(r), QStringLiteral("Everything works."));
@@ -297,10 +304,10 @@ void TstFwUi::openReadsAsBefore()
     QCOMPARE(item(QStringLiteral("Kad"), QStringLiteral("kad.publish")).level, DiagLevel::Ok);
     QCOMPARE(item(QStringLiteral("eD2k"), QStringLiteral("ed2k.offer")).level, DiagLevel::Ok);
     QVERIFY(item(QStringLiteral("BitTorrent"), QStringLiteral("bittorrent.reach.tcp")).explain.isEmpty());
-    QCOMPARE(rowText(Net::Gnutella), QStringLiteral("[Gnutella]  Connected to 3 ultrapeers"));
-    QCOMPARE(rowText(Net::BitTorrent), QStringLiteral("[BitTorrent]  DHT: 300 nodes, 1 torrent"));
+    QCOMPARE(rowText(Net::Gnutella), QStringLiteral("Connected to 3 ultrapeers"));
+    QCOMPARE(rowText(Net::BitTorrent), QStringLiteral("DHT: 300 nodes, 1 torrent"));
     QVERIFY(rowTip(Net::Kad).isEmpty());
-    page->selectSubTab(QStringLiteral("wpn"));
+    page->selectSubTab(QStringLiteral("overview"));
     auto *detail = page->findChild<StaticText *>(QStringLiteral("statusDetail"));
     QVERIFY(QTest::qWaitFor([&] { return detail->text() == QLatin1String("You can search and download now."); }, 5000));
     QVERIFY(detail->toolTip().isEmpty());

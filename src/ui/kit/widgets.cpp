@@ -41,6 +41,19 @@ void ThinButton::setSelected(bool s)
     update();
 }
 
+void ThinButton::setSquare(const QColor &c)
+{
+    if (m_square == c)
+        return;
+    m_square = c;
+    update();
+}
+
+int ThinButton::textLeft() const
+{
+    return S(2) + (m_hasIcon ? S(16) + S(3) : 0) + (m_square.isValid() ? S(8) + S(3) : 0);
+}
+
 QSize ThinButton::sizeHint() const
 {
     return SS(94, 21);
@@ -78,12 +91,18 @@ void ThinButton::paintEvent(QPaintEvent *)
         p.drawPixmap(x, (r.height() - pm.height()) / 2 + shift, pm);
         x += pm.width() + S(3);
     }
+    if (m_square.isValid()) {   // [maps-1]
+        const QRect sq(x + S(1), (r.height() - S(7)) / 2 + shift, S(7), S(7));
+        p.fillRect(sq, m_square);
+        draw::edge(&p, sq, Text, Text);
+        x += S(8) + S(3);
+    }
     const QRect tr(x, shift, r.width() - x - lw, r.height() - lw);
     const QFont f = fitFont(font(), text(), tr.width());   // [ui-k] a larger font chosen in Settings
     p.setFont(f);
     const QFontMetrics fm(f);
     const QString t = fmt::elide(text(), fm, tr.width());
-    const QRect cr = m_centered ? QRect(shift, shift, r.width(), r.height() - lw) : tr;
+    const QRect cr = m_centered && !m_square.isValid() ? QRect(shift, shift, r.width(), r.height() - lw) : tr;
     const int ha = m_centered ? Qt::AlignHCenter : Qt::AlignLeft;
     if (!isEnabled()) {
         if (!draw::flat()) {
@@ -514,6 +533,22 @@ void TabStrip::setCurrentIndex(int i)
     }
 }
 
+int TabStrip::rowsFor(int width) const
+{
+    const int n = int(m_tabs.size());
+    if (!m_stretch || !m_twoRows || n < 2)
+        return 1;
+    int need = 0;
+    for (const ThinButton *b : m_tabs)
+        need = qMax(need, b->textLeft() + b->fontMetrics().horizontalAdvance(b->text()) + S(4));
+    return width / n - S(4) >= need ? 1 : 2;
+}
+
+int TabStrip::heightFor(int width) const
+{
+    return rowsFor(width) == 1 ? S(21) : 2 * S(21) + S(2);
+}
+
 void TabStrip::resizeEvent(QResizeEvent *)
 {
     relayout();
@@ -526,11 +561,16 @@ void TabStrip::relayout()
         const int n = m_tabs.size();
         if (!n)
             return;
-        const int w = width() / n;
+        // [maps-1] two rows: as many in the first as in the second, or one more
+        const int rows = m_twoRows ? rowsFor(width()) : 1;
+        const int per = (n + rows - 1) / rows;
+        const int rowH = rows == 1 ? h : S(21);
+        const int w = width() / per;
         for (int i = 0; i < n; ++i) {
-            const int x = i * w;
-            const int ww = (i == n - 1) ? width() - x : w - S(4);
-            m_tabs[i]->setGeometry(x, 0, ww, h);
+            const int col = i % per;
+            const int x = col * w;
+            const int ww = (col == per - 1) ? width() - x : w - S(4);
+            m_tabs[i]->setGeometry(x, (i / per) * (rowH + S(2)), ww, rowH);
         }
         return;
     }

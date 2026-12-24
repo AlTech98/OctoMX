@@ -587,9 +587,12 @@ private slots:
             audit(m_app.mw, QString::fromLatin1(id), &missing, &checked);
         }
         m_app.mw->showPage(QStringLiteral("networks"));
-        m_app.mw->page(QStringLiteral("networks"))->selectSubTab(QStringLiteral("other"));
-        QTest::qWait(20);
-        audit(m_app.mw, QStringLiteral("networks/other"), &missing, &checked);
+        for (const char *t : {"octomx", "bittorrent", "ed2k", "kad", "gnutella", "soulseek", "ed3k", "rats", "web", "http", "i2p"}) {   // [maps-1]
+            if (!m_app.mw->page(QStringLiteral("networks"))->selectSubTab(QString::fromLatin1(t)))
+                continue;
+            QTest::qWait(20);
+            audit(m_app.mw, QStringLiteral("networks/") + QLatin1String(t), &missing, &checked);
+        }
         if (auto *chat = qobject_cast<ChatPage *>(m_app.mw->page(QStringLiteral("chat")))) {
             m_app.mw->showPage(QStringLiteral("chat"));
             chat->selectSubTab(QStringLiteral("list"));
@@ -798,7 +801,8 @@ private slots:
             {"transfers", nullptr, {QStringLiteral("downloadList"), QStringLiteral("uploadList")}},
             {"shared", nullptr, {QStringLiteral("sharedList")}},
             {"chat", nullptr, {QStringLiteral("chatUserList")}},
-            {"networks", "other", {QStringLiteral("serverList")}},
+            {"networks", "overview", {QStringLiteral("networkList")}},
+            {"networks", "ed2k", {QStringLiteral("serverList_ed2k")}},
         };
         QRandomGenerator rnd(quint32(4242 + scale * 100));
         auto visibleLists = [this]() {

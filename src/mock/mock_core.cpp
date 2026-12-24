@@ -17,6 +17,7 @@
 #include <QtCore/QTimer>
 #include <QtCore/QUrl>
 
+#include "mock/maps/demo_maps.h"
 #include "mock/mock_data.h"
 #include "mx/download_order.h"
 #include "mx/file_names.h"   // [iss-12]
@@ -82,8 +83,13 @@ class MockNetwork : public NetworkService {
 public:
     MockNetwork(Settings *s, bool frozen, QObject *parent) : NetworkService(parent), m_settings(s), m_frozen(frozen)
     {
-        m_nets = mock::networks();
+        m_nets = mock::demoNetworks();
         m_servers = mock::servers();
+        for (const NetworkStatus &st : std::as_const(m_nets))   // [maps-1]
+            for (ServerEntry e : mock::demoNetwork(st.net).servers) {
+                e.net = st.net;
+                m_servers << e;
+            }
         if (m_settings->s(keys::identity::ScreenName).isEmpty())
             m_settings->setValue(keys::identity::ScreenName, QStringLiteral("OctoMXUser_60512"));
         // server messages: the MOTD of the connected eD2k server is there from the start; without
@@ -255,6 +261,41 @@ public:
         }
         return true;
     }
+    // [maps-1] a demo network's map: the same data at every start; its times stand still with --demo-frozen
+    QList<Net> maps() const override
+    {
+        QList<Net> l;
+        for (const NetworkStatus &st : m_nets)
+            if (mock::demoNetwork(st.net).map)
+                l << st.net;
+        if (mock::demoNetwork(Net::Unknown).map)
+            l << Net::Unknown;
+        return l;
+    }
+    void watchMaps(const QSet<Net> &nets) override
+    {
+        const QSet<Net> before = m_watchedMaps;
+        m_watchedMaps = nets;
+        for (Net n : nets)
+            if (!before.contains(n))
+                emit networkMapChanged(n);
+    }
+    NetworkMap networkMap(Net n) const override
+    {
+        const auto d = mock::demoNetwork(n);
+        if (!m_watchedMaps.contains(n) || !d.map || (n != Net::Unknown && status(n).state == ConnState::Disabled))
+            return {};
+        NetworkMap m = d.map(mapNow());
+        m.net = n;
+        m.taken = mapNow();
+        return m;
+    }
+    MapHistory mapHistory(Net n) const override
+    {
+        const auto d = mock::demoNetwork(n);
+        return d.history ? d.history(mapNow()) : MapHistory();
+    }
+    qint64 mapNow() const { return m_mapNow; }
     void pingUser(const UserRef &u) override
     {
         // overlay / eD2k / Gnutella peers answer; swarm sources and unknown users do not
@@ -318,7 +359,7 @@ public:
     }
     void connectAll() override
     {
-        const QList<NetworkStatus> base = mock::networks();
+        const QList<NetworkStatus> base = mock::demoNetworks();
         for (NetworkStatus &s : m_nets)
             if (isEnabled(s.net))
                 setState(s.net, ConnState::Connecting, MX_TR("Connecting..."));
@@ -344,6 +385,8 @@ public:
     }
     bool isEnabled(Net n) const override
     {
+        if (mock::demoNetwork(n).status)   // [maps-1] on in the demo, whatever the default of the setting is
+            return status(n).state != ConnState::Disabled;
         const QString k = keys::enabledKey(n);
         return k.isEmpty() ? false : m_settings->value(k).toBool();
     }
@@ -351,7 +394,7 @@ public:
     {
         setState(n, ConnState::Connecting, MX_TR("Connecting..."));
         const NetworkStatus b = [n] {
-            for (const NetworkStatus &s : mock::networks())
+            for (const NetworkStatus &s : mock::demoNetworks())
                 if (s.net == n)
                     return s;
             return NetworkStatus();
@@ -439,6 +482,8 @@ private:
     QList<NetworkStatus> m_nets;
     QList<ServerEntry> m_servers;
     QList<ServerMessage> m_messages;
+    QSet<Net> m_watchedMaps;     // [maps-1]
+    qint64 m_mapNow = QDateTime::currentMSecsSinceEpoch();
 };
 
 // ----------------------------------------------------------------------------------- search

@@ -1,6 +1,6 @@
 # Network maps: a tab and a picture for every network
 
-Status: proposal, nothing is built. Written on 23 December 2026, changed on 24 December 2026 (tabs), against 6.13. The branch is
+Status: the tabs and the shared part of the maps are built, the maps are not. Written on 23 December 2026, changed on 24 December 2026 (tabs), against 6.13. The branch is
 `feature/network-maps`.
 
 ## What it is for
@@ -29,6 +29,7 @@ network from the picture, apart from what the lists of the Networks page can do 
 | File | What is in it | Main picture | New code in the engine |
 |---|---|---|---|
 | [tabs.md](tabs.md) | The page: `Overview`, the frame of a network's tab, where every old control goes | | None |
+| [building-a-tab.md](building-a-tab.md) | For whoever builds a map: the files of a network, how a view works, what to keep to | | |
 | [shared-design.md](shared-design.md) | What all maps share: types, core, drawing, rules, tests | | |
 | [kad.md](kad.md) | Kad | The routing table and the path of a lookup | Small: a trace of lookups |
 | [ed2k.md](ed2k.md) | eD2k servers | Servers by answer time and users | Small: results per server |
@@ -85,9 +86,9 @@ program is not in 6.13, on which this branch is built, so the part is left out. 
 - The picture "which source gave which part" goes on the Transfers page, for every download (23 December 2026). See
   [http.md](http.md).
 
-## Decisions needed before the maps
+## Decided with the shared part
 
-None of them holds up the tabs.
+Built as proposed; both are easy to change.
 
 1. **Are searches kept for the maps?** A map is most useful for the search just made on the Search page, so the last five of
    each network are kept in memory (never on disk). `Clear` of the search history removes them too. Proposal: yes.

@@ -9,11 +9,13 @@
 #pragma once
 
 #include <QtCore/QObject>
+#include <QtCore/QSet>
 #include <functional>
 #include "mx/diagnostics.h"
 #include "mx/trackers.h"
 #include "mx/publish_info.h"
 #include "mx/folder_nets.h"   // [net-611]
+#include "mx/network_map.h"   // [maps-1]
 #include "mx/types.h"
 #include "mx/ui_text.h"
 
@@ -98,7 +100,13 @@ public:
     virtual void pingUser(const UserRef &u) { Q_UNUSED(u) }
     // [i2p-1] the I2P router (mx/i2p.h); null: this core has none. Its changed() tells when the state changed
     virtual I2p *i2p() const { return nullptr; }
+    // [maps-1] the maps of the Networks page (mx/network_map.h). In these calls Net::Unknown stands for I2P, which is no Net
+    virtual QList<Net> maps() const { return {}; }                           // the networks that have one
+    virtual void watchMaps(const QSet<Net> &nets) { Q_UNUSED(nets) }         // instead of those named before
+    virtual NetworkMap networkMap(Net n) const { Q_UNUSED(n) return {}; }    // as last read; empty while not watched
+    virtual MapHistory mapHistory(Net n) const { Q_UNUSED(n) return {}; }    // the counters of the last hour
 signals:
+    void networkMapChanged(mx::Net n);                                       // [maps-1] at most once a second
     void networkChanged(const mx::NetworkStatus &st);
     void overallChanged();
     void serversChanged(mx::Net n);

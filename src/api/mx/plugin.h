@@ -455,11 +455,19 @@ public:
     // an estimate of their memory, cheap to call on the main thread every few minutes
     virtual QList<MemoryUse> memoryUse() const { return {}; }
 
+    // --- [maps-1] the network's map (mx/network_map.h). Every default says: this network has none.
+    virtual bool hasMap() const { return false; }
+    virtual void setMapWatched(bool on) { Q_UNUSED(on) }       // somebody looks: record what is recorded only then
+    virtual NetworkMap networkMap() const { return {}; }       // from memory, a few ms at most; sends nothing
+    virtual QList<MapCounter> mapCounters() const { return {}; }   // at most 12, asked every 10 seconds
+    virtual void forgetMapRuns() {}                            // the user cleared the search history
+
 signals:
     void statusChanged(const mx::NetworkStatus &st);
     void serversChanged();
     void searchHits(quint32 queryId, const QList<mx::SearchHit> &hits);
     void searchDone(quint32 queryId);
+    void mapReady();   // [maps-1] only from a plugin that gets its map later (BitTorrent's worker): networkMap() has it now
     // [iss-2] this search had more matches here than were delivered (see mx::SearchCut); may come
     // several times per search (later ones carry newer figures), also while the search is cancelled
     void searchCut(quint32 queryId, const mx::SearchCut &cut);

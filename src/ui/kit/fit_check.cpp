@@ -151,9 +151,7 @@ void checkButton(Ctx &c, QAbstractButton *b)
     if (auto *tb = qobject_cast<ThinButton *>(b)) {
         if (!tb->isEnabled() && t.isEmpty())
             return;
-        int x = S(2);
-        if (tb->hasIcon())
-            x += S(16) + S(3);
+        const int x = tb->textLeft();   // [maps-1] icon and state square
         const int avail = tb->width() - x - uiLine();
         const int need = adv(fitFont(tb->font(), t, avail), t);
         if (need > avail)

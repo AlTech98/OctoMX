@@ -1,6 +1,6 @@
 # The Networks page: one tab per network
 
-Status: proposal, nothing is built. Overview: [README.md](README.md). What the pictures share:
+Status: built, without the maps. Overview: [README.md](README.md). What the pictures share:
 [shared-design.md](shared-design.md).
 
 **Decided on 24 December 2026:** the tabs `OctoMX Peer Network` and `Other Protocol Networks` go. In their place comes
@@ -36,7 +36,7 @@ check list, and the old tabs are removed only when every row of them is done.
 |         I2P: Off                                  (o) primary   ( ) secondary        |
 | [Connect] [Disconnect] [Connection Test...]                                          |
 +--------------------------------------------------------------------------------------+
-| On  Network      State                                       Closed to others        |
+| Network          State                                       Closed to others        |
 | [x] OctoMX       Connected: 6 peers, 7 users online                                  |
 | [x] BitTorrent   DHT: 300 nodes, 1 torrent                   firewalled (UDP open)   |
 | [x] eD2k         Connected to Test Server (LowID)                                    |
@@ -46,14 +46,14 @@ check list, and the old tabs are removed only when every row of them is done.
 
 - The upper part is today's `OctoMX Peer Network` tab, in less height. The two long explanations of the connection types move
   into the tool tips of the radio buttons, which say nearly the same already.
-- The list has one row per network, HTTP included. A double click or Enter opens the network's tab. The box in the first
-  column switches the network on or off.
+- The list has one row per network, HTTP included. A double click or Enter opens the network's tab. The box in front of
+  the name switches the network on or off.
 - `Closed to others` has the words of `ReachNote::rowWords`, and the row has its tool tip. `reachNotes()` names only networks
   that are closed, so an empty field does not mean open, and the column never says so. It is empty for eD2k with a LowID and for
   Kad as well, because their state says it already.
 - There is no column for the speed. Only eD2k and BitTorrent report one of their own (`NetworkStatus::rateDownBps`), and Kad
   reports that of eD2k. The Bandwidth page has the speeds.
-- The menu of a row: `Open`, `Connect`, `Disconnect`, `Enabled`, `Settings...`, `Select All`. With several rows selected it
+- The menu of a row: `Open Tab`, `Connect`, `Disconnect`, `Enabled`, `Settings...`, `Select All`. With several rows selected it
   acts on all of them, as today.
 
 ## A network's tab
@@ -165,6 +165,8 @@ when a plugin is changed. A test compares it with this table.
   `opennap`, `0` and `1` open `Overview`, so old scripts do not fail. **`octomx` changes its meaning:** it was the first tab and
   is the network's own tab now.
 - `expect-subtab networks <number>` takes a name as well.
+- The tabs themselves are `subtab_overview`, `subtab_kad`, ..., the list of `Overview` is `networkList`. The buttons of the header are
+  `btnNetConnect_<network>`, `btnNetDisconnect_<network>`, `btnNetSettings_<network>`, `btnMapPause_<network>`.
 - The buttons keep their object names (`btnConnect`, `btnSrvAdd`, `btnImportMet`, ...). Those that are on several tabs get
   the network at the end (`btnSrvAdd_kad`), and the lists are `serverList_<network>`.
 - To change with it: `tools/shots*.sh`, `tools/mac/shots.sh`, `tests/ui/qa1/soak.sh` (`subtab other` with
@@ -179,6 +181,7 @@ src/ui/pages/networks_page.{h,cpp}            the strip, which tab is shown, the
 src/ui/pages/networks/overview_tab.{h,cpp}    Overview
 src/ui/pages/networks/network_tab.{h,cpp}     header, buttons, splitter and list of one network
 src/ui/pages/networks/network_actions.{h,cpp} what each network can do
+src/ui/pages/maps/network_view.h              what a network adds: columns, panes (building-a-tab.md)
 src/ui/models/network_list_model.{h,cpp}      the rows of Overview
 src/ui/models/server_model.{h,cpp}            the rows of one network, no longer a tree
 ```

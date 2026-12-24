@@ -41,6 +41,8 @@
 #include "ui/main_window.h"
 #include "ui/models/chat_models.h"
 #include "ui/models/search_model.h"
+#include "ui/models/roles.h"
+#include "ui/pages/networks_page.h"
 #include "ui/pages/chat_page.h"
 #include "ui/pages/chat_view.h"
 #include "ui/pages/search_page.h"
@@ -320,25 +322,20 @@ private slots:
         Q_UNUSED(markerBefore);
     }
 
-    // Networks, Other Protocol Networks: the servers and peers of every network are folded away at start
-    void networkRowsCollapsedByDefault()
+    // [maps-1] Networks: a tab opens with its rows and nothing selected, and keeps the user's row while they are refreshed
+    void networkRowsKeepTheSelection()
     {
-        auto *list = m_app.mw->findChild<MxListView *>(QStringLiteral("serverList"));
-        QVERIFY(list);
-        QVERIFY(list->model()->rowCount() > 0);
-        int withChildren = 0;
-        for (int i = 0; i < list->model()->rowCount(); ++i) {
-            const QModelIndex idx = list->model()->index(i, 0);
-            withChildren += list->model()->rowCount(idx) > 0 ? 1 : 0;
-            QVERIFY2(!list->isExpanded(idx), qPrintable(idx.data().toString()));
-        }
-        QVERIFY(withChildren > 0);   // the demo networks have servers / peers to hide
-        // a row the user opens stays open
-        const QModelIndex first = list->model()->index(0, 0);
-        list->expand(first);
+        m_app.mw->showPage(QStringLiteral("networks"));
+        auto *page = m_app.mw->findChild<NetworksPage *>();
+        QVERIFY(page && page->selectSubTab(QStringLiteral("ed2k")));
+        MxListView *list = page->serverList(Net::ED2K);
+        QVERIFY(list->model()->rowCount() > 1);
+        QVERIFY(list->selectedSourceRows().isEmpty());
+        list->selectRow(list->visibleRow(1));
+        const QString id = list->currentSourceIndex().data(IdRole).toString();
         QTest::qWait(2500);          // the demo refreshes its networks meanwhile
-        QVERIFY(list->isExpanded(list->model()->index(0, 0)));
-        list->collapse(list->model()->index(0, 0));
+        QCOMPARE(list->selectedSourceRows().size(), 1);
+        QCOMPARE(list->selectedSourceRows().first().data(IdRole).toString(), id);
     }
 
     void newDownloadsExpandedAndSwitch()

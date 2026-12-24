@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// OctoMX UI: the Networks page (UI_SPEC §3.1 + §8.2).
-//   sub-tab "OctoMX Peer Network": Connect / Disconnect, Connection Status (black indicator with a
-//     green / yellow / red lamp), Network Identity (Screen Name + Change...), Connection Type radios.
-//   sub-tab "Other Protocol Networks": per-network / per-server black list with the original WinMX
-//     server-list buttons and context menu.
+// OctoMX UI: the Networks page (UI_SPEC 8.2, docs/designs/network-maps/tabs.md).
+//   the tab "Overview" (networks/overview_tab.h): the state of all networks, Connect / Disconnect, Connection Test,
+//     I2P, screen name, connection type, the list of networks.
+//   [maps-1] one tab per network (networks/network_tab.h): its state, its controls, its map, its servers or peers.
+// The page has the strip of tabs, what is asked once for all of them (state, reachability) and the calls of other files.
 #pragma once
 
 #include <QtCore/QHash>
@@ -14,21 +14,16 @@
 #include "mx/types.h"
 #include "ui/pages/page.h"
 
-class QGroupBox;
-class QLabel;
-class QRadioButton;
 class QStackedWidget;
 class QTimer;
 
 namespace mx::ui {
 
 class MxListView;
-class PushButton;
-class ServerModel;
-class TabStrip;
-class WrapLabel;
-class StaticText;
+class NetworkTab;
+class OverviewTab;
 class ServerMessagesWindow;
+class TabStrip;
 
 class StatusIndicator : public QWidget {
     Q_OBJECT
@@ -49,12 +44,20 @@ class NetworksPage : public Page {
 public:
     NetworksPage(mx::Core *core, MainWindow *mw, QWidget *parent = nullptr);
     QStringList statusFields() const override;
+    // the name of a tab: overview, octomx, bittorrent, ed2k, kad, gnutella, soulseek, ed3k, rats, web, http, i2p
     bool selectSubTab(const QString &name) override;
-    MxListView *serverList() const { return m_list; }
-    void showServerMenu(const QModelIndex &viewIndex, const QPoint &globalPos);
+    QString currentTab() const;
+    bool hasTab(mx::Net n) const { return tab(n); }
+    NetworkTab *tab(mx::Net n) const;               // Unknown: I2P; nullptr: it has none
+    OverviewTab *overview() const { return m_overview; }
+    MxListView *networkList() const;                // of Overview
+    MxListView *serverList(mx::Net n) const;        // of a network's tab
     void importList();                       // "Import .MET" -> NetworkService::importServerList
+    void exportList();
+    void findList();
     // "View Server Messages": one floating window per network / server (serverId empty = whole network)
     void viewServerMessages(mx::Net n, const QString &serverId);
+    void setAddressesHidden(bool on);        // ui/networkMapHideAddresses
     void saveState() override;
     // tests: replaces the file dialog of Import .MET (the result text is kept instead of a message box)
     static std::function<QString(QWidget *)> s_importHook;
@@ -68,54 +71,23 @@ public:
 protected:
     void resizeEvent(QResizeEvent *) override;
     void showEvent(QShowEvent *) override;
-    bool eventFilter(QObject *o, QEvent *e) override;
+    void hideEvent(QHideEvent *) override;
 
 private:
-    void buildWpn();
-    void buildOther();
-    void layoutWpn();
-    void layoutOther();
+    int indexOf(const QString &tab) const;   // -1: there is none of this name
+    void showCurrent();
     void refreshStatus();
     void refreshI2p();
     void refreshReach();       // [fw-ui] at most once a second (the Connection Test's evidence of every network)
     void applyReach();
-    void changeScreenName();
-    void addServer();
-    void editServer();
-    void removeServer();
-    void exportList();
-    void findList();
-    QModelIndex currentServerIndex() const;   // source index of the selection
 
     bool m_statusStale = true;   // [iss-7] a refresh was skipped while hidden
+    bool m_onScreen = false;
     int m_statusRefreshes = 0;
-    TabStrip *m_tabs;
+    TabStrip *m_strip;
     QStackedWidget *m_stack;
-    QWidget *m_wpn;
-    QWidget *m_other;
-    // WPN
-    PushButton *m_connect;
-    PushButton *m_disconnect;
-    PushButton *m_connTest = nullptr;    // [diag-1]
-    PushButton *m_connTest2 = nullptr;
-    QGroupBox *m_statusBox;
-    StatusIndicator *m_lamp;
-    QLabel *m_headline;
-    StaticText *m_detail;
-    StaticText *m_i2p;                   // [i2p-1]
-    QGroupBox *m_identityBox;
-    StaticText *m_nameLabel;
-    StaticText *m_name;
-    PushButton *m_change;
-    QGroupBox *m_typeBox;
-    QRadioButton *m_secondary;
-    QRadioButton *m_primary;
-    WrapLabel *m_secondaryText;
-    WrapLabel *m_primaryText;
-    // Other
-    QList<PushButton *> m_otherButtons;
-    MxListView *m_list;
-    ServerModel *m_model;
+    OverviewTab *m_overview;
+    QList<NetworkTab *> m_tabs;          // the strip has Overview before them
     QHash<QString, ServerMessagesWindow *> m_msgWindows;
     QString m_lastImportMessage;
     QTimer *m_reachTimer = nullptr;      // [fw-ui]

@@ -53,15 +53,16 @@ class ServerDialog : public QDialog {
     Q_OBJECT
 public:
     ServerDialog(const QString &title, QWidget *parent = nullptr);
-    void setNetwork(mx::Net n);
+    // [maps-1] the network is the one of the tab the window was opened from: its usual port, or one link instead of
+    // host and port (ed3k)
+    void setKind(int defaultPort, bool byLink);
     void setAddress(const QString &a);
     void setName(const QString &n);
-    mx::Net network() const;
     QString address() const;
     QString name() const;
 
 private:
-    QComboBox *m_net;
+    QLabel *m_nameLabel, *m_hostLabel, *m_portLabel;
     QLineEdit *m_name;
     QLineEdit *m_host;
     QLineEdit *m_port;

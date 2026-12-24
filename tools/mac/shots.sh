@@ -38,7 +38,7 @@ shot() {
 }
 
 shot networks       1024x689 "" "page networks" "subtab wpn" "wait 300"
-shot networks_menu  1024x689 "" "page networks" "subtab other" "context-menu serverList 2" "wait 300"
+shot networks_menu  1024x689 "" "page networks" "subtab ed2k" "context-menu serverList_ed2k 1" "wait 300"
 shot search_bbb     1024x714 "" "page search" "type searchText big buck bunny" "key searchText Return" "wait 900"
 shot search_menu    1024x714 "" "page search" "type searchText big buck bunny" "key searchText Return" "wait 900" \
                                 "context-menu searchResults 0" "wait 300"

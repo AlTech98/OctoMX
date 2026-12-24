@@ -1,6 +1,6 @@
 # Network maps: the shared design
 
-Status: proposal, nothing is built. Overview: [README.md](README.md). The page and its tabs: [tabs.md](tabs.md).
+Status: the shared part is built (types, core, canvas), the maps are not. Building one: [building-a-tab.md](building-a-tab.md). Overview: [README.md](README.md). The page and its tabs: [tabs.md](tabs.md).
 
 ## What is there already
 
@@ -112,7 +112,7 @@ signals:
     virtual QList<Net> maps() const { return {}; }
     virtual void watchMaps(const QSet<Net> &nets) { Q_UNUSED(nets) }     // instead of those named before
     virtual NetworkMap networkMap(Net n) const { Q_UNUSED(n) return {}; }
-    virtual void mapHistoryLater(Net n, QObject *context, LaterAnswer<MapHistory> done);
+    virtual MapHistory mapHistory(Net n) const { Q_UNUSED(n) return {}; }
 signals:
     void networkMapChanged(mx::Net n);
 ```
@@ -127,7 +127,7 @@ signals:
 - When a network stops, its nodes go and its history stays with a gap. `SearchService::clearHistory()` calls
   `forgetMapRuns()` everywhere.
 
-I2P is no `Net`. Its figures travel with the `I2p` object, see [i2p.md](i2p.md). The view looks the same to the user.
+I2P is no `Net`. Its map comes from the `I2p` object, and `Net::Unknown` stands for it in these calls, see [i2p.md](i2p.md). The view looks the same to the user.
 
 The local API ([API.md](../../API.md)) gets nothing at first.
 
@@ -136,7 +136,8 @@ The local API ([API.md](../../API.md)) gets nothing at first.
 ### Files
 
 ```
-src/ui/pages/maps/map_view.{h,cpp}       the panes of one network with captions and legends; sits in its NetworkTab
+src/ui/pages/maps/network_view.{h,cpp}   what one network adds to its tab: columns, panes, menu entries
+src/ui/pages/maps/map_pane.{h,cpp}       one pane: caption and legend above a canvas or a list
 src/ui/pages/maps/map_canvas.{h,cpp}     a black pane that is drawn by a function and knows what is where
 src/ui/pages/maps/map_draw.{h,cpp}       dots, axes, lines over time, bars, labels that keep out of each other's way
 src/ui/pages/maps/view_<network>.cpp     the panes of one network, and the columns its map adds to the list
@@ -200,7 +201,7 @@ detector (`kit/fit_check.h`).
 
 ## Demo core
 
-`src/mock/mock_maps.cpp` gives one map per network with invented data, the same at every start with `--demo-frozen`.
+`src/mock/maps/demo_<network>.cpp` gives one map per network with invented data, the same at every start with `--demo-frozen`.
 Addresses come from the ranges for documentation (192.0.2.0/24, 198.51.100.0/24, 203.0.113.0/24), names of files are free
 works. The screenshots of the documentation are made from it.
 
@@ -230,7 +231,7 @@ works. The screenshots of the documentation are made from it.
   the slow-read rule; `clearHistory`.
 - Each network's own tests: a state is made with the module's test means, then `networkMap()` is compared. **One check they
   all have:** no packet leaves while a map is read.
-- `tests/ui/tst_maps.cpp`: every view with the demo core at 100, 125, 150 and 200 %, in all themes; click in picture and
+- `tests/ui/tst_map_<network>.cpp`: every view with the demo core at 100, 125, 150 and 200 %, in all themes; click in picture and
   list; `Pause`; `Hide Addresses` leaves no address in any text; empty maps; 2,000 nodes drawn within 30 ms on the test
   machine.
 

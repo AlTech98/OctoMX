@@ -673,8 +673,9 @@ void runAll(Core *core, MainWindow *mw)
         inspect(mw, QStringLiteral("main-") + id);
         if (Page *p = mw->page(id)) {
             if (id == QLatin1String("networks")) {
-                for (const char *t : {"wpn", "other"}) {
-                    p->selectSubTab(QString::fromLatin1(t));
+                for (const char *t : {"overview", "octomx", "bittorrent", "ed2k", "kad", "gnutella", "soulseek", "ed3k", "rats", "web", "http", "i2p"}) {   // [maps-1]
+                    if (!p->selectSubTab(QString::fromLatin1(t)))
+                        continue;   // HTTP and I2P: no tab yet
                     settle(60);
                     inspect(mw, QStringLiteral("main-networks-%1").arg(QString::fromLatin1(t)));
                     inspectListMenus(p, QStringLiteral("main-networks-%1").arg(QString::fromLatin1(t)));

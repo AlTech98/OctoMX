@@ -2,6 +2,7 @@
 #include "core/network_manager.h"
 #include "core/net_library.h"   // [net-611]
 #include "core/log.h"
+#include "core/map_hub.h"   // [maps-1]
 #include "core/pinger.h"
 #include "core/server_list.h"
 
@@ -87,6 +88,9 @@ NetworkManager::NetworkManager(Settings *settings, const QList<NetworkPlugin *> 
     std::stable_sort(m_plugins.begin(), m_plugins.end(),
                      [](NetworkPlugin *a, NetworkPlugin *b) { return int(a->net()) < int(b->net()); });
 
+    m_maps = new MapHub(this);   // [maps-1]
+    connect(m_maps, &MapHub::changed, this, &NetworkManager::networkMapChanged);
+
     // first run: WinMX-style default screen name
     if (m_settings->s(keys::identity::ScreenName).trimmed().isEmpty())
         m_settings->setValue(keys::identity::ScreenName, generateScreenName());
@@ -121,6 +125,17 @@ NetworkManager::~NetworkManager()
     if (m_i2p) m_i2p->endRouter();   // [i2p-3] a router that hangs: killed before the networks end their sessions
     qDeleteAll(m_plugins);
     m_plugins.clear();
+}
+
+// [maps-1]
+QList<Net> NetworkManager::maps() const { return m_maps->maps(); }
+void NetworkManager::watchMaps(const QSet<Net> &nets) { m_maps->watch(nets); }
+NetworkMap NetworkManager::networkMap(Net n) const { return m_maps->map(n); }
+MapHistory NetworkManager::mapHistory(Net n) const { return m_maps->history(n); }
+
+void NetworkManager::forgetMapRuns()
+{
+    for (NetworkPlugin *p : std::as_const(m_plugins)) p->forgetMapRuns();
 }
 
 QString NetworkManager::generateScreenName()
@@ -160,7 +175,15 @@ void NetworkManager::initPlugins(const QString &profileDir, LibraryAccess *libra
         ctx.coreMapsPorts = true;   // [diag-1] the DiagnosticsManager's PortMapper forwards every listening port
         qCInfo(lcNet) << "init plugin" << netName(p->net());
         p->init(ctx);
+        if (p->hasMap()) {   // [maps-1]
+            m_maps->addSource(p->net(), {[this, p] { return m_running.value(p); }, [p](bool on) { p->setMapWatched(on); },
+                                         [p] { return p->networkMap(); }, [p] { return p->mapCounters(); }});
+            connect(p, &NetworkPlugin::mapReady, m_maps, [this, p] { m_maps->readNow(p->net()); });
+        }
     }
+    if (m_i2p->hasMap())   // [maps-1] I2P is no Net: Unknown stands for it
+        m_maps->addSource(Net::Unknown, {[this] { return m_i2p->status().state != I2pStatus::Off; }, {},
+                                         [this] { return m_i2p->networkMap(); }, [this] { return m_i2p->mapCounters(); }});
     if (m_haveShared) setSharedFiles(m_lastShared);
     // [ovl-2] existing profiles: the stored name had a random suffix, the OctoMX network announced the
     // key-derived one; from now on both are the same

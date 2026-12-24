@@ -191,8 +191,10 @@ bool uidVerbs(MainWindow *mw, const QString &verb, const QString &rest, const QS
         if (args.value(0) == QLatin1String("networks")) {
             auto *np = qobject_cast<NetworksPage *>(mw->page(QStringLiteral("networks")));
             auto *tabs = np ? np->findChild<TabStrip *>(QStringLiteral("networksTabs")) : nullptr;
-            if (!tabs || tabs->currentIndex() != args.value(1).toInt())
-                *error = QStringLiteral("networks sub-tab is %1").arg(tabs ? tabs->currentIndex() : -1);
+            bool number = false;   // [maps-1] the place of the tab, or its name
+            const int at = args.value(1).toInt(&number);
+            if (!tabs || (number ? tabs->currentIndex() != at : np->currentTab() != args.value(1)))
+                *error = QStringLiteral("networks sub-tab is %1 (%2)").arg(tabs ? tabs->currentIndex() : -1).arg(np ? np->currentTab() : QString());
         } else {
             *error = QStringLiteral("expect-subtab: unknown page %1").arg(args.value(0));
         }

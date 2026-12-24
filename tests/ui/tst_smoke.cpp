@@ -215,8 +215,11 @@ private slots:
             QStringLiteral("dblclick-row searchResults 12"),
             QStringLiteral("wait 50"),
             QStringLiteral("page networks"),
-            QStringLiteral("subtab other"),
-            QStringLiteral("context-menu serverList 1"),
+            QStringLiteral("subtab other"),   // [maps-1] the name of 6.13: Overview
+            QStringLiteral("context-menu networkList 1"),
+            QStringLiteral("close-menus"),
+            QStringLiteral("subtab ed2k"),
+            QStringLiteral("context-menu serverList_ed2k 1"),
             QStringLiteral("close-menus"),
             QStringLiteral("hotlist on"),
             QStringLiteral("page transfers"),

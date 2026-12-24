@@ -139,36 +139,36 @@ ServerDialog::ServerDialog(const QString &title, QWidget *parent) : QDialog(pare
 {
     setObjectName(QStringLiteral("serverDialog"));
     setWindowTitle(title);
-    setFixedSize(SS(320, 170));
+    setFixedSize(SS(320, 142));
     auto label = [this](const QString &t, int y) {
         auto *l = new QLabel(t, this);
         l->setGeometry(SR(12, y + 3, 80, 14));
+        return l;
     };
-    label(tr("Network:"), 12);
-    m_net = new QComboBox(this);
-    for (Net n : {Net::ED2K, Net::Kad, Net::Gnutella, Net::BitTorrent, Net::Overlay})
-        m_net->addItem(netName(n), int(n));
-    m_net->setGeometry(SR(96, 12, 212, 21));
-    label(tr("Name:"), 40);
+    m_nameLabel = label(tr("Name:"), 12);
     m_name = new QLineEdit(this);
-    m_name->setGeometry(SR(96, 40, 212, 21));
-    label(tr("Host:"), 68);
+    m_name->setGeometry(SR(96, 12, 212, 21));
+    m_hostLabel = label(tr("Host:"), 40);
     m_host = new QLineEdit(this);
     m_host->setObjectName(QStringLiteral("serverHost"));
-    m_host->setGeometry(SR(96, 68, 212, 21));
-    label(tr("Port:"), 96);
+    m_host->setGeometry(SR(96, 40, 212, 21));
+    m_portLabel = label(tr("Port:"), 68);
     m_port = new QLineEdit(this);
-    m_port->setGeometry(SR(96, 96, 60, 21));
+    m_port->setObjectName(QStringLiteral("serverPort"));
+    m_port->setGeometry(SR(96, 68, 60, 21));
     m_port->setText(QStringLiteral("4661"));
-    okButton(this, 152, 134);
-    cancelButton(this, 233, 134);
+    okButton(this, 152, 106);
+    cancelButton(this, 233, 106);
 }
 
-void ServerDialog::setNetwork(Net n)
+void ServerDialog::setKind(int defaultPort, bool byLink)
 {
-    const int i = m_net->findData(int(n));
-    if (i >= 0)
-        m_net->setCurrentIndex(i);
+    m_port->setText(defaultPort > 0 ? QString::number(defaultPort) : QString());
+    if (byLink)
+        m_hostLabel->setText(tr("Link:"));
+    for (QWidget *w : {static_cast<QWidget *>(m_nameLabel), static_cast<QWidget *>(m_name), static_cast<QWidget *>(m_portLabel),
+                       static_cast<QWidget *>(m_port)})
+        w->setVisible(!byLink);
 }
 
 void ServerDialog::setAddress(const QString &a)
@@ -185,11 +185,6 @@ void ServerDialog::setAddress(const QString &a)
 void ServerDialog::setName(const QString &n)
 {
     m_name->setText(n);
-}
-
-Net ServerDialog::network() const
-{
-    return Net(m_net->currentData().toInt());
 }
 
 QString ServerDialog::address() const

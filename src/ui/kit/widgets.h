@@ -17,6 +17,7 @@
 #include <QtCore/QVariant>
 #include <QtWidgets/QAbstractButton>
 #include <QtWidgets/QPushButton>
+#include <QtGui/QColor>
 #include <QtWidgets/QSplitter>
 #include <QtWidgets/QWidget>
 
@@ -41,6 +42,10 @@ public:
     // blank slot (unused tab-strip slot): no text, not clickable
     void setBlank(bool b) { m_blank = b; setEnabled(!b); update(); }
     bool hasIcon() const { return m_hasIcon; }   // [lang-1] the fit detector
+    // [maps-1] a small square of this colour in front of the text (a network's state); an invalid colour = none
+    void setSquare(const QColor &c);
+    QColor square() const { return m_square; }
+    int textLeft() const;                        // where the text may begin (icon and square before it)
     QSize sizeHint() const override;
 
 protected:
@@ -51,6 +56,7 @@ private:
     bool m_selected = false;
     bool m_blank = false;
     bool m_hasIcon = false;
+    QColor m_square;
     IconId m_icon = IconId::App;
 };
 
@@ -200,6 +206,11 @@ public:
     void setSlotGeometry(int slotWidth, int pitch, int minSlots = 0, int bandWidth = 682);
     // stretch mode: n tabs share the full width equally (Networks sub-tabs)
     void setStretch(bool on) { m_stretch = on; relayout(); }
+    // [maps-1] with setStretch: two rows when the widest text does not fit the width of one. The owner gives the strip
+    // the height it asks for
+    void setTwoRows(bool allowed) { m_twoRows = allowed; relayout(); }
+    int rowsFor(int width) const;
+    int heightFor(int width) const;
     // A leading command button that is not a tab (e.g. "Open New Search").
     ThinButton *setLeadingButton(IconId icon, const QString &text);
     int addTab(const QString &text, bool withIcon = false, IconId icon = IconId::SearchTab);
@@ -227,6 +238,7 @@ private:
     int m_current = -1;
     int m_slotWidth = 166, m_pitch = 171, m_minSlots = 0, m_band = 682;
     bool m_stretch = false;
+    bool m_twoRows = false;
 };
 
 // [ui-e] a splitter whose panes keep their proportions when the window is resized (QSplitter alone

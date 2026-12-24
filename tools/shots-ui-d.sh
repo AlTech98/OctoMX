@@ -66,7 +66,7 @@ shot d_source_menu     1024x689 "$S" "page transfers" "context-menu-text downloa
 shot d_upload_menu     1024x689 "$S" "page transfers" "context-menu-text uploadList Velvet Engine" "wait 200"
 shot d_upload_prio     1024x689 "$S" "page transfers" "context-menu-text uploadList Air On The G String" "wait 100" \
                                      "menu-pick Bandwidth Priority" "wait 200"
-shot d_server_msgs     1024x689 "$S" "page networks" "subtab other" "context-menu-text serverList eMule Security" "wait 100" \
+shot d_server_msgs     1024x689 "$S" "page networks" "subtab ed2k" "context-menu-text serverList_ed2k eMule Security" "wait 100" \
                                      "menu-pick View Server Messages" "wait 300"
 shot d_list_channels   1024x689 "$S" "page chat" "click chatListChannels" "wait 200"
 shot d_gnut_channels   1024x689 "$S" "page chat" "click chatListChannels" "wait 100" "menu-pick Gnutella" "wait 300"

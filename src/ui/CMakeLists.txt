@@ -10,6 +10,8 @@ file(GLOB MXUI_SOURCES CONFIGURE_DEPENDS
     ${CMAKE_CURRENT_SOURCE_DIR}/kit/*.cpp ${CMAKE_CURRENT_SOURCE_DIR}/kit/*.h
     ${CMAKE_CURRENT_SOURCE_DIR}/models/*.cpp ${CMAKE_CURRENT_SOURCE_DIR}/models/*.h
     ${CMAKE_CURRENT_SOURCE_DIR}/pages/*.cpp ${CMAKE_CURRENT_SOURCE_DIR}/pages/*.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/pages/networks/*.cpp ${CMAKE_CURRENT_SOURCE_DIR}/pages/networks/*.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/pages/maps/*.cpp ${CMAKE_CURRENT_SOURCE_DIR}/pages/maps/*.h
     ${CMAKE_CURRENT_SOURCE_DIR}/dialogs/*.cpp ${CMAKE_CURRENT_SOURCE_DIR}/dialogs/*.h)
 
 add_library(mxui STATIC ${MXUI_SOURCES})
