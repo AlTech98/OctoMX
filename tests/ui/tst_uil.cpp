@@ -171,6 +171,24 @@ private slots:
         t[QStringLiteral("b")].uploadedTotal = 500000;
         m.setTraffic(t);
         QTRY_COMPARE(order(), QStringLiteral("bac"));
+        // [up-615] issue 65: sorted by Up Speed, a file that uploads now moves among the rows with a speed; the rows
+        // without one (no speed, or no numbers at all) stay last in both directions
+        m.sort(transfers::DFileUp, Qt::DescendingOrder);
+        QCOMPARE(order(), QStringLiteral("cba"));
+        t[QStringLiteral("a")].rateUpBps = 140000;
+        m.setTraffic(t);
+        QTRY_COMPARE(order(), QStringLiteral("acb"));
+        TransferInfo d;
+        d.id = d.name = QStringLiteral("d");
+        m.addTransfer(d);
+        t[QStringLiteral("b")].rateUpBps = 0;
+        t[QStringLiteral("c")].rateUpBps = 0;
+        m.setTraffic(t);
+        QTRY_COMPARE(order(), QStringLiteral("abcd"));
+        m.sort(transfers::DFileUp, Qt::AscendingOrder);
+        QCOMPARE(order(), QStringLiteral("abcd"));
+        QVERIFY(!m.index(3, transfers::DFileUp).data().isValid());
+        QCOMPARE(m.index(0, transfers::DFileUp).data().toString(), fmt::rate(140000));
     }
 
     // ------------------------------------------------------------------------------ #3 status line

@@ -534,6 +534,12 @@ private:
     // transfers
     QHash<quint32, QPointer<OverlaySource>> m_sources;   // our downloads by session id
     QHash<QString, UploadSession *> m_uploads;           // "<node>/<sid>" → session
+    // [timers-615] the one retry of every upload the limit holds back, taken in turns (one whose timer came just before
+    // the others' took every token each time)
+    QTimer m_upRetry;
+    quint64 m_upTurn = 0;
+    void throttleUpload(UploadSession *s);
+    void retryUploads();
     QList<UploadSession *> m_uploadQueue;                // waiting for a slot
     QThreadPool *m_readPool = nullptr;                   // disk reads for uploads
     quint64 m_uploadSerial = 0;

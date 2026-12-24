@@ -40,6 +40,17 @@ public:
     // Builds the root from per-part block hashes (exposed for tests and for verifying hash sets).
     static QByteArray rootFromBlocks(const QList<QList<QByteArray>> &blocksPerPart, qint64 fileSize,
                                      QList<QByteArray> *partHashesOut = nullptr);
+    // [aich-615] eMule's recovery data of one part (CAICHRecoveryHashSet::CreatePartRecoveryData, 0.50a): the hashes
+    // of the siblings on the way from the root down to the part, top first, then the part's block hashes left to
+    // right. Each has its identifier: 1 is the root, every level below adds one bit (1 = left child, 0 = right).
+    // partHashes: every part's AICH hash (partHashes() above); blocks: the block hashes of part `part` read from the
+    // file now. *rootOut: the root these give (the asked part from `blocks`, the other parts from `partHashes`): the
+    // caller compares it with the root it trusts. Empty (and *rootOut empty) when eMule has no recovery data for the
+    // part (a file of at most one block, a part of at most one block, a part past the end) or the inputs do not fit
+    // the file size.
+    struct RecoveryHash { quint32 ident = 0; QByteArray hash; };
+    static QList<RecoveryHash> partRecoveryData(qint64 fileSize, qint64 part, const QList<QByteArray> &partHashes,
+                                                const QList<QByteArray> &blocks, QByteArray *rootOut);
 private:
     void closeBlock();
     QCryptographicHash m_sha;

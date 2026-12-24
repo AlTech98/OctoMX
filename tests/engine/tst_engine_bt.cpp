@@ -6,6 +6,7 @@
 #include <QtTest/QTest>
 
 #include "bt_plugin.h"
+#include "core/engine/download.h"
 #include "core/library.h"
 #include "engine_env.h"
 #include "mxhash/ed2k.h"
@@ -149,6 +150,12 @@ void TstEngineBt::run(bool withPeer)
           qPrintable(name), s.numPieces, s.pieceLength, injected, dbg.value(QStringLiteral("injectedBytes")).toLongLong(),
           s.numPieces - injected, dbg.value(QStringLiteral("piecePreverifyFailures")).toInt());
     QCOMPARE(readFile(env.info(id).savePath), data);
+    // [up-615] C1: the last write of the torrent's file against the completion the record keeps (a library file written
+    // later than the completion plus Download::kCompletedSlackSec is not taken as the torrent's)
+    const QDateTime completed = env.engine->downloadObject(id)->record().completed;
+    const QDateTime written = QFileInfo(env.info(id).savePath).lastModified();
+    qInfo("%s: the file was last written %lld ms after the completion", qPrintable(name), static_cast<long long>(completed.msecsTo(written)));
+    QVERIFY(completed.isValid() && written <= completed.addSecs(engine::Download::kCompletedSlackSec));
     QVERIFY(injected > 0);
     if (withPeer) {
         QVERIFY2(injected < s.numPieces, "nothing came from the BitTorrent peer");

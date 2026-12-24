@@ -26,10 +26,12 @@ public:
     int upLimit = 0;   // bytes/s, 0 = unlimited
     double tokens = 0;
     QElapsedTimer t;
+    int asks = 0;   // [timers-615] limited asks
     qint64 acquire(Dir d, qint64 bytes) override
     {
         QMutexLocker l(&m);
         if (d != Up || upLimit == 0) return bytes;
+        ++asks;
         if (!t.isValid()) t.start();
         tokens = qMin<double>(upLimit / 4.0, tokens + t.restart() / 1000.0 * upLimit);
         const qint64 n = qMin<qint64>(bytes, static_cast<qint64>(tokens));
@@ -350,6 +352,170 @@ private slots:
         limB.upLimit = 0;
         src->close();
         delete src;
+    }
+
+    // [timers-615] four uploads under one limit (two files to each of two users): each one's share, the asks of the
+    // limiter, the bytes on the wire per file byte. At most 500 asks a second per upload (not one for every few bytes,
+    // as ed3k did), the wire within a few percent of the file data. The shares are printed, not checked: uneven as in
+    // 6.14 (smallest/largest measured 0 to 0.22 at 256 KiB/s, 0.59 to 0.96 at 1 MiB/s)
+    void rateLimitedShares()
+    {
+        B->settings.setValue(QString(mx::keys::transfers::MaxUploads), 4);
+        for (int kbs : {1024, 256}) {
+            limB.upLimit = kbs * 1024;
+            struct Dl {
+                mx::RangeSource *src = nullptr;
+                std::unique_ptr<Fetcher> f;
+            };
+            std::vector<Dl> dls;
+            int k = 0;
+            for (Instance *who : {A.get(), C.get()}) {
+                for (const mx::SharedFile *file : {&big, &small}) {
+                    mx::FileHashes h;
+                    h.sha1 = file->hashes.sha1;
+                    Dl d;
+                    d.src = who->plugin->openSource(QStringLiteral("dl-share-%1").arg(++k), h, file->size, sourceFor(*B));
+                    QVERIFY(d.src);
+                    d.f = std::make_unique<Fetcher>(d.src, file->size, who->profile + QStringLiteral("/share-%1.out").arg(k));
+                    d.src->open();
+                    dls.push_back(std::move(d));
+                }
+            }
+            QTest::qWait(1500);
+            QList<qint64> start;
+            for (const Dl &d : dls) start << d.f->expectOff;
+            int asks0;
+            qint64 wire0, file0;
+            {
+                QMutexLocker l(&limB.m);
+                asks0 = limB.asks;
+                wire0 = limB.accounted[mx::RateLimiter::Up];
+                file0 = limB.payload[mx::RateLimiter::Up];
+            }
+            const std::clock_t c0 = std::clock();
+            QElapsedTimer t;
+            t.start();
+            QTest::qWait(4000);
+            const double secs = double(t.elapsed()) / 1000, cpu = double(std::clock() - c0) / CLOCKS_PER_SEC / secs;
+            double asks, wire, file;
+            {
+                QMutexLocker l(&limB.m);
+                asks = double(limB.asks - asks0) / secs;
+                wire = double(limB.accounted[mx::RateLimiter::Up] - wire0);
+                file = double(limB.payload[mx::RateLimiter::Up] - file0);
+            }
+            QStringList each;
+            qint64 lo = LLONG_MAX, hi = 0, total = 0;
+            for (size_t i = 0; i < dls.size(); ++i) {
+                const qint64 g = dls[i].f->expectOff - start[int(i)];
+                each << QString::number(double(g) / 1024 / secs, 'f', 0);
+                lo = qMin(lo, g);
+                hi = qMax(hi, g);
+                total += g;
+            }
+            qInfo("limit %d KiB/s: 4 uploads, KiB/s each [%s], total %.0f, smallest/largest %.2f, limiter asks/s %.0f, wire per file "
+                  "byte %.3f, cpu %.2f s/s", kbs, qPrintable(each.join(' ')), double(total) / 1024 / secs, hi ? double(lo) / double(hi) : 0.0,
+                  asks, file > 0 ? wire / file : 0.0, cpu);
+            QSignalSpy finished(B->plugin, &mx::NetworkPlugin::uploadFinished);
+            for (Dl &d : dls) {
+                d.src->close();
+                delete d.src;
+            }
+            limB.upLimit = 0;
+            QVERIFY(waitFor([&] { return finished.count() >= 4; }, 10000));
+            QVERIFY2(hi > 0, "nothing moved");
+            QVERIFY2(asks <= 500.0 * 4, "the limiter is asked for every few bytes");
+            QVERIFY2(file > 0 && wire <= 1.05 * file, "the wire far over the file data");
+            QVERIFY2(double(total) / secs >= 0.8 * kbs * 1024 && double(total) / secs <= 1.2 * kbs * 1024, "total off the limit");
+        }
+        B->settings.setValue(QString(mx::keys::transfers::MaxUploads), 3);
+    }
+
+    // [rev-timers-615 r2] four uploads under one limit second by second (the bytes each downloader got in each second),
+    // the shares over the whole window, the asks of the limiter and the bytes on the wire per file byte; then checked:
+    // no upload under 60 % of another over the window, the total within 15 % of the limit
+    void revSharesSeries()
+    {
+        B->settings.setValue(QString(mx::keys::transfers::MaxUploads), 4);
+        QStringList bad;
+        for (int kbs : {256, 1024, 64}) {
+            limB.upLimit = kbs * 1024;
+            struct Dl {
+                mx::RangeSource *src = nullptr;
+                std::unique_ptr<Fetcher> f;
+            };
+            std::vector<Dl> dls;
+            int k = 0;
+            for (Instance *who : {A.get(), C.get()}) {
+                for (const mx::SharedFile *file : {&big, &small}) {
+                    mx::FileHashes h;
+                    h.sha1 = file->hashes.sha1;
+                    Dl d;
+                    d.src = who->plugin->openSource(QStringLiteral("dl-rev-%1-%2").arg(kbs).arg(++k), h, file->size, sourceFor(*B));
+                    QVERIFY(d.src);
+                    d.f = std::make_unique<Fetcher>(d.src, file->size, who->profile + QStringLiteral("/rev-%1-%2.out").arg(kbs).arg(k));
+                    d.src->open();
+                    dls.push_back(std::move(d));
+                }
+            }
+            QTest::qWait(1500);
+            QList<qint64> start, last;
+            for (const Dl &d : dls) start << d.f->expectOff;
+            last = start;
+            int asks0;
+            qint64 wire0, file0;
+            {
+                QMutexLocker l(&limB.m);
+                asks0 = limB.asks;
+                wire0 = limB.accounted[mx::RateLimiter::Up];
+                file0 = limB.payload[mx::RateLimiter::Up];
+            }
+            QElapsedTimer t;
+            t.start();
+            QStringList series;
+            for (int sec = 0; sec < 8; ++sec) {
+                QTest::qWait(1000);
+                QStringList one;
+                for (size_t i = 0; i < dls.size(); ++i) {
+                    one << QString::number((dls[i].f->expectOff - last[int(i)]) / 1024);
+                    last[int(i)] = dls[i].f->expectOff;
+                }
+                series << one.join('/');
+            }
+            const double secs = double(t.elapsed()) / 1000;
+            double asks, wire, file;
+            {
+                QMutexLocker l(&limB.m);
+                asks = double(limB.asks - asks0) / secs;
+                wire = double(limB.accounted[mx::RateLimiter::Up] - wire0);
+                file = double(limB.payload[mx::RateLimiter::Up] - file0);
+            }
+            qint64 lo = LLONG_MAX, hi = 0, total = 0;
+            QStringList each;
+            for (size_t i = 0; i < dls.size(); ++i) {
+                const qint64 g = dls[i].f->expectOff - start[int(i)];
+                each << QString::number(double(g) / 1024 / secs, 'f', 0);
+                lo = qMin(lo, g);
+                hi = qMax(hi, g);
+                total += g;
+            }
+            qInfo("rev limit %d KiB/s: KiB/s each [%s], total %.0f, smallest/largest %.2f, asks/s %.0f, wire per file byte %.3f; KiB "
+                  "each second: %s", kbs, qPrintable(each.join(' ')), double(total) / 1024 / secs, hi ? double(lo) / double(hi) : 0.0, asks,
+                  file > 0 ? wire / file : 0.0, qPrintable(series.join(' ')));
+            QSignalSpy finished(B->plugin, &mx::NetworkPlugin::uploadFinished);
+            for (Dl &d : dls) {
+                d.src->close();
+                delete d.src;
+            }
+            limB.upLimit = 0;
+            QVERIFY(waitFor([&] { return finished.count() >= 4; }, 10000));
+            const QString at = QStringLiteral(" at %1 KiB/s").arg(kbs);
+            if (!(hi > 0 && double(lo) >= 0.6 * double(hi))) bad << QStringLiteral("one upload starves the others") + at;
+            if (double(total) / secs < 0.85 * kbs * 1024 || double(total) / secs > 1.15 * kbs * 1024) bad << QStringLiteral("total off the limit") + at;
+            QTest::qWait(500);
+        }
+        B->settings.setValue(QString(mx::keys::transfers::MaxUploads), 3);
+        QVERIFY2(bad.isEmpty(), qPrintable(bad.join(QStringLiteral("; "))));
     }
 
     void disconnectFailsSource()

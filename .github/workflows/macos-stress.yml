@@ -69,7 +69,7 @@ jobs:
             third_party/mac
             third_party/src
             third_party/i2pd
-          key: mac-deps-v2-${{ hashFiles('tools/mac/deps.sh', 'tools/build-i2pd.sh', 'src/i2p_router/*', 'tools/mac/env.sh', 'tools/build-third-party.sh', 'tools/install-toolchain.sh', 'toolchain/env.sh') }}
+          key: mac-deps-v2-${{ hashFiles('tools/mac/deps.sh', 'tools/patches/*', 'tools/build-i2pd.sh', 'src/i2p_router/*', 'tools/mac/env.sh', 'tools/build-third-party.sh', 'tools/install-toolchain.sh', 'toolchain/env.sh') }}
 
       - name: Install and build dependencies
         if: steps.deps.outputs.cache-hit != 'true'

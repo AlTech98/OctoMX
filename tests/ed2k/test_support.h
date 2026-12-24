@@ -12,6 +12,7 @@
 #include <QtCore/QMap>
 #include <QtCore/QMutex>
 #include <QtCore/QPointer>
+#include <QtCore/QSet>
 #include <QtCore/QTimer>
 
 namespace mxtest {
@@ -65,7 +66,13 @@ Ed2kFileHash hashFile(const QString &path, bool *ok = nullptr);
 
 class FileLibrary : public mx::LibraryAccess {
 public:
-    mx::SharedFile addFile(const QString &path);       // hashes it (blocking)
+    mx::SharedFile addFile(const QString &path, bool aich = false);   // hashes it (blocking); [aich-615] aich: its AICH too
+    // [aich-615] a complete file without hashing (a large sparse file): its eD2k hash, AICH root and AICH part hashes given
+    mx::SharedFile addFileAs(const QString &path, const QByteArray &ed2k, const QByteArray &aich, const QList<QByteArray> &aichParts);
+    QList<QByteArray> aichPartHashes(const mx::FileHashes &h) const override;   // [aich-615]
+    bool heldForDownload(const QString &path) const override;                  // [aich-615]
+    void setHeld(const QString &path, bool held);                              // [aich-615]
+    void setReadDelayMs(int ms) { m_readDelayMs.storeRelaxed(ms); }            // [aich-615] a slow disk: each read() waits
     QList<mx::SharedFile> sharedFiles() const override;
     bool findByHash(const mx::FileHashes &h, mx::SharedFile *out) const override;
     QByteArray read(const mx::FileHashes &h, qint64 offset, qint64 length) override;
@@ -86,10 +93,12 @@ public:
     // engine's list of verified ranges is a snapshot made every second; its reader checks the live set)
     void failReads(const QByteArray &ed2k, bool fail);
 private:
-    struct Entry { mx::SharedFile f; QList<QByteArray> parts; bool partial = false; QList<QPair<qint64, qint64>> have; bool partsKnown = true; bool failReads = false; };
+    struct Entry { mx::SharedFile f; QList<QByteArray> parts; bool partial = false; QList<QPair<qint64, qint64>> have; bool partsKnown = true; bool failReads = false; QList<QByteArray> aichParts; };
     QHash<QByteArray, Entry> m_files;
     mutable QMutex m_mx;
     qint64 m_read = 0;
+    QSet<QString> m_held;
+    QAtomicInt m_readDelayMs{0};
 };
 
 mx::PluginContext makeContext(mx::Settings *s, mx::LibraryAccess *lib, mx::RateLimiter *lim, const QString &profile);

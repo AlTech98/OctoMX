@@ -495,6 +495,9 @@ err.errorString()  # error: QJsonParseError, no names in it
 followed  # number: files of private torrents shared under another name
 
 [src/net/bt/bt_worker.cpp]
+lt::version()  # version: libtorrent's own [i2p-615]
+lt::octomx_lt_patch_level()  # number: the level of OctoMX's changes in libtorrent [i2p-615]
+line  # marked where built: an i2p listen or SAM session failure (the address in it marked at Worker::handleAlert, the rest the library's error text) and fixed texts of the program [i2p-615]
 kTries  # number: [part-612] the repairs of a part file that are tried
 t.partPadTries  # number: [part-612] the try that runs
 added  # number: [part-612] bytes of zeros added at the end of a part file
@@ -567,6 +570,7 @@ m_udpPort  # number
 toHex(m_userHash)  # id
 text  # marked: built by the callers of Ed2kCore::log()
 toHex(fileHash)  # id
+toHex(h.ed2k)  # id: [aich-615] the file hash of a download
 origin  # program (server, udp server, Kad, source exchange)
 mx::netpolicy::forLog(m_cfg.s, why)  # program: why it does not listen, the adapter's name and the proxy marked
 p->property("mxWhat").toString()  # program: [share-ed2k] the literal of connectPeerNow naming the connection ("server callback request", ...)

@@ -644,6 +644,14 @@ private:
     bool m_seedUploadsDirty = false;
     void findPeersNow(Torrent &t, qint64 nowMs);   // [lt-1] a download without peers asks the DHT itself
     void checkListening(qint64 nowMs);             // [lt-1] nothing listens: another port
+    // [i2p-615] libtorrent's i2p acceptor (STREAM ACCEPT) that fails: libtorrent makes the next one after 1 to 60 s.
+    // The user's log is told once when they keep failing, and once when they work again; each failure goes to the
+    // log of the program only. One fails at every new SAM session (the old session's), that is no news
+    void i2pListenFailed(const QString &msg, qint64 nowMs);
+    void checkI2pListening(qint64 nowMs);
+    int m_i2pListenFails = 0;
+    qint64 m_i2pListenLastFailMs = 0;
+    bool m_i2pListenTold = false;
     void writeResume(const lt::add_torrent_params &p);
     // [iss-12] bt_rename.cpp
     void applyNamesAt(Torrent &t, lt::add_torrent_params &atp);   // at every add: each file under the name it is found under

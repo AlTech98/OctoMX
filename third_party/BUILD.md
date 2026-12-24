@@ -64,7 +64,8 @@ The full path in `--cross-compile-prefix` matters: the host *also* has Ubuntu's 
 cd src/boost-1.92.0 && ./bootstrap.sh --with-toolset=gcc && ./b2 --build-dir=build/<t>/boost --prefix=$P --with-headers install
 ```
 
-**libtorrent-rasterbar**
+**libtorrent-rasterbar** (first OctoMX's changes: `patch -d src/libtorrent-rasterbar-2.1.3 -p1 < <patch>` for each
+`../tools/patches/libtorrent-rasterbar-2.1.3-*.patch`, each says why; the scripts apply them once to the unpacked source)
 ```
 cmake -S src/libtorrent-rasterbar-2.1.3 -B build/<t>/libtorrent <common> [toolchain] -DCMAKE_CXX_STANDARD=17 \
   -DOPENSSL_ROOT_DIR=$P -DOPENSSL_USE_STATIC_LIBS=ON -DBoost_ROOT=$P \

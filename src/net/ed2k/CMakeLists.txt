@@ -50,4 +50,5 @@ add_library(mxnet_ed2k STATIC
     kad/kad_plugin.cpp
 )
 target_include_directories(mxnet_ed2k PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(mxnet_ed2k PUBLIC mxapi Qt6::Core Qt6::Network PRIVATE ZLIB::ZLIB)
+# [aich-615] mxhash: the AICH tree of OP_AICHANSWER
+target_link_libraries(mxnet_ed2k PUBLIC mxapi mxhash Qt6::Core Qt6::Network PRIVATE ZLIB::ZLIB)

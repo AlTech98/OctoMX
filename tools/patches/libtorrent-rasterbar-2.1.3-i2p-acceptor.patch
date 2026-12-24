@@ -1,0 +1,250 @@
+OctoMX [i2p-615] (issue 68), level 1: a seed only over I2P could not be reached after its SAM session was opened again.
+libtorrent 2.1.3 kept the acceptor (STREAM ACCEPT) of the replaced session, which had ended with an error, and
+never made one for the new session; and the trackers got the new destination only at their next interval.
+With this patch: an acceptor that ended is made again (after 1 to 60 s while they keep failing at once; new settings
+start that wait afresh); a STREAM ACCEPT the bridge answers with INVALID_ID opens a new SAM session; a reconnect keeps
+its growing delay (update_i2p_bridge set it back to 1 s at every try, so a bridge that refused every SESSION CREATE got
+one a second); after a session opened, the i2p trackers are told the new destination (all trackers of an i2p torrent,
+the .i2p ones of a torrent also on the clear net), at once after the first open and the first reopen, then at most
+every five minutes; an i2p_stream whose SAM host cannot be resolved is closed before its handler runs (which may
+destroy it). OCTOMX_LT_PATCH_LEVEL and lt::octomx_lt_patch_level() (version.hpp) say 1 and the function behind them
+carries the level in its name: OctoMX asks for its level, so it does not compile or link against a library without
+this patch or with another level of it.
+Applied by tools/build-third-party.sh and tools/mac/deps.sh to the unpacked source (patch -p1).
+
+--- a/include/libtorrent/aux_/session_impl.hpp
++++ b/include/libtorrent/aux_/session_impl.hpp
+@@ -759,6 +759,7 @@
+ 			void on_i2p_accept(error_code const& e);
+ 			void schedule_i2p_reconnect();
+ 			void on_i2p_reconnect_timer(error_code const& ec);
++			void i2p_reannounce(bool first);   // OctoMX [i2p-615]
+ #endif
+ 
+ 			void start_ip_notifier();
+@@ -1074,6 +1075,23 @@
+ 			// Exponential backoff state for I2P reconnection
+ 			seconds32 m_i2p_reconnect_delay{1};
+ 			bool m_i2p_reconnecting = false;
++
++			// OctoMX [i2p-615]: after an acceptor ended with an error, the next
++			// one is made at m_i2p_accept_retry, the delay doubling up to a
++			// minute while they keep failing at once (reset by an incoming
++			// peer, or by an acceptor that waited a minute before it ended).
++			// m_i2p_accept_session: the SAM session the acceptor was made for
++			time_point m_i2p_accept_retry{};
++			time_point m_i2p_accept_started{};
++			seconds32 m_i2p_accept_delay{1};
++			std::string m_i2p_accept_session;
++
++			// OctoMX [i2p-615]: the trackers are told a new destination at
++			// most every five minutes (a SAM connection that keeps dropping
++			// must not hit them at every reopen); due until it is done
++			time_point m_i2p_announce_next{};
++			bool m_i2p_announce_due = false;
++			bool m_i2p_opened_before = false;
+ #endif
+ 
+ #if TORRENT_USE_SSL
+--- a/include/libtorrent/i2p_stream.hpp
++++ b/include/libtorrent/i2p_stream.hpp
+@@ -195,9 +195,12 @@
+ 		TORRENT_ASSERT(m_magic == 0x1337);
+ 		if (e || ips.empty())
+ 		{
+-			h(e);
++			// OctoMX [i2p-615]: closed first, as handle_error() does: the
++			// handler may destroy this stream (session_impl::on_i2p_accept()
++			// resets its acceptor). No address and no error is a failure too
+ 			error_code ec;
+ 			close(ec);
++			h(e ? e : error_code(boost::asio::error::host_not_found));
+ 			return;
+ 		}
+ 
+--- a/include/libtorrent/version.hpp
++++ b/include/libtorrent/version.hpp
+@@ -42,6 +42,15 @@
+ 	// "<major>.<minor>.<tiny>.<tag>"
+ 	TORRENT_EXPORT char const* version();
+ 
++	// OctoMX [i2p-615]: the level of OctoMX's changes in this build
++	// (tools/patches in OctoMX's source). OctoMX asks for its level by this
++	// number and calls the function at start, so a build against a library
++	// without the changes, or with those of another level, does not compile
++	// or does not link (the level is part of the function's name)
++#define OCTOMX_LT_PATCH_LEVEL 1
++	TORRENT_EXPORT int octomx_lt_patch_level_1();
++	inline int octomx_lt_patch_level() { return octomx_lt_patch_level_1(); }
++
+ }
+ 
+ namespace lt = libtorrent;
+--- a/src/session_impl.cpp
++++ b/src/session_impl.cpp
+@@ -70,6 +70,7 @@
+ #endif
+ #include "libtorrent/aux_/enum_net.hpp"
+ #include "libtorrent/aux_/escape_string.hpp" // for is_valid_i2p_destination
++#include "libtorrent/aux_/string_util.hpp" // for is_i2p_url (OctoMX [i2p-615])
+ #include "libtorrent/upnp.hpp"
+ #include "libtorrent/natpmp.hpp"
+ #include "libtorrent/aux_/lsd.hpp"
+@@ -2433,6 +2434,10 @@
+ 		m_i2p_reconnect_timer.cancel();
+ 		m_i2p_reconnecting = false;
+ 		m_i2p_reconnect_delay = initial_reconnect_delay;
++		// OctoMX [i2p-615 review r2]: new settings (the bridge's address, a
++		// clean reopen): the acceptor waits no more for failures of before
++		m_i2p_accept_retry = time_point{};
++		m_i2p_accept_delay = seconds32(1);
+ 
+ 		if (m_settings.get_str(settings_pack::i2p_hostname).empty())
+ 		{
+@@ -2502,7 +2507,46 @@
+ 		// it's OK to start torrents and use this socket to
+ 		// do i2p name lookups
+ 
+-		open_new_incoming_i2p_connection();
++		// OctoMX [i2p-615]: not before the acceptor backoff allows it (a bridge
++		// that opens sessions and refuses every acceptor); on_tick() then
++		if (aux::time_now() >= m_i2p_accept_retry)
++			open_new_incoming_i2p_connection();
++
++		// OctoMX [i2p-615]: the session has a new destination (a transient one
++		// per SAM session). Until their next interval (20 to 30 minutes) the
++		// trackers would hand out only the destination of the session that is
++		// gone: they are told it now, or when the five minute floor ends. The
++		// first open has no floor and sets none: before it no announce over
++		// i2p got through (no local destination, the torrents try again with a
++		// growing delay), this one is their start announce
++		m_i2p_announce_due = true;
++		bool const first = !m_i2p_opened_before;
++		m_i2p_opened_before = true;
++		i2p_reannounce(first);
++	}
++
++	// OctoMX [i2p-615]: the announce to the i2p trackers after a SAM session
++	// opened. An i2p torrent has only those; a torrent also on the clear net
++	// (no i2p_torrent flag) keeps the schedule of its other trackers
++	void session_impl::i2p_reannounce(bool const first)
++	{
++		time_point const now = aux::time_now();
++		if (!m_i2p_announce_due || !m_i2p_conn.is_open()) return;
++		if (!first && now < m_i2p_announce_next) return;
++		m_i2p_announce_due = false;
++		if (!first) m_i2p_announce_next = now + minutes(5);
++		for (auto const& t : m_torrents)
++		{
++			if (t->is_i2p())
++			{
++				t->force_tracker_request(now, -1, torrent_handle::ignore_min_interval);
++				continue;
++			}
++			auto const tr = t->trackers();
++			for (int i = 0; i < int(tr.size()); ++i)
++				if (is_i2p_url(tr[std::size_t(i)].url))
++					t->force_tracker_request(now, i, torrent_handle::ignore_min_interval);
++		}
+ 	}
+ 
+ 	void session_impl::open_new_incoming_i2p_connection()
+@@ -2514,6 +2558,8 @@
+ 		m_i2p_listen_socket.emplace(
+ 			instantiate_connection(m_io_context, m_i2p_conn.proxy()
+ 				, nullptr, nullptr, true, false));
++		m_i2p_accept_started = aux::time_now();   // OctoMX [i2p-615]
++		m_i2p_accept_session = m_i2p_conn.session_id();
+ 
+ 		ADD_OUTSTANDING_ASYNC("session_impl::on_i2p_accept");
+ 		auto& s = std::get<i2p_stream>(*m_i2p_listen_socket);
+@@ -2540,6 +2586,35 @@
+ 			if (should_log())
+ 				session_log("i2p SAM connection failure: %s", e.message().c_str());
+ #endif
++			// OctoMX [i2p-615]: this acceptor is done. Kept, it stopped every
++			// new one (open_new_incoming_i2p_connection() returns while there
++			// is one): after the SAM session was opened again (a reconnect, a
++			// router started again, other tunnels) no i2p peer could connect to
++			// this session any more. on_tick() makes the next one, after a
++			// delay that doubles up to a minute while they keep failing at once
++			// (each failure is a listen_failed_alert)
++			m_i2p_listen_socket.reset();
++			time_point const now = aux::time_now();
++			if (now - m_i2p_accept_started >= minutes(1)) m_i2p_accept_delay = seconds32(1);
++			m_i2p_accept_retry = now + m_i2p_accept_delay;
++			m_i2p_accept_delay = std::min(m_i2p_accept_delay * 2, seconds32(60));
++			// OctoMX [i2p-615]: the bridge does not know the session the
++			// acceptor was made for, while it is still ours (a router started
++			// again on the same port). libtorrent reads its SAM control socket
++			// only for lookups and would not see it: a new session, with the
++			// reconnect backoff
++			if (e == error_code(i2p_error::invalid_id, i2p_category())
++				&& m_i2p_conn.is_open()
++				&& m_i2p_accept_session == m_i2p_conn.session_id())
++			{
++#ifndef TORRENT_DISABLE_LOGGING
++				if (should_log())
++					session_log("the SAM bridge lost our i2p session, opening a new one");
++#endif
++				error_code ec;
++				m_i2p_conn.close(ec);
++				schedule_i2p_reconnect();
++			}
+ 			return;
+ 		}
+ 
+@@ -2556,6 +2631,7 @@
+ 		{
+ 			incoming_connection(std::move(*m_i2p_listen_socket));
+ 		}
++		m_i2p_accept_delay = seconds32(1);   // OctoMX [i2p-615]: it works
+ 		m_i2p_listen_socket.reset();
+ 		open_new_incoming_i2p_connection();
+ 	}
+@@ -2610,7 +2686,17 @@
+ #endif
+ 
+ 		// Attempt to reconnect
++		// OctoMX [i2p-615 review r2]: update_i2p_bridge() is also the settings'
++		// callback and sets both backoffs back: kept for a reconnect, or the
++		// reconnect delay is 1 s for ever (a bridge that refuses every SESSION
++		// CREATE got one a second) and the acceptor's would start again too
++		auto const reconnect_delay = m_i2p_reconnect_delay;
++		auto const accept_retry = m_i2p_accept_retry;
++		auto const accept_delay = m_i2p_accept_delay;
+ 		update_i2p_bridge();
++		m_i2p_reconnect_delay = reconnect_delay;
++		m_i2p_accept_retry = accept_retry;
++		m_i2p_accept_delay = accept_delay;
+ 	}
+ #endif
+ 
+@@ -3650,6 +3736,14 @@
+ #endif
+ 			schedule_i2p_reconnect();
+ 		}
++		// OctoMX [i2p-615]: an acceptor that ended with an error (the one of a
++		// SAM session that was replaced, also when it ends after the new
++		// session opened): one for the session that is open now
++		else if (m_i2p_conn.is_open() && !m_i2p_listen_socket && now >= m_i2p_accept_retry)
++			open_new_incoming_i2p_connection();
++		// OctoMX [i2p-615]: the trackers' announce after an open, when the
++		// five minute floor kept it back
++		if (m_i2p_announce_due) i2p_reannounce(false);
+ #endif
+ 
+ 		int const tick_interval_ms = aux::numeric_cast<int>(total_milliseconds(now - m_last_second_tick));
+--- a/src/version.cpp
++++ b/src/version.cpp
+@@ -16,4 +16,10 @@
+ 	return version_str;
+ }
+ 
++// OctoMX [i2p-615]: 1, the i2p acceptor and announce changes
++int octomx_lt_patch_level_1()
++{
++	return OCTOMX_LT_PATCH_LEVEL;
++}
++
+ }

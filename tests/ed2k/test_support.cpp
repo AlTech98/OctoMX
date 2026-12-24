@@ -4,6 +4,9 @@
 #include <QtCore/QCryptographicHash>
 #include <QtCore/QDir>
 #include <QtCore/QFileInfo>
+#include <QtCore/QThread>
+
+#include "mxhash/aich.h"
 
 namespace mxtest {
 
@@ -50,12 +53,22 @@ Ed2kFileHash hashFile(const QString &path, bool *ok)
     return r;
 }
 
-mx::SharedFile FileLibrary::addFile(const QString &path)
+mx::SharedFile FileLibrary::addFile(const QString &path, bool aich)
 {
     bool ok = false;
     const Ed2kFileHash h = hashFile(path, &ok);
     mx::SharedFile f;
     if (!ok) return f;
+    QList<QByteArray> aichParts;
+    if (aich) {   // [aich-615]
+        QFile in(path);
+        if (!in.open(QIODevice::ReadOnly)) return f;
+        mx::hash::AichHasher a;
+        QByteArray buf;
+        while (!(buf = in.read(1 << 20)).isEmpty()) a.update(buf.constData(), buf.size());
+        f.hashes.aich = a.finish();
+        aichParts = a.partHashes();
+    }
     QFileInfo fi(path);
     f.path = fi.absoluteFilePath();
     f.name = fi.fileName();
@@ -65,8 +78,44 @@ mx::SharedFile FileLibrary::addFile(const QString &path)
     f.hashes.ed2k = h.fileHash;
     f.hashed = true;
     QMutexLocker l(&m_mx);
-    m_files.insert(h.fileHash, Entry{f, h.parts, false, {}, true});
+    m_files.insert(h.fileHash, Entry{f, h.parts, false, {}, true, false, aichParts});
     return f;
+}
+
+mx::SharedFile FileLibrary::addFileAs(const QString &path, const QByteArray &ed2k, const QByteArray &aich, const QList<QByteArray> &aichParts)
+{
+    const QFileInfo fi(path);
+    mx::SharedFile f;
+    f.path = fi.absoluteFilePath();
+    f.name = fi.fileName();
+    f.size = fi.size();
+    f.mtime = fi.lastModified();
+    f.type = mx::mediaTypeForFileName(f.name);
+    f.hashes.ed2k = ed2k;
+    f.hashes.aich = aich;
+    f.hashed = true;
+    QMutexLocker l(&m_mx);
+    m_files.insert(ed2k, Entry{f, {}, false, {}, false, false, aichParts});
+    return f;
+}
+
+QList<QByteArray> FileLibrary::aichPartHashes(const mx::FileHashes &h) const
+{
+    QMutexLocker l(&m_mx);
+    auto it = m_files.constFind(h.ed2k);
+    return it == m_files.cend() || it->partial ? QList<QByteArray>() : it->aichParts;
+}
+
+bool FileLibrary::heldForDownload(const QString &path) const
+{
+    QMutexLocker l(&m_mx);
+    return m_held.contains(QFileInfo(path).absoluteFilePath());
+}
+
+void FileLibrary::setHeld(const QString &path, bool held)
+{
+    QMutexLocker l(&m_mx);
+    if (held) m_held.insert(QFileInfo(path).absoluteFilePath()); else m_held.remove(QFileInfo(path).absoluteFilePath());
 }
 
 QList<mx::SharedFile> FileLibrary::sharedFiles() const
@@ -109,7 +158,7 @@ mx::SharedFile FileLibrary::addPartialAs(const QString &path, const QByteArray &
     f.hashes.ed2k = ed2k;
     f.hashed = true;
     QMutexLocker l(&m_mx);
-    m_files.insert(ed2k, Entry{f, {}, true, verified, false});
+    m_files.insert(ed2k, Entry{f, {}, true, verified, false, false, {}});
     return f;
 }
 
@@ -170,6 +219,7 @@ bool FileLibrary::findByHash(const mx::FileHashes &h, mx::SharedFile *out) const
 
 QByteArray FileLibrary::read(const mx::FileHashes &h, qint64 offset, qint64 length)
 {
+    if (const int ms = m_readDelayMs.loadRelaxed(); ms > 0) QThread::msleep(ulong(ms));   // [aich-615]
     QString path;
     {
         QMutexLocker l(&m_mx);

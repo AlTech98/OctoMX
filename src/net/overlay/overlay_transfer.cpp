@@ -963,6 +963,33 @@ void OverlayPlugin::refreshPartial(UploadSession *s, bool force)
     sendToNode(s->nodeId, o);
 }
 
+// [timers-615] One retry for all the uploads the limit holds back, 25 ms, precise (one timer, whatever their number);
+// they are pumped in turns, the first a different one each time. With a timer each, at the same period, the one whose
+// timer came just before the others' took every token each time (four uploads at 64 KiB/s: two at 0 KiB/s for seconds)
+void OverlayPlugin::throttleUpload(UploadSession *s)
+{
+    s->throttled = true;
+    if (!m_upRetry.isActive()) m_upRetry.start(25);
+}
+
+void OverlayPlugin::retryUploads()
+{
+    QList<UploadSession *> held;
+    for (UploadSession *u : std::as_const(m_uploads))
+        if (u->throttled) held << u;
+    if (held.isEmpty()) return;
+    std::sort(held.begin(), held.end(), [](const UploadSession *a, const UploadSession *b) { return a->key < b->key; });
+    QList<QPair<QString, quint64>> order;
+    const qsizetype first = qsizetype(m_upTurn++ % quint64(held.size()));
+    for (qsizetype i = 0; i < held.size(); ++i) {
+        UploadSession *u = held[(first + i) % held.size()];
+        u->throttled = false;
+        order << qMakePair(u->key, u->serial);
+    }
+    for (const auto &o : std::as_const(order))   // a pump may end another session: each one looked up again
+        if (UploadSession *u = m_uploads.value(o.first); u && u->serial == o.second) pumpUpload(u);
+}
+
 void OverlayPlugin::pumpUpload(UploadSession *s)
 {
     if (!s || !s->active || !m_running) return;
@@ -972,23 +999,14 @@ void OverlayPlugin::pumpUpload(UploadSession *s)
         UploadSession::Req &r = s->reqs.front();
         if (s->bufPos < s->buf.size()) {
             if (!isWritable(s->nodeId)) return;   // resumed by peerWritable
-            int n = qMin(kMaxFramePayload, s->buf.size() - s->bufPos);
+            const int whole = qMin(kMaxFramePayload, s->buf.size() - s->bufPos);
+            int n = whole;
             if (m_ctx.limiter && !exempt) {
+                // [timers-615] while the limit holds it back only the retry asks: a writable link or a finished read asked
+                // at once, in the same order every time (the first upload of a link took what the second waited for)
+                if (s->throttled) return;
                 n = static_cast<int>(m_ctx.limiter->acquireFor(RateLimiter::Up, Net::Overlay, n));
-                if (n <= 0) {
-                    if (!s->throttled) {
-                        s->throttled = true;
-                        const QString key = s->key;
-                        const quint64 serial = s->serial;
-                        QTimer::singleShot(25, this, [this, key, serial] {
-                            UploadSession *u = m_uploads.value(key);
-                            if (!u || u->serial != serial) return;
-                            u->throttled = false;
-                            pumpUpload(u);
-                        });
-                    }
-                    return;
-                }
+                if (n <= 0) return throttleUpload(s);
             }
             const qint64 off = r.off + r.sent;
             sendDataFrame(s->nodeId, makeDataFrame(s->sid, r.rq, off, s->buf.constData() + s->bufPos, n));
@@ -1004,6 +1022,7 @@ void OverlayPlugin::pumpUpload(UploadSession *s)
                 s->buf.clear();
                 s->bufPos = 0;
             }
+            if (n < whole) return throttleUpload(s);   // [timers-615] less than asked: the rest at the retry
             continue;
         }
         if (s->reading) return;

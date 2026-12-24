@@ -131,6 +131,9 @@ QList<QByteArray> fakeTthLeaves(qint64 size, qint64 unit, quint32 seed)
 class TstEngineSources : public QObject {
     Q_OBJECT
 private slots:
+    void aichHintNotHandedOn();   // [aich-615] r2
+    void revAichClaimAfterTrust();   // [rev-aich-615] r2 reviewer
+    void revAichLinkRootHandedOn();  // [rev-aich-615] r2 reviewer
     void everyKnownSourceListed();
     void manySourcesSummarised();
     void idleDownloadDoesNotFloodTheUi();
@@ -732,6 +735,102 @@ void TstEngineSources::ownEndpointsNeverSources()
     QCOMPARE(t.sourcesTotal, 2);
     QVERIFY(!gn->source(QStringLiteral("gnut://198.51.100.7:16346/f")));
     QVERIFY(!gn->source(QStringLiteral("gnut://127.0.0.1:16346/f")));
+}
+
+// [aich-615] r2 an AICH root the download does not trust (a hint: here from a Gnutella source, whose hashes are
+// provisional) is never handed to a network plugin, neither to findSources nor to openSource: the eD2k core takes the
+// root it is given as the download's own and would no longer hear what its sources agree on. A trusted root (from the
+// eD2k network itself) is handed on.
+void TstEngineSources::aichHintNotHandedOn()
+{
+    Env env(QStringLiteral("aich-hint"));
+    auto *ed = env.addPlugin(Net::ED2K, NetworkPlugin::CanFindSources | NetworkPlugin::CanFetchRanges);
+    auto *gn = env.addPlugin(Net::Gnutella, NetworkPlugin::CanFetchRanges);
+    const QByteArray data = randomBytes(3 * 1000 * 1000, 615);
+    env.engineUp();
+    const FileHashes h = hashesOf(data, 2);
+    const QString id = env.engine->download(req(QStringLiteral("Sample Show - Episode 30.bin"), data, h, {}));
+    QVERIFY(!id.isEmpty());
+    QTRY_VERIFY_WITH_TIMEOUT(!ed->findCalls.isEmpty(), 5000);
+    FileHashes hint;
+    hint.aich = QByteArray(20, '\x57');
+    gn->emitHashes(id, hint);   // provisional: a hint
+    QCOMPARE(env.engine->debugInfo(id).value(QStringLiteral("hinted")).toMap().value(QStringLiteral("aich")).toByteArray(), hint.aich.toHex());
+    QTest::qWait(2100);   // past the debounce of findSources
+    const qsizetype calls = ed->findCalls.size();
+    env.engine->findMoreSources(id);
+    QTRY_VERIFY_WITH_TIMEOUT(ed->findCalls.size() > calls, 5000);
+    SourceConfig c;
+    c.data = data;
+    c.bytesPerSec = 1000;   // slow: it stays open while the test looks
+    ed->emitSources(id, {ed->addSource(QStringLiteral("ed2k://127.0.0.1:4662/f"), c, QStringLiteral("src"))});
+    QTRY_VERIFY_WITH_TIMEOUT(!ed->openHashes.isEmpty(), 5000);
+    for (const auto &call : std::as_const(ed->findCalls)) {
+        QCOMPARE(call.first.ed2k, h.ed2k);
+        QVERIFY(call.first.aich.isEmpty());
+    }
+    for (const FileHashes &o : std::as_const(ed->openHashes)) QVERIFY(o.aich.isEmpty());
+    // the eD2k network's own root is trusted: handed on from then on
+    FileHashes trusted;
+    trusted.aich = QByteArray(20, '\x52');
+    ed->emitHashes(id, trusted);
+    env.engine->findMoreSources(id);
+    QTRY_VERIFY_WITH_TIMEOUT(!ed->findCalls.isEmpty() && ed->findCalls.last().first.aich == trusted.aich, 5000);
+}
+
+// [rev-aich-615] r2 reviewer: a candidate eD2k source whose claim names AICH root W is listed while the download has
+// no root; then the eD2k network makes root R trusted; the slot is opened again (its first open failed): which root
+// does openSource get? The claim is merged over the trusted hashes in openSlot (c = claimed; c.mergeFrom(h)), and the
+// r2 guard only clears the root when the download has none.
+void TstEngineSources::revAichClaimAfterTrust()
+{
+    Env env(QStringLiteral("rev-aich-claim"));
+    env.tuning.sourceRetryBaseMs = 200;
+    auto *ed = env.addPlugin(Net::ED2K, NetworkPlugin::CanFindSources | NetworkPlugin::CanFetchRanges);
+    const QByteArray data = randomBytes(3 * 1000 * 1000, 616);
+    env.engineUp();
+    const FileHashes h = hashesOf(data, 2);
+    const QString id = env.engine->download(req(QStringLiteral("Sample Show - Episode 31.bin"), data, h, {}));
+    QVERIFY(!id.isEmpty());
+    QTRY_VERIFY_WITH_TIMEOUT(!ed->findCalls.isEmpty(), 5000);
+    FileHashes claim = h;
+    claim.aich = QByteArray(20, '\x57');   // W
+    SourceConfig c;
+    c.data = data;
+    c.failOpen = true;   // fails, is tried again later
+    ed->emitSources(id, {candidate(ed->addSource(QStringLiteral("ed2k://127.0.0.9:4662/f"), c, QStringLiteral("claimer")), claim)});
+    QTRY_VERIFY_WITH_TIMEOUT(!ed->openHashes.isEmpty(), 5000);
+    QVERIFY(ed->openHashes.first().aich.isEmpty());   // no trusted root yet: cleared
+    FileHashes trusted;
+    trusted.aich = QByteArray(20, '\x52');   // R, from the eD2k network: trusted
+    ed->emitHashes(id, trusted);
+    const qsizetype opens = ed->openHashes.size();
+    QTRY_VERIFY_WITH_TIMEOUT(ed->openHashes.size() > opens, 15000);
+    const QByteArray got = ed->openHashes.last().aich;
+    qInfo("rev: after R trusted, the claiming slot was opened with %s", got == trusted.aich ? "R" : got == claim.aich ? "W (the claim)" : "no root");
+    QVERIFY2(got.isEmpty() || got == trusted.aich, "an untrusted claim's AICH root was handed to openSource");
+}
+
+// [rev-aich-615] r2 reviewer: the other direction: a download whose request carries the AICH root (a link's h=) hands
+// it to findSources and to openSource
+void TstEngineSources::revAichLinkRootHandedOn()
+{
+    Env env(QStringLiteral("rev-aich-link"));
+    auto *ed = env.addPlugin(Net::ED2K, NetworkPlugin::CanFindSources | NetworkPlugin::CanFetchRanges);
+    const QByteArray data = randomBytes(3 * 1000 * 1000, 617);
+    env.engineUp();
+    FileHashes h = hashesOf(data, 2);
+    h.aich = QByteArray(20, '\x4c');
+    const QString id = env.engine->download(req(QStringLiteral("Sample Show - Episode 32.bin"), data, h, {}));
+    QVERIFY(!id.isEmpty());
+    QTRY_VERIFY_WITH_TIMEOUT(!ed->findCalls.isEmpty(), 5000);
+    QCOMPARE(ed->findCalls.first().first.aich, h.aich);
+    SourceConfig c;
+    c.data = data;
+    c.bytesPerSec = 1000;
+    ed->emitSources(id, {ed->addSource(QStringLiteral("ed2k://127.0.0.8:4662/f"), c, QStringLiteral("src"))});
+    QTRY_VERIFY_WITH_TIMEOUT(!ed->openHashes.isEmpty(), 5000);
+    QCOMPARE(ed->openHashes.first().aich, h.aich);
 }
 
 QTEST_GUILESS_MAIN(TstEngineSources)

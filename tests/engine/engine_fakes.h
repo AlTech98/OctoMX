@@ -280,6 +280,7 @@ public:
     QList<std::shared_ptr<SourceStats>> stats;         // one per openSource()
     QList<SearchSource> onFind;                        // emitted as sourcesFound on findSources
     QList<QPair<FileHashes, qint64>> findCalls;
+    QList<FileHashes> openHashes;                      // [aich-615] r2 the hashes each openSource() call gave
     QStringList findNames;                             // [iss-12] the name each findSources call gave
     QList<QPair<qint64, QList<QByteArray>>> hashSetOnFind;  // (unit, set) emitted as "ed2k-parts"/"tth-leaves"
     QString hashSetKind = QStringLiteral("ed2k-parts");
@@ -321,6 +322,7 @@ public:
     }
     RangeSource *openSource(const QString &id, const FileHashes &h, qint64 size, const SearchSource &src) override
     {
+        openHashes << h;
         auto it = configs.constFind(src.uri);
         if (it == configs.constEnd()) return FakePlugin::openSource(id, h, size, src);
         auto *s = new TestSource(src, *it);

@@ -260,6 +260,10 @@ public:
     qint64 valuesWaitForTests(const QByteArray &host, const QByteArray &site, qint64 n);
     bool privateExempt = true;
     int unackedForTests = 0;                                    // so many next looks read the barrier as not acked
+    // [timers-615] tests: a pump from outside (the stream drained, a message came), and the retries the upload
+    // limiter left pending (one timer each)
+    void pumpForTests(const QByteArray &peer) { pump(peer); }
+    int retriesForTests() const { int k = 0; for (const Up &u : m_ups) k += u.throttled; return k; }
 signals:
     void changed(const mx::TransferInfo &t);
     void finished(const QString &uploadId);
@@ -291,6 +295,7 @@ private:
         qint64 barrierAt = 0;                                   // the stream's bytes up to that FileStatus
         int barrierMark = 0;                                    // that FileStatus waits behind a Block: its mark
         bool slot = false, mustAnswer = false, pinged = false, reading = false, exempt = false;
+        bool throttled = false;                                 // [timers-615] a retry of the upload limiter waits
     };
     struct Place { qint64 queued = 0, until = 0; };
     Up *of(const QByteArray &peer);
@@ -332,6 +337,12 @@ private:
     Hourly m_valuesSent;                                         // peer + root -> hash values sent
     Hourly m_badReports;                                         // peer -> BadBlock reports checked
     int m_badChecks = 0;
+    // [timers-615] the one retry of every upload the limit holds back, taken in turns (one that came first each time took
+    // what the others were waiting for)
+    QTimer m_retry;
+    quint64 m_turn = 0;
+    void throttle(Up *u);
+    void retry();
     QHash<QByteArray, qint64> m_badChecked;                     // root + block offset -> last check (1 per block and hour)
     QHash<QByteArray, QHash<qint64, qint64>> m_unreadable;      // root -> piece -> until (then read again)
     QTimer m_timer;

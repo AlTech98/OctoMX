@@ -473,11 +473,14 @@ void Library::stop(int waitMs)
 bool Library::waitIdle(int timeoutMs)
 {
     QDeadlineTimer dl(timeoutMs);
+    // [timers-615] the wait ends with the next event (a hashed file's result arriving from its thread), not after a
+    // sleep of 5 ms: 5,000 small files took 27 s with the sleep and 13 s without it. The timer bounds each wait
+    QTimer tick;
+    tick.start(5);
     while (!dl.hasExpired()) {
-        QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+        QCoreApplication::processEvents(QEventLoop::AllEvents | QEventLoop::WaitForMoreEvents);
         if (!m_scanning && !m_rescanPending && m_inFlight == 0 && m_hashQueue.isEmpty() && m_promptQueue.isEmpty())
             return true;
-        QThread::msleep(5);
     }
     return false;
 }
@@ -1758,7 +1761,7 @@ void Library::onHashed(const HashResult &result)
 void Library::refusedLater(const QString &path, const AfterBusy &mark)
 {
     const qint64 waitMs = qMin<qint64>(qint64(1000) << qMin(mark.refused - 1, 5), 30000);
-    QTimer::singleShot(waitMs, this, [this, path, since = mark.sinceMs] {
+    QTimer::singleShot(waitMs, Qt::CoarseTimer, this, [this, path, since = mark.sinceMs] {   // [timers-615] per file
         if (m_stopped || m_queued.contains(path) || m_running.contains(path)) return;
         {
             QReadLocker l(&m_lock);
@@ -2554,8 +2557,13 @@ bool Library::offHereFor(const FileHashes &h, quint32 deny) const
 
 QList<QByteArray> Library::aichPartHashes(const FileHashes &h) const
 {
+    return aichPartHashesFor(h, 0);
+}
+
+QList<QByteArray> Library::aichPartHashesFor(const FileHashes &h, quint32 deny) const
+{
     QReadLocker l(&m_lock);
-    const QString p = findPathLocked(h);
+    const QString p = findPathLocked(h, deny);
     return p.isEmpty() ? QList<QByteArray>() : m_entries.value(p).aichParts;
 }
 

@@ -101,6 +101,9 @@ OverlayPlugin::OverlayPlugin(QObject *parent) : OverlayApi(parent)
     connect(&m_tick, &QTimer::timeout, this, &OverlayPlugin::tick);
     m_gapTimer.setSingleShot(true);   // [i2p-1]
     connect(&m_gapTimer, &QTimer::timeout, this, &OverlayPlugin::start);
+    m_upRetry.setSingleShot(true);   // [timers-615]
+    m_upRetry.setTimerType(Qt::PreciseTimer);
+    connect(&m_upRetry, &QTimer::timeout, this, &OverlayPlugin::retryUploads);
     m_readPool = new QThreadPool(this);
     m_readPool->setMaxThreadCount(2);
     chatInit();

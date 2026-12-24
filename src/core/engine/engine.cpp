@@ -3561,7 +3561,10 @@ struct DownloadEngine::Private : public engine::EngineHost {
             QObject *ev = ctx.torrents->torrentEvents();
             auto *te = qobject_cast<TorrentEvents *>(ev);
             if (te) {
-                QObject::connect(te, &TorrentEvents::torrentAdded, q, [this](const QString &id) { noteTorrentUploads(id); });   // [ui-l]
+                QObject::connect(te, &TorrentEvents::torrentAdded, q, [this](const QString &id) {
+                    noteTorrentUploads(id);   // [ui-l]
+                    if (Download *d = findByTorrent(id)) d->torrentBack();   // [up-615] a finished torrent back in the session
+                });
                 for (const QString &id : ctx.torrents->torrents()) noteTorrentUploads(id);   // [lt-1] restored before the engine started
                 QObject::connect(te, &TorrentEvents::torrentMetadata, q, [this](const QString &id) {
                     if (Download *d = findByTorrent(id)) d->onTorrentMetadata();
@@ -4001,6 +4004,18 @@ QList<engine::TrafficRow> DownloadEngine::trafficRows(bool refsOnly) const   // 
             r.info.savePath = x->record().savePath;
         } else {
             r.info = x->briefInfo();
+            // [up-615] issue 65: a finished torrent's record may never take in the library's hashes of its file (the hash
+            // ended after a restart while the torrent was not in the session: onFileHashed gave up). Its other networks
+            // upload that file by those hashes: the file Shared Files has at its place (as the Network column asks it,
+            // offeredNetworks) gives them, when it is of the row's size and agrees with every hash the row knows
+            SharedFile f;
+            if (x->isFinished() && !r.info.isBundle && !r.info.savePath.isEmpty() && d->ctx.library
+                && d->ctx.library->sharedFileAt(QFileInfo(r.info.savePath).absoluteFilePath(), &f) && f.hashed && f.size == r.info.size
+                && !r.info.hashes.conflicts(f.hashes)
+                // [up-615] C1: not a file written after the completion (the record's rule, Download::torrentFileProof)
+                && x->record().completed.isValid() && f.mtime.isValid()
+                && f.mtime <= x->record().completed.addSecs(engine::Download::kCompletedSlackSec))
+                r.info.hashes.mergeFrom(f.hashes);
         }
         if (!x->torrentId().isEmpty()) r.torrents << x->torrentId();
         rows << r;

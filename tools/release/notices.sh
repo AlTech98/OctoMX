@@ -115,6 +115,8 @@ cat <<EOF
 
 2. libtorrent-rasterbar 2.1.3   (Copyright (c) 2003-2020, Arvid Norberg)
    Licence: BSD-3-Clause, statically linked. licenses/libtorrent-rasterbar-COPYING.txt.
+   Modified by OctoMX: its changes are in tools/patches/libtorrent-rasterbar-2.1.3-*.patch of the
+   OctoMX source, which the build applies to the upstream source.
    libtorrent includes code under other permissive terms (puff.c: zlib licence, Mark Adler;
    ed25519: zlib licence, Orson Peters; SHA-1: public domain, Steve Reid; SHA-256: public
    domain, LibTomCrypt; others): all listed in licenses/libtorrent-rasterbar-LICENSE.txt.

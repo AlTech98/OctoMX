@@ -17,6 +17,7 @@
 #include <QtCore/QRandomGenerator>
 #include <QtCore/QSemaphore>
 #include <QtCore/QThread>
+#include <QtCore/QTimer>
 #include <QtCore/QUrl>
 #include <QtNetwork/QTcpServer>
 #include <QtNetwork/QTcpSocket>
@@ -85,6 +86,23 @@ public:
     QByteArray destinationOf(const QByteArray &session) const { return m_sessions.value(session).dest; }
     int sessionCount() const { return int(m_sessions.size()); }
     void dropAll() { for (QTcpSocket *s : findChildren<QTcpSocket *>()) s->abort(); }
+    int interval = 60;                   // [i2p-615] what the tracker tells (seconds until the next announce)
+    // [rev-i2p-615] review rows: STREAM ACCEPT lines seen; a bridge that refuses every STREAM ACCEPT (I2P_ERROR, then
+    // closes, as i2pd's SendMessageReply(..., true)); the acceptors of a closed session end only this many ms later
+    int acceptLines = 0;
+    bool refuseAccept = false;
+    int lateAcceptorEndMs = 0;
+    // [rev-i2p-615 r2] STREAM ACCEPT answered INVALID_ID; SESSION CREATE refused; every other STREAM ACCEPT gets a "peer"
+    // that is gone at once, the ones between are refused
+    bool refuseInvalidId = false, refuseSession = false, ghostThenRefuse = false;
+    bool m_ghostNext = true;
+    // [i2p-615] the connections waiting in STREAM ACCEPT on a session
+    int accepting(const QByteArray &session) const
+    {
+        int n = 0;
+        for (const QPointer<QTcpSocket> &a : m_sessions.value(session).accepting) n += a && a->state() == QAbstractSocket::ConnectedState;
+        return n;
+    }
 
 private:
     struct Session { QByteArray dest; QPointer<QTcpSocket> control; QList<QPointer<QTcpSocket>> accepting; QList<QPointer<QTcpSocket>> waiting; };
@@ -154,7 +172,17 @@ private:
             m_pipe.remove(o);
             o->disconnectFromHost();
         }
-        for (auto it = m_sessions.begin(); it != m_sessions.end();) it = it->control == s ? m_sessions.erase(it) : std::next(it);
+        for (auto it = m_sessions.begin(); it != m_sessions.end();) {
+            if (it->control != s) { ++it; continue; }
+            // [i2p-615] as i2pd: the session's acceptors and the streams that wait for them end with it
+            for (const QList<QPointer<QTcpSocket>> &l : {it->accepting, it->waiting})
+                for (const QPointer<QTcpSocket> &o : l) {
+                    if (!o) continue;
+                    if (lateAcceptorEndMs > 0) QTimer::singleShot(lateAcceptorEndMs, this, [o] { if (o) o->disconnectFromHost(); });
+                    else o->disconnectFromHost();
+                }
+            it = m_sessions.erase(it);
+        }
         m_http.remove(s);
         m_held.remove(s);
         m_tail.remove(s);
@@ -184,6 +212,9 @@ private:
         } else if (line.startsWith("DEST GENERATE")) {
             const QByteArray d = newDestination();
             s->write("DEST REPLY PUB=" + d + " PRIV=" + d + "\n");
+        } else if (line.startsWith("SESSION CREATE") && refuseSession) {
+            creates << line.trimmed();
+            s->write("SESSION STATUS RESULT=I2P_ERROR MESSAGE=\"refused\"\n");
         } else if (line.startsWith("SESSION CREATE")) {
             creates << line.trimmed();
             const QByteArray id = field(line, "ID");
@@ -205,6 +236,16 @@ private:
             }
             s->write(v.isEmpty() ? "NAMING REPLY RESULT=KEY_NOT_FOUND NAME=" + name + "\n" : "NAMING REPLY RESULT=OK NAME=" + name + " VALUE=" + v + "\n");
         } else if (line.startsWith("STREAM ACCEPT")) {
+            ++acceptLines;
+            if (refuseAccept) { s->write("STREAM STATUS RESULT=I2P_ERROR MESSAGE=\"refused\"\n"); s->disconnectFromHost(); return; }
+            if (refuseInvalidId) { s->write("STREAM STATUS RESULT=INVALID_ID\n"); s->disconnectFromHost(); return; }
+            if (ghostThenRefuse) {
+                m_ghostNext = !m_ghostNext;
+                if (m_ghostNext) { s->write("STREAM STATUS RESULT=I2P_ERROR MESSAGE=\"refused\"\n"); s->disconnectFromHost(); return; }
+                s->write("STREAM STATUS RESULT=OK\n" + newDestination() + "\n");
+                s->disconnectFromHost();
+                return;
+            }
             auto it = m_sessions.find(field(line, "ID"));
             if (it == m_sessions.end()) { s->write("STREAM STATUS RESULT=INVALID_ID\n"); return; }
             s->write("STREAM STATUS RESULT=OK\n");
@@ -254,7 +295,7 @@ private:
         for (const QByteArray &h : std::as_const(swarm[ih])) if (h != ownHash) peers += h;
         if (arg("event") == "stopped") swarm[ih].remove(ownHash);
         else swarm[ih].insert(ownHash);
-        const QByteArray body = "d8:completei0e10:incompletei0e8:intervali60e5:peers" + QByteArray::number(peers.size()) + ":" + peers + "e";
+        const QByteArray body = "d8:completei0e10:incompletei0e8:intervali" + QByteArray::number(interval) + "e5:peers" + QByteArray::number(peers.size()) + ":" + peers + "e";
         s->write("HTTP/1.1 200 OK\r\nContent-Length: " + QByteArray::number(body.size()) + "\r\nConnection: close\r\n\r\n" + body);
         s->disconnectFromHost();
     }
@@ -313,6 +354,14 @@ public:
     int sessionCount() const { int v = 0; call([&] { v = m_core->sessionCount(); }); return v; }
     QStringList connects() const { QStringList v; call([&] { v = m_core->connects; }); return v; }   // [i2p-4] destinations dialled (b32)
     void dropAll() { call([this] { m_core->dropAll(); }); }
+    void setInterval(int seconds) { call([&] { m_core->interval = seconds; }); }   // [i2p-615]
+    int accepting(const QByteArray &session) const { int v = 0; call([&] { v = m_core->accepting(session); }); return v; }   // [i2p-615]
+    int acceptLines() const { int v = 0; call([&] { v = m_core->acceptLines; }); return v; }   // [rev-i2p-615]
+    void setRefuseAccept(bool on) { call([&] { m_core->refuseAccept = on; }); }                // [rev-i2p-615]
+    void setLateAcceptorEnd(int ms) { call([&] { m_core->lateAcceptorEndMs = ms; }); }         // [rev-i2p-615]
+    void setRefuseInvalidId(bool on) { call([&] { m_core->refuseInvalidId = on; }); }          // [rev-i2p-615 r2]
+    void setRefuseSession(bool on) { call([&] { m_core->refuseSession = on; }); }              // [rev-i2p-615 r2]
+    void setGhostThenRefuse(bool on) { call([&] { m_core->ghostThenRefuse = on; }); }          // [rev-i2p-615 r2]
     // a router that hangs: it takes connections (the system does) and answers nothing, until resume()
     void hang()
     {

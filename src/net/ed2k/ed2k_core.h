@@ -63,8 +63,14 @@ struct DownloadCtx {
     QString name;
     bool findingSources = false;
     bool hashsetKnown = false;
+    // [aich-615] the AICH root is trusted: it came with the download or enough sources agree (learnAich); then sources
+    // are not asked for it any more. "Came with the download": the engine hands a plugin only the root it trusts (a
+    // link's h=, the root of a search result the user started, as eMule takes both); never an unconfirmed hint's root
+    // (Download::findSources, openSource and networkCameUp drop it, [aich-615] r2)
     bool aichKnown = false;
-    QHash<QByteArray, QSet<quint32>> aichVotes;   // aich -> distinct peer IPs
+    QByteArray ownAich;                           // [aich-615] the root the download came with: no vote replaces it
+    bool aichConflictLogged = false;              // [aich-615] a source's root that differs from it was logged
+    QHash<QByteArray, QSet<quint32>> aichVotes;   // aich -> the /20 networks of the sources that sent it (bounded)
     qint64 nextServerAskMs = 0;
     QSet<QString> knownSources;                   // peer keys already reported
     QList<QByteArray> partHashes;                 // verified hashset (for serving the partial file)
@@ -219,6 +225,9 @@ public:
     void findSources(const QString &id, const mx::FileHashes &h, qint64 size, const QString &name);
     void stopFindSources(const QString &id);
     void learnHashset(const QByteArray &fileHash, const QList<QByteArray> &parts);
+    // [aich-615] eMule's rule for a root from other clients (SHAHashSet.cpp UntrustedHashReceived), stricter where the
+    // .cpp says: no change once trusted, at most kAichMaxRoots roots and kAichMaxVotes votes per download
+    static constexpr int kAichMinSources = 10, kAichMinPercent = 92, kAichMaxRoots = 16, kAichMaxVotes = 512;
     void learnAich(const QByteArray &fileHash, const QByteArray &aich, quint32 fromIp);
     void addSources(const QByteArray &fileHash, const QList<PeerDescriptor> &list, const QString &origin,
                     mx::Net net = mx::Net::ED2K);

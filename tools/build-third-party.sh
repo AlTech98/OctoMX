@@ -53,6 +53,28 @@ unpack() { # archive dirname
   fi
 }
 
+# [i2p-615] OctoMX's changes to a library (tools/patches/<its folder>-*.patch), applied once to the unpacked source. A
+# source that carries another version of them (an older patch) is unpacked again first
+patch_sources() { # archive dirname
+  local p fresh=0
+  for p in "$R"/tools/patches/"$2"-*.patch; do
+    [ -f "$p" ] || continue
+    patch -d "$SRC/$2" -p1 -R -s -f --dry-run < "$p" > /dev/null 2>&1 && continue   # in already
+    patch -d "$SRC/$2" -p1 -N -s -f --dry-run < "$p" > /dev/null 2>&1 || fresh=1
+  done
+  if [ "$fresh" = 1 ]; then
+    echo ">> $2 has other changes than tools/patches: unpacked again"
+    rm -rf "${SRC:?}/$2"
+    unpack "$1" "$2"
+  fi
+  for p in "$R"/tools/patches/"$2"-*.patch; do
+    [ -f "$p" ] || continue
+    patch -d "$SRC/$2" -p1 -R -s -f --dry-run < "$p" > /dev/null 2>&1 && continue
+    echo ">> patch $2 with $(basename "$p")"
+    patch -d "$SRC/$2" -p1 -N -s < "$p"
+  done
+}
+
 prepare_sources() {
   fetch https://github.com/madler/zlib/releases/download/v$ZLIB_VER/zlib-$ZLIB_VER.tar.xz zlib-$ZLIB_VER.tar.xz
   fetch https://github.com/openssl/openssl/releases/download/openssl-$OPENSSL_VER/openssl-$OPENSSL_VER.tar.gz openssl-$OPENSSL_VER.tar.gz
@@ -62,6 +84,7 @@ prepare_sources() {
   unpack openssl-$OPENSSL_VER.tar.gz openssl-$OPENSSL_VER
   unpack boost-$BOOST_VER-b2-nodocs.tar.xz boost-$BOOST_VER
   unpack libtorrent-rasterbar-$LIBTORRENT_VER.tar.gz libtorrent-rasterbar-$LIBTORRENT_VER
+  patch_sources libtorrent-rasterbar-$LIBTORRENT_VER.tar.gz libtorrent-rasterbar-$LIBTORRENT_VER
   (cd "$DL" && sha256sum *.tar.* > SHA256SUMS)
   fetch_librats
 }

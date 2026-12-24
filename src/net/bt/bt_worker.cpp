@@ -49,6 +49,7 @@
 #include <libtorrent/session_params.hpp>
 #include <libtorrent/session_stats.hpp>
 #include <libtorrent/torrent_info.hpp>
+#include <libtorrent/version.hpp>
 #include <libtorrent/write_resume_data.hpp>
 
 #ifndef Q_OS_WIN
@@ -289,6 +290,10 @@ void Worker::init(const Config &cfg, const QStringList &userNodes, const QString
     sp.settings = makeSettingsPack(m_cfg, false, m_port, m_userNodes, m_downBps, m_upBps);
     sp.flags = lt::session::paused;
     m_ses = std::make_unique<lt::session>(std::move(sp));
+    // [i2p-615] the library with OctoMX's changes (tools/patches): without them this does not link
+    // [i2p-615] the level of tools/patches this source needs: another library does not compile or link
+    static_assert(OCTOMX_LT_PATCH_LEVEL == 1, "libtorrent must be built with OctoMX's patches of level 1 (tools/build-third-party.sh)");
+    qCInfo(lcBt).noquote() << "libtorrent" << QString::fromLatin1(lt::version()) << "with OctoMX's changes, level" << lt::octomx_lt_patch_level();
     m_streamPeersKept = false;   // [str-1] a new session starts with the defaults
     m_heldDialsOff = false;      // [frag-611]
     m_ses->add_extension(makePacingPlugin(m_pacing));   // [bw-2] per-peer queue under a limit
@@ -4661,7 +4666,8 @@ void Worker::handleAlert(lt::alert *a)
             break;
         }
         const QString id = t->id;
-        QTimer::singleShot(onDiskRetryMs(it->second.tries), this, [this, id, p] { readForOnDisk(id, p); });
+        // [timers-615] one per piece: coarse
+        QTimer::singleShot(onDiskRetryMs(it->second.tries), Qt::CoarseTimer, this, [this, id, p] { readForOnDisk(id, p); });
         break;
     }
     case lt::hash_failed_alert::alert_type: {
@@ -4700,7 +4706,7 @@ void Worker::handleAlert(lt::alert *a)
                 // piece asynchronously (disk clear): re-inject a little later.
                 ++it->second.retries;
                 const QString id = t->id;
-                QTimer::singleShot(400, this, [this, id, p] {
+                QTimer::singleShot(400, Qt::CoarseTimer, this, [this, id, p] {   // [timers-615] per piece
                     Torrent *tt = find(id);
                     if (!tt || !tt->inSession)
                         return;
@@ -5039,15 +5045,23 @@ void Worker::handleAlert(lt::alert *a)
         updateStatus();
         break;
     }
+    case lt::i2p_alert::alert_type: {   // [i2p-615] no SAM session: nothing listens on i2p either
+        i2pListenFailed(QStringLiteral("I2P SAM session failed: %1").arg(qs(static_cast<lt::i2p_alert *>(a)->error.message())), m_clock.elapsed());
+        break;
+    }
     case lt::listen_failed_alert::alert_type: {
         auto *lf = static_cast<lt::listen_failed_alert *>(a);
-        m_listenFailed = true;   // [lt-1]
-        m_listenError = qs(lf->error.message());
-        m_listenErrorPort = lf->port;
         const QString msg = QStringLiteral("listening on %1 (%2 %3) failed: [%4] %5")
                                 .arg(userText(QString::fromUtf8(lf->listen_interface())), QString::fromLatin1(lt::socket_type_name(lf->socket_type)),
                                      userText(QStringLiteral("%1:%2").arg(qs(lf->address.to_string())).arg(lf->port)),
-                                     QString::fromLatin1(lt::operation_name(lf->op)), m_listenError);
+                                     QString::fromLatin1(lt::operation_name(lf->op)), qs(lf->error.message()));
+        if (lf->socket_type == lt::socket_type_t::i2p) {   // [i2p-615] not the ports' state
+            i2pListenFailed(msg, m_clock.elapsed());
+            break;
+        }
+        m_listenFailed = true;   // [lt-1]
+        m_listenError = qs(lf->error.message());
+        m_listenErrorPort = lf->port;
         qCWarning(lcBt).noquote() << msg;
         post([sink = m_sink, msg] { sink->wLog(QStringLiteral("BitTorrent: ") + msg); });
         break;
@@ -5191,6 +5205,7 @@ void Worker::tick()
     const qint64 now = m_clock.elapsed();
     retryUnwritten(false);   // [small-611]
     checkListening(now);   // [lt-1]
+    checkI2pListening(now);   // [i2p-615]
     // [iss-9] an add alert of the library batch that never came (the alert queue was full): go on
     if (!m_libInFlight.isEmpty() && now - m_libBatchMs > 10000) {
         qCWarning(lcBt) << m_libInFlight.size() << "library seeds were not confirmed by libtorrent in 10 s, going on";
@@ -5385,6 +5400,34 @@ void Worker::checkListening(qint64 nowMs)
     post([sink = m_sink, msg] { sink->wLog(QStringLiteral("BitTorrent: ") + msg); });
     m_port = port;
     applySettingsNow();
+}
+
+void Worker::i2pListenFailed(const QString &msg, qint64 nowMs)
+{
+    qCInfo(lcBt).noquote() << msg;
+    m_i2pListenLastFailMs = nowMs;
+    if (++m_i2pListenFails < 3 || m_i2pListenTold)
+        return;
+    m_i2pListenTold = true;
+    const QString line = msg + QStringLiteral(" (again and again: I2P peers cannot connect to us; tried again at most every minute)");
+    qCWarning(lcBt).noquote() << line;
+    post([sink = m_sink, line] { sink->wLog(QStringLiteral("BitTorrent: ") + line); });
+}
+
+// [i2p-615] no failure for longer than libtorrent's longest wait (60 s) and some: its acceptor waits for peers
+void Worker::checkI2pListening(qint64 nowMs)
+{
+    if (m_i2pListenFails == 0 || nowMs - m_i2pListenLastFailMs < 150000)
+        return;
+    m_i2pListenFails = 0;
+    if (!m_i2pListenTold)
+        return;
+    m_i2pListenTold = false;
+    if (currentPack().get_str(lt::settings_pack::i2p_hostname).empty())   // I2P went away: nothing listens, nothing to tell
+        return;
+    const QString line = QStringLiteral("listening on i2p works again");
+    qCInfo(lcBt).noquote() << line;
+    post([sink = m_sink, line] { sink->wLog(QStringLiteral("BitTorrent: ") + line); });
 }
 
 // [iss-47] the seeding limits, counted from the last time the user let a torrent they had stopped seed again

@@ -47,6 +47,9 @@ struct Tuning {
     int     flushAskAgainMs = 15000;
     int     flushGiveUpMs = 300000;
     int     removeEventDelayMs = 0;
+    // [up-615] a finished file the library hashed before the backend reported its torrent: looked at again this often
+    // (30 times), then when the torrent is reported (a test seam shortens it)
+    int     hashWaitMs = 2000;
     // [del-611] what a delete could not remove (a file in use) is tried again after each of these pauses (about 4
     // minutes in all), then at the next start
     QList<int> deleteRetryMs = {2000, 4000, 8000, 15000, 30000, 60000, 60000, 60000};

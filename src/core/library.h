@@ -94,6 +94,7 @@ public:
     bool findByHashFor(const FileHashes &h, SharedFile *out, quint32 deny) const;
     QByteArray readFor(const FileHashes &h, qint64 offset, qint64 length, quint32 deny);
     QList<QByteArray> ed2kPartHashesFor(const FileHashes &h, quint32 deny) const;
+    QList<QByteArray> aichPartHashesFor(const FileHashes &h, quint32 deny) const;   // [aich-615]
     bool partialRangesFor(const FileHashes &h, QList<QPair<qint64, qint64>> *have, quint32 deny) const;
     QList<SharedFile> partialSharesFor(quint32 deny) const;
     bool offHereFor(const FileHashes &h, quint32 deny) const;
@@ -124,7 +125,7 @@ public:
     QList<SharedFile> partialShares() const override;   // [share-ed2k] round 2
 
     // ---- extras for the core / engine
-    QList<QByteArray> aichPartHashes(const FileHashes &h) const;
+    QList<QByteArray> aichPartHashes(const FileHashes &h) const override;   // [aich-615] now also LibraryAccess
     // [iss-9] The file files() lists under this path (the same spelling as QFileInfo::absoluteFilePath()),
     // hashed or not: one lookup instead of the whole list (the engine asks once per seeded file)
     bool sharedFileAt(const QString &path, SharedFile *out) const;

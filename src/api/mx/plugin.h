@@ -47,6 +47,9 @@ public:
     // for a running download, the trusted set its own parts are checked against. Never a set
     // computed over a partial file, never a provisional one.
     virtual QList<QByteArray> ed2kPartHashes(const FileHashes &h) const = 0;
+    // [aich-615] the AICH hash of every part of a complete shared file, as the library hasher computed them over the
+    // whole file (empty: not known, or a running download). Thread-safe like read()
+    virtual QList<QByteArray> aichPartHashes(const FileHashes &h) const { Q_UNUSED(h) return {}; }
     // [added by up-1] true when h names a file that is still downloading and is served from its
     // verified part: *have = the byte ranges [first, second) that read() delivers now. false = a
     // complete shared file (every range) or not known. Thread-safe like read().

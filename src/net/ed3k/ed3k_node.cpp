@@ -914,7 +914,7 @@ void Node::probeBurst(const QByteArray &peer, const Endpoint &to, quint64 nonce,
     if (left <= 0 || m_down) return;
     m_quic->sendProbe(peer, to, nonce);
     m_sentTo.insert(groupKey(to, Group::Host), now());
-    QTimer::singleShot(100 + int(QRandomGenerator::global()->bounded(200)), this,
+    QTimer::singleShot(100 + int(QRandomGenerator::global()->bounded(200)), Qt::CoarseTimer, this,   // [timers-615] per punch
                        [this, peer, to, nonce, left] { probeBurst(peer, to, nonce, left - 1); });
 }
 

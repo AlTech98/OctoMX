@@ -162,6 +162,25 @@ do_libtorrent() {
     [ -f "$P/lib/libtorrent-rasterbar.a" ] && { say "libtorrent already built"; return; }
     fetch "https://github.com/arvidn/libtorrent/releases/download/v$LIBTORRENT_VER/libtorrent-rasterbar-$LIBTORRENT_VER.tar.gz" "libtorrent-rasterbar-$LIBTORRENT_VER.tar.gz"
     unpack "libtorrent-rasterbar-$LIBTORRENT_VER.tar.gz" "libtorrent-rasterbar-$LIBTORRENT_VER"
+    # [i2p-615] OctoMX's changes to libtorrent, as tools/build-third-party.sh applies them (a source with another
+    # version of them is unpacked again first)
+    local p d=$SRC/libtorrent-rasterbar-$LIBTORRENT_VER fresh=0
+    for p in "$R"/tools/patches/libtorrent-rasterbar-"$LIBTORRENT_VER"-*.patch; do
+        [ -f "$p" ] || continue
+        patch -d "$d" -p1 -R -s -f --dry-run < "$p" > /dev/null 2>&1 && continue
+        patch -d "$d" -p1 -N -s -f --dry-run < "$p" > /dev/null 2>&1 || fresh=1
+    done
+    if [ "$fresh" = 1 ]; then
+        say "libtorrent has other changes than tools/patches: unpacked again"
+        rm -rf "$d"
+        unpack "libtorrent-rasterbar-$LIBTORRENT_VER.tar.gz" "libtorrent-rasterbar-$LIBTORRENT_VER"
+    fi
+    for p in "$R"/tools/patches/libtorrent-rasterbar-"$LIBTORRENT_VER"-*.patch; do
+        [ -f "$p" ] || continue
+        patch -d "$d" -p1 -R -s -f --dry-run < "$p" > /dev/null 2>&1 && continue
+        say "patch libtorrent with $(basename "$p")"
+        patch -d "$d" -p1 -N -s < "$p"
+    done
     local bd=$BLD/libtorrent; rm -rf "$bd" "$P/include/libtorrent"
     say "libtorrent $LIBTORRENT_VER"
     # shellcheck disable=SC2046

@@ -119,4 +119,96 @@ QByteArray AichHasher::rootFromBlocks(const QList<QList<QByteArray>> &blocksPerP
     return b.ok ? root : QByteArray();
 }
 
+namespace {
+// [aich-615] the tree as CreatePartRecoveryData walks it: a part other than the asked one is its stored hash, the asked
+// part is built from its block hashes. isPart: the node is one whole part (a child of a node over parts, or the root of
+// a file of one part)
+struct RecoveryBuilder {
+    qint64 partStart;
+    qint64 partSize;
+    const QList<QByteArray> &parts;
+    const QList<QByteArray> &blocks;
+    bool ok = true;
+
+    static qint64 baseOf(qint64 size) { return size > AichHasher::PartSize ? AichHasher::PartSize : AichHasher::BlockSize; }
+    static qint64 leftOf(qint64 size, bool isLeft)
+    {
+        const qint64 base = baseOf(size);
+        const qint64 n = (size + base - 1) / base;
+        return ((isLeft ? n + 1 : n) / 2) * base;
+    }
+
+    QByteArray hash(qint64 offset, qint64 size, bool isLeft, bool isPart)
+    {
+        if (isPart && offset != partStart) {
+            const qint64 i = offset / AichHasher::PartSize;
+            if (i >= parts.size()) { ok = false; return QByteArray(20, '\0'); }
+            return parts.at(qsizetype(i));
+        }
+        const qint64 base = baseOf(size);
+        if (size <= base) {   // a block of the asked part
+            const qint64 i = (offset - partStart) / AichHasher::BlockSize;
+            if (offset < partStart || i >= blocks.size()) { ok = false; return QByteArray(20, '\0'); }
+            return blocks.at(qsizetype(i));
+        }
+        const qint64 left = leftOf(size, isLeft);
+        const bool overParts = base == AichHasher::PartSize;
+        QCryptographicHash sha(QCryptographicHash::Sha1);
+        sha.addData(hash(offset, left, true, overParts && left <= AichHasher::PartSize));
+        sha.addData(hash(offset + left, size - left, false, overParts && size - left <= AichHasher::PartSize));
+        return sha.result();
+    }
+
+    // the asked part's blocks, left to right (WriteLowestLevelHashs)
+    void leaves(qint64 offset, qint64 size, bool isLeft, quint32 ident, QList<AichHasher::RecoveryHash> *out)
+    {
+        if (size <= AichHasher::BlockSize) { out->append({ident, hash(offset, size, isLeft, false)}); return; }
+        if (ident > 0x7FFFFFFFu) { ok = false; return; }
+        const qint64 left = leftOf(size, isLeft);
+        leaves(offset, left, true, (ident << 1) | 1, out);
+        leaves(offset + left, size - left, false, ident << 1, out);
+    }
+
+    // from the root down to the asked part: the sibling of every node on the way (CAICHHashTree::CreatePartRecoveryData)
+    void walk(qint64 offset, qint64 size, bool isLeft, quint32 ident, QList<AichHasher::RecoveryHash> *out)
+    {
+        if (offset == partStart && size == partSize) { leaves(offset, size, isLeft, ident, out); return; }
+        const qint64 base = baseOf(size);
+        if (size <= base || ident > 0x7FFFFFFFu) { ok = false; return; }
+        const qint64 left = leftOf(size, isLeft);
+        const bool overParts = base == AichHasher::PartSize;
+        const bool leftPart = overParts && left <= AichHasher::PartSize;
+        const bool rightPart = overParts && size - left <= AichHasher::PartSize;
+        if (partStart < offset + left) {
+            out->append({ident << 1, hash(offset + left, size - left, false, rightPart)});
+            walk(offset, left, true, (ident << 1) | 1, out);
+        } else {
+            out->append({(ident << 1) | 1, hash(offset, left, true, leftPart)});
+            walk(offset + left, size - left, false, ident << 1, out);
+        }
+    }
+};
+} // namespace
+
+QList<AichHasher::RecoveryHash> AichHasher::partRecoveryData(qint64 fileSize, qint64 part, const QList<QByteArray> &partHashes,
+                                                            const QList<QByteArray> &blocks, QByteArray *rootOut)
+{
+    if (rootOut) rootOut->clear();
+    // eMule's conditions (DownloadClient.cpp ProcessAICHRequest, PartFile.cpp RequestAICHRecovery)
+    const qint64 partCount = (fileSize + PartSize - 1) / PartSize;
+    if (fileSize <= BlockSize || part < 0 || part >= partCount || fileSize - part * PartSize <= BlockSize) return {};
+    const qint64 partSize = qMin(PartSize, fileSize - part * PartSize);
+    if (partHashes.size() != partCount || blocks.size() != (partSize + BlockSize - 1) / BlockSize) return {};
+    for (const QList<QByteArray> *l : {&partHashes, &blocks})
+        for (const QByteArray &h : *l)
+            if (h.size() != 20) return {};
+    RecoveryBuilder b{part * PartSize, partSize, partHashes, blocks};
+    QList<RecoveryHash> out;
+    b.walk(0, fileSize, true, 1, &out);
+    const QByteArray root = b.hash(0, fileSize, true, fileSize <= PartSize);
+    if (!b.ok) return {};
+    if (rootOut) *rootOut = root;
+    return out;
+}
+
 } // namespace mx::hash

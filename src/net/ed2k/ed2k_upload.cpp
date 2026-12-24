@@ -10,9 +10,11 @@
 #include "ed2k_source.h"
 #include "mx/log_text.h"
 #include "mx/ui_text.h"
+#include "mxhash/aich.h"
 
 #include <QtCore/QCryptographicHash>
 #include <QtCore/QFileInfo>
+#include <QtCore/QTimeZone>
 #include <QtCore/QtEndian>
 
 #include <algorithm>
@@ -36,6 +38,8 @@ static qint64 s_noRequestMs = 45000;
 static qint64 s_noRequestHoldMs = 90000;
 static constexpr qint64 kReadErrorHoldMs = 30000;   // [share-ed2k] r2 a part file's read failed: no new slot before
 static constexpr int kAskedRangesKept = 6;
+static int s_aichPerIp = UploadManager::kAichPerIp;           // [aich-615] r2 (tests change them)
+static int s_aichPerMinute = UploadManager::kAichPerMinute;
 
 void UploadManager::setNoRequestTimesForTests(qint64 idleMs, qint64 holdMs)
 {
@@ -43,10 +47,18 @@ void UploadManager::setNoRequestTimesForTests(qint64 idleMs, qint64 holdMs)
     s_noRequestHoldMs = holdMs;
 }
 
+void UploadManager::setAichLimitsForTests(int perIp, int perMinute)
+{
+    s_aichPerIp = perIp;
+    s_aichPerMinute = perMinute;
+}
+
 UploadManager::UploadManager(Ed2kCore *core) : QObject(core), m_core(core)
 {
     m_pool.setMaxThreadCount(2);
     m_pool.setExpiryTimeout(30000);
+    m_aichPool.setMaxThreadCount(kAichJobs);   // [aich-615]
+    m_aichPool.setExpiryTimeout(30000);
     m_clock.start();
     m_tick.setInterval(1000);
     connect(&m_tick, &QTimer::timeout, this, &UploadManager::tick);
@@ -55,7 +67,9 @@ UploadManager::UploadManager(Ed2kCore *core) : QObject(core), m_core(core)
 
 UploadManager::~UploadManager()
 {
+    m_aichStop.store(true);   // [aich-615] r2 a part being read stops within 1 MiB (a hung share must not hold the quit)
     m_pool.waitForDone();   // workers post results to us: never let them outlive the manager
+    m_aichPool.waitForDone();
 }
 
 int UploadManager::activeUploads() const
@@ -475,6 +489,9 @@ void UploadManager::handlePacket(PeerConnection *pc, const Packet &p)
         }
         return;
     }
+    case OP_AICHREQUEST:   // [aich-615]
+        answerAichRequest(pc, p);
+        return;
     case OP_MULTIPACKET:
     case OP_MULTIPACKET_EXT:
         answerMultiPacket(pc, p);
@@ -492,8 +509,216 @@ void UploadManager::handlePacket(PeerConnection *pc, const Packet &p)
         return;
     }
     default:
-        return;   // AICH recovery data, ext2: not offered
+        return;   // ext2 (OP_HASHSETREQUEST2, OP_MULTIPACKET_EXT2): not offered
     }
+}
+
+// [aich-615] eMule 0.50a DownloadClient.cpp ProcessAICHRequest, SHAHashSet.cpp CreatePartRecoveryData. The request:
+// <file hash 16><part u16><AICH root 20>. The answer: <file hash 16><part u16><root 20> and the recovery data
+// (AichHasher::partRecoveryData), for a file of at most OLD_MAX_FILE_SIZE <count u16>(<ident u16><hash 20>)*<0 u16>, for
+// a larger one <0 u16><count u16>(<ident u32><hash 20>)*; "not available": <file hash 16> alone. The downloader asks
+// once and takes one answer (it drops the connection on one it did not ask for), so every request that can be read
+// gets exactly one. Answered: a complete shared file (not a running download, not one a download holds) asked with
+// the root it was hashed with, a part of more than one block. The part is read again from the disk off the main
+// thread and its blocks must lead to that root together with the stored hashes of the other parts; the file's size
+// and modification time are checked before and after the read. Limits (ed2k_upload.h), all by the IP address: one
+// computation at a time per address, kAichJobs at once, kAichPerIp per address in kAichPerIpWindowMs, kAichPerMinute
+// for all; the same part of the same file computed at most once in kAichKeepMs (kAichRefusalKeepMs after a refusal):
+// asked again meanwhile, what was found is sent again, and a second client asking for a part being read waits for
+// that reading. [aich-615] r2: keyed by address, the reading per address and in all limited (one client made 40 GB a
+// minute read before).
+void UploadManager::answerAichRequest(PeerConnection *pc, const Packet &p)
+{
+    Reader r(p.payload);
+    const QByteArray hash = r.hash16();
+    const quint16 part = r.u16();
+    const QByteArray root = r.bytes(20);
+    if (!r.ok() || p.payload.size() != 16 + 2 + 20) {   // eMule throws (and drops the connection): no answer
+        ++m_core->trace().aichRefused;
+        if (!pc->property("mxAichBad").toBool()) {
+            pc->setProperty("mxAichBad", true);
+            m_core->log(QStringLiteral("AICH request of %1 bytes ignored (not 38)").arg(p.payload.size()));
+        }
+        return;
+    }
+    mx::SharedFile f;
+    if (!lookupFile(hash, &f)) { refuseAich(pc, hash, part, QStringLiteral("not shared")); return; }
+    if (m_core->isPartialFile(hash)) { refuseAich(pc, hash, part, QStringLiteral("still downloading")); return; }
+    if (f.hashes.aich.size() != 20) { refuseAich(pc, hash, part, QStringLiteral("its AICH root is not known")); return; }
+    if (root != f.hashes.aich) { refuseAich(pc, hash, part, QStringLiteral("asked with another AICH root")); return; }
+    const qint64 partCount = (f.size + PARTSIZE - 1) / PARTSIZE;
+    if (f.size <= EMBLOCKSIZE || part >= partCount || f.size - qint64(part) * PARTSIZE <= EMBLOCKSIZE) {
+        refuseAich(pc, hash, part, QStringLiteral("no such part of more than one block"));
+        return;
+    }
+    mx::LibraryAccess *lib = m_core->ctx().library;
+    if (!lib || lib->heldForDownload(f.path)) { refuseAich(pc, hash, part, QStringLiteral("held by a download")); return; }
+    QByteArray key = hash;
+    key.append(char(part & 0xff)).append(char(part >> 8));
+    const qint64 now = m_clock.elapsed();
+    if (const auto done = m_aichDone.constFind(key); done != m_aichDone.cend()) {
+        if (done->payload.isEmpty() && now - done->atMs < kAichRefusalKeepMs) { refuseAich(pc, hash, part, done->why); return; }
+        if (!done->payload.isEmpty() && now - done->atMs < kAichKeepMs) { sendAich(pc, hash, part, done->payload, true); return; }
+    }
+    const quint32 ip = pc->ip();
+    auto waiting = m_aichWaiting.find(key);
+    if (waiting != m_aichWaiting.end()) {   // that part is being read: one more waits for it, nothing more is read
+        for (const auto &w : std::as_const(*waiting))
+            if (w.first == pc) return;   // asked again while it waits: one answer (eMule asks once)
+        waiting->append({QPointer<PeerConnection>(pc), ip});
+        return;
+    }
+    if (m_aichIpJob.contains(ip)) { refuseAich(pc, hash, part, QStringLiteral("this address waits for another one")); return; }
+    if (m_aichWaiting.size() >= kAichJobs) { refuseAich(pc, hash, part, QStringLiteral("busy with others")); return; }
+    // the computations started in the windows (older ones forgotten)
+    while (!m_aichStarts.isEmpty() && now - m_aichStarts.first() >= 60 * 1000) m_aichStarts.removeFirst();
+    for (auto it = m_aichIpStarts.begin(); it != m_aichIpStarts.end();) {
+        while (!it->isEmpty() && now - it->first() >= kAichPerIpWindowMs) it->removeFirst();
+        if (it->isEmpty()) it = m_aichIpStarts.erase(it); else ++it;
+    }
+    if (m_aichIpStarts.value(ip).size() >= s_aichPerIp) {
+        refuseAich(pc, hash, part, QStringLiteral("this address asked for %1 parts in 10 minutes").arg(s_aichPerIp));
+        return;
+    }
+    if (m_aichStarts.size() >= s_aichPerMinute) {
+        refuseAich(pc, hash, part, QStringLiteral("%1 parts read for others in the last minute").arg(s_aichPerMinute));
+        return;
+    }
+    const QList<QByteArray> parts = lib->aichPartHashes(f.hashes);
+    if (parts.size() != partCount) { refuseAich(pc, hash, part, QStringLiteral("its AICH part hashes are not known")); return; }
+    m_aichStarts.append(now);
+    m_aichIpStarts[ip].append(now);
+    m_aichWaiting.insert(key, {{QPointer<PeerConnection>(pc), ip}});
+    m_aichIpJob.insert(ip, key);
+    computeAich(f, part, parts, key);
+}
+
+void UploadManager::refuseAich(PeerConnection *pc, const QByteArray &hash, int part, const QString &why)
+{
+    Writer w;
+    w.hash16(hash);
+    pc->send(PROT_EMULE, OP_AICHANSWER, w.data());
+    ++m_core->trace().aichRefused;
+    // one line for a run of refusals of one file for the same reason on one connection
+    const QString mark = shortHash(hash) + why;
+    if (pc->property("mxAichRefused").toString() == mark) return;
+    pc->setProperty("mxAichRefused", mark);
+    m_core->log(QStringLiteral("file %1: AICH recovery data of part %2 refused: %3").arg(shortHash(hash), QString::number(part), why));
+}
+
+void UploadManager::sendAich(PeerConnection *pc, const QByteArray &hash, int part, const QByteArray &payload, bool kept)
+{
+    pc->send(PROT_EMULE, OP_AICHANSWER, payload);
+    ++m_core->trace().aichAnswered;
+    // one line for a run of the same answer on one connection
+    const QString mark = shortHash(hash) + QString::number(part);
+    if (pc->property("mxAichSent").toString() == mark) return;
+    pc->setProperty("mxAichSent", mark);
+    m_core->log(QStringLiteral("file %1: AICH recovery data of part %2 sent (%3 bytes%4)")
+                    .arg(shortHash(hash), QString::number(part), QString::number(payload.size()),
+                         kept ? QStringLiteral(", computed a moment ago") : QString()));
+}
+
+void UploadManager::computeAich(const mx::SharedFile &f, quint16 part, const QList<QByteArray> &partHashes, const QByteArray &key)
+{
+    mx::LibraryAccess *lib = m_core->ctx().library;
+    QPointer<UploadManager> self(this);
+    // [aich-615] r2 the modification time as milliseconds since the epoch, taken here: no time zone conversion on the
+    // pool thread (two workers converting local times raced inside the C library's tzset)
+    const qint64 mtimeMs = f.mtime.isValid() ? f.mtime.toMSecsSinceEpoch() : -1;
+    m_aichPool.start(QRunnable::create([self, this, lib, f, part, partHashes, key, mtimeMs] {
+        // worker thread: the part read through the library (thread-safe), the SHA-1 of each of its blocks
+        auto unchanged = [&f, mtimeMs] {
+            if (f.path.isEmpty()) return true;
+            const QFileInfo fi(f.path);
+            return fi.isFile() && fi.size() == f.size
+                   && (mtimeMs < 0 || fi.fileTime(QFileDevice::FileModificationTime, QTimeZone::UTC).toMSecsSinceEpoch() == mtimeMs);
+        };
+        const qint64 start = qint64(part) * PARTSIZE, end = qMin(f.size, start + PARTSIZE);
+        bool ok = lib != nullptr && unchanged();
+        mx::hash::AichHasher aich;
+        for (qint64 at = start; ok && at < end;) {
+            if (m_aichStop.load()) return;   // [aich-615] r2 the manager goes: nothing is sent
+            const qint64 n = qMin<qint64>(end - at, 1 << 20);
+            const QByteArray d = lib->read(f.hashes, at, n);
+            ok = d.size() == n;
+            aich.update(d.constData(), d.size());
+            at += n;
+        }
+        if (m_aichStop.load()) return;
+        QList<QByteArray> blocks;
+        if (ok) {
+            aich.finish();
+            blocks = aich.blockHashes();
+            if (!unchanged()) blocks.clear();
+        }
+        // the manager waits for its pools in its destructor, so `this` is alive here
+        QMetaObject::invokeMethod(this, [self, key, f, part, partHashes, blocks] {
+            if (self) self->onAichComputed(key, f, part, partHashes, blocks);
+        }, Qt::QueuedConnection);
+    }));
+}
+
+void UploadManager::onAichComputed(const QByteArray &key, const mx::SharedFile &f, quint16 part, const QList<QByteArray> &partHashes,
+                                   const QList<QByteArray> &blocks)
+{
+    const QList<QPair<QPointer<PeerConnection>, quint32>> waiting = m_aichWaiting.take(key);
+    for (const auto &w : waiting)
+        if (m_aichIpJob.value(w.second) == key) m_aichIpJob.remove(w.second);
+    const QByteArray &hash = f.hashes.ed2k;
+    QString why;
+    QByteArray payload;
+    mx::SharedFile now;
+    mx::LibraryAccess *lib = m_core->ctx().library;
+    if (blocks.isEmpty()) {
+        why = QStringLiteral("the part could not be read, or the file changed");
+    } else if (!lookupFile(hash, &now) || now.size != f.size || now.hashes.aich != f.hashes.aich || m_core->isPartialFile(hash)) {
+        why = QStringLiteral("not shared as it was any more");
+    } else if (!lib || lib->heldForDownload(now.path)) {
+        why = QStringLiteral("held by a download");
+    } else {
+        QByteArray computed;
+        const QList<mx::hash::AichHasher::RecoveryHash> data =
+            mx::hash::AichHasher::partRecoveryData(f.size, part, partHashes, blocks, &computed);
+        const bool large = f.size > OLD_MAX_FILE_SIZE;
+        bool fits = !data.isEmpty();
+        for (const auto &h : data) fits = fits && (large || h.ident <= 0xFFFF);
+        if (!fits || computed != f.hashes.aich) {
+            why = QStringLiteral("its blocks do not lead to the AICH root it was hashed with");
+        } else {
+            Writer w;
+            w.hash16(hash).u16(part).bytes(f.hashes.aich);
+            if (large) w.u16(0);   // no 16-bit identifiers
+            w.u16(quint16(data.size()));
+            for (const auto &h : data) {
+                if (large) w.u32(h.ident); else w.u16(quint16(h.ident));
+                w.bytes(h.hash);
+            }
+            if (!large) w.u16(0);   // no 32-bit identifiers
+            payload = w.take();
+        }
+    }
+    storeAichDone(key, AichDone{payload, why, m_clock.elapsed()});
+    for (const auto &w : waiting) {
+        if (!w.first || !w.first->isOpen()) continue;
+        if (payload.isEmpty()) refuseAich(w.first, hash, part, why);
+        else sendAich(w.first, hash, part, payload, false);
+    }
+}
+
+// [aich-615] r2 at most kAichKept: what is too old to be sent again goes first, then the oldest, one by one
+void UploadManager::storeAichDone(const QByteArray &key, const AichDone &done)
+{
+    m_aichDone.remove(key);
+    for (auto it = m_aichDone.begin(); m_aichDone.size() >= kAichKept && it != m_aichDone.end();)
+        if (done.atMs - it->atMs >= kAichKeepMs) it = m_aichDone.erase(it); else ++it;
+    while (m_aichDone.size() >= kAichKept) {
+        auto oldest = m_aichDone.begin();
+        for (auto it = m_aichDone.begin(); it != m_aichDone.end(); ++it)
+            if (it->atMs < oldest->atMs) oldest = it;
+        m_aichDone.erase(oldest);
+    }
+    m_aichDone.insert(key, done);
 }
 
 void UploadManager::handleUdpReask(quint32 ip, quint16 port, const QByteArray &payload, bool obfuscated)

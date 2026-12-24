@@ -1050,6 +1050,9 @@ Uploads::Uploads(Node *n, ShareIndex *s, const PluginContext &ctx, QObject *pare
 {
     connect(&m_timer, &QTimer::timeout, this, &Uploads::tick);
     m_timer.start(1000);
+    m_retry.setSingleShot(true);
+    m_retry.setTimerType(Qt::PreciseTimer);
+    connect(&m_retry, &QTimer::timeout, this, &Uploads::retry);
     if (ctx.uploadSlots) connect(ctx.uploadSlots, &UploadSlots::slotsFreed, this, &Uploads::promote);
     if (s) connect(s, &ShareIndex::changed, this, &Uploads::sharesChanged);   // [net-611]
 }
@@ -1423,11 +1426,12 @@ void Uploads::pump(const QByteArray &peer)
         const qint64 n = qMin<qint64>(32 * 1024, u->block.size() - u->at);
         RateLimiter *l = m_ctx.limiter;
         const bool free = l && u->c && l->exempt(u->c->remote().address());
+        // [rev-timers-615] while the limit holds it back, only its one retry asks the limiter: a pump from outside (the
+        // stream took the last bytes, a message came) asked again at once, got the few bytes of the microseconds since,
+        // and wrote them as a packet of their own (tens of thousands a second, the wire many times the limit)
+        if (l && !free && u->throttled) return;
         const qint64 may = !l || free ? n : l->acquireFor(RateLimiter::Up, Net::Ed3k, n);
-        if (may <= 0) {
-            QTimer::singleShot(50, this, [this, peer] { pump(peer); });
-            return;
-        }
+        if (may <= 0) return throttle(u);
         if (l && free) l->accountExempt(RateLimiter::Up, Net::Ed3k, may, may);
         else if (l) l->accountTraffic(RateLimiter::Up, Net::Ed3k, may, may);
         emit fileBytes(may);
@@ -1441,7 +1445,34 @@ void Uploads::pump(const QByteArray &peer)
             u->x->holdFrames(false);                           // what waited goes out now, before the next Block
             if (!u->x || !u->x->stream()) return;
         }
+        if (l && !free && may < n) return throttle(u);         // [rev-timers-615] less than asked: the rest at the retry
     }
+}
+
+// [timers-615] One retry for all the uploads the limit holds back, precise (one timer, whatever their number), after the
+// time 256 KiB take at the limit, 2 to 50 ms (twice what a stream holds: a fixed 50 ms let a stream run dry at a high
+// limit). They are pumped in turns, the first a different one each time: with a timer each, at the same period, the one
+// whose timer came just before the others' took every token each time (four uploads at 64 KiB/s: 55, 7, 3, 0 KiB/s)
+void Uploads::throttle(Up *u)
+{
+    u->throttled = true;
+    if (m_retry.isActive()) return;
+    const int bps = m_ctx.limiter ? m_ctx.limiter->limitBps(RateLimiter::Up) : 0;
+    m_retry.start(bps > 0 ? int(qBound(qint64(2), qint64(256 * 1024) * 1000 / bps, qint64(50))) : 50);
+}
+
+void Uploads::retry()
+{
+    QList<QByteArray> held;
+    for (auto it = m_ups.begin(); it != m_ups.end(); ++it) {
+        if (!it->throttled) continue;
+        it->throttled = false;
+        held << it.key();
+    }
+    if (held.isEmpty()) return;
+    std::sort(held.begin(), held.end());
+    const qsizetype first = qsizetype(m_turn++ % quint64(held.size()));
+    for (qsizetype i = 0; i < held.size(); ++i) pump(held[(first + i) % held.size()]);   // each one looks itself up
 }
 
 void Uploads::promote()

@@ -273,6 +273,10 @@ bool QuicStream::pump()
 QuicConn::QuicConn(QuicEndpoint *e, SSL *s, bool client) : QObject(e), m_ep(e), m_ssl(s), m_client(client)
 {
     m_timer.setSingleShot(true);
+    // [timers-615] coarse, as a QTimer is by default, said here: armed with OpenSSL's next deadline after every pump,
+    // one per connection. Measured over the ed3k transfer tests: about 3 % of the deadlines are 20 ms or less, a third
+    // are the 25 ms ACK delay; a floor of 21 ms changed no transfer time there, but no test loses packets
+    m_timer.setTimerType(Qt::CoarseTimer);
     m_giveUp.setSingleShot(true);
     connect(&m_timer, &QTimer::timeout, this, &QuicConn::pump);
     connect(&m_giveUp, &QTimer::timeout, this, [this] { if (!m_ready) done(-1, false); });

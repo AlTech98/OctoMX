@@ -18,6 +18,8 @@
 #include <QtCore/QThreadPool>
 #include <QtCore/QTimer>
 
+#include <atomic>
+
 namespace mx::ed2k {
 
 class Ed2kCore;
@@ -55,6 +57,17 @@ public:
     // is then not offered a slot again (45 s and 90 s)
     static void setNoRequestTimesForTests(qint64 idleMs, qint64 holdMs);
     int packedBlocks() const { return m_packedBlocks; }   // blocks sent zlib-compressed
+    // [aich-615] the limits of OP_AICHREQUEST, all by the client's IP address (never its user hash, which it chooses):
+    // computations at once (all clients), one at a time per address; kAichPerIp part computations per address in
+    // kAichPerIpWindowMs and kAichPerMinute in any minute for all (each reads one 9.28 MB part: at most about 56 MB a
+    // minute in all, 28 MB per address in 10 minutes); beyond them "not available" at once, nothing read. An answer and
+    // a refusal are kept (asked again meanwhile: the same again, nothing read), at most kAichKept of them, the oldest
+    // dropped first
+    static constexpr int kAichJobs = 2, kAichKept = 64, kAichPerIp = 3, kAichPerMinute = 6;
+    static constexpr qint64 kAichPerIpWindowMs = 10LL * 60 * 1000;
+    static constexpr qint64 kAichKeepMs = 10LL * 60 * 1000, kAichRefusalKeepMs = 60LL * 1000;
+    // [aich-615] r2 tests: other numbers for kAichPerIp and kAichPerMinute (one address on loopback asks for many parts)
+    static void setAichLimitsForTests(int perIp, int perMinute);
     int plainBlocks() const { return m_plainBlocks; }
 
 private:
@@ -125,6 +138,16 @@ private:
     // [share-ed2k] B4 the part hashes of a shared file the library has none for, computed from the file
     void computeHashset(const mx::SharedFile &f);
     void onHashsetComputed(const QByteArray &hash, const QList<QByteArray> &parts);
+    // [aich-615] OP_AICHREQUEST: the recovery data of one part of a complete shared file (eMule's OP_AICHANSWER), its
+    // block hashes read from the disk on m_aichPool; a refusal is eMule's "not available" (OP_AICHANSWER, the file hash)
+    void answerAichRequest(PeerConnection *pc, const Packet &p);
+    void refuseAich(PeerConnection *pc, const QByteArray &hash, int part, const QString &why);
+    void sendAich(PeerConnection *pc, const QByteArray &hash, int part, const QByteArray &payload, bool kept);
+    void computeAich(const mx::SharedFile &f, quint16 part, const QList<QByteArray> &partHashes, const QByteArray &key);
+    struct AichDone { QByteArray payload; QString why; qint64 atMs = 0; };   // payload empty: refused for `why`
+    void storeAichDone(const QByteArray &key, const AichDone &done);
+    void onAichComputed(const QByteArray &key, const mx::SharedFile &f, quint16 part, const QList<QByteArray> &partHashes,
+                        const QList<QByteArray> &blocks);
     void process();
     bool slotFree();          // [net-3] the shared pool, or eD2k's own slot count
     void reportWaiting();     // [net-3] how many queued clients could start now (the pool's fairness)
@@ -160,6 +183,16 @@ private:
     QHash<QByteArray, QList<QByteArray>> m_computedParts;
     QHash<QByteArray, QList<QPointer<PeerConnection>>> m_hashsetWaiting;
     QHash<QByteArray, qint64> m_hashsetFailedMs;
+    // [aich-615] OP_AICHREQUEST, by file hash + part (2 bytes): the clients waiting for a computation (its connection
+    // and IP address), the job each address waits for (one at a time), what was answered or refused a moment ago,
+    // when computations started (per address and for all)
+    QHash<QByteArray, QList<QPair<QPointer<PeerConnection>, quint32>>> m_aichWaiting;
+    QHash<quint32, QByteArray> m_aichIpJob;
+    QHash<QByteArray, AichDone> m_aichDone;
+    QHash<quint32, QList<qint64>> m_aichIpStarts;
+    QList<qint64> m_aichStarts;
+    std::atomic<bool> m_aichStop{false};   // [aich-615] r2 set when the manager goes: a reading job stops within 1 MiB
+    QThreadPool m_aichPool;           // never the upload's pool: a running upload's reads do not wait behind it
 };
 
 } // namespace mx::ed2k

@@ -4,7 +4,7 @@ find_package(ZLIB REQUIRED)
 
 add_library(ed2k_test_support STATIC test_support.h test_support.cpp)
 target_include_directories(ed2k_test_support PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(ed2k_test_support PUBLIC mxapi Qt6::Core)
+target_link_libraries(ed2k_test_support PUBLIC mxapi mxhash Qt6::Core)   # [aich-615] mxhash: AICH of test files
 
 add_executable(tst_ed2k tst_ed2k.cpp)
 target_link_libraries(tst_ed2k PRIVATE mxnet_ed2k ed2k_test_support Qt6::Test Qt6::Network ZLIB::ZLIB)

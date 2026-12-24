@@ -24,6 +24,7 @@ public:
     bool findByHash(const FileHashes &h, SharedFile *out) const override { return m_lib->findByHashFor(h, out, m_deny); }
     QByteArray read(const FileHashes &h, qint64 offset, qint64 length) override { return m_lib->readFor(h, offset, length, m_deny); }
     QList<QByteArray> ed2kPartHashes(const FileHashes &h) const override { return m_lib->ed2kPartHashesFor(h, m_deny); }
+    QList<QByteArray> aichPartHashes(const FileHashes &h) const override { return m_lib->aichPartHashesFor(h, m_deny); }   // [aich-615]
     bool partialRanges(const FileHashes &h, QList<QPair<qint64, qint64>> *have) const override
     {
         return m_lib->partialRangesFor(h, have, m_deny);

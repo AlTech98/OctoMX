@@ -3,6 +3,7 @@
 // the process connects or sends to.
 #include "bt_test_util.h"
 #include "fake_sam.h"
+#include "live_router.h"
 #include "net_record.h"
 
 #include "bt_plugin_impl.h"
@@ -79,6 +80,15 @@ bool announcedStopped(const FakeSam &sam)
     return false;
 }
 
+// [i2p-615] the tracker got this destination (the "ip" of an announce), and how many announces carried it
+int announcesAs(const FakeSam &sam, const QByteArray &dest)
+{
+    int n = 0;
+    for (const QUrl &u : sam.announces())
+        n += QUrlQuery(u).queryItemValue(QStringLiteral("ip"), QUrl::FullyDecoded) == QString::fromLatin1(dest + ".i2p");
+    return n;
+}
+
 struct I2pNode : Node {
     std::unique_ptr<mx::I2p> i2p;
     I2pNode(const QString &profile, const QString &sam) : Node(profile)
@@ -95,6 +105,22 @@ struct I2pNode : Node {
         create(i2p.get());
         static_cast<mx::bt::BtPlugin *>(plugin.get())->setI2pSwitchDelay(0, 0);   // [i2p-1] the switch is tested in tst_i2p_privacy
         plugin->start();
+    }
+};
+// [rev-i2p-615 r2] a seed only over I2P on a bridge set up by a test: the node, its torrent added, its session there
+struct RevSeed {
+    I2pNode node;
+    QString id;
+    RevSeed(FakeSam &sam, const QString &dir, int seed) : node(dir + QStringLiteral("/a"), sam.address())
+    {
+        const QString file = dir + QStringLiteral("/seed/Sample Show - Episode %1.bin").arg(seed);
+        makeFile(file, 100000, seed);
+        const QByteArray torrent = makeTorrent(file, 32768);
+        id = infoHashOf(torrent);
+        QString err;
+        node.i2p->setTunnelDelay(10);
+        node.up({sam.tracker()});
+        node.be->addTorrentI2p(QString(), torrent, dir + QStringLiteral("/seed"), false, {}, mx::I2pMode::Only, &err);
     }
 };
 } // namespace
@@ -136,6 +162,349 @@ private slots:
                      && now.value("outbound.quantity") == "1",
                  sam.creates().last().constData());
         QTRY_COMPARE_WITH_TIMEOUT(sam.sessionCount(), 1, 10000);   // the old session is closed
+    }
+
+    // [i2p-615] issue 68: a seed only over I2P whose SAM session opens again while it runs (here other tunnels; the same
+    // after a reconnect of libtorrent or a router started again) is reached again. libtorrent 2.1.3 kept the acceptor of
+    // the old session, which ended with an error, and never made one for the new session: no peer could connect to the
+    // seed until the program was started again. And its trackers had only its old destination until their next interval
+    void seedReachableAfterSamSessionOpensAgain()
+    {
+        FakeSam sam;
+        sam.setInterval(3600);   // nobody learns of anybody again from the tracker during the test
+        const QString dir = freshDir(QStringLiteral("i2p-reopen"));
+        const QString file = dir + QStringLiteral("/seed/Sample Show - Episode 04.bin");
+        makeFile(file, 600000, 68);
+        const QByteArray torrent = makeTorrent(file, 32768);
+        const QString id = infoHashOf(torrent);
+        QString err;
+        I2pNode seed(dir + QStringLiteral("/a"), sam.address()), get(dir + QStringLiteral("/b"), sam.address());
+        seed.i2p->setTunnelDelay(10);
+        seed.up({sam.tracker()});
+        QVERIFY(!seed.be->addTorrentI2p(QString(), torrent, dir + QStringLiteral("/seed"), false, {}, mx::I2pMode::Only, &err).isEmpty());
+        QTRY_VERIFY_WITH_TIMEOUT(seed.snap(id).finished && !sam.announces().isEmpty(), 30000);
+        QTRY_COMPARE_WITH_TIMEOUT(sam.sessions().size(), 1, 10000);
+        const QByteArray first = sam.sessions().first();
+        QTRY_COMPARE_WITH_TIMEOUT(sam.accepting(first), 1, 10000);
+        const auto announcedAs = [&sam](const QByteArray &dest) {
+            for (const QUrl &u : sam.announces())
+                if (QUrlQuery(u).queryItemValue(QStringLiteral("ip"), QUrl::FullyDecoded) == QString::fromLatin1(dest + ".i2p")) return true;
+            return false;
+        };
+        QVERIFY(announcedAs(sam.destinationOf(first)));
+
+        seed.settings.setValue(QString(mx::keys::i2p::InboundQuantity), 4);   // the SAM session opens again
+        QTRY_VERIFY_WITH_TIMEOUT(sam.sessions().size() == 1 && sam.sessions().first() != first, 30000);
+        const QByteArray second = sam.sessions().first();
+        QTRY_COMPARE_WITH_TIMEOUT(sam.accepting(second), 1, 10000);       // it accepts on the new session
+        QTRY_VERIFY_WITH_TIMEOUT(announcedAs(sam.destinationOf(second)), 20000);   // the tracker has the new destination
+
+        // a peer that comes now: it learns the new destination from the tracker and connects to the seed (the seed
+        // does not learn of it before an hour, it cannot be the one that connects)
+        get.up({sam.tracker()});
+        QCOMPARE(get.be->addTorrentI2p(QString(), torrent, dir + QStringLiteral("/got"), false, {}, mx::I2pMode::Only, &err), id);
+        QTRY_VERIFY_WITH_TIMEOUT(get.snap(id).finished, 60000);
+        QCOMPARE(sha1File(dir + QStringLiteral("/got/Sample Show - Episode 04.bin")), sha1File(file));
+        QTRY_COMPARE_WITH_TIMEOUT(sam.accepting(second), 1, 10000);       // and it waits for the next one
+    }
+
+    // [rev-i2p-615] review B(1): the acceptor of the replaced SAM session ends only after the new session is open (its
+    // error comes late). The new session then gets exactly one acceptor, it is not ended by the late completion of the
+    // old one, and a peer reaches the seed through it
+    void revOldAcceptorEndsAfterNewSession()
+    {
+        FakeSam sam;
+        sam.setInterval(3600);
+        sam.setLateAcceptorEnd(3000);
+        const QString dir = freshDir(QStringLiteral("i2p-rev-late"));
+        const QString file = dir + QStringLiteral("/seed/Sample Show - Episode 05.bin");
+        makeFile(file, 300000, 69);
+        const QByteArray torrent = makeTorrent(file, 32768);
+        const QString id = infoHashOf(torrent);
+        QString err;
+        I2pNode seed(dir + QStringLiteral("/a"), sam.address()), get(dir + QStringLiteral("/b"), sam.address());
+        seed.i2p->setTunnelDelay(10);
+        seed.up({sam.tracker()});
+        QVERIFY(!seed.be->addTorrentI2p(QString(), torrent, dir + QStringLiteral("/seed"), false, {}, mx::I2pMode::Only, &err).isEmpty());
+        QTRY_VERIFY_WITH_TIMEOUT(seed.snap(id).finished && !sam.announces().isEmpty(), 30000);
+        QTRY_COMPARE_WITH_TIMEOUT(sam.sessions().size(), 1, 10000);
+        const QByteArray first = sam.sessions().first();
+        QTRY_COMPARE_WITH_TIMEOUT(sam.accepting(first), 1, 10000);
+        const int linesBefore = sam.acceptLines();
+        seed.settings.setValue(QString(mx::keys::i2p::InboundQuantity), 4);
+        QTRY_VERIFY_WITH_TIMEOUT(sam.sessions().size() == 1 && sam.sessions().first() != first, 30000);
+        const QByteArray second = sam.sessions().first();
+        QElapsedTimer since;
+        since.start();
+        // while the old acceptor has not ended, nothing accepts on the new session (the order this row is about)
+        QTest::qWait(1000);
+        const int earlyAccepting = sam.accepting(second), earlyLines = sam.acceptLines() - linesBefore;
+        qInfo("new session: accepting %d, new STREAM ACCEPT lines %d, 1 s after it opened (old acceptor ends at 3 s)", earlyAccepting, earlyLines);
+        QTRY_COMPARE_WITH_TIMEOUT(sam.accepting(second), 1, 10000);
+        qInfo("an acceptor on the new session %lld ms after it opened", qint64(since.elapsed()));
+        for (int i = 0; i < 5; ++i) {   // exactly one, and it stays
+            QTest::qWait(1000);
+            QCOMPARE(sam.accepting(second), 1);
+        }
+        const int lines = sam.acceptLines() - linesBefore;
+        qInfo("STREAM ACCEPT lines since the change: %d", lines);
+        QVERIFY2(lines <= 2, qPrintable(QString::number(lines)));
+        get.up({sam.tracker()});
+        QCOMPARE(get.be->addTorrentI2p(QString(), torrent, dir + QStringLiteral("/got"), false, {}, mx::I2pMode::Only, &err), id);
+        QTRY_VERIFY_WITH_TIMEOUT(get.snap(id).finished, 60000);
+        QTRY_COMPARE_WITH_TIMEOUT(sam.accepting(second), 1, 10000);
+    }
+
+    // [rev-i2p-615] review B(2): a bridge that opens the session but refuses every STREAM ACCEPT. How many acceptors
+    // libtorrent makes in 10 s (no tight loop), and how many lines the user's log gets for it
+    void revAcceptFailsEveryTime()
+    {
+        FakeSam sam;
+        sam.setRefuseAccept(true);
+        const QString dir = freshDir(QStringLiteral("i2p-rev-refuse"));
+        const QString file = dir + QStringLiteral("/seed/Sample Show - Episode 06.bin");
+        makeFile(file, 100000, 70);
+        const QByteArray torrent = makeTorrent(file, 32768);
+        const QString id = infoHashOf(torrent);
+        QString err;
+        I2pNode seed(dir + QStringLiteral("/a"), sam.address());
+        seed.i2p->setTunnelDelay(10);
+        seed.up({sam.tracker()});
+        QSignalSpy log(seed.plugin.get(), &mx::NetworkPlugin::logMessage);
+        QVERIFY(!seed.be->addTorrentI2p(QString(), torrent, dir + QStringLiteral("/seed"), false, {}, mx::I2pMode::Only, &err).isEmpty());
+        QTRY_VERIFY_WITH_TIMEOUT(sam.acceptLines() >= 1, 30000);
+        QTest::qWait(2000);
+        const int lines0 = sam.acceptLines();
+        const qsizetype log0 = log.size();
+        QTest::qWait(10000);
+        const int made = sam.acceptLines() - lines0;
+        int i2pFailLines = 0;
+        for (qsizetype i = log0; i < log.size(); ++i)
+            i2pFailLines += log.at(i).at(0).toString().contains(QLatin1String("i2p")) && log.at(i).at(0).toString().contains(QLatin1String("failed"));
+        qInfo("STREAM ACCEPT in 10 s: %d; log lines about it: %d; SAM sessions: %d", made, i2pFailLines, sam.sessionCount());
+        QVERIFY2(made <= 12, qPrintable(QString::number(made)));   // at most one a second
+        // [i2p-615] round 2: the delay doubles (1, 2, 4, 8 s ... up to 60 s), and the user's log is told once
+        QVERIFY2(made <= 3, qPrintable(QString::number(made)));
+        int allFailLines = 0;
+        for (qsizetype i = 0; i < log.size(); ++i)
+            allFailLines += log.at(i).at(0).toString().contains(QLatin1String("i2p")) && log.at(i).at(0).toString().contains(QLatin1String("failed"));
+        QCOMPARE(allFailLines, 1);
+    }
+
+    // [i2p-615] round 2: a torrent "also over I2P" (on the open session, without libtorrent's i2p_torrent flag) whose
+    // SAM session opens again: its .i2p trackers get the new destination at once, not at their next interval
+    void alsoOverI2pTrackerToldNewDestination()
+    {
+        FakeSam sam;
+        sam.setInterval(3600);
+        const QString dir = freshDir(QStringLiteral("i2p-also-reopen"));
+        const QString file = dir + QStringLiteral("/seed/Sample Show - Episode 08.bin");
+        makeFile(file, 200000, 72);
+        const QByteArray torrent = makeTorrent(file, 32768);
+        const QString id = infoHashOf(torrent);
+        QString err;
+        I2pNode seed(dir + QStringLiteral("/a"), sam.address());
+        seed.i2p->setTunnelDelay(10);
+        seed.up({sam.tracker()});
+        QCOMPARE(seed.be->addTorrentI2p(QString(), torrent, dir + QStringLiteral("/seed"), false, {}, mx::I2pMode::Also, &err), id);
+        QCOMPARE(seed.be->torrentI2pMode(id), mx::I2pMode::Also);
+        // the announce over I2P names the destination of one of the node's SAM sessions (the open side's)
+        QByteArray told;
+        QTRY_VERIFY_WITH_TIMEOUT(([&] {
+            for (const QByteArray &s : sam.sessions())
+                if (announcesAs(sam, sam.destinationOf(s)) > 0) { told = s; return true; }
+            return false;
+        }()), 30000);
+        const QList<QByteArray> before = sam.sessions();
+        seed.settings.setValue(QString(mx::keys::i2p::InboundQuantity), 4);   // its SAM sessions open again
+        QTRY_VERIFY_WITH_TIMEOUT(!sam.sessions().contains(told) && sam.sessions().size() == before.size(), 30000);
+        QElapsedTimer t;
+        t.start();
+        QTRY_VERIFY_WITH_TIMEOUT(([&] {
+            for (const QByteArray &s : sam.sessions())
+                if (!before.contains(s) && announcesAs(sam, sam.destinationOf(s)) > 0) return true;
+            return false;
+        }()), 20000);
+        qInfo("the .i2p tracker of the torrent also over I2P got the new destination %lld ms after the sessions opened", qint64(t.elapsed()));
+    }
+
+    // [i2p-615] round 2: the announce after a new SAM session has a floor: one at the start (the start announce, not
+    // two), one at once after the first reopen, and after a second reopen within five minutes none before the five
+    // minutes are over (a SAM connection that keeps dropping must not hit the trackers each time). MX_I2P_SLOW=1 also
+    // waits for the announce the floor kept back (about five minutes)
+    void reannounceFloor()
+    {
+        FakeSam sam;
+        sam.setInterval(3600);
+        const QString dir = freshDir(QStringLiteral("i2p-floor"));
+        const QString file = dir + QStringLiteral("/seed/Sample Show - Episode 09.bin");
+        makeFile(file, 100000, 73);
+        const QByteArray torrent = makeTorrent(file, 32768);
+        QString err;
+        I2pNode seed(dir + QStringLiteral("/a"), sam.address());
+        seed.i2p->setTunnelDelay(10);
+        seed.up({sam.tracker()});
+        QVERIFY(!seed.be->addTorrentI2p(QString(), torrent, dir + QStringLiteral("/seed"), false, {}, mx::I2pMode::Only, &err).isEmpty());
+        QTRY_VERIFY_WITH_TIMEOUT(!sam.announces().isEmpty(), 30000);
+        QTest::qWait(8000);
+        QCOMPARE(sam.announces().size(), 1);   // the start: one announce
+        QTRY_COMPARE_WITH_TIMEOUT(sam.sessions().size(), 1, 10000);
+        const QByteArray first = sam.sessions().first();
+
+        seed.settings.setValue(QString(mx::keys::i2p::InboundQuantity), 4);
+        QTRY_VERIFY_WITH_TIMEOUT(sam.sessions().size() == 1 && sam.sessions().first() != first, 30000);
+        const QByteArray second = sam.sessions().first();
+        QElapsedTimer sinceFirstReopen;
+        sinceFirstReopen.start();
+        QTRY_COMPARE_WITH_TIMEOUT(announcesAs(sam, sam.destinationOf(second)), 1, 20000);   // at once
+        const qsizetype afterFirst = sam.announces().size();
+
+        seed.settings.setValue(QString(mx::keys::i2p::InboundQuantity), 5);
+        QTRY_VERIFY_WITH_TIMEOUT(sam.sessions().size() == 1 && sam.sessions().first() != second, 30000);
+        const QByteArray third = sam.sessions().first();
+        QTRY_COMPARE_WITH_TIMEOUT(sam.accepting(third), 1, 10000);
+        QTest::qWait(15000);
+        QCOMPARE(announcesAs(sam, sam.destinationOf(third)), 0);   // the floor
+        QCOMPARE(sam.announces().size(), afterFirst);
+        if (qEnvironmentVariableIntValue("MX_I2P_SLOW") != 1)
+            return;
+        QTRY_COMPARE_WITH_TIMEOUT(announcesAs(sam, sam.destinationOf(third)), 1, 360000);
+        qInfo("the destination of the second reopen was announced %lld s after the first reopen", qint64(sinceFirstReopen.elapsed() / 1000));
+        QVERIFY(sinceFirstReopen.elapsed() >= 290000);
+    }
+
+    // [rev-i2p-615] review B(2)/C: the bridge drops every connection (a router started again on the same port, which
+    // OctoMX did not see). libtorrent does not read its SAM control socket: how long until it opens a session again, how
+    // many acceptors it makes for the session that is gone (STREAM ACCEPT answered INVALID_ID) until then. Informative:
+    // prints, and checks only that a session is there again within 75 s (the tracker interval here is 60 s)
+    // [rev-i2p-615 r2] the acceptor backoff grew (a bridge that refused five STREAM ACCEPT in a row), then the bridge is
+    // well and the SAM session opens again cleanly (other tunnels): how long the new session has no acceptor
+    void revBackoffAfterCleanReopen()
+    {
+        FakeSam sam;
+        sam.setInterval(3600);
+        sam.setRefuseAccept(true);
+        RevSeed s(sam, freshDir(QStringLiteral("i2p-rev2-backoff")), 81);
+        // just after the fifth refusal: libtorrent waits 16 s for the sixth
+        QTRY_VERIFY_WITH_TIMEOUT(sam.acceptLines() >= 5, 60000);
+        const int refused = sam.acceptLines();
+        sam.setRefuseAccept(false);
+        const QByteArray first = sam.sessions().value(0);
+        s.node.settings.setValue(QString(mx::keys::i2p::InboundQuantity), 4);
+        QTRY_VERIFY_WITH_TIMEOUT(sam.sessions().size() == 1 && sam.sessions().first() != first, 30000);
+        QElapsedTimer t;
+        t.start();
+        QTRY_COMPARE_WITH_TIMEOUT(sam.accepting(sam.sessions().first()), 1, 70000);
+        qInfo("refused STREAM ACCEPT: %d; after the clean reopen an acceptor after %lld ms", refused, qint64(t.elapsed()));
+    }
+
+    // [rev-i2p-615 r2] a bridge that gives every other acceptor a "peer" that is gone at once and refuses the ones
+    // between: does the reset to 1 s on an incoming peer keep a fast loop?
+    void revGhostPeerThenRefuse()
+    {
+        FakeSam sam;
+        sam.setInterval(3600);
+        sam.setGhostThenRefuse(true);
+        RevSeed s(sam, freshDir(QStringLiteral("i2p-rev2-ghost")), 82);
+        QTRY_VERIFY_WITH_TIMEOUT(sam.acceptLines() >= 1, 30000);
+        QTest::qWait(3000);
+        const int a0 = sam.acceptLines();
+        QTest::qWait(20000);
+        const int made = sam.acceptLines() - a0;
+        qInfo("STREAM ACCEPT in 20 s (every other one a peer that is gone at once): %d", made);
+        QVERIFY2(made <= 45, qPrintable(QString::number(made)));
+    }
+
+    // [rev-i2p-615 r2] a bridge that answers INVALID_ID to every STREAM ACCEPT, also for a session it just made: how
+    // many SAM sessions libtorrent opens in 60 s (each one a new destination)
+    void revInvalidIdForEverySession()
+    {
+        FakeSam sam;
+        sam.setInterval(3600);
+        sam.setRefuseInvalidId(true);
+        RevSeed s(sam, freshDir(QStringLiteral("i2p-rev2-invalid")), 83);
+        QTRY_VERIFY_WITH_TIMEOUT(sam.acceptLines() >= 1, 30000);
+        const int c0 = int(sam.creates().size()), a0 = sam.acceptLines(), n0 = int(sam.announces().size());
+        QTest::qWait(60000);
+        const int sessions = int(sam.creates().size()) - c0, accepts = sam.acceptLines() - a0, announces = int(sam.announces().size()) - n0;
+        qInfo("in 60 s: SAM sessions %d, STREAM ACCEPT %d, announces %d", sessions, accepts, announces);
+        QVERIFY2(sessions <= 10, qPrintable(QString::number(sessions)));
+    }
+
+    // [rev-i2p-615 r2] the user's log was told "again and again", then the bridge loses the session and refuses every
+    // new one: no acceptor can be made, so no acceptor fails. "works again" must not be said while nothing listens
+    void revNoWorksAgainWithoutSession()
+    {
+        FakeSam sam;
+        sam.setInterval(3600);
+        sam.setRefuseAccept(true);
+        RevSeed s(sam, freshDir(QStringLiteral("i2p-rev2-works")), 84);
+        QSignalSpy log(s.node.plugin.get(), &mx::NetworkPlugin::logMessage);
+        auto said = [&log](const char *what) {
+            int n = 0;
+            for (const QList<QVariant> &l : std::as_const(log)) n += l.at(0).toString().contains(QLatin1String(what));
+            return n;
+        };
+        QTRY_VERIFY_WITH_TIMEOUT(said("again and again") == 1, 30000);
+        sam.setRefuseAccept(false);
+        sam.setRefuseInvalidId(true);
+        sam.setRefuseSession(true);
+        sam.dropAll();
+        QTest::qWait(170000);
+        qInfo("sessions refused: %d; \"works again\" said %d times, SAM sessions open %d", int(sam.creates().size()), said("works again"), sam.sessionCount());
+        QCOMPARE(said("works again"), 0);
+    }
+
+    // [rev-i2p-615 r2] a bridge that refuses every SESSION CREATE: how many libtorrent sends in 30 s (its reconnect
+    // backoff, 1 s doubling up to 5 minutes, is set back to 1 s by update_i2p_bridge(), which the reconnect calls).
+    // Informative: libtorrent 2.1.3 itself, not the patch
+    void revSessionRefusedRate()
+    {
+        FakeSam sam;
+        sam.setRefuseSession(true);
+        RevSeed s(sam, freshDir(QStringLiteral("i2p-rev2-session")), 85);
+        QTRY_VERIFY_WITH_TIMEOUT(!sam.creates().isEmpty(), 30000);
+        const int c0 = int(sam.creates().size());
+        QTest::qWait(30000);
+        const int again = int(sam.creates().size()) - c0;
+        qInfo("SESSION CREATE refused, sent again in 30 s: %d", again);
+        QVERIFY2(again <= 8, "the reconnect delay must grow (1, 2, 4, 8, 16 s: about 4 or 5 in 30 s)");
+    }
+
+    void revBridgeDropsEverything()
+    {
+        FakeSam sam;
+        sam.setInterval(60);
+        const QString dir = freshDir(QStringLiteral("i2p-rev-drop"));
+        const QString file = dir + QStringLiteral("/seed/Sample Show - Episode 07.bin");
+        makeFile(file, 100000, 71);
+        const QByteArray torrent = makeTorrent(file, 32768);
+        const QString id = infoHashOf(torrent);
+        QString err;
+        I2pNode seed(dir + QStringLiteral("/a"), sam.address());
+        seed.i2p->setTunnelDelay(10);
+        seed.up({sam.tracker()});
+        QVERIFY(!seed.be->addTorrentI2p(QString(), torrent, dir + QStringLiteral("/seed"), false, {}, mx::I2pMode::Only, &err).isEmpty());
+        QTRY_VERIFY_WITH_TIMEOUT(seed.snap(id).finished && !sam.announces().isEmpty(), 30000);
+        QTRY_COMPARE_WITH_TIMEOUT(sam.sessions().size(), 1, 10000);
+        const QByteArray first = sam.sessions().first();
+        QTRY_COMPARE_WITH_TIMEOUT(sam.accepting(first), 1, 10000);
+        const int lines0 = sam.acceptLines();
+        sam.dropAll();
+        QElapsedTimer t;
+        t.start();
+        qint64 back = -1;
+        while (t.elapsed() < 75000) {
+            QTest::qWait(500);
+            if (back < 0 && sam.sessionCount() == 1 && sam.sessions().first() != first) back = t.elapsed();
+            if (back >= 0 && sam.accepting(sam.sessions().first()) == 1) break;
+        }
+        qInfo("after the drop: a new SAM session after %lld ms; STREAM ACCEPT lines meanwhile %d", back, sam.acceptLines() - lines0);
+        // [i2p-615] round 2: the bridge answers the next STREAM ACCEPT with INVALID_ID, libtorrent then opens a new
+        // session (unpatched, and with the first patch: never, one STREAM ACCEPT a second meanwhile)
+        QVERIFY(back >= 0);
+        QTRY_COMPARE_WITH_TIMEOUT(sam.accepting(sam.sessions().first()), 1, 10000);
+        QVERIFY2(sam.acceptLines() - lines0 <= 6, qPrintable(QString::number(sam.acceptLines() - lines0)));
     }
 
     // [iss-12] review M3: names given before a torrent is added (a renamed download added again: Verify File,
@@ -448,6 +817,147 @@ private slots:
         qInfo("complete after %lld s, %lld bytes", t.elapsed() / 1000, get.snap(id).totalSize);
         QCOMPARE(sha1File(dir + QStringLiteral("/got/") + QFileInfo(file).fileName()), sha1File(file));
         QCOMPARE(netrecord::except({sam.section(QLatin1Char(':'), 1).toInt()}), QStringList());
+    }
+
+    // [i2p-615] by hand, over the real I2P (issue 68): two nodes, each with its own router (octomx-i2p, MX_I2P_ROUTER)
+    // in MX_I2P_LIVE2/ra and /rb (routers.su3 there), and a tap on each SAM bridge (sam-a.log, sam-b.log). A seeds
+    // MX_I2P_LIVE_FILE "Only over I2P" to MX_I2P_LIVE_TRACKERS (comma separated; default the first three of OctoMX's),
+    // B adds the .torrent file and downloads it. MX_I2P_LIVE_RESTART=1: A (its router too) is restarted when B has a
+    // quarter. MX_I2P_LIVE_REOPEN=1: A's SAM session opens again (other tunnels) before B comes. Prints the times;
+    // MX_I2P_LIVE_MIN limits the download (default 40 minutes). Logs of a run name others' destinations: keep them there
+    void liveTwoRouters()
+    {
+        const QString root = qEnvironmentVariable("MX_I2P_LIVE2"), file = qEnvironmentVariable("MX_I2P_LIVE_FILE");
+        if (root.isEmpty() || !QFileInfo(file).isFile() || qEnvironmentVariableIsEmpty("MX_I2P_ROUTER")) QSKIP("MX_I2P_LIVE2 is not set");
+        QStringList trackers = qEnvironmentVariable("MX_I2P_LIVE_TRACKERS").split(QLatin1Char(','), Qt::SkipEmptyParts);
+        if (trackers.isEmpty()) trackers = mx::findSetting(QString(mx::keys::i2p::Trackers))->defaultValue.toStringList().mid(0, 3);
+        const int limitMs = qMax(1, qEnvironmentVariableIntValue("MX_I2P_LIVE_MIN") ? qEnvironmentVariableIntValue("MX_I2P_LIVE_MIN") : 40) * 60000;
+        const bool restart = qEnvironmentVariableIntValue("MX_I2P_LIVE_RESTART") == 1;
+        QElapsedTimer t;
+        t.start();
+        auto say = [&t](const QString &s) { qInfo("T+%4llds %s", t.elapsed() / 1000, qPrintable(s)); };
+        i2plive::Router ra(root + QStringLiteral("/ra")), rb(root + QStringLiteral("/rb"));
+        QVERIFY(ra.start(1200000));
+        say(QStringLiteral("router A has tunnels: ") + ra.state());
+        QVERIFY(rb.start(1200000));
+        say(QStringLiteral("router B has tunnels: ") + rb.state());
+        auto tapA = std::make_unique<i2plive::Tap>(ra.sam(), root + QStringLiteral("/sam-a.log"), QStringLiteral("A"));
+        i2plive::Tap tapB(rb.sam(), root + QStringLiteral("/sam-b.log"), QStringLiteral("B"));
+        const QByteArray torrent = makeTorrent(file, 65536);
+        const QString id = infoHashOf(torrent);
+        QDir(root + QStringLiteral("/got")).removeRecursively();
+        QDir(root + QStringLiteral("/a")).removeRecursively();
+        QDir(root + QStringLiteral("/b")).removeRecursively();
+        auto seed = std::make_unique<I2pNode>(root + QStringLiteral("/a"), tapA->address());
+        I2pNode get(root + QStringLiteral("/b"), tapB.address());
+        QString err;
+        seed->up(trackers);
+        QVERIFY(QTest::qWaitFor([&] { return seed->i2p->ready(); }, 60000));
+        // MX_I2P_LIVE_ALSO=1: A seeds "also over I2P" (the test's nodes have no DHT, LSD or port mapping, and the list
+        // has only .i2p trackers: nothing goes to the open net)
+        const mx::I2pMode modeA = qEnvironmentVariableIntValue("MX_I2P_LIVE_ALSO") == 1 ? mx::I2pMode::Also : mx::I2pMode::Only;
+        QVERIFY2(seed->be->addTorrentI2p(QString(), torrent, QFileInfo(file).absolutePath(), false, {}, modeA, &err) == id, qPrintable(err));
+        say(modeA == mx::I2pMode::Also ? QStringLiteral("A seeds also over I2P") : QStringLiteral("A seeds"));
+        // the tracker list as the Edit Trackers dialog shows it: "W<seeds>/<peers>" working, "F" not working, "?" asking
+        auto trackerLine = [&](I2pNode &n) {
+            QSignalSpy spy(n.ev, &mx::TorrentEvents::torrentTrackers);
+            if (!n.be->requestTrackers(id) || !QTest::qWaitFor([&] { return !spy.isEmpty(); }, 10000)) return QStringLiteral("(no answer)");
+            QStringList out;
+            int working = 0;
+            for (const mx::Tracker &k : spy.last().at(1).value<mx::TorrentTrackers>().list) {
+                const QString m = k.message.isEmpty() ? QString() : QStringLiteral(" [%1]").arg(k.message);
+                if (k.state == mx::Tracker::Working) { ++working; out << QStringLiteral("W%1/%2%3").arg(k.seeds).arg(k.peers).arg(m); }
+                else if (k.state == mx::Tracker::Failed) out << QStringLiteral("F%1").arg(m);
+                else out << QStringLiteral("?%1").arg(m);
+            }
+            return QStringLiteral("%1 working: ").arg(working) + out.join(QStringLiteral(", "));
+        };
+        auto workingCount = [&](I2pNode &n) { return trackerLine(n).section(QLatin1Char(' '), 0, 0).toInt(); };
+        auto download = [&](const char *name, bool restartSeed) {
+            QElapsedTimer d;
+            d.start();
+            say(QStringLiteral("%1: B adds the .torrent file").arg(QLatin1String(name)));
+            if (get.be->addTorrentI2p(QString(), torrent, root + QStringLiteral("/got"), false, {}, mx::I2pMode::Only, &err) != id) return false;
+            qint64 peerAt = -1, byteAt = -1, restartedAt = -1, backAt = -1;
+            qint64 lastLog = -60000;
+            qint64 doneAtRestart = 0;
+            while (d.elapsed() < limitMs) {
+                QTest::qWait(1000);
+                const mx::TorrentSnapshot b = get.snap(id);
+                if (peerAt < 0 && b.seeds + b.peers > 0) { peerAt = d.elapsed(); say(QStringLiteral("B has a peer after %1 s").arg(peerAt / 1000)); }
+                if (byteAt < 0 && b.totalDone > 0) { byteAt = d.elapsed(); say(QStringLiteral("B has its first piece after %1 s").arg(byteAt / 1000)); }
+                if (restartedAt >= 0 && backAt < 0 && b.totalDone > doneAtRestart) {
+                    backAt = d.elapsed();
+                    say(QStringLiteral("B gets data again %1 s after A was restarted").arg((backAt - restartedAt) / 1000));
+                }
+                if (restartSeed && restartedAt < 0 && b.totalSize > 0 && b.totalDone * 4 >= b.totalSize) {
+                    say(QStringLiteral("A is restarted (with its router); B has %1 of %2 bytes").arg(b.totalDone).arg(b.totalSize));
+                    say(QStringLiteral("SAM of A before: ") + tapA->summary());
+                    seed->plugin->prepareStop(false);
+                    if (!QTest::qWaitFor([&] { return !seed->plugin->savePending(); }, 20000)) say(QStringLiteral("A did not save in 20 s"));
+                    seed->plugin->stop();
+                    const qint64 stoppedAt = d.elapsed();
+                    seed.reset();
+                    tapA.reset();
+                    ra.stop();
+                    QTest::qWait(5000);
+                    if (!ra.start(1200000)) return false;
+                    tapA = std::make_unique<i2plive::Tap>(ra.sam(), root + QStringLiteral("/sam-a.log"), QStringLiteral("A2"));
+                    seed = std::make_unique<I2pNode>(root + QStringLiteral("/a"), tapA->address());
+                    seed->up(trackers);
+                    restartedAt = d.elapsed();
+                    doneAtRestart = get.snap(id).totalDone;
+                    say(QStringLiteral("A is back after %1 s; its torrents: %2").arg((restartedAt - stoppedAt) / 1000).arg(seed->be->torrents().size()));
+                }
+                if (d.elapsed() - lastLog >= 30000) {
+                    lastLog = d.elapsed();
+                    const mx::TorrentSnapshot a = seed->snap(id);
+                    say(QStringLiteral("A: %1 seeds %2 peers %3 up %4 B/s sent %5; trackers %6").arg(a.statusText).arg(a.seeds).arg(a.peers)
+                            .arg(a.rateUpBps).arg(a.uploadedSession).arg(trackerLine(*seed)));
+                    say(QStringLiteral("B: %1 seeds %2 peers %3 down %4 B/s done %5/%6; trackers %7").arg(b.statusText).arg(b.seeds).arg(b.peers)
+                            .arg(b.rateDownBps).arg(b.totalDone).arg(b.totalSize).arg(trackerLine(get)));
+                }
+                if (b.finished && b.totalDone == b.totalSize && b.totalSize > 0) {
+                    say(QStringLiteral("%1: B is complete after %2 s").arg(QLatin1String(name)).arg(d.elapsed() / 1000));
+                    say(QStringLiteral("SAM of A: ") + tapA->summary());
+                    say(QStringLiteral("SAM of B: ") + tapB.summary());
+                    return sha1File(root + QStringLiteral("/got/") + QFileInfo(file).fileName()) == sha1File(file);
+                }
+            }
+            say(QStringLiteral("%1: B is NOT complete after %2 s").arg(QLatin1String(name)).arg(d.elapsed() / 1000));
+            say(QStringLiteral("SAM of A: ") + tapA->summary());
+            say(QStringLiteral("SAM of B: ") + tapB.summary());
+            return false;
+        };
+        // A's trackers first: the times until they work
+        get.up(trackers);
+        QVERIFY(QTest::qWaitFor([&] { return get.i2p->ready(); }, 60000));
+        bool firstWorking = false;
+        while (t.elapsed() < 600000) {
+            QTest::qWait(5000);
+            const int w = workingCount(*seed);
+            if (w > 0 && !firstWorking) { firstWorking = true; say(QStringLiteral("A: a tracker works: ") + trackerLine(*seed)); }
+            if (w == trackers.size()) break;
+        }
+        say(QStringLiteral("A's trackers: ") + trackerLine(*seed));
+        if (qEnvironmentVariableIntValue("MX_I2P_LIVE_REOPEN") == 1) {
+            // A's SAM session opens again while it runs (here: Settings, I2P, one inbound tunnel more; the same happens
+            // when the router is started again or libtorrent loses its SAM connection)
+            const int sessions = tapA->sessions(), accepts = tapA->accepts();
+            say(QStringLiteral("A's tunnels change; SAM sessions so far %1, accepts %2").arg(sessions).arg(accepts));
+            seed->settings.setValue(QString(mx::keys::i2p::InboundQuantity), 4);
+            if (!QTest::qWaitFor([&] { return tapA->sessions() > sessions; }, 600000)) say(QStringLiteral("no new SAM session in 10 minutes"));
+            QTest::qWait(10000);
+            say(QStringLiteral("A's new SAM session is open; accepts now %1 (a new one for the new session: %2)").arg(tapA->accepts())
+                    .arg(tapA->accepts() > accepts ? QStringLiteral("yes") : QStringLiteral("NO")));
+        }
+        const bool done = download(restart ? "restart run" : "run", restart);
+        say(QStringLiteral("final A: ") + trackerLine(*seed));
+        get.be->removeTorrent(id, false);
+        QTest::qWait(3000);   // the "stopped" announces
+        seed->be->removeTorrent(id, false);
+        QTest::qWait(3000);
+        QVERIFY(done);
     }
 
     // "also over I2P": both; changing the mode moves the torrent between the sessions, its data stays

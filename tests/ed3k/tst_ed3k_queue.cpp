@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // ed3k: waiting in an uploader's queue and choosing sources (Protocol.md 12.3 to 12.5), against uploaders
 // written here frame by frame, and against OctoMX's own uploader. Only generated data, on this computer.
+#include <ctime>
 #include <optional>
 
 #include <QtCore/QScopeGuard>
@@ -11,6 +12,9 @@
 #include "ed3k_fake_up.h"
 #include "ed3k_tree.h"
 #include "mxhash/blake3.h"
+#ifdef MX_REV_CORE_LIMITER
+#include "core/rate_limiter.h"   // [rev-timers-615] the real limiter
+#endif
 
 using namespace mx::ed3k::test;
 
@@ -113,6 +117,32 @@ struct SlowUp : RateLimiter {
     void account(Dir, Net, qint64) override {}
     void accountTraffic(Dir d, Net, qint64, qint64 bytes) override { sent += d == Up ? bytes : 0; }
     int limitBps(Dir d) const override { return d == Up ? 320 * 1024 : 0; }
+};
+
+// [timers-615] an upload limit as the core's: `rate` bytes a second, at most 100 ms of it saved; counts every ask.
+// closed: nothing goes through (it still fills up)
+struct Bucket : RateLimiter {
+    qint64 rate = 512 * 1024;
+    bool closed = false;
+    int asks = 0;
+    double tokens = 0;
+    QElapsedTimer clock;
+    qint64 lastNs = 0;
+    Bucket() { clock.start(); }
+    qint64 acquire(Dir d, qint64 bytes) override
+    {
+        if (d != Up) return bytes;
+        ++asks;
+        const qint64 now = clock.nsecsElapsed();
+        tokens = qMin(double(rate) / 10, tokens + double(rate) * double(now - lastNs) / 1e9);
+        lastNs = now;
+        if (closed) return 0;
+        const qint64 n = qBound<qint64>(0, qint64(tokens), bytes);
+        tokens -= double(n);
+        return n;
+    }
+    void account(Dir, Net, qint64) override {}
+    int limitBps(Dir d) const override { return d == Up ? int(rate) : 0; }
 };
 
 // A downloader spoken to frame by frame: its own node, one file stream, every frame it reads (Blocks whole)
@@ -220,6 +250,12 @@ struct RawDown {
         }
         return false;
     }
+    qint64 payload() const                             // [timers-615] file bytes of every Block so far
+    {
+        qint64 k = 0;
+        for (const In &i : in) k += i.type == int(Msg::Block) ? i.raw.size() : 0;
+        return k;
+    }
     int blocks(quint64 offset) const
     {
         int k = 0;
@@ -241,6 +277,157 @@ QByteArray share(User &a, int blocks)
     if (!QTest::qWaitFor([&] { return QFile::exists(a.dir.filePath("ed3k/trees/" + root.toHex())); }, 10000)) return {};
     return root;
 }
+
+// [rev-timers-615] review rows: N slot holders of one uploader under one upload limit. The bytes each one got in a
+// window after a second of warming up, and the asks of the limiter in it
+struct RevRun {
+    QList<qint64> got;
+    int asks = 0;
+    double secs = 0, cpu = 0;                                  // cpu: seconds of the whole process (both sides)
+    qint64 total() const { qint64 k = 0; for (qint64 g : got) k += g; return k; }
+};
+RevRun revRun(RateLimiter *lim, const std::function<int()> &asks, int peers, int windowMs)
+{
+    User a;
+    a.limiter = lim;
+    a.make();
+    const QByteArray root = share(a, 16);
+    if (root.isEmpty()) return {};
+    std::vector<std::unique_ptr<RawDown>> d;
+    for (int i = 0; i < peers; ++i) {
+        auto x = std::make_unique<RawDown>();
+        if (!x->connectTo(a.p->node())) return {};
+        x->open(root);
+        d.push_back(std::move(x));
+    }
+    for (auto &x : d)
+        if (!QTest::qWaitFor([&] { return x->lastRank() == 0; }, 10000)) return {};
+    QList<quint64> offs;
+    for (int i = 0; i < 16; ++i) offs << quint64(i) * quint64(kBlock);
+    for (auto &x : d) x->ask(offs);
+    QTest::qWait(1000);
+    QList<qint64> start;
+    for (auto &x : d) start << x->payload();
+    const int a0 = asks();
+    const std::clock_t c0 = std::clock();
+    QElapsedTimer t;
+    t.start();
+    QTest::qWait(windowMs);
+    RevRun r;
+    r.secs = double(t.elapsed()) / 1000;
+    r.cpu = double(std::clock() - c0) / CLOCKS_PER_SEC;
+    r.asks = asks() - a0;
+    for (int i = 0; i < peers; ++i) r.got << d[size_t(i)]->payload() - start[i];
+    return r;
+}
+void revPrint(const char *what, const RevRun &r, double limit)
+{
+    QStringList each;
+    qint64 lo = LLONG_MAX, hi = 0;
+    for (qint64 g : r.got) {
+        each << QString::number(double(g) / 1024 / r.secs, 'f', 0);
+        lo = qMin(lo, g);
+        hi = qMax(hi, g);
+    }
+    qInfo("%s: %d uploads, KiB/s each [%s], total %.0f KiB/s of %.0f, smallest/largest %.2f, limiter asks/s %.0f, cpu %.2f s/s", what,
+          int(r.got.size()), qPrintable(each.join(' ')), double(r.total()) / 1024 / r.secs, limit / 1024,
+          hi ? double(lo) / double(hi) : 0.0, double(r.asks) / r.secs, r.cpu / r.secs);
+}
+// fair (no upload under 60 % of another's), and the limiter asked a few times per upload and retry, not for every
+// few bytes (at most 500 asks a second per upload)
+bool revFair(const RevRun &r)
+{
+    qint64 lo = LLONG_MAX, hi = 0;
+    for (qint64 g : r.got) {
+        lo = qMin(lo, g);
+        hi = qMax(hi, g);
+    }
+    return hi > 0 && double(lo) >= 0.6 * double(hi);
+}
+bool revFewAsks(const RevRun &r) { return double(r.asks) / r.secs <= 500.0 * double(r.got.size()); }
+#ifdef MX_REV_CORE_LIMITER
+struct RevCore : mx::CoreRateLimiter {
+    int asks = 0;
+    RevCore() : mx::CoreRateLimiter(nullptr) { setLimitLan(true); }   // localhost is LAN: limited as well
+    qint64 acquireFor(Dir d, Net net, qint64 bytes) override
+    {
+        if (d == Up && net == Net::Ed3k) ++asks;
+        return mx::CoreRateLimiter::acquireFor(d, net, bytes);
+    }
+};
+#endif
+
+#ifdef MX_REV_CORE_LIMITER
+// [rev-timers-615 r2] N slot holders of one file of `blocks` blocks under the core's limiter, each kept at 16 blocks
+// asked (a new one for every one received), measured over `windowMs` after `warmMs`: each one's bytes, the asks, the
+// process's cpu, and every ed3k upload byte (wire) per file byte
+struct RevRun2 : RevRun { double wirePerFile = 0; };
+RevRun2 revRun2(RevCore &c, int peers, int blocks, int warmMs, int windowMs)
+{
+    User a;
+    a.limiter = &c;
+    a.make();
+    const QByteArray root = share(a, blocks);
+    if (root.isEmpty()) return {};
+    std::vector<std::unique_ptr<RawDown>> d;
+    for (int i = 0; i < peers; ++i) {
+        auto x = std::make_unique<RawDown>();
+        if (!x->connectTo(a.p->node())) return {};
+        x->open(root);
+        d.push_back(std::move(x));
+    }
+    for (auto &x : d)
+        if (!QTest::qWaitFor([&] { return x->lastRank() == 0; }, 10000)) return {};
+    std::vector<int> asked(size_t(peers), 0), got(size_t(peers), 0);
+    std::vector<qint64> done(size_t(peers), 0);                // bytes of the blocks received whole (let go of)
+    const auto bytesOf = [&](int i) { return done[size_t(i)] + d[size_t(i)]->payload(); };
+    const auto feed = [&] {
+        for (int i = 0; i < peers; ++i) {
+            RawDown &x = *d[size_t(i)];
+            for (qsizetype k = 0; k < x.in.size();) {
+                if (x.in[k].type == int(Msg::Block) && x.in[k].raw.size() == kBlock) {
+                    done[size_t(i)] += kBlock;
+                    ++got[size_t(i)];
+                    x.in.removeAt(k);
+                } else if (x.in[k].type != int(Msg::Block)) {
+                    if (x.in[k].type == int(Msg::Error)) {
+                        ErrorMsg e;
+                        if (e.parse(x.in[k].body)) qWarning("revRun2: peer %d was sent error %d", i, int(e.code));
+                    }
+                    x.in.removeAt(k);
+                } else {
+                    ++k;
+                }
+            }
+            QList<quint64> offs;
+            while (asked[size_t(i)] - got[size_t(i)] < 16 && asked[size_t(i)] < blocks) offs << quint64(asked[size_t(i)]++) * quint64(kBlock);
+            if (!offs.isEmpty()) x.ask(offs);
+        }
+    };
+    QTimer t0;
+    QObject::connect(&t0, &QTimer::timeout, &t0, feed);
+    feed();
+    t0.start(5);
+    QTest::qWait(warmMs);
+    QList<qint64> start;
+    for (int i = 0; i < peers; ++i) start << bytesOf(i);
+    const int a0 = c.asks;
+    const qint64 w0 = c.total(RateLimiter::Up, Net::Ed3k);
+    const std::clock_t c0 = std::clock();
+    QElapsedTimer t;
+    t.start();
+    QTest::qWait(windowMs);
+    RevRun2 r;
+    r.secs = double(t.elapsed()) / 1000;
+    r.cpu = double(std::clock() - c0) / CLOCKS_PER_SEC;
+    r.asks = c.asks - a0;
+    for (int i = 0; i < peers; ++i) r.got << bytesOf(i) - start[i];
+    r.wirePerFile = double(c.total(RateLimiter::Up, Net::Ed3k) - w0) / double(qMax<qint64>(1, r.total()));
+    t0.stop();
+    for (auto &x : d) x->in.clear();
+    return r;
+}
+#endif
 
 } // namespace
 
@@ -2950,6 +3137,275 @@ private slots:
         QVERIFY(up->queuedForTests(d.n->id()));
         QCOMPARE(up->markEndsForTests(d.n->id()), 0);  // fifth fix round: the mark's end dropped once acknowledged
         Node::s_nowShift = 0;
+    }
+
+    // [timers-615] while the upload limit holds an upload back, it waits on ONE retry, however often it is pumped from
+    // outside meanwhile (its stream drained, a message came): one timer, not one more per pump (a user's log, 6.13 on
+    // Windows: 134 timers within a minute, and Windows has few precise ones). When the limit lets bytes through again
+    // the upload goes on at once; an upload cancelled while its retry waits, or one whose uploader goes, leaves nothing
+    void throttledUploadOneRetry()
+    {
+        Bucket b;
+        b.closed = true;
+        User a;
+        a.limiter = &b;
+        a.make();
+        const QByteArray root = share(a, 4);
+        QVERIFY(!root.isEmpty());
+        Uploads *up = a.p->uploads();
+        QString id;
+        QObject::connect(up, &Uploads::changed, up, [&](const mx::TransferInfo &t) { id = t.id; });
+        RawDown d;
+        QVERIFY(d.connectTo(a.p->node()));
+        d.open(root);
+        QTRY_COMPARE_WITH_TIMEOUT(d.lastRank(), 0, 10000);
+        d.ask({0});
+        QTRY_VERIFY_WITH_TIMEOUT(up->retriesForTests() >= 1, 10000);  // the Block was read, the limit holds it
+        QTest::qWait(300);
+        const int before = up->retriesForTests();
+        for (int i = 0; i < 20; ++i) up->pumpForTests(d.n->id());
+        const int afterPumps = up->retriesForTests();
+        const int asks = b.asks;
+        QTest::qWait(500);
+        qInfo("retries pending: %d, after 20 pumps %d, 500 ms later %d; asks of the limiter in those 500 ms: %d", before,
+              afterPumps, up->retriesForTests(), b.asks - asks);
+        QCOMPARE(before, 1);
+        QCOMPARE(afterPumps, 1);
+        QCOMPARE(up->retriesForTests(), 1);
+        QVERIFY2(b.asks - asks <= 15, qPrintable(QString::number(b.asks - asks)));   // one each 50 ms, not 21
+        QCOMPARE(d.payload(), qint64(0));
+        QElapsedTimer t;
+        t.start();
+        b.closed = false;
+        QTRY_VERIFY_WITH_TIMEOUT(d.payload() > 0, 5000);
+        const qint64 first = t.elapsed();
+        QTRY_COMPARE_WITH_TIMEOUT(d.payload(), kBlock, 10000);
+        qInfo("open again: first bytes after %lld ms, the block of 256 KiB after %lld ms", (long long)first, (long long)t.elapsed());
+        QVERIFY2(first < 1000, qPrintable(QString::number(first)));
+        QTRY_COMPARE_WITH_TIMEOUT(up->retriesForTests(), 0, 2000);
+        // cancelled while its retry waits: the retry finds no upload and asks nothing
+        b.closed = true;
+        d.ask({kBlock});
+        QTRY_COMPARE_WITH_TIMEOUT(up->retriesForTests(), 1, 10000);
+        QVERIFY(!id.isEmpty());
+        up->cancel(id);
+        QVERIFY(!up->queuedForTests(d.n->id()));
+        const int asksAtCancel = b.asks;
+        QTRY_COMPARE_WITH_TIMEOUT(up->retriesForTests(), 0, 2000);
+        QTest::qWait(200);
+        QCOMPARE(b.asks, asksAtCancel);
+        // a new upload of the same peer while the limit holds: its own one retry; the uploader goes with it pending
+        d.open(root);
+        QTRY_COMPARE_WITH_TIMEOUT(d.lastRank(), 0, 10000);
+        d.ask({2 * kBlock});
+        QTRY_COMPARE_WITH_TIMEOUT(up->retriesForTests(), 1, 10000);
+        for (int i = 0; i < 5; ++i) up->pumpForTests(d.n->id());
+        QCOMPARE(up->retriesForTests(), 1);
+        a.p.reset();
+        QTest::qWait(200);
+    }
+
+    // [timers-615] one retry at a time costs no speed: 8 blocks (2 MiB) under a limit of 1 MiB/s take about 2 s
+    void throttledUploadKeepsItsSpeed()
+    {
+        Bucket b;
+        b.rate = 1024 * 1024;
+        User a;
+        a.limiter = &b;
+        a.make();
+        const QByteArray root = share(a, 8);
+        QVERIFY(!root.isEmpty());
+        RawDown d;
+        QVERIFY(d.connectTo(a.p->node()));
+        d.open(root);
+        QTRY_COMPARE_WITH_TIMEOUT(d.lastRank(), 0, 10000);
+        b.tokens = 0;
+        b.lastNs = b.clock.nsecsElapsed();
+        const int asks = b.asks;
+        QElapsedTimer t;
+        t.start();
+        d.ask({0, quint64(kBlock), quint64(2 * kBlock), quint64(3 * kBlock), quint64(4 * kBlock), quint64(5 * kBlock),
+               quint64(6 * kBlock), quint64(7 * kBlock)});
+        QTRY_COMPARE_WITH_TIMEOUT(d.payload(), 8 * kBlock, 30000);
+        const double secs = double(t.elapsed()) / 1000;
+        const double rate = double(8 * kBlock) / secs;
+        qInfo("8 blocks under a limit of 1024 KiB/s: %.3f s, %.0f KiB/s, %d asks of the limiter", secs, rate / 1024, b.asks - asks);
+        QVERIFY2(rate >= 0.85 * double(b.rate), qPrintable(QString::number(rate / 1024)));
+        QVERIFY2(rate <= 1.15 * double(b.rate), qPrintable(QString::number(rate / 1024)));
+    }
+
+    // [rev-timers-615] four slot holders under one limit (the test bucket): each one's share, the total, the asks
+    void revThrottledShareBucket()
+    {
+        Bucket b;
+        b.rate = 1024 * 1024;
+        const RevRun r = revRun(&b, [&] { return b.asks; }, 4, 4000);
+        QCOMPARE(r.got.size(), 4);
+        revPrint("bucket 1 MiB/s", r, double(b.rate));
+        QVERIFY2(revFair(r), "one upload starves the others");
+        QVERIFY2(revFewAsks(r), "the limiter is asked for every few bytes");
+        QVERIFY2(double(r.total()) / r.secs >= 0.85 * double(b.rate), "total under the limit");
+        QVERIFY2(double(r.total()) / r.secs <= 1.15 * double(b.rate), "total over the limit");
+    }
+
+#ifdef MX_REV_CORE_LIMITER
+    // [rev-timers-615] the same under the core's own limiter (fair shares per network, trickle while empty)
+    void revThrottledShareCore()
+    {
+        for (int kbs : {1024, 256}) {
+            RevCore c;
+            c.setLimits(0, kbs * 1024);
+            const RevRun r = revRun(&c, [&] { return c.asks; }, 4, 4000);
+            QCOMPARE(r.got.size(), 4);
+            revPrint(qPrintable(QStringLiteral("core limiter %1 KiB/s").arg(kbs)), r, double(kbs) * 1024);
+            QVERIFY2(revFair(r), "one upload starves the others");
+            QVERIFY2(revFewAsks(r), "the limiter is asked for every few bytes");
+            QVERIFY2(double(r.total()) / r.secs >= 0.8 * kbs * 1024, "total under the limit");
+            QVERIFY2(double(r.total()) / r.secs <= 1.2 * kbs * 1024, "total over the limit");
+        }
+    }
+
+    // [rev-timers-615] one upload under a tight limit for 8 s with no pump from the test: do the limiter's asks per
+    // second grow while the limit holds (timers piling up), and what does the upload get
+    void revOneUploadAsksOverTime()
+    {
+        RevCore c;
+        c.setLimits(0, 64 * 1024);
+        User a;
+        a.limiter = &c;
+        a.make();
+        const QByteArray root = share(a, 16);
+        QVERIFY(!root.isEmpty());
+        RawDown d;
+        QVERIFY(d.connectTo(a.p->node()));
+        d.open(root);
+        QTRY_COMPARE_WITH_TIMEOUT(d.lastRank(), 0, 10000);
+        QList<quint64> offs;
+        for (int i = 0; i < 16; ++i) offs << quint64(i) * quint64(kBlock);
+        d.ask(offs);
+        QStringList line;
+        qint64 p0 = d.payload();
+        double worst = 0;                                      // all ed3k upload bytes per file byte, the worst 2 s
+        int mostAsks = 0;
+        const auto cpu = [] { return double(std::clock()) / CLOCKS_PER_SEC; };
+        for (int s = 0; s < 4; ++s) {
+            const int a0 = c.asks;
+            const double c0 = cpu();
+            const qint64 w0 = c.total(RateLimiter::Up, Net::Ed3k), x0 = c.exemptTotal(RateLimiter::Up);
+            QTest::qWait(2000);
+            line << QStringLiteral("%1 asks/s, %2 KiB/s file, %3 KiB/s all ed3k up (%4 KiB/s exempt), cpu %5 s/s")
+                        .arg(double(c.asks - a0) / 2, 0, 'f', 0)
+                        .arg(double(d.payload() - p0) / 2048, 0, 'f', 1)
+                        .arg(double(c.total(RateLimiter::Up, Net::Ed3k) - w0) / 2048, 0, 'f', 1)
+                        .arg(double(c.exemptTotal(RateLimiter::Up) - x0) / 2048, 0, 'f', 1)
+                        .arg((cpu() - c0) / 2, 0, 'f', 2);
+            worst = qMax(worst, double(c.total(RateLimiter::Up, Net::Ed3k) - w0) / double(qMax<qint64>(1, d.payload() - p0)));
+            mostAsks = qMax(mostAsks, (c.asks - a0) / 2);
+            p0 = d.payload();
+        }
+        qInfo("one upload under 64 KiB/s, every 2 s: %s", qPrintable(line.join(" | ")));
+        // the upload limit is what goes on the wire: tiny packets around a few bytes each would make it many times that
+        QVERIFY2(worst <= 1.5, qPrintable(QStringLiteral("%1 bytes up per file byte").arg(worst)));
+        QVERIFY2(mostAsks <= 500, qPrintable(QStringLiteral("%1 asks a second").arg(mostAsks)));
+    }
+#endif
+
+#ifdef MX_REV_CORE_LIMITER
+    // [rev-timers-615 r2] four uploads under the core's limiter at 64 KiB/s to 10 MiB/s: shares, the total against the
+    // limit, the limiter's asks, cpu, wire per file byte (a window of 3 s, 6 s at 10 MiB/s)
+    void revShares4Limits()
+    {
+        QStringList bad;
+        for (int kbs : {64, 256, 1024, 10240}) {
+            RevCore c;
+            c.setLimits(0, kbs * 1024);
+            const RevRun2 r = revRun2(c, 4, kbs >= 10240 ? 160 : 64, 1500, kbs >= 10240 ? 6000 : 3000);
+            QCOMPARE(r.got.size(), 4);
+            revPrint(qPrintable(QStringLiteral("r2 core %1 KiB/s").arg(kbs)), r, double(kbs) * 1024);
+            qInfo("  wire per file byte %.3f", r.wirePerFile);
+            const QString at = QStringLiteral(" at %1 KiB/s").arg(kbs);
+            if (!revFair(r)) bad << QStringLiteral("one upload starves the others") + at;
+            if (!revFewAsks(r)) bad << QStringLiteral("the limiter is asked for every few bytes") + at;
+            if (r.wirePerFile > 1.5) bad << QStringLiteral("the wire far over the file data") + at;
+            // 10 MiB/s is more than a slow machine sends with no limit at all (under wine 7 to 8 MiB/s): no lower bound there
+            if (kbs <= 1024 && double(r.total()) / r.secs < 0.85 * kbs * 1024) bad << QStringLiteral("total under the limit") + at;
+            if (double(r.total()) / r.secs > 1.15 * kbs * 1024) bad << QStringLiteral("total over the limit") + at;
+        }
+        QVERIFY2(bad.isEmpty(), qPrintable(bad.join(QStringLiteral("; "))));
+    }
+
+    // [rev-timers-615 r2] top speed: one and four uploads with no limit and with 100 MiB/s, and four at 100 MiB/s while
+    // another network wants more (the ed3k share is then half the limit; the retry's wait follows the whole limit)
+    void revTopSpeed()
+    {
+        for (int peers : {1, 4}) {
+            for (int kbs : {0, 102400, 51200, 20480}) {
+                RevCore c;
+                c.setLimits(0, kbs * 1024);
+                const RevRun2 r = revRun2(c, peers, peers == 1 ? 768 : 256, 300, peers == 1 ? 1200 : 3000);
+                QCOMPARE(r.got.size(), peers);
+                revPrint(qPrintable(QStringLiteral("r2 top, limit %1 KiB/s").arg(kbs)), r, double(kbs) * 1024);
+                qInfo("  wire per file byte %.3f", r.wirePerFile);
+            }
+        }
+        RevCore c;
+        c.setLimits(0, 102400 * 1024);
+        QTimer other;   // Gnutella asks for more than it gets, all the time: hungry
+        QObject::connect(&other, &QTimer::timeout, &other, [&] { (void)c.acquireFor(RateLimiter::Up, Net::Gnutella, 8 << 20); });
+        other.start(5);
+        const RevRun2 r = revRun2(c, 4, 256, 1000, 3000);
+        revPrint("r2 100 MiB/s, Gnutella hungry", r, double(102400) * 1024 / 2);
+        qInfo("  wire per file byte %.3f", r.wirePerFile);
+    }
+#endif
+
+    // [rev-timers-615] Qt's coarse single shots on this machine: how early and how late they come. For the download's
+    // per-source pause: the old interval (pause + 1) made coarse, and the new one (pause + pause/16 + 1); a firing
+    // before `pause` has passed is a stall there (schedule() skips the source, nothing wakes it). For the hole punch
+    // and the throttles: how late a 25 to 300 ms coarse timer comes
+    void revCoarseEarly()
+    {
+        struct R { int pause; int interval; Qt::TimerType type; qint64 minNs = LLONG_MAX, maxNs = 0; int early = 0, n = 0; };
+        QList<R> rs;
+        for (int pause : {250, 500, 1000, 2000, 4000, 8000, 10000}) {
+            rs << R{pause, pause + 1, Qt::CoarseTimer};
+            rs << R{pause, pause + pause / 16 + 1, Qt::CoarseTimer};
+        }
+        for (int iv : {25, 50, 100, 200, 300}) {
+            rs << R{iv, iv, Qt::CoarseTimer};
+            rs << R{iv, iv, Qt::PreciseTimer};
+        }
+        QElapsedTimer clock;
+        clock.start();
+        int pending = 0;
+        QObject ctx;
+        for (int k = 0; k < 60; ++k) {
+            // started at spread moments, so the rounding to the coarse grid meets every phase
+            QTimer::singleShot(k * 17 % 251, Qt::PreciseTimer, &ctx, [&] {
+                for (R &r : rs) {
+                    ++pending;
+                    const qint64 at = clock.nsecsElapsed();
+                    QTimer::singleShot(r.interval, r.type, &ctx, [&, at, p = &r] {
+                        const qint64 took = clock.nsecsElapsed() - at;
+                        p->minNs = qMin(p->minNs, took);
+                        p->maxNs = qMax(p->maxNs, took);
+                        p->early += took < qint64(p->pause) * 1000000;
+                        ++p->n;
+                        --pending;
+                    });
+                }
+            });
+        }
+        QTest::qWait(300);
+        QTRY_COMPARE_WITH_TIMEOUT(pending, 0, 20000);
+        int widenedEarly = 0;
+        for (const R &r : rs) {
+            qInfo("%s %5d ms (for %5d): %2d fired, earliest %+.2f ms, latest %+.2f ms against the interval; before %d ms: %d",
+                  r.type == Qt::CoarseTimer ? "coarse " : "precise", r.interval, r.pause, r.n,
+                  double(r.minNs) / 1e6 - r.interval, double(r.maxNs) / 1e6 - r.interval, r.pause, r.early);
+            if (r.type == Qt::CoarseTimer && r.interval > r.pause + 1) widenedEarly += r.early;
+        }
+        QCOMPARE(widenedEarly, 0);
     }
 };
 

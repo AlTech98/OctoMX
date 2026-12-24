@@ -8,6 +8,7 @@
 #include "mxhash/links.h"
 #include "mxhash/multi_hasher.h"
 #include "mxhash/tiger_tree.h"
+#include "aich_recovery_check.h"
 
 #include <QtCore/QFile>
 #include <QtCore/QTemporaryDir>
@@ -77,6 +78,7 @@ private slots:
     void ed2kBoundaries();
     void aichStructure();
     void aichParts();
+    void aichRecoveryData();
     void btPieces();
     void multiHasherFile();
     void base32Rfc4648_data();
@@ -384,6 +386,88 @@ void TestHash::aichParts()
         AichHasher a;
         QCOMPARE(feedChunked(a, d, 3 << 20), expect);
         QCOMPARE(a.partHashes(), p);
+    }
+}
+
+// [aich-615] the recovery data of one part (OP_AICHANSWER), checked as a downloader reads it (aich_recovery_check.h):
+// the first, a middle and the last part, a part that is a right branch, a file of exactly one part, a file of one
+// part of a few blocks, a last part shorter than one block (eMule has nothing for it), files over 4 GiB (built from
+// invented block hashes, no data), and inputs that do not fit
+void TestHash::aichRecoveryData()
+{
+    const qint64 P = AichHasher::PartSize, B = AichHasher::BlockSize;
+    using RH = AichHasher::RecoveryHash;
+    auto toCheck = [](const QList<RH> &l) {
+        QList<aichcheck::Hash> out;
+        for (const RH &h : l) out << aichcheck::Hash{h.ident, h.hash};
+        return out;
+    };
+    struct Case { qint64 size; QList<qint64> parts; QList<qint64> none; };
+    const QList<Case> cases = {
+        {3 * B + 5, {0}, {1}},                     // one part of four blocks, the last of 5 bytes
+        {P, {0}, {1}},                             // exactly one part
+        {2 * P + 1000, {0, 1}, {2}},               // the last part shorter than one block
+        {2 * P + 3 * B + 5, {0, 1, 2}, {3}},       // the last part of four blocks
+        {5 * P + 777777, {0, 1, 3, 5}, {6}},       // part 1 is a right branch, part 5 the short last one
+        {B, {}, {0}},                              // one block: nothing to recover
+    };
+    for (const Case &c : cases) {
+        const QByteArray d = pattern(c.size);
+        AichHasher a;
+        a.update(d);
+        const QByteArray root = a.finish();
+        const QList<QByteArray> parts = a.partHashes();
+        for (qint64 part : c.parts) {
+            const QList<QByteArray> blocks = blocksOf(d.mid(part * P, P));
+            QByteArray got;
+            const QList<RH> data = AichHasher::partRecoveryData(c.size, part, parts, blocks, &got);
+            QVERIFY2(!data.isEmpty(), qPrintable(QStringLiteral("size %1 part %2").arg(c.size).arg(part)));
+            QCOMPARE(got, root);
+            QList<QByteArray> leaves;
+            QCOMPARE(aichcheck::rootFrom(c.size, part, toCheck(data), &leaves), root);
+            QCOMPARE(leaves, blocks);
+            for (const RH &h : data) QVERIFY(h.ident <= 0xFFFF);   // what the 16-bit form of a file below 4 GiB holds
+            // the blocks of another part do not lead to the root
+            if (parts.size() > 1) {
+                const QList<QByteArray> other = blocksOf(d.mid(((part + 1) % parts.size()) * P, P));
+                if (other.size() == blocks.size()) {
+                    QByteArray wrong;
+                    AichHasher::partRecoveryData(c.size, part, parts, other, &wrong);
+                    QVERIFY(wrong != root);
+                }
+            }
+            // a block too few, a part hash too few: nothing
+            QVERIFY(AichHasher::partRecoveryData(c.size, part, parts, blocks.mid(1), &got).isEmpty());
+            QVERIFY(got.isEmpty());
+            QVERIFY(AichHasher::partRecoveryData(c.size, part, parts.mid(1), blocks, &got).isEmpty() || parts.size() == 1);
+        }
+        for (qint64 part : c.none)
+            QVERIFY(AichHasher::partRecoveryData(c.size, part, parts, blocksOf(d.mid(part * P, P)), nullptr).isEmpty());
+    }
+    // over 4 GiB, and a file of 5000 parts (its identifiers need more than 16 bits): invented block hashes
+    for (const qint64 size : {441 * P + P / 2 + 7, 4999 * P + 2 * B}) {
+        QList<QList<QByteArray>> blocksPerPart;
+        for (qint64 at = 0; at < size; at += P) {
+            QList<QByteArray> l;
+            for (qint64 b = at; b < qMin(size, at + P); b += B) l << sha1(QByteArray::number(b) + "Sample Show - Episode 04.bin");
+            blocksPerPart << l;
+        }
+        QList<QByteArray> parts;
+        const QByteArray root = AichHasher::rootFromBlocks(blocksPerPart, size, &parts);
+        QCOMPARE(parts.size(), blocksPerPart.size());
+        quint32 widest = 0;
+        for (const qint64 part : {qint64(0), qint64(parts.size() / 2), qint64(parts.size() - 2), qint64(parts.size() - 1)}) {
+            QByteArray got;
+            const QList<RH> data = AichHasher::partRecoveryData(size, part, parts, blocksPerPart.at(part), &got);
+            QVERIFY(!data.isEmpty());
+            QCOMPARE(got, root);
+            QList<QByteArray> leaves;
+            QCOMPARE(aichcheck::rootFrom(size, part, toCheck(data), &leaves), root);
+            QCOMPARE(leaves, blocksPerPart.at(part));
+            for (const RH &h : data) widest = qMax(widest, h.ident);
+        }
+        if (parts.size() > 1000) QVERIFY(widest > 0xFFFF);
+        QVERIFY(widest <= 0x400000);   // eMule refuses a larger identifier
     }
 }
 

@@ -667,7 +667,8 @@ BothNode::BothNode(mx::I2p *i2p, const QStringList &trackers, QObject *parent)
     connect(m_hidden, &RatsNode::topicMessage, this, [this](const QString &topic, const QString &origin, const QByteArray &data) {
         if (!chatTopic(topic)) return;
         // every "also" user hears it: the first one passes it on, the others then have it from there
-        QTimer::singleShot(QRandomGenerator::global()->bounded(1500), this, [this, topic, data] {
+        // [timers-615] a random wait per message: coarse
+        QTimer::singleShot(QRandomGenerator::global()->bounded(1500), Qt::CoarseTimer, this, [this, topic, data] {
             if (m_open->isRunning() && m_fromOpen.insert(seenKey(topic, data))) m_open->publish(topic, data);
         });
         Q_EMIT topicMessage(topic, origin, data);

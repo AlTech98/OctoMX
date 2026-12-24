@@ -33,6 +33,8 @@ struct UploadTrace {
     quint64 fileNotFound = 0;        // answered OP_FILEREQANSNOFIL (not shared, gone)
     quint64 hashsetsAnswered = 0;
     quint64 hashsetsRefused = 0;
+    quint64 aichAnswered = 0;        // [aich-615] OP_AICHANSWER with the recovery data of a part
+    quint64 aichRefused = 0;         // ... refused (eMule's "not available" answer, or a request of a wrong size)
     quint64 queueRanks = 0;          // a client queued, its rank told
     quint64 uploadsStarted = 0;
     quint64 uploadsEnded = 0;

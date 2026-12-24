@@ -613,7 +613,9 @@ void Ed2kCore::logDropped(Asker who, const QString &line)
     l.since = now;
     l.more = 0;
     log(line);
-    QTimer::singleShot(10000, Qt::PreciseTimer, this, [this] { flushDropLines(false); });
+    // [timers-615] coarse: a timer that comes early is started again below (a precise one held one of Windows'
+    // few precise timers for 10 s)
+    QTimer::singleShot(10000, Qt::CoarseTimer, this, [this] { flushDropLines(false); });
 }
 
 void Ed2kCore::flushDropLines(bool all)
@@ -623,7 +625,7 @@ void Ed2kCore::flushDropLines(bool all)
         DropLine &l = it.value();
         if (l.more == 0) continue;
         if (!all && now - l.since < 10000) {   // a timer that came early: again when the 10 s are over
-            QTimer::singleShot(int(10000 - (now - l.since)), Qt::PreciseTimer, this, [this] { flushDropLines(false); });
+            QTimer::singleShot(int(10000 - (now - l.since)), Qt::CoarseTimer, this, [this] { flushDropLines(false); });
             continue;
         }
         log(QStringLiteral("%1 more like it in the last 10 s; the last: %2").arg(QString::number(l.more), l.last));
@@ -921,6 +923,10 @@ DownloadCtx *Ed2kCore::ensureDownload(const QString &id, const mx::FileHashes &h
         d.hashes = h;
         d.size = size;
         d.name = name;
+        if (h.aich.size() == 20) {   // [aich-615] the download's own root: trusted at once
+            d.ownAich = h.aich;
+            d.aichKnown = true;
+        }
         it = m_downloads.insert(id, d);
         if (h.ed2k.size() == 16 && size > 0 && size < PARTSIZE) {
             // one-part file: the file hash is the only part hash
@@ -933,6 +939,19 @@ DownloadCtx *Ed2kCore::ensureDownload(const QString &id, const mx::FileHashes &h
         }
     } else {
         it->hashes.mergeFrom(h);
+        if (h.aich.size() == 20 && it->ownAich.isEmpty()) {
+            // [aich-615] a root the download comes with now wins over one the sources agreed on before
+            it->ownAich = h.aich;
+            if (it->hashes.aich != h.aich) {
+                if (!it->aichConflictLogged)
+                    log(QStringLiteral("AICH root for %1: the sources agreed on another one than the download has; the download's stays")
+                            .arg(it->name.isEmpty() ? toHex(h.ed2k) : userText(it->name)));
+                it->aichConflictLogged = true;
+                it->hashes.aich = h.aich;
+            }
+            it->aichKnown = true;
+            it->aichVotes.clear();
+        }
         if (size > 0) it->size = size;
         if (!name.isEmpty()) it->name = name;
     }
@@ -985,21 +1004,55 @@ void Ed2kCore::learnHashset(const QByteArray &fileHash, const QList<QByteArray> 
     }
 }
 
+// [aich-615] eMule 0.50a's counting (SHAHashSet.cpp UntrustedHashReceived, CAICHUntrustedHash::AddSigningIP): the
+// sources are counted by their /20 network (ip & 0x00F0FFFF in eD2k order, the first 20 bits of the address); a root
+// is trusted when at least kAichMinSources networks sent it and they are at least kAichMinPercent percent (rounded
+// down) of all the networks counted for any root; a network that sent one root cannot bring a new one. The root the
+// download came with is trusted already and stays: a source that differs is logged once.
+// Where it differs from eMule (stricter, bounded): eMule keeps counting after AICH_TRUSTED and moves to a new majority;
+// here the votes are dropped once a root is trusted and nothing is counted any more (the engine has taken the root as
+// trusted by then). eMule keeps every vote; here at most kAichMaxRoots roots and kAichMaxVotes networks per download,
+// what comes beyond is not counted.
 void Ed2kCore::learnAich(const QByteArray &fileHash, const QByteArray &aich, quint32 fromIp)
 {
-    if (aich.size() != 20) return;
+    if (aich.size() != 20 || fromIp == 0) return;
+    const quint32 net = fromIp & 0x00F0FFFFu;
     for (DownloadCtx *d : downloadsByHash(fileHash)) {
-        if (d->aichKnown) continue;
-        QSet<quint32> &votes = d->aichVotes[aich];
-        votes.insert(fromIp);
-        // two independent peers must agree before we trust an AICH root
-        if (votes.size() >= 2) {
-            d->aichKnown = true;
-            mx::FileHashes more;
-            more.aich = aich;
-            d->hashes.aich = aich;
-            emit hashesLearned(d->id, more);
+        if (!d->ownAich.isEmpty()) {
+            if (aich != d->ownAich && !d->aichConflictLogged) {
+                d->aichConflictLogged = true;
+                log(QStringLiteral("AICH root for %1: a source sent another one than the download has; the download's stays")
+                        .arg(d->name.isEmpty() ? toHex(fileHash) : userText(d->name)));
+            }
+            continue;
         }
+        if (d->aichKnown) continue;
+        qsizetype total = 0;
+        for (const QSet<quint32> &s : std::as_const(d->aichVotes)) total += s.size();
+        if (total >= kAichMaxVotes) continue;
+        auto it = d->aichVotes.find(aich);
+        if (it == d->aichVotes.end()) {
+            bool votedOther = false;
+            for (const QSet<quint32> &s : std::as_const(d->aichVotes)) votedOther = votedOther || s.contains(net);
+            if (votedOther || d->aichVotes.size() >= kAichMaxRoots) continue;
+            it = d->aichVotes.insert(aich, {});
+        }
+        if (it->contains(net)) continue;
+        it->insert(net);
+        ++total;
+        QByteArray best;
+        qsizetype bestVotes = 0;
+        for (auto v = d->aichVotes.cbegin(); v != d->aichVotes.cend(); ++v)
+            if (v->size() > bestVotes) { bestVotes = v->size(); best = v.key(); }
+        if (bestVotes < kAichMinSources || 100 * bestVotes / total < kAichMinPercent) continue;
+        log(QStringLiteral("AICH root for %1 trusted: %2 of %3 source networks agree")
+                .arg(d->name.isEmpty() ? toHex(fileHash) : userText(d->name), QString::number(bestVotes), QString::number(total)));
+        d->aichKnown = true;
+        d->aichVotes.clear();
+        mx::FileHashes more;
+        more.aich = best;
+        d->hashes.aich = best;
+        emit hashesLearned(d->id, more);
     }
 }
 

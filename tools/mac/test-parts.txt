@@ -103,7 +103,7 @@ engine_engine_remove_finishing_copy	1	9
 engine_engine_dropask	1	8
 ui_tst_tray_close	1	8
 ed2k_upload_rows	1	7
-bt_trackers	1	6
+bt_trackers	1	28
 netpolicy_upload_pool	1	6
 overlay_tst_rats_node	1	25
 ui_tst_iss5	1	5
@@ -134,7 +134,7 @@ ed3k_core	2	282
 bt_drop	2	700
 engine_engine_again_unshare	2	295
 engine_engine_seedpause	2	191
-i2p_bt	2	183
+i2p_bt	3	800
 engine_engine	2	136
 netpolicy_settings_p2p	2	131
 engine_engine_bt	2	117
@@ -177,7 +177,7 @@ engine_crash_closenow_tth	2	16
 engine_crash_term_ed2k	2	16
 gnutella_glue3	2	15
 engine_crash_quit_ed2k	2	15
-ed2k_share	2	15
+ed2k_share	2	113
 core_disk_writer	2	13
 stream_stream_clean	2	12
 engine_engine_netcol	2	11
@@ -220,7 +220,7 @@ core_upload_rows	2	0
 # ---- part 3: about 27 min
 bt_seed	3	1062
 engine_engine_widen	3	517
-ed3k_queue	3	420
+ed3k_queue	3	560
 ed3k_sources	3	315
 engine_engine_again	3	277
 ed3k_avail	3	30
@@ -340,7 +340,7 @@ bt_rename	4	12
 engine_engine_userstate	4	11
 engine_crash_slowquit_merged	4	11
 ui_tst_restart	4	9
-engine_engine_folder	4	8
+engine_engine_folder	4	105
 bt_dht	4	8
 bt_record	4	15
 bt_partfile	4	23

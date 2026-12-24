@@ -142,7 +142,7 @@ Two stores behind one internal interface:
   is blamed precisely), and injects them. Reservations time out and are returned.
 * **PartFileStore**: no torrent known. A sparse file `<incomplete>/<id>.part` with a persisted
   range map. Verification units, in order of preference: eD2k part hashes (9 728 000-byte parts,
-  via `hashSetLearned("ed2k-parts")`), AICH / TTH leaves, else whole-file hash on completion
+  via `hashSetLearned("ed2k-parts")`), TTH leaves (AICH is not used), else whole-file hash on completion
   (SHA-1/ed2k recomputed incrementally). A failed unit is re-downloaded and the contributing
   sources are penalised (3 strikes → banned for this download).
   If a torrent identity is learned later (hash link), the part file is handed to libtorrent

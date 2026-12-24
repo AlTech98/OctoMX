@@ -440,6 +440,14 @@ public:
     // ---- library hand-over
     void onFileHashed(const SharedFile &f);
     bool awaitsHashOf(const QString &path) const { return m_awaitHashPaths.contains(path); }
+    // [up-615] issue 65: the row's torrent is reported with its metadata (it joined the session, or its store was
+    // attached): what onFileHashed kept for that moment is done now, and a record that never took in the library's hashes
+    // of its finished file takes them from the file Shared Files has at its place
+    void torrentBack();
+    // [up-615] C1: a library file written later than this after the torrent completed it is not taken as the torrent's
+    // (the last write of a torrent's file precedes its completion: measured in tst_engine_bt; the slack covers FAT's 2 s
+    // steps and the clock of a network drive)
+    static constexpr int kCompletedSlackSec = 60;
 
     // ---- reporting
     TransferInfo info() const;
@@ -921,6 +929,24 @@ private:
     bool m_promoteTrusted = false;
     QSet<QString> m_awaitHashPaths;            // completed files handed to the library hasher ([iss-47] persisted)
     int m_hashWaits = 0;                       // [iss-47] hashes that waited for the backend to report the torrent
+    QHash<QString, SharedFile> m_hashedLater;  // [up-615] hashed while the torrent was not reported: one per awaited path
+    QSet<QString> m_hashNotTaken;              // [up-615] C1: library files not taken as the torrent's (said once)
+    bool m_removed = false;                    // [up-615] stopForRemoval ran: its record is deleted, persist() writes nothing
+    bool m_backRunning = false;                // [up-615] C2: torrentBack works through its files in slices
+    int m_unfinishedWaits = 0;                 // [up-615] looks again while the torrent is not complete in the session
+    bool m_unfinishedArmed = false;
+    bool m_unfinishedSaid = false;
+    void lookAgainSoon();
+    // [up-615] C2: the torrent's files by their place, made once for a run of hashed files
+    struct HashedFiles {
+        TorrentSnapshot sn;
+        QHash<QString, int> at;   // absolute path -> index in sn.files
+        int real = 0;             // files that are not pad files
+    };
+    bool hashedFilesNow(HashedFiles *t) const;   // false: the torrent is not reported with its metadata
+    int torrentFileProof(const SharedFile &f, const HashedFiles &t, const QString &path, int *index, const char **why) const;
+    bool takeHashed(const SharedFile &f, const HashedFiles &t);   // true: something to save
+    void takeHashedFrom(std::shared_ptr<const HashedFiles> t, QList<SharedFile> todo, int from, bool changed);
     qint64 m_lastFindMs = 0;
     QByteArray m_lastFindKey;
     int m_findRound = 0;
