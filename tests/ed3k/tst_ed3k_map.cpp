@@ -183,6 +183,12 @@ private slots:
         QVERIFY(n);
         QCOMPARE(n->kind, int(m::IndexNode));
         QVERIFY(n->extra.value(m::Roles).toInt() & m::RoleIndex);
+        // the same answer as the Shared Files page (sourceRecord): a clock set forward ends no record, a sleep does
+        const auto back = qScopeGuard([] { Publisher::s_clockShift = 0; Kad::s_sleepForTests = 0; });
+        Publisher::s_clockShift = 6 * 3600;
+        QCOMPARE(u.p->networkMap().figures.value(m::PlacesDone).toInt(), 2);
+        Kad::s_sleepForTests = 6 * 3600 * 1000;
+        QCOMPARE(u.p->networkMap().figures.value(m::PlacesDone).toInt(), 0);
     }
 
     // a word nobody had room for counts as published for the protocol: the map says what became of it
@@ -295,9 +301,9 @@ private slots:
         User u;
         const SharedFile f = u.lib.add("Lighthouse keeper.txt", "one");
         knownTree(u.dir.filePath("ed3k"), u.lib, f);
-        u.p->setSharedFiles({f});
         closedUser(u, {r1.contact, r2.contact});
         QTRY_COMPARE_WITH_TIMEOUT(u.p->node()->relays().size(), 2, 20000);
+        u.p->setSharedFiles({f});                                  // now: a record made before the relays may wait 10 min
         QTRY_VERIFY_WITH_TIMEOUT(u.p->networkMap().figures.value(m::PlacesDone).toInt() == 1, 30000);
         u.p->node()->kad()->setPassiveForTests();
         int sent = 0;

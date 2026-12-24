@@ -67,7 +67,7 @@ Each step can be released alone. A network whose map is not built yet has its ta
 belong on this branch.
 
 **No remote control.** The first version of this design also sent the maps to a window that is connected to `octomxd`. That
-program is not in 6.13, on which this branch is built, so the part is left out. Times as points in time and rows with a fixed
+program is not in 6.14, on which this branch is built, so the part is left out. Times as points in time and rows with a fixed
 `id` stay, because they also save work in the window, and they are what a remote control would need later.
 
 ## The rules in short

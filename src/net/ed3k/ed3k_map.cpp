@@ -32,9 +32,11 @@ int Kad::answersLastMinute() const
 Publisher::Counts Publisher::sourceCounts() const
 {
     Counts c;
-    const qint64 wall = unixNow();
+    const qint64 wall = unixNow(), awake = Kad::awakeNow();
     for (const Item &i : m_sources) {
-        if (i.storedAt > 0 && i.addr == m_addr && wall < i.storedAt + kSourceLifeSec) ++c.done;   // as sourceRecord()
+        // as sourceRecord(): a store of this run on the clock that counts sleep, one of the last run by the wall clock
+        const bool alive = i.storedAwake ? awake - i.storedAwake < kSourceLifeSec * 1000 : wall < i.storedAt + kSourceLifeSec;
+        if (i.storedAt > 0 && i.addr == m_addr && alive) ++c.done;
         else ++(i.failed ? c.failed : c.waiting);
     }
     return c;
