@@ -25,6 +25,7 @@ void Contact::checkingType(qint64 now)
 void Contact::updateType(qint64 now)
 {
     const qint64 hours = (now - created) / 3600;
+    heard = now;   // [maps-1]
     if (hours <= 0) { type = 2; expires = now + 3600; }
     else if (hours == 1) { type = 1; expires = now + 5400; }
     else { type = 0; expires = now + 7200; }
@@ -244,6 +245,7 @@ bool RoutingTable::add(const KadPeer &p, quint32 udpKey, quint32 udpKeyIp, bool 
     c->ipVerified = ipVerified;
     c->receivedHello = fromHello;
     c->created = c->lastTypeSet = now;
+    if (update) c->heard = now;   // [maps-1] from its own packet
     if (!ourEd2kIp) ourEd2kIp = udpKeyIp;
     bool upd = update;
     if (addToZone(m_root.get(), c, upd, ipVerified, ourEd2kIp)) return true;
@@ -365,6 +367,29 @@ int RoutingTable::zoneCount() const
     return int(leaves.size());
 }
 
+// [maps-1]
+QList<RoutingTable::ZoneInfo> RoutingTable::zones() const
+{
+    QList<Zone *> leaves;
+    collectLeaves(m_root.get(), leaves);
+    QList<ZoneInfo> out;
+    out.reserve(leaves.size());
+    for (const Zone *z : std::as_const(leaves)) {
+        ZoneInfo i;
+        i.level = z->level;
+        i.prefix = z->index.shiftedLeft(128 - z->level).chunk(0);
+        i.nextLookup = wantsLookup(z) ? z->nextBig : 0;
+        for (const auto &c : z->bin) i.contacts.append(c.get());
+        out.append(i);
+    }
+    return out;
+}
+
+bool RoutingTable::wantsLookup(const Zone *z)
+{
+    return indexBelow(z->index, KK) || z->level < KBASE || (K - int(z->bin.size())) >= int(K * 0.8);
+}
+
 int RoutingTable::maxDepth() const
 {
     int best = 0;
@@ -408,7 +433,7 @@ void RoutingTable::onTimers(qint64 now, bool longNoContact, const std::function<
     collectLeaves(m_root.get(), leaves);
     for (Zone *z : leaves) {
         if (m_bigTimer <= now && (z->nextBig <= now || longNoContact)) {
-            if (indexBelow(z->index, KK) || z->level < KBASE || (K - int(z->bin.size())) >= int(K * 0.8)) {
+            if (wantsLookup(z)) {
                 // random target inside this zone: prefix = zone index, then XOR with our ID
                 const KadId prefix = z->index.shiftedLeft(128 - z->level);
                 const KadId target = KadId::randomWithPrefix(prefix, z->level) ^ m_me;

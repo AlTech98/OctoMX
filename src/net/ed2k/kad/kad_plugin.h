@@ -63,6 +63,11 @@ public:
     QList<mx::MemoryUse> memoryUse() const override;   // [iss-11]
     void recheckConnectivity() override;
     void portMappingChanged(const mx::PortMapping &m) override;
+    // [maps-1] kad_map.cpp
+    bool hasMap() const override { return true; }
+    void setMapWatched(bool on) override;
+    mx::NetworkMap networkMap() const override;
+    void forgetMapRuns() override;
 
     KadNode *node() const { return m_node.get(); }
     KadPublishState filePublishState(const mx::SharedFile &f) const;   // [share-kad]
@@ -136,6 +141,7 @@ private:
     qint64 m_expectBuddyUntilMs = 0;
     qint64 m_servedPongAtMs = 0;
     QString m_lastStatusText;
+    bool m_mapWatched = false;   // [maps-1]
 };
 
 } // namespace mx::ed2k::kad

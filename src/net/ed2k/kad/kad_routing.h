@@ -30,6 +30,7 @@ struct Contact {
     bool receivedHello = false;
     int type = 3;
     qint64 created = 0, lastTypeSet = 0, expires = 0;   // seconds (epoch)
+    qint64 heard = 0;        // [maps-1] it said hello or answered itself (s); 0 = only others named it
 
     quint32 keyFor(quint32 ourEd2kIp) const { return (udpKeyIp && ourEd2kIp == udpKeyIp) ? udpKey : 0; }
     KadPeer peer() const { KadPeer p; p.id = id; p.ip = ip; p.udpPort = udpPort; p.tcpPort = tcpPort; p.version = version; return p; }
@@ -79,6 +80,10 @@ public:
     // sparse network lookups back off while it does not grow
     quint64 addedTotal() const { return m_added; }
     int zoneCount() const;      // leaves
+    // [maps-1] the leaves, the closest to us first. prefix: the first 32 bits of the distances in it; nextLookup: its
+    // random lookup is not made before (s), 0 = it gets none
+    struct ZoneInfo { int level = 0; quint32 prefix = 0; qint64 nextLookup = 0; QList<const Contact *> contacts; };
+    QList<ZoneInfo> zones() const;
     int maxDepth() const;
     quint32 estimateUsers() const;
 
@@ -91,6 +96,7 @@ public:
 
 private:
     struct Zone;
+    static bool wantsLookup(const Zone *z);   // [maps-1] out of onTimers()
     bool addToZone(Zone *z, std::unique_ptr<Contact> &c, bool &update, bool &outVerified, quint32 ourEd2kIp);
     bool binAdd(Zone *z, std::unique_ptr<Contact> &c);
     bool canSplit(const Zone *z) const;

@@ -150,6 +150,7 @@ void KadPlugin::start()
     m_core->acquire(Ed2kCore::FacadeKad);
     if (!m_node) {
         m_node = std::make_unique<KadNode>(this, m_cfg);
+        m_node->setMapWatched(m_mapWatched);   // [maps-1]
         connect(m_node.get(), &KadNode::searchHits, this, &NetworkPlugin::searchHits);
         connect(m_node.get(), &KadNode::searchDone, this, &NetworkPlugin::searchDone);
         connect(m_node.get(), &KadNode::sourcesFound, this, &KadPlugin::onSources);

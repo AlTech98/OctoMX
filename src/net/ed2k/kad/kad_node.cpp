@@ -3,6 +3,7 @@
 // https://www.emule-project.net; kademlia/net/PacketTracking.cpp, KademliaUDPListener.cpp), GPL-2.0-or-later;
 // this file is distributed under GPL-3.0-or-later. See NOTICE.
 #include "kad_node.h"
+#include "kad_trace.h"
 #include "mx/ui_text.h"
 
 #include "../ed2k_opcodes.h"
@@ -191,6 +192,7 @@ void KadNode::stop()
         if (!it->done) { it->done = true; emit searchDone(it.key()); }
     m_queries.clear();
     m_pendingKeywordLookups.clear();
+    traceStop();   // [maps-1]
     qDeleteAll(m_lookups);
     m_lookups.clear();
     m_searchAsked.clear();
@@ -1201,10 +1203,12 @@ void KadNode::onSearchRes(const Ctx &c, const QByteArray &p)
         return;
     }
     const KadPeer *from = l->triedPeerByIp(c.ip, c.port);
+    const int before = l->answers();
     for (const SearchResEntry &e : std::as_const(r.results)) {
         if (l->type() == LookupType::Keyword) processKeywordResult(*l, from, e);
         else processSourceResult(*l, e);
     }
+    if (l->trace && from) l->trace->addResults(from->id, l->answers() - before);   // [maps-1]
 }
 
 void KadNode::onPublishKeyReq(const Ctx &c, const QByteArray &p)
@@ -1283,6 +1287,7 @@ void KadNode::onPublishRes(const Ctx &c, const QByteArray &p)
             }
             m_pubDirty = true;
             l->addAnswers();
+            if (const KadPeer *n = l->trace ? l->triedPeerByIp(c.ip, c.port) : nullptr) l->trace->addResults(n->id, 1);   // [maps-1]
         }
         if (l->type() == LookupType::StoreKeyword || l->type() == LookupType::StoreFile) {
             l->load += r.load;
@@ -1371,6 +1376,7 @@ void KadNode::onFindBuddyRes(const Ctx &c, const QByteArray &p)
     if (!decodeFindBuddyRes(p, &r)) { ++m_ctr.droppedMalformed; return; }
     if ((r.check ^ KadId::allOnes()) != m_id || hasBuddy()) return;
     ++m_ctr.buddyOffers;
+    traceBuddyOffer(c.ip, c.port);   // [maps-1]
     // [share-kad] every offer of a search waits its turn: one connect at a time, the next when it fails
     const quint32 ed2kIp = kadIpToEd2k(c.ip);
     for (const BuddyOffer &o : std::as_const(m_buddyOffers)) if (o.ed2kIp == ed2kIp) return;
@@ -1621,6 +1627,7 @@ Lookup *KadNode::startLookup(LookupType type, const KadId &target)
     auto *l = new Lookup(type, target, m_id, m_host->kadNowSecs(), m_nextLookupId++);
     m_lookups.insert(target, l);
     ++m_ctr.lookups;   // [kad-2]
+    traceStart(l);     // [maps-1]
     l->start(this, start);
     return l;
 }
@@ -1640,12 +1647,13 @@ void KadNode::lookupSendRequest(Lookup &l, const KadPeer &peer, quint8 count)
     q.type = count;
     q.target = l.target();
     q.receiver = peer.id;
-    sendToPeer(peer, KADEMLIA2_REQ, encodeKadReq(q), true);
+    if (sendToPeer(peer, KADEMLIA2_REQ, encodeKadReq(q), true) && l.trace) l.trace->asked(peer);   // [maps-1]
 }
 
 void KadNode::lookupReached(Lookup &l, const KadPeer &peer)
 {
-    auto asked = [&] { m_searchAsked[l.id()].insert(peer.ip); };
+    auto reached = [&] { if (l.trace) l.trace->reached(peer.id); };   // [maps-1]
+    auto asked = [&] { m_searchAsked[l.id()].insert(peer.ip); reached(); };
     switch (l.type()) {
     case LookupType::Keyword: {
         if (peer.version < 3) return;
@@ -1681,6 +1689,7 @@ void KadNode::lookupReached(Lookup &l, const KadPeer &peer)
         if (!outAllowed(peer.ip, KADEMLIA2_PUBLISH_KEY_REQ, int(payloads.size()))) return;
         for (const QByteArray &pl : payloads) sendToPeer(peer, KADEMLIA2_PUBLISH_KEY_REQ, pl, true);
         j->asked.insert(peer.ip);
+        reached();
         j->askedCls.insert(peer.ip, cls);
         return;
     }
@@ -1720,7 +1729,7 @@ void KadNode::lookupReached(Lookup &l, const KadPeer &peer)
         q.file = l.target();
         q.source = KadId::fromHash(m_host->kadUserHash());
         q.tags = tags;
-        if (sendToPeer(peer, KADEMLIA2_PUBLISH_SOURCE_REQ, encodePublishSourceReq(q), true)) j->asked.insert(peer.ip);
+        if (sendToPeer(peer, KADEMLIA2_PUBLISH_SOURCE_REQ, encodePublishSourceReq(q), true)) { j->asked.insert(peer.ip); reached(); }
         return;
     }
     case LookupType::FindBuddy: {
@@ -1739,6 +1748,7 @@ void KadNode::lookupReached(Lookup &l, const KadPeer &peer)
         q.userHash = KadId::fromHash(m_host->kadUserHash());
         q.tcpPort = m_host->kadTcpPort();
         if (!sendToPeer(peer, KADEMLIA_FINDBUDDY_REQ, encodeFindBuddyReq(q), true)) return;
+        reached();
         m_buddyAsked.insert(peer.ip, nowMs);
         m_buddyReqTimes.append(nowMs);
         ++m_ctr.buddyRequests;
@@ -2509,6 +2519,7 @@ void KadNode::tick()
             if (l->requestsSent() > 0 && !l->answered()) ++m_lookupsUnanswered;   // [kad-2]
             m_lookups.remove(t);
             lookupFinished(l);
+            traceEnd(*l);   // [maps-1]
             delete l;
         }
     }

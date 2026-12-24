@@ -13,6 +13,7 @@
 
 #include <QtCore/QStringList>
 #include <map>
+#include <memory>
 
 namespace mx::ed2k::kad {
 
@@ -47,6 +48,7 @@ enum class LookupType { Node, NodeComplete, File, Keyword, StoreFile, StoreKeywo
 QString lookupTypeName(LookupType t);
 
 class Lookup;
+class LookupTrace;   // [maps-1] kad_trace.h
 class LookupHost {
 public:
     virtual ~LookupHost() = default;
@@ -87,6 +89,8 @@ public:
     qint64 fileSize = 0;
     QString name;
     int load = 0, loadResponses = 0;
+    qint64 startedMs = 0;                   // [maps-1] ms since 1970
+    std::shared_ptr<LookupTrace> trace;     // [maps-1] the path of this lookup for the map; null = not recorded
 
     void start(LookupHost *host, const QList<KadPeer> &closest);
     // a KADEMLIA2_RES from ip:port (host order). Returns false if it was not expected / too large.

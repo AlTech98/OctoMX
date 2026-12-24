@@ -3,6 +3,7 @@
 // https://www.emule-project.net; kademlia/kademlia/Search.cpp, SearchManager.cpp), GPL-2.0-or-later;
 // this file is distributed under GPL-3.0-or-later. See NOTICE.
 #include "kad_search.h"
+#include "kad_trace.h"
 #include "mx/ui_text.h"
 
 #include "../ed2k_opcodes.h"
@@ -275,6 +276,7 @@ bool Lookup::processResponse(LookupHost *host, quint32 ip, quint16 port, const Q
         return false;
     m_lastResponseSeen = true;
     m_answered = true;
+    if (trace) trace->answered(fromId);   // [maps-1]
     if (m_type == LookupType::NodeFwCheckUdp) { ++m_answers; return true; }
     if (m_type == LookupType::Node) {
         ++m_answers;
@@ -298,6 +300,7 @@ bool Lookup::processResponse(LookupHost *host, quint32 ip, quint16 port, const Q
             subnets[sn] = 1;
         }
         m_possible[d] = c;
+        if (trace) trace->heard(c, fromId);   // [maps-1]
         if (d < fromDist) {
             bool top = false;
             if (int(m_best.size()) < ALPHA_QUERY) {

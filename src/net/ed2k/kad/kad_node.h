@@ -14,6 +14,8 @@
 #include "kad_routing.h"
 #include "kad_search.h"
 
+#include "mx/network_map.h"
+
 #include "mx/types.h"
 
 #include <QtCore/QElapsedTimer>
@@ -242,6 +244,11 @@ public:
     int runningStoreLookups(bool keywords) const;   // not counting those that stopped and only wait to be removed
     bool fastPublishPace() const { return m_fastPace; }   // [kad-616] r5
 
+    // ---- [maps-1] the map of the Kad tab (kad_map.cpp, mx/maps/kad_map.h)
+    mx::NetworkMap networkMap() const;       // from memory; sends nothing
+    void setMapWatched(bool on);             // the path of every lookup is recorded, not only of the user's searches
+    void forgetMapRuns();                    // the user cleared the search history
+
     // ---- TCP-side events (via the host)
     // [kad-2] theirConnection: the ACK came on a connection the tester opened to us (only that one proves our port)
     void onTcpFirewallAck(quint32 ed2kIp, bool theirConnection);
@@ -329,6 +336,11 @@ private:
     // lookups
     Lookup *startLookup(LookupType type, const KadId &target);
     void lookupFinished(Lookup *l);
+    void traceStart(Lookup *l);              // [maps-1] kad_map.cpp
+    void traceEnd(const Lookup &l);
+    void traceStop();
+    void traceBuddyOffer(quint32 ip, quint16 port);
+    mx::MapRun mapRun(const Lookup &l, qint64 ended) const;
     void processKeywordResult(Lookup &l, const KadPeer *from, const SearchResEntry &e);
     void processSourceResult(Lookup &l, const SearchResEntry &e);
     void publishTick(qint64 now);
@@ -454,6 +466,8 @@ private:
     // lookups
     QHash<KadId, Lookup *> m_lookups;
     quint32 m_nextLookupId = 1;
+    bool m_mapWatched = false;                      // [maps-1]
+    QList<mx::MapRun> m_mapUserRuns, m_mapOwnRuns;  // [maps-1] ended lookups, the newest first
     QHash<quint32, QSet<quint32>> m_searchAsked;   // lookup id -> host ips sent a search/publish request
 
     // keyword searches
