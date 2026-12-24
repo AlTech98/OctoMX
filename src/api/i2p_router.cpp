@@ -274,6 +274,7 @@ void I2p::launch()
     auto ended = [this, p] {
         if (p != m_process) return;
         m_process = nullptr;
+        m_figures = {};   // [maps-1]
         p->deleteLater();
         m_port = 0;
         m_running = QStringLiteral("failed");
@@ -313,6 +314,7 @@ void I2p::readRouter()
             const Sentence t = Sentence(MX_TR("I2P: %1")).user(line.mid(6));
             setStatus(I2pStatus::Error, t.typed());
         } else if (line.startsWith(QLatin1String("state ")) && m_port) {
+            m_figures = i2pmap::Figures::fromLine(line);   // [maps-1]
             QHash<QString, QString> v;
             for (const QString &f : line.mid(6).split(QLatin1Char(' '))) v.insert(f.section(QLatin1Char('='), 0, 0), f.section(QLatin1Char('='), 1));
             const bool tunnels = v.value(QStringLiteral("in")).toInt() > 0 && v.value(QStringLiteral("out")).toInt() > 0;
@@ -345,6 +347,7 @@ void I2p::stopRouter()
     }
     QProcess *p = m_process;
     m_process = nullptr;
+    m_figures = {};   // [maps-1]
     if (!p) return;
     p->disconnect(this);
     p->closeWriteChannel();

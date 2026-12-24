@@ -7,10 +7,14 @@
 
 #include <QtCore/QElapsedTimer>
 #include <QtCore/QObject>
+#include <QtCore/QPointer>
 #include <QtCore/QString>
 #include <QtCore/QStringList>
 #include <QtCore/QTimer>
 
+#include <functional>
+
+#include "mx/maps/i2p_map.h"  // [maps-1]
 #include "mx/network_map.h"   // [maps-1]
 #include "mx/typed_text.h"
 #include "mx/ui_text.h"
@@ -80,6 +84,9 @@ public:
     bool hasMap() const;
     NetworkMap networkMap() const;
     QList<MapCounter> mapCounters() const;
+    // who tells the contacts linked over I2P (the OctoMX network's I2pNode): read from memory, until owner is gone.
+    // A contact: id, address ("....b32.i2p"), inbound, since
+    void setMapContacts(QObject *owner, std::function<QList<MapNode>()> read);
     void setTunnelDelay(int ms) { m_tunnelsSoon.setInterval(ms); }   // tests
 
 signals:
@@ -113,6 +120,9 @@ private:
     I2pTunnels m_tunnels;              // what the sessions were last told
     QElapsedTimer m_noTunnels;
     int m_failures = 0;
+    i2pmap::Figures m_figures;         // [maps-1] the router's last line; none while it does not run
+    QPointer<QObject> m_contacts;
+    std::function<QList<MapNode>()> m_readContacts;
 };
 
 } // namespace mx
