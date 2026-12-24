@@ -111,6 +111,7 @@ add_library(mxnet_overlay STATIC
     ovl_crypto.cpp
     rats_search_plugin.h
     rats_search_plugin.cpp
+    rats_map.cpp          # [maps-1] the map of the Rats tab
     ${MX_OVERLAY_SOURCES}
 )
 target_include_directories(mxnet_overlay PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})

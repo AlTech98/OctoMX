@@ -40,6 +40,7 @@ mx_overlay_test(tst_overlay_misc)
 mx_overlay_test(tst_overlay_probe)   # [diag-1] "probe my ports", two nodes
 mx_overlay_test(tst_overlay_net)     # [ovl-2] multi-node: receipts, presence, connect-back, relay, Hotlist rules, 4.2 node
 set_tests_properties(overlay_tst_overlay_net PROPERTIES TIMEOUT 900)   # [i2p-2] at least 3 times what it needs on a slow machine (measured here under a full ctest: 53 s)
+mx_overlay_test(tst_rats_map)        # [maps-1] the map of the Rats tab
 mx_overlay_test(tst_overlay_upload)  # [up-1] partial files (have maps), verified hash sets, close reasons, upload row texts
 
 # console tools (not run by ctest)

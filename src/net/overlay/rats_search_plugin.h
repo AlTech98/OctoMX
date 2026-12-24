@@ -49,6 +49,10 @@ public:
     // generic core hook (NetworkPlugin): forwards to requestTorrentFiles; answer via bundleFiles
     void requestBundleFiles(const FileHashes &h) override;
 
+    bool hasMap() const override { return true; }   // [maps-1] rats_map.cpp
+    NetworkMap networkMap() const override;
+    void forgetMapRuns() override;
+
     // test / probe hooks
     RatsNode *node() const { return m_node; }
     void setDataDirForTest(const QString &d) { m_dataDir = d; }
@@ -62,6 +66,7 @@ private:
         qint64 connectedMs = 0;
         bool gotInfo = false;
         QSet<quint32> queriesSent;
+        QList<int> answerTimes;       // [maps-1] ms to the first result, of the last searches it answered
     };
     struct ActiveSearch {
         SearchQuery q;
@@ -124,6 +129,22 @@ private:
     int m_renewMinNodes = 8;
     void renewIdentity();
     TypedText stuckText() const;
+
+    // [maps-1] the user's last searches for the map (rats_map.cpp), the newest first
+    struct MapSearch {
+        quint32 qid = 0;
+        MapRun run;
+        // while it runs: the step of each peer, and the torrents already counted for it
+        QHash<QString, int> at;
+        QHash<QString, QSet<QByteArray>> counted;
+    };
+    QList<MapSearch> m_mapSearches;
+    int m_mapSerial = 0;
+    MapSearch *mapSearch(quint32 qid);
+    void mapStarted(const ActiveSearch &s);
+    void mapAsked(const QString &peerId, const ActiveSearch &s);
+    void mapAnswer(const QString &peerId, const ActiveSearch &s, const QByteArray &btih);
+    void mapEnded(quint32 qid);
 };
 
 } // namespace mx::ovl

@@ -447,6 +447,7 @@ void RatsSearchPlugin::sendQuery(const QString &peerId, const ActiveSearch &s)
     // searchFiles matches paths inside torrents: useful for music/extension searches where the
     // torrent name rarely carries the words. Skip it for very generic one-word searches.
     m_node->sendJson(peerId, QStringLiteral("searchFiles"), q);
+    mapAsked(peerId, s);   // [maps-1]
 }
 
 void RatsSearchPlugin::sendQueries(const QString &peerId)
@@ -490,6 +491,7 @@ void RatsSearchPlugin::search(const SearchQuery &q)
         finish(oldest);
     }
     m_searches.insert(q.id, s);
+    mapStarted(s);   // [maps-1]
     for (auto it = m_peers.begin(); it != m_peers.end(); ++it) {
         it->queriesSent.insert(q.id);
         sendQuery(it.key(), m_searches[q.id]);
@@ -500,6 +502,7 @@ void RatsSearchPlugin::search(const SearchQuery &q)
 void RatsSearchPlugin::cancelSearch(quint32 queryId)
 {
     m_searches.remove(queryId);
+    mapEnded(queryId);   // [maps-1]
 }
 
 // [search-1] the search's list is full: the peers already asked still answer, a peer met later is not asked
@@ -529,6 +532,7 @@ void RatsSearchPlugin::finish(quint32 qid)
         Q_EMIT searchCut(qid, c);
     }
     m_searches.erase(it);
+    mapEnded(qid);   // [maps-1]
     Q_EMIT searchDone(qid);
 }
 
@@ -642,6 +646,7 @@ void RatsSearchPlugin::onHit(const QString &peerId, bool filesHit, const QJsonOb
                 if (!hitMatchesFileType(s.q, probe)) continue;
             }
         }
+        mapAnswer(peerId, s, btih);   // [maps-1]
         if (s.seen.contains(btih)) continue;
         if (s.emitted + s.pending.size() >= s.q.maxResults) { s.capped = true; continue; }
         s.seen.insert(btih);
