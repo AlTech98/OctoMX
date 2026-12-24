@@ -107,7 +107,7 @@ private slots:
     void theColumns()
     {
         QCOMPARE(cell(m_ours, QStringLiteral("Ping")), QStringLiteral("48 ms"));
-        QVERIFY2(cell(m_ours, QStringLiteral("State")).startsWith(QStringLiteral("Logged in for 3 h 12 min, LowID")), qPrintable(cell(m_ours, QStringLiteral("State"))));
+        QVERIFY2(cell(m_ours, QStringLiteral("State")).startsWith(QStringLiteral("Logged in for 3 h 12 min, HighID")), qPrintable(cell(m_ours, QStringLiteral("State"))));
         QCOMPARE(cell(m_ours, QStringLiteral("Can")), QStringLiteral("obfuscation, over 4 GB, compression"));
         QCOMPARE(cell(m_nordlicht, QStringLiteral("Last answer")), QStringLiteral("6 min ago"));
         QCOMPARE(cell(m_nordlicht, QStringLiteral("State")), QStringLiteral("Answers"));
@@ -115,7 +115,12 @@ private slots:
         QCOMPARE(cell(silent, QStringLiteral("State")), QStringLiteral("No answer"));
         QCOMPARE(cell(silent, QStringLiteral("Ping")), QString());
         QCOMPARE(cell(silent, QStringLiteral("Last answer")), QString());
-        QVERIFY2(tab()->stateText().contains(QStringLiteral("others cannot reach you directly")), qPrintable(tab()->stateText()));
+        // the demo has a HighID; with a LowID the header says what that means
+        NetworkMap low = map();
+        const QString words = QStringLiteral("others cannot reach you directly");
+        QVERIFY(!tab()->view()->headerWords(low).contains(words));
+        low.nodes.first().extra.insert(kLowId, true);
+        QVERIFY(tab()->view()->headerWords(low).contains(words));
     }
 
     void whatWasFound()

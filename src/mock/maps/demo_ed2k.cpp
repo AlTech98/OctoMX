@@ -58,7 +58,6 @@ NetworkMap mapAt(qint64 now)
         if (s.can) n.extra.insert(kCan, qint64(s.can));
         if (s.state == LoggedIn) {
             n.since = now - (3 * 3600 + 12 * 60 + 5) * qint64(1000);
-            n.extra.insert(kLowId, true);
             n.extra.insert(kLowIdUsers, qint64(201877));
             n.extra.insert(kSoftFiles, qint64(5000));
             n.extra.insert(kHardFiles, qint64(20000));
@@ -91,7 +90,7 @@ NetworkMap mapAt(qint64 now)
     }
     m.runs << run;
     m.figures = {{kOffered, 142}, {kWaiting, 37}, {kOverLimit, 0}, {kTooLarge, 8}, {kLimit, 5000}, {kPerPacket, 200},
-                 {kPacketEveryMs, qint64(60000)}, {kNextPacket, now + 38000}, {kCallbacks, 27}};
+                 {kPacketEveryMs, qint64(60000)}, {kNextPacket, now + 38000}};
     return m;
 }
 

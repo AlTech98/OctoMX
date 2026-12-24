@@ -538,7 +538,7 @@ void Ed2kView::paintFound(QPainter &p, const QRect &r, QList<MapHit> &hits) cons
     const int least = fm.height();
     int room = qMax(1, in.height() / least), shown = int(rows.size());
     if (shown > room) shown = qMax(1, room - 1);   // the last line says how many are left out
-    const int pitch = qBound(least, in.height() / qMax(1, shown), least + S(4));
+    const int pitch = qBound(least, in.height() / (shown + (shown < rows.size() ? 1 : 0)), least + S(4));
     nameW = qMin(nameW, in.width() * 2 / 5);
     // the words stand behind the bar; the longest bar ends where the longest number still fits
     const int left = in.left() + nameW + S(6);
