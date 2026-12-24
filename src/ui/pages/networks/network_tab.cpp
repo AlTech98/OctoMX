@@ -53,6 +53,18 @@ protected:
 private:
     QColor m_color;
 };
+
+// the demo core has a map of I2P and no router: the map stands for one that is ready
+I2pStatus i2pStatus(const NetworkService *s)
+{
+    if (const I2p *i = s->i2p()) return i->status();
+    I2pStatus st;
+    if (s->maps().contains(Net::Unknown)) {
+        st.state = I2pStatus::Ready;
+        st.text = MX_TT("Ready");
+    }
+    return st;
+}
 }
 
 NetworkTab::NetworkTab(NetworksPage *page, const NetworkTabInfo &info, QWidget *parent)
@@ -269,7 +281,7 @@ void NetworkTab::applyMap()
     NetworkService *s = core()->network();
     const NetworkMap map = s->networkMap(net());
     m_model->setNodes(map.nodes);
-    const bool off = net() == Net::Unknown ? !s->i2p() || s->i2p()->status().state == I2pStatus::Off : !s->isEnabled(net());
+    const bool off = net() == Net::Unknown ? i2pStatus(s).state == I2pStatus::Off : !s->isEnabled(net());
     //: Networks page, in place of a network's map. %1: "Kad"
     m_view->showMessage(off ? tr("%1 is switched off.").arg(networkTabTitle(net())) : QString());
     m_view->showMap(map, s->mapHistory(net()));
@@ -292,7 +304,7 @@ void NetworkTab::refreshState()
     QString text, tip;
     ConnState state = ConnState::Disabled;
     if (net() == Net::Unknown) {
-        const I2pStatus st = s->i2p() ? s->i2p()->status() : I2pStatus();
+        const I2pStatus st = i2pStatus(s);
         state = st.state == I2pStatus::Ready ? ConnState::Connected : st.state == I2pStatus::Starting ? ConnState::Connecting
               : st.state == I2pStatus::Error ? ConnState::Error : ConnState::Disabled;
         text = coreText(st.text);
