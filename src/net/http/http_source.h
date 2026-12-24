@@ -18,6 +18,17 @@ namespace mx {
 
 class HttpPlugin;
 
+QString httpHostKey(const QUrl &u);   // "host:port", the key of the connection limit
+// [maps-1] what all sources of one server do now (http_map.cpp)
+struct HttpServerNow {
+    int sources = 0;         // open ones
+    int asking = 0;          // the first request about the file
+    int waiting = 0;         // requests without a free connection of the limit
+    int later = 0;           // requests that are tried again after an error
+    int busySec = -1;        // the server asked to wait
+    bool refusesMore = false, noRanges = false;
+};
+
 class HttpRangeSource : public RangeSource, public HttpSourceInfo {
     Q_OBJECT
     Q_INTERFACES(mx::HttpSourceInfo)
@@ -59,6 +70,7 @@ public:
 
     // called by the plugin when a per-host slot frees up
     void kick();
+    void addTo(HttpServerNow *n) const;   // [maps-1] http_map.cpp
 
 private:
     enum Phase { PIdle, PProbing, PReady, PFailed, PClosed };
@@ -98,7 +110,7 @@ private:
     void retryReq(Req *q, const TypedText &why, bool countAttempt = true);
     void busyReq(Req *q, int retryAfterSec);
     void failReq(Req *q, const QString &why);       // one request fails, source stays usable
-    void failSource(const TypedText &why);
+    void failSource(const TypedText &why, bool counted = false);   // [maps-1] counted: the plugin was told of this error
     void markNoRanges();
     void releaseReply(Req *q, bool graceful);
     void removeReq(Req *q);

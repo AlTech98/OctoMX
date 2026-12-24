@@ -1,8 +1,8 @@
 # HTTP, and the sources of a download
 
-Status: the window is a change of its own (`sources-window`) and is not part of `feature/network-maps`. Its steps 1 to 4 were
-reported as built on that branch, which is not in this repository. Overview: [README.md](README.md). What all maps share:
-[shared-design.md](shared-design.md).
+Status: the HTTP tab is built (end of this file). The window is a change of its own (`sources-window`) and is not part of
+`feature/network-maps`. Its steps 1 to 4 were reported as built on that branch, which is not in this repository. Overview:
+[README.md](README.md). What all maps share: [shared-design.md](shared-design.md).
 
 **Decided on 23 December 2026:** the picture "which source gave which part" is built on the Transfers page, for every
 download. HTTP itself has a tab without a map (see the end of this file).
@@ -142,12 +142,49 @@ None of this needs the network maps, so it can be built before, after or beside 
 
 ## The HTTP tab of the Networks page
 
-HTTP has a tab like every network ([tabs.md](tabs.md)), without a map. Its list has one row per server in use: connections of
-the most allowed (`m_hostActive` in [http_plugin_impl.h](../../../src/net/http/http_plugin_impl.h)), and errors of a server
-over several downloads (`HttpRangeSource::retriesDone()` in [http_source.h](../../../src/net/http/http_source.h)). That answers
-one question the window does not: does a server limit me, or does my own setting (`http/maxConnectionsPerServer`)?
+Built. HTTP has a tab like every network ([tabs.md](tabs.md)), without a map. Its list has one row per web server that
+downloads use now or used in this session. It answers one question the window does not: does a server limit me, or does my own
+setting (`http/maxConnectionsPerServer`)?
 
-Only the host is shown, as in the window. The tab comes when this list is there. Until then HTTP has its row on `Overview`.
+| Column | What it says |
+|---|---|
+| Server | The host, with its port when it is not the usual one. `Hide Addresses` hides it |
+| Connections | `3 of 4`: open now, of all downloads together, and the most the setting allows (`m_hostActive` in [http_plugin_impl.h](../../../src/net/http/http_plugin_impl.h)) |
+| Errors | Requests that failed in this session, of all downloads. Empty when there were none |
+| State | See below |
+
+| State | When |
+|---|---|
+| `Transferring`, `Transferring (no range support)` | A connection is open |
+| `..., 2 requests wait for your own limit` | All connections the setting allows are open. This takes two downloads from one server: a single one never asks for more than the setting |
+| `..., the server allows no more connections` | It refused one while others worked (429 or 503), and the download keeps to what it got |
+| `Server busy, retry in 28 s` | It refused the only one |
+| `Connecting...`, `Ready` | The first request about the file; a download is open and asks for nothing |
+| `Connection timed out, trying again` | The last error, while a request is repeated |
+| `File not found (HTTP 404)` | The last error, and no download uses the server any more |
+| `Passed on to another server` | It only sent us on. The server it named has its own row |
+| `Not used now` | It gave something earlier |
+
+How it is made:
+
+- **The rows come from `servers()`,** in [http_map.cpp](../../../src/net/http/http_map.cpp). A tab without panes never reads a map,
+  so `networkMap()` would have been the longer way. `ServerEntry` has no field for connections: its description has three
+  lines, and [http_map.h](../../../src/api/mx/maps/http_map.h) writes and reads them.
+- **The plugin counts the errors itself.** `HttpRangeSource::retriesDone()` belongs to one source and is gone with it. Being asked
+  to wait is no error.
+- `serversChanged()` comes at most once a second, and not at all while nothing happens. Reading the list sends nothing.
+- At most 500 servers are remembered, in memory only. The one not used for the longest time goes first.
+
+**Only host and port are kept,** as in the window. The words of an error can hold a whole address (a redirect names its target),
+so such an error becomes `Redirect not followed` or `Request failed` here. The row of the download still has the full reason.
+
+What the list does not know:
+
+- The first request about a file (`HEAD`) is not in `Connections`: the limit does not count it either.
+- A redirect in the middle of a download counts for the server that sent us on, because its place in the limit is kept.
+- Web seeds of torrents are fetched by libtorrent and are not in the list.
+
+Tests: `tests/http/tst_http_map.cpp` and `tests/ui/tst_map_http.cpp`.
 
 ## Open questions
 

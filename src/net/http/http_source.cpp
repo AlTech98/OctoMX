@@ -13,14 +13,12 @@
 
 namespace mx {
 
-namespace {
-QString hostKey(const QUrl &u)
+QString httpHostKey(const QUrl &u)
 {
     const QString sch = u.scheme().toLower();
     return u.host(QUrl::FullyEncoded).toLower() + QLatin1Char(':')
          + QString::number(u.port(sch == QLatin1String("https") ? 443 : 80));
 }
-} // namespace
 
 HttpRangeSource::HttpRangeSource(HttpPlugin *plugin, const QString &downloadId, const FileHashes &hashes,
                                  qint64 expectedSize, const SearchSource &src, const QUrl &url)
@@ -34,7 +32,7 @@ HttpRangeSource::HttpRangeSource(HttpPlugin *plugin, const QString &downloadId, 
     m_cred = HttpCredentials::take(&m_origUrl);
     m_finalUrl = m_origUrl;
     m_desc.user.net = Net::Http;
-    if (m_desc.user.id.isEmpty()) m_desc.user.id = hostKey(m_origUrl);
+    if (m_desc.user.id.isEmpty()) m_desc.user.id = httpHostKey(m_origUrl);
     if (m_desc.user.name.isEmpty()) m_desc.user.name = m_origUrl.host();
     m_cfg = plugin ? plugin->config() : HttpConfig();
     m_clock.start();
@@ -130,6 +128,7 @@ void HttpRangeSource::updateState()
     m_state = st;
     m_stateText = text.english();
     m_stateTyped = text;
+    if (m_plugin) m_plugin->serversTouched();   // [maps-1]
     emit stateChanged();
 }
 
@@ -150,15 +149,21 @@ void HttpRangeSource::startProbe()
     if (m_job) { m_job->abort(); m_job->deleteLater(); }
     m_job = new ProbeJob(m_plugin->nam(), m_cfg, m_cred, this);
     connect(m_job, &ProbeJob::done, this, &HttpRangeSource::onProbeDone);
+    m_plugin->serverUsed(m_origUrl);   // [maps-1]
     // Sniff the first bytes when we do not know what the URL is (pasted link → maybe a .torrent).
     m_job->start(ProbeJob::Probe, m_origUrl, m_expectedSize <= 0);
 }
 
 void HttpRangeSource::onProbeDone(const ProbeOutcome &o)
 {
+    const QUrl asked = m_job && m_job->askedLast().isValid() ? m_job->askedLast() : m_origUrl;   // [maps-1]
     if (m_job) { m_job->deleteLater(); m_job = nullptr; }
     if (m_phase != PProbing) return;
     const HttpProbeResult &r = o.r;
+    if (m_plugin) {   // [maps-1]
+        m_plugin->serverUsed(asked, m_origUrl);
+        if (!r.ok && !o.busy) m_plugin->serverFailed(asked, r.why);
+    }
     if (!r.ok) {
         if (o.busy) {
             ++m_busyStreak;
@@ -169,11 +174,11 @@ void HttpRangeSource::onProbeDone(const ProbeOutcome &o)
             updateState();
             return;
         }
-        if (o.permanent) { failSource(r.why); return; }
+        if (o.permanent) { failSource(r.why, true); return; }
         ++m_probeAttempts;
         ++m_retries;
         if (m_probeAttempts > m_cfg.maxRetries) {
-            failSource(MX_TT("%1 (after %2)").arg(r.why).arg(mx::typedNoun(m_probeAttempts, MX_TR("attempt"))));
+            failSource(MX_TT("%1 (after %2)").arg(r.why).arg(mx::typedNoun(m_probeAttempts, MX_TR("attempt"))), true);
             return;
         }
         const int delay = qMin(60000, m_cfg.retryBaseMs << qMin(10, m_probeAttempts - 1));
@@ -268,7 +273,7 @@ void HttpRangeSource::kick()
         if (q->reply || q->notBeforeMs > t) continue;
         if (active >= limit) break;
         if (!q->hasSlot) {
-            const QString host = hostKey(m_finalUrl);
+            const QString host = httpHostKey(m_finalUrl);
             if (!m_plugin->tryAcquireSlot(host)) break;     // plugin kicks us when one frees up
             q->hasSlot = true;
             q->slotHost = host;
@@ -621,6 +626,7 @@ void HttpRangeSource::completeReq(Req *q, qint64 reportedLength)
     const qint64 off = q->offset;
     const qint64 len = reportedLength;
     const bool graceful = q->ranged && q->exactRange;
+    if (m_plugin) m_plugin->serverGave(m_finalUrl);   // [maps-1]
     releaseReply(q, graceful);
     removeReq(q);
     kick();
@@ -645,11 +651,12 @@ void HttpRangeSource::retryReq(Req *q, const TypedText &why, bool countAttempt)
     if (countAttempt) {
         ++q->attempts;
         ++m_retries;
+        if (m_plugin) m_plugin->serverFailed(m_finalUrl, why);   // [maps-1]
     }
     if (q->attempts > m_cfg.maxRetries) {
         ++m_failStreak;
         const TypedText err = MX_TT("%1 (gave up after %2)").arg(why).arg(mx::typedNoun(q->attempts, MX_TR("attempt")));
-        if (m_failStreak >= 3) { failSource(err); return; }
+        if (m_failStreak >= 3) { failSource(err, true); return; }
         failReq(q, err.english());
         return;
     }
@@ -682,8 +689,9 @@ void HttpRangeSource::busyReq(Req *q, int retryAfterSec)
     updateState();
 }
 
-void HttpRangeSource::failSource(const TypedText &why)
+void HttpRangeSource::failSource(const TypedText &why, bool counted)
 {
+    if (!counted && m_plugin) m_plugin->serverFailed(m_finalUrl, why);   // [maps-1]
     qCWarning(lcHttp) << "source failed:" << userValuesIn(why.logged(), {m_finalUrl.toString(), m_origUrl.toString(), m_finalUrl.host(), m_origUrl.host()}) << userText(m_origUrl.toString());
 
     ++m_gen;

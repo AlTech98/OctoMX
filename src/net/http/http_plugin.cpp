@@ -23,6 +23,8 @@ HttpPlugin::HttpPlugin(QObject *parent) : NetworkPlugin(parent)
     m_status.net = Net::Http;
     m_status.state = ConnState::Disconnected;
     m_status.statusText = MX_TT("Offline");
+    m_touch.setSingleShot(true);   // [maps-1]
+    connect(&m_touch, &QTimer::timeout, this, &HttpPlugin::tellServers);
 }
 
 HttpPlugin::~HttpPlugin()
@@ -40,6 +42,7 @@ void HttpPlugin::init(const PluginContext &ctx)
             if ((key.startsWith(QLatin1String("connection/proxy")) || key == QLatin1String("connection/bindInterface")
                  || key == QLatin1String("connection/ipv6")) && m_nam)
                 configureManager(m_nam, m_ctx.settings);   // [net-2] at once
+            if (key == QLatin1String(keys::http::MaxConnectionsPerServer)) serversTouched();   // [maps-1]
         });
     }
 }
@@ -84,6 +87,7 @@ RangeSource *HttpPlugin::openSource(const QString &downloadId, const FileHashes 
 bool HttpPlugin::tryAcquireSlot(const QString &host)
 {
     const int cap = config().maxPerHost;
+    serversTouched();   // [maps-1]
     int &n = m_hostActive[host];
     if (n >= cap) return false;
     ++n;
@@ -94,6 +98,7 @@ void HttpPlugin::releaseSlot(const QString &host)
 {
     auto it = m_hostActive.find(host);
     if (it == m_hostActive.end()) return;
+    serversTouched();   // [maps-1]
     if (--it.value() <= 0) m_hostActive.erase(it);
     // Let waiting sources use the freed slot (queued: never re-enter the caller).
     for (const QPointer<HttpRangeSource> &s : std::as_const(m_sources)) {
@@ -113,6 +118,7 @@ void HttpPlugin::removeSource(HttpRangeSource *s)
 {
     for (int i = m_sources.size() - 1; i >= 0; --i)
         if (!m_sources[i] || m_sources[i] == s) m_sources.removeAt(i);
+    serversTouched();   // [maps-1]
 }
 
 void HttpPlugin::reportHints(const QString &downloadId, const QUrl &self, const QStringList &mirrors, const FileHashes &hashes)

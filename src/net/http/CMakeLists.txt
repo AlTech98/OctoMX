@@ -11,6 +11,7 @@ add_library(mxnet_http STATIC
     http_jobs.cpp
     http_source.h
     http_source.cpp
+    http_map.cpp
 )
 target_include_directories(mxnet_http PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(mxnet_http PUBLIC mxapi Qt6::Core Qt6::Network)
