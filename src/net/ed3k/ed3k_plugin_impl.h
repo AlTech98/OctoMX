@@ -47,6 +47,8 @@ public:
     PluginDiagnostics diagnostics() const override;
     void recheckConnectivity() override;
     void portMappingChanged(const PortMapping &m) override;
+    bool hasMap() const override { return true; }              // [maps-1] ed3k_map.cpp
+    NetworkMap networkMap() const override;
     Node *node() const { return m_node.get(); }                // tests
     SourceHub *hub() const { return m_hub.get(); }             // tests
     Uploads *uploads() const { return m_uploads.get(); }       // tests
@@ -87,7 +89,7 @@ private:
     };
     // [ed3k-avail] a download's source lookups: `gap` doubles from a minute to 15 (lookups at 0, 1, 3, 7 and 15 min,
     // then every 15), never two within a minute (`last`)
-    struct Wanted { QByteArray root; qint64 next = 0, gap = 0, last = 0; bool running = false; };
+    struct Wanted { QByteArray root; QString name; qint64 next = 0, gap = 0, last = 0; bool running = false; };
     static SearchSource sourceOf(const PeerAddr &p);
     void answerPage(quint32 id, const KadRequestMsg &op, const KadAnswerMsg &a, QuicConn *from, int page);
     void addHits(quint32 id, const KadRequestMsg &op, const KadAnswerMsg &a, const QByteArray &node);
@@ -98,6 +100,7 @@ private:
     void saveBad() const;
     void tick();
     void useNodesSetting();
+    QList<Contact> addedNodes() const;                         // [maps-1] the user's own, also while the network is off
     std::shared_ptr<Identity> loadIdentity();
     PluginContext m_ctx;
     QString m_network;
@@ -132,6 +135,7 @@ private:
     int m_ed2kDials = 0;
     qint64 m_wireDown = 0, m_wireUp = 0, m_fileDown = 0, m_fileUp = 0;
     bool m_started = false;
+    mutable qint64 m_wallOffset = 0;                           // [maps-1] ms since 1970 at Node::now() == 0
 };
 
 } // namespace mx::ed3k

@@ -181,6 +181,7 @@ public:
     struct Result {
         QList<Contact> closest;
         int stored = 0, refused = 0, judged = 0, declined = 0;
+        int full = 0;                                          // [maps-1] responsible nodes that took nothing and said FULL
         bool anyResponsible = false;
         bool settled() const { return judged > 0 || declined >= 4; }
     };
@@ -282,6 +283,11 @@ public:
     qint64 answerBytesPerHost() const;
     qint64 answerBytesPerSite() const { return qMax(kSiteHosts * answerBytesPerHost(), answerBytesPerMinute() / kSiteShare); }
     qint64 answeredBytes() const { return m_loadBytes; }      // in the last minute
+    // [maps-1] the table as the map shows it: place is the first 8 bytes of the contact's distance from the own routing
+    // ID the table is ordered by; checked: when its Hello or its last KadAnswer came (Node::now); due: 60 min ago or more
+    struct TableRow { Contact c; QByteArray place; int fails = 0; qint64 checked = 0; bool due = false; };
+    QList<TableRow> tableRows() const;
+    int answersLastMinute() const;
     int answersCounted() const { return int(m_load.size()); }   // in the last minute (tests)
     qint64 answeredBytesTo(const Endpoint &e) const;           // to its host in the last minute, BUSY answers too (tests)
 signals:
@@ -304,7 +310,8 @@ private:
     bool m_shippedUsed = false, m_fetchOn = false;
     // spread: once due (60 min after it was verified) a contact is asked again after a random 0 to 60 min (10.2,
     // spec 334c62b)
-    struct Entry { Contact c; int fails = 0; qint64 verified = 0, failedAt = 0, spread = 0; bool dialledIn = false, held = false; };
+    struct Entry { Contact c; int fails = 0; qint64 verified = 0, failedAt = 0, spread = 0; bool dialledIn = false, held = false;
+                   qint64 checked = 0; };                     // [maps-1] verified is also moved to plan the next check
     static qint64 randomSpread();
     void verifyDialIn(QuicConn *c);                            // 10.2: our own connection to one that dialled in
     QHash<QByteArray, qint64> m_verifyIn;                      // node ID -> when its verification dial began

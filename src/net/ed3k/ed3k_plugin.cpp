@@ -121,9 +121,12 @@ void Ed3kPlugin::init(const PluginContext &ctx)
     });
     if (!ctx.settings) return;
     connect(ctx.settings, &Settings::changed, this, [this](const QString &key, const QVariant &) {
-        if (key == keys::ed3k::Nodes && m_started) {
-            m_node->kad()->forgetKept();
-            useNodesSetting();
+        if (key == keys::ed3k::Nodes) {
+            if (m_started) {
+                m_node->kad()->forgetKept();
+                useNodesSetting();
+            }
+            emit serversChanged();                             // [maps-1] its row is there at once
         } else if (key == keys::ed3k::NodeSources && m_started) {   // [ed3k-12]
             m_node->kad()->setFetchAllowed(!NodeListFetch::sources(m_ctx.settings->sl(keys::ed3k::NodeSources)).isEmpty());
         } else if ((key == keys::ed3k::Port || key == keys::ed2k::TcpPort || key == keys::ed3k::IndexNode || key == keys::ed3k::Router
@@ -327,9 +330,11 @@ void Ed3kPlugin::useNodesSetting()
 {
     const QStringList nodes = m_ctx.settings ? m_ctx.settings->sl(keys::ed3k::Nodes) : QStringList();
     for (const QString &n : nodes) {
-        if (parseNodeLink(n).id.isEmpty() && !n.trimmed().isEmpty())
+        const Contact c = parseNodeLink(n);
+        if (!c.id.isEmpty())
+            m_node->kad()->addSeed(c, true);
+        else if (!n.trimmed().isEmpty())
             emit logMessage(QStringLiteral("ed3k: not a node link: %1").arg(userText(n.left(100))));
-        addServer(n, QString());
     }
 }
 
@@ -382,14 +387,13 @@ NetworkStatus Ed3kPlugin::status() const
 QList<ServerEntry> Ed3kPlugin::servers() const
 {
     QList<ServerEntry> l;
-    if (!m_node) return l;
-    const auto kept = m_node->kad()->keptSeeds();
+    const QList<Contact> kept = addedNodes();
     for (const Contact &c : kept) {
         ServerEntry e;
         e.net = Net::Ed3k;
         e.id = QString::fromLatin1(c.id.toHex());
         e.address = c.ep.toString();
-        QuicConn *conn = m_node->connectionTo(c.id);
+        QuicConn *conn = m_node ? m_node->connectionTo(c.id) : nullptr;
         const Node::Session *s = conn ? m_node->session(conn) : nullptr;
         e.name = s && !s->hello.agent.isEmpty() ? s->hello.agent : e.id.left(12);
         e.state = conn ? ConnState::Connected : ConnState::Disconnected;
@@ -399,15 +403,46 @@ QList<ServerEntry> Ed3kPlugin::servers() const
     return l;
 }
 
+QList<Contact> Ed3kPlugin::addedNodes() const
+{
+    if (m_node) return m_node->kad()->keptSeeds();
+    QList<Contact> l;
+    const QStringList nodes = m_ctx.settings ? m_ctx.settings->sl(keys::ed3k::Nodes) : QStringList();
+    for (const QString &n : nodes)
+        if (const Contact c = parseNodeLink(n); !c.id.isEmpty() && !l.contains(c)) l << c;
+    return l;
+}
+
+// [maps-1] a node the user adds or removes is kept in the setting ed3k/nodes, as one added by Add Link... (and as the
+// other networks keep theirs): it is there after a restart, and while the network is off. The change of the setting
+// brings it to the node and tells of the row (init())
 void Ed3kPlugin::addServer(const QString &address, const QString &)
 {
     const Contact c = parseNodeLink(address);
-    if (!c.id.isEmpty() && m_node) m_node->kad()->addSeed(c, true);
+    if (c.id.isEmpty()) {
+        emit logMessage(QStringLiteral("ed3k: not a node link: %1").arg(userText(address.left(100))));
+        return;
+    }
+    if (m_ctx.settings) {
+        QStringList nodes = m_ctx.settings->sl(keys::ed3k::Nodes);
+        nodes.removeIf([&c](const QString &n) { return parseNodeLink(n).id == c.id; });   // it moved
+        nodes << nodeLink(c);
+        m_ctx.settings->setValue(keys::ed3k::Nodes, nodes);
+        return;
+    }
+    if (m_node) m_node->kad()->addSeed(c, true);
+    emit serversChanged();
 }
 
 void Ed3kPlugin::removeServer(const QString &id)
 {
-    if (m_node) m_node->kad()->removeSeed(QByteArray::fromHex(id.toLatin1()));
+    const QByteArray node = QByteArray::fromHex(id.toLatin1());
+    if (m_node) m_node->kad()->removeSeed(node);
+    if (m_ctx.settings) {
+        QStringList nodes = m_ctx.settings->sl(keys::ed3k::Nodes);
+        if (nodes.removeIf([&node](const QString &n) { return parseNodeLink(n).id == node; }) > 0)
+            m_ctx.settings->setValue(keys::ed3k::Nodes, nodes);
+    }
     emit serversChanged();
 }
 
@@ -597,7 +632,7 @@ void Ed3kPlugin::searchFull(quint32 id)
 }
 
 // ---------------------------------------------------------------- sources
-void Ed3kPlugin::findSources(const QString &downloadId, const FileHashes &h, qint64, const QString &)
+void Ed3kPlugin::findSources(const QString &downloadId, const FileHashes &h, qint64, const QString &name)
 {
     if (h.blake3.size() != 32) return;
     const bool fresh = !m_wanted.contains(downloadId);
@@ -609,6 +644,7 @@ void Ed3kPlugin::findSources(const QString &downloadId, const FileHashes &h, qin
         w.next = qMin(w.next, w.last + lookMinute());          // asked again by the engine: now, not twice in a minute
     }
     w.root = h.blake3;
+    w.name = name;                                             // [maps-1]
     if (m_hub) m_hub->allowRoot(h.blake3);                    // resumed: its uploaders' offers are wanted again
     if (m_started && w.next <= Node::now()) lookForSources(downloadId);
 }

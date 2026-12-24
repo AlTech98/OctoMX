@@ -942,11 +942,13 @@ void Publisher::storeKeyword(int i)
     const QPointer<Publisher> self(this);                     // [hot-603] as in storeSource()
     m_node->kad()->lookup(op, {}, [this, self, target, part, word](const Kad::Result &r) {
         if (!self) return;
-        const auto finish = [this, target, part](bool counted) {
+        const auto finish = [this, target, part](bool counted, bool full) {
             --m_running;
             for (Item &x : m_words) {
                 if (x.target != target || x.part != part) continue;
                 x.running = false;
+                x.failed = !counted;                           // [maps-1]
+                if (counted) x.full = full;                    // else what the last store came to still holds
                 // judged over the nodes not answering BUSY, DECLINED or REJECTED; none: again in 10 min (10.3
                 // "Publisher")
                 // again 2 h before the records end (10.3 "7-day switch": 22 h, from 2026-12-20 7 days less 2 h)
@@ -962,8 +964,10 @@ void Publisher::storeKeyword(int i)
         // keyword-load.md 3: counted are STORED, OLDER and FULL; 4 distinct nodes answering DECLINED or REJECTED
         // settle it too (next refresh); otherwise again in 10 min. REJECTED counts no more than that here, unlike
         // for a SOURCE (10.8)
-        if (m_node->kad()->indexNodes().isEmpty()) return finish(r.settled());
-        storeAtIndex(word, rootsFor(word, part), [finish, judged = r.settled()](bool counted) { finish(judged || counted); });
+        if (m_node->kad()->indexNodes().isEmpty()) return finish(r.settled(), !r.stored && r.full);
+        storeAtIndex(word, rootsFor(word, part), [finish, r](bool counted, bool placed) {
+            finish(r.settled() || counted, !r.stored && !placed && (r.full || counted));   // counted, none placed: FULL
+        });
     }, false);
 }
 
@@ -974,7 +978,7 @@ void Publisher::useIndexNode(const QByteArray &id)
     m_levelsAt = id;
 }
 
-void Publisher::storeAtIndex(const QString &word, const QList<QByteArray> &roots, const std::function<void(bool)> &done)
+void Publisher::storeAtIndex(const QString &word, const QList<QByteArray> &roots, const std::function<void(bool, bool)> &done)
 {
     if (const QList<Contact> index = m_node->kad()->indexNodes(); !index.isEmpty()) useIndexNode(index[0].id);
     struct Job { int level; QList<QByteArray> roots; bool up; };
@@ -993,7 +997,7 @@ void Publisher::storeAtIndex(const QString &word, const QList<QByteArray> &roots
     *next = [self, st, word, done, weak = std::weak_ptr<std::function<void()>>(next)] {
         const auto next = weak.lock();
         if (!self || !next) return;
-        if (st->jobs.isEmpty()) return done(st->counted);
+        if (st->jobs.isEmpty()) return done(st->counted, !st->placed.isEmpty());
         const Job job = st->jobs.takeFirst();
         const QList<Contact> index = self->m_node->kad()->indexNodes();
         QuicConn *conn = index.isEmpty() ? nullptr : self->m_node->connectionTo(index[0].id);

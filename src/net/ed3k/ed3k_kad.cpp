@@ -750,7 +750,7 @@ void Kad::insert(const Contact &c, bool dialledIn)
     Entry e;
     e.c = c;
     e.dialledIn = dialledIn;
-    e.verified = Node::now();
+    e.verified = e.checked = Node::now();
     e.spread = randomSpread();
     m_table << e;
     emit changed();
@@ -835,7 +835,7 @@ void Kad::failed(const Contact &c)
 void Kad::worked(const QByteArray &id)
 {
     for (Entry &e : m_table)
-        if (e.c.id == id) { e.fails = 0; e.held = false; e.verified = Node::now(); e.spread = randomSpread(); }
+        if (e.c.id == id) { e.fails = 0; e.held = false; e.verified = e.checked = Node::now(); e.spread = randomSpread(); }
 }
 
 qint64 Kad::randomSpread() { return qint64(QRandomGenerator::global()->bounded(60 * 60)) * Node::second(); }
@@ -877,7 +877,10 @@ qint64 Kad::verifiedForTests(const QByteArray &id) const
 
 void Kad::ageForTests(qint64 ms)
 {
-    for (Entry &e : m_table) e.verified -= ms;
+    for (Entry &e : m_table) {
+        e.verified -= ms;
+        e.checked -= ms;
+    }
 }
 
 void Kad::heard()
@@ -1761,6 +1764,7 @@ void Lookup::finish()
         if (c.state != Answered || !c.responsible || !(c.index || set.contains(i))) continue;
         r.anyResponsible = true;
         ++(c.stored ? r.stored : r.refused);
+        r.full += !c.stored && c.results.contains(quint64(Full));
         r.judged += c.judged;
         r.declined += c.declined;
     }

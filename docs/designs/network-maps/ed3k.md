@@ -1,11 +1,11 @@
 # Network map: ed3k
 
-Status: proposal, nothing is built. Overview: [README.md](README.md). What all maps share:
+Status: built (24 December 2026). Overview: [README.md](README.md). What all maps share:
 [shared-design.md](shared-design.md).
 
 ![ed3k](mockups/ed3k.png)
 
-All data in the picture is invented.
+All data in the picture is invented. It is the mockup the map was built from; the words differ here and there.
 
 The network is experimental ([src/net/ed3k](../../../src/net/ed3k)), and this map also serves those who test it.
 
@@ -26,57 +26,71 @@ The network is experimental ([src/net/ed3k](../../../src/net/ed3k)), and this ma
 
 ## In the tab
 
-Pane 4 is the list of the tab. It also has the nodes the user added that have no connection. Above it are `Add` (a node by its
-link, new), `Remove`, and `Import` for `.ed3knod` files. All of this works without the panes. See [tabs.md](tabs.md).
+Pane 4 is the list of the tab. It also has the nodes the user added that have no connection. The other nodes of the routing
+table are no rows. Above the list are `Add` (a node by its link, new), `Remove`, and `Import` for `.ed3knod` files. All of this
+works without the panes. See [tabs.md](tabs.md).
+
+A node added or removed here is kept in the setting `ed3k/nodes`, as `Add Link...` does it. Before, `Add` only told the running
+node: the row came with the next event, and the node was gone after a restart, or at once while the network was off. Now
+`serversChanged()` comes with the change, also while the network is off.
 
 ## Where the data comes from
 
-| On the screen | Source in the code | There today |
-|---|---|---|
-| Reachability | `Node::nat()`, `openEvidence()`, `sourceReachable()` in [ed3k_node.h](../../../src/net/ed3k/ed3k_node.h) | Yes |
-| Relays that hold a place for us | `Node::relays()`, `Session::relayForUs` | Yes |
-| Index nodes | `Kad::indexNodes()` in [ed3k_kad.h](../../../src/net/ed3k/ed3k_kad.h) | Yes |
-| All open connections with program and age | `Session` (`hello`, `since`, `lastUse`); only their number can be asked | An accessor is needed |
-| The routing table with failures and the time of the last check | `Kad::Entry`; the only list is `tableForTests()`, without them | An accessor is needed |
-| Files read for their hash | `ShareIndex::files()`, `waiting()` in [ed3k_share.h](../../../src/net/ed3k/ed3k_share.h) | Yes |
-| Places and words published, waiting, failed | `Publisher::m_sources`, `m_words` (`out`, `due`, `failed`) | An accessor is needed |
-| Not kept because a node is full | A word answered `FULL` counts as published (the protocol wants it so), and nothing says it was full | **New** |
-| How a peer was reached (directly, punched, through which relay) | `PeerDial` knows it and forgets it | **New** |
-| Answer time | Nothing | **New** |
+What a node, a state and a figure mean is in [ed3k_map.h](../../../src/api/mx/maps/ed3k_map.h). The plugin makes the map in
+[ed3k_map.cpp](../../../src/net/ed3k/ed3k_map.cpp), the view is [view_ed3k.cpp](../../../src/ui/pages/maps/view_ed3k.cpp).
 
-## New code
+| On the screen | Source in the code |
+|---|---|
+| Reachability | `Node::nat()`, `sourceReachable()`, `testsWithoutProbe()` in [ed3k_node.h](../../../src/net/ed3k/ed3k_node.h) |
+| Relays, index nodes, nodes, visitors | `Node::sessionMap()`: `relayForUs`, `leafOfOurs`, the abilities in `hello` |
+| File transfers and their names | The sources of the downloads (`FileValues::sources`, `Wanted::name`), `Uploads::peers()` |
+| The relay that introduced a peer | `Session::helper` |
+| Answer time | `Session::answerMs` |
+| The routing table | `Kad::tableRows()` in [ed3k_kad.h](../../../src/net/ed3k/ed3k_kad.h) |
+| Files read for their hash | `ShareIndex::files()`, `waiting()` in [ed3k_share.h](../../../src/net/ed3k/ed3k_share.h) |
+| Places and words: done, waiting, failed, no room | `Publisher::sourceCounts()`, `wordCounts()` |
+| Work for others | `Kad::records()`, `Node::relayedLeaves()`, `Kad::answersLastMinute()` |
 
-All of it only reads or notes something:
+## What the engine notes for it
 
-- `Node::sessions(...)` as a list, `Kad::entries()`, `Publisher::counts()`.
-- `Session::reachedBy` (direct, punched) and the ID of the relay that helped, set where a dial ends.
-- `Session::answerMs`: the time from a request to its answer, taken in `Node::request()`. It is a little more than a ping,
-  and no ping has to be sent.
-- `Publisher::Item::full` beside `failed`: the last answer was `FULL`. The pane shows such words in a colour of their own,
-  not as failed.
+- **The time of the last check** (`Kad::Entry::checked`). `Entry::verified` is not that time: the program also moves it to
+  spread the next checks.
+- **Who introduced a peer** (`Session::helper`), on both sides: where the own dial asked a relay, and where a relay announced a
+  peer that then connected within a minute.
+- **The answer time,** from `KadRequest` and `Relay` only. A `Punch` and a `ReachTest` are answered after a third node was
+  asked, so their time says nothing about this one. No ping is sent for it.
+- **`failed` and `full` of a word.** `failed` was noted for places only. A word is `full` when no node stored it and at least
+  one said `FULL`; the pane shows it as `no room` and not as failed. This is not written to `publish.dat`: after a restart such a
+  word counts as done until it is stored again (within a week).
 
-Snapshot: node `kind` router, relay, index node, user, leaf we relay for. One connection can be several of them; the order
-relay, index node, user, router decides, and `extra.roles` has all. `place` = the first 8 bytes of the routing ID xor the own
-one. For the table: `state` checked, due (60 minutes after the last check), failed. Entries without an open connection are
-nodes too, so pane 1 shows only those with `extra.open`.
+A word that more than 256 files have counts once for every 256 of them, because that is how it is stored.
 
-**When this computer is a router itself** (`actsAsRouter()`), the ring is gone and pane 3 gets three more lines: records kept
-for others, users relayed (of 16), answers in the last minute.
+Snapshot: node `kind` relay, index node, user, leaf we relay for, router (`node` on the screen), other (`visitor`: connected
+and none of these). One connection can be several of them; the order above decides, and `extra.roles` has all. `place` = the
+first 8 bytes of the routing ID xor the own one, for the nodes of the table only: pane 1 takes the place of a dot from the
+node's ID. For the table: `state` checked, due (60 minutes after the last check), failed. Entries without an open connection
+are nodes too, so pane 1 shows only those with `extra.open`. There are no counters: no pane has a chart over time.
+
+**Who can reach this computer** has four answers, not two: not known yet, yes, not confirmed yet (yellow ring), no (red ring:
+every way out gets a port of its own, or a reach test brought no answer). In the last case and without a relay no place of a
+file is published, and the pane says so.
+
+**When this computer is a router itself** (`actsAsRouter()`) or an index node, the ring is gone and pane 3 gets three more
+lines: records kept for others, users relayed (of 16, an index node 200), answers in the last minute.
 
 ## Limits and honesty
 
 - An ed3k connection through a relay does not run through it. The relay introduces both sides, then they talk directly. The
-  dotted line means `introduced by`, and the legend says so. The mockup's list says `opened through relay 1`, which is right.
+  dotted line means `introduced by`, and the legend and the list say so.
 - A file transfer is named only to the user of this computer. Its name comes from the own downloads and shares.
 - The draft of the protocol changes. The view uses the words of the program and not the numbers of the specification.
 
 ## Tests
 
-`tests/ed3k`: a leaf behind a closed router with two relays; one that becomes reachable and back; a router that keeps
-records; a store answered `FULL`; a table with due and failed nodes; the own routing ID changes and every node is placed
-again.
+[tst_ed3k_map.cpp](../../../tests/ed3k/tst_ed3k_map.cpp), the real plugin: a leaf behind a closed router with two relays and a
+file through one of them; one that becomes reachable and back; a router that keeps records; a store answered `FULL`; a table
+with due and failed nodes; the own routing ID changes and every node is placed again; reading the map sends no packet and gives
+the same map twice; an added node has its row at once.
 
-## Open questions
-
-1. Is this map worth its work while the network is experimental? Pane 2 and 3 are cheap and help testers. Pane 1 needs most
-   of the new code. Proposal: panes 2 to 4 first.
+[tst_map_ed3k.cpp](../../../tests/ui/tst_map_ed3k.cpp), the view with the demo: panes, list, words, clicks, hidden addresses,
+every scale and theme, 2,000 nodes.

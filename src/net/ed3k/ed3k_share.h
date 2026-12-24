@@ -152,11 +152,17 @@ public:
     // seconds) for our address of that time; due again at `due` (Node::now() ms); spread: a first deadline of a start
     struct SourceRecord { bool known = false, stored = false, spread = false, failed = false; qint64 storedAt = 0, due = 0; };
     SourceRecord sourceRecord(const QByteArray &root) const;
+    // [maps-1] how far the records are, for the map. failed: the last store failed; full: no node took the last store and
+    // at least one was full. A word with more than 256 files counts once for every 256
+    struct Counts { int done = 0, waiting = 0, failed = 0, full = 0; };
+    Counts sourceCounts() const;
+    Counts wordCounts() const;
     static constexpr qint64 kSourceLifeSec = 5 * 3600;         // how long a node keeps a source record (ed3k_kad.cpp)
     SignedMsg recordForTests(const QByteArray &root, const QByteArray &target) const { return recordFor(root, target); }
 private:
     // a keyword with more than 256 files goes in several Stores of 256 records (10.3): one item per part
     struct Item { QByteArray target; QByteArray root; QString word; qint64 due = 0; int part = 0; bool out = false, spread = false;
+                  bool full = false;                            // [maps-1] a keyword part: see Counts
                   bool failed = false;                          // [net-612] its last store failed (tried again at `due`)
                   qint64 storedAt = 0;                          // [pubview] Unix seconds of the last store taken
                   qint64 storedAwake = 0;                       // [ed3k-614c] ... on Kad::awakeNow() (0: not this run)
@@ -177,7 +183,7 @@ private:
     QList<SignedMsg> signedFor(const QString &word, const QByteArray &target, int part = 0) const;
     // keyword-load.md 3 at the index node: each file has a level per keyword; a refresh first tries one level
     // up, a FULL level moves it down, up to 15; done(any) tells whether the index node said anything that counts
-    void storeAtIndex(const QString &word, const QList<QByteArray> &roots, const std::function<void(bool counted)> &done);
+    void storeAtIndex(const QString &word, const QList<QByteArray> &roots, const std::function<void(bool counted, bool placed)> &done);   // placed: it stored one at least
 public:
     int levelOf(const QString &word, const QByteArray &root) const { return m_levels.value(word + '\n' + root.toHex(), 0); }
     // the levels belong to one index node: another one logged in to starts every file at level 0 (second audit, 10)
@@ -232,6 +238,8 @@ public:
     void stopAll();
     int active() const;
     int waiting() const;
+    struct Peer { QByteArray root; bool slot = false; };
+    QHash<QByteArray, Peer> peers() const;                      // [maps-1] node ID -> what it takes or waits for
     int badChecks() const { return m_badChecks; }              // tests: BadBlock reports acted on
     // counts over the last 24 h, sliding by the hour (second audit, 10): key -> hour -> count
     using Hourly = QHash<QByteArray, QMap<qint64, qint64>>;

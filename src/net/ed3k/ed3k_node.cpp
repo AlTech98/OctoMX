@@ -138,6 +138,7 @@ Node::Node(std::shared_ptr<Identity> id, const Options &o, QObject *parent)
             reclassify();
         }
         addConn(c);
+        if (const auto by = m_introduced.take(c->peerId()); by.second && now() - by.second < kMin) m_sessions[c].helper = by.first;   // [maps-1]
     });
     connect(m_quic, &QuicEndpoint::probe, this, [this](quint64 nonce, const Endpoint &from) {
         if (m_dropProbes) return;
@@ -456,7 +457,9 @@ void Node::request(QuicConn *c, Msg type, const QByteArray &body, int timeoutMs,
         if (*live) cb(t, b);
     };
     connect(q, &QuicStream::failed, x, [end] { end(-1, {}); });
-    connect(q, &QuicStream::readyRead, x, [end, q, x, c] {
+    // [maps-1] a Punch and a ReachTest are answered only after a third node was asked: they say nothing of this one
+    const qint64 asked = type == Msg::KadRequest || type == Msg::Relay ? now() : 0;
+    connect(q, &QuicStream::readyRead, x, [this, asked, end, q, x, c] {
         x->reader.feed(q->readAll());
         int t = 0;
         QByteArray b;
@@ -466,7 +469,9 @@ void Node::request(QuicConn *c, Msg type, const QByteArray &body, int timeoutMs,
             end(-1, {});
             if (x->reader.ended() == FrameReader::BadHeader) c->close(CloseProtocol);
             return;
-        case FrameReader::Frame: return end(t, b);
+        case FrameReader::Frame:
+            if (const auto s = m_sessions.find(c); asked && s != m_sessions.end()) s->answerMs = int(now() - asked);
+            return end(t, b);
         case FrameReader::Malformed:
         case FrameReader::Unsupported: return end(-1, {});
         case FrameReader::BadHeader:
@@ -906,6 +911,7 @@ void Node::onPunch(Exchange *x, QuicConn *c, const PunchMsg &p)
         a.ep4 = own.isValid() ? own.wire() : s->hello.observed.size() == 6 ? s->hello.observed : QByteArray();
     }
     x->send(Msg::Punch, a.encode(), true);
+    if (go) m_introduced.insert(p.peerId, {c->peerId(), now()});   // [maps-1]
     if (go) probeBurst(p.peerId, to, p.nonce, p.seen == 1 ? 25 : 3);
 }
 
@@ -971,6 +977,7 @@ void Node::sweep()
     old(&m_unreachable, t);
     old(&m_relayBusy, t);
     old(&m_bans, t);
+    m_introduced.removeIf([t](const auto &it) { return t - it.value().second >= kMin; });
     const auto conns = m_sessions.keys();
     for (QuicConn *c : conns) {
         const auto s = m_sessions.constFind(c);
@@ -1053,7 +1060,7 @@ PeerDial::PeerDial(Node *n, const PeerAddr &p, bool outbound)
             return;
         m_probeFamilies.insert(from.v4());
         ++m_node->m_probeDials;
-        dial(from, 8000);
+        dial(from, 8000, m_asked);
     });
     connect(&m_punchTimer, &QTimer::timeout, this, &PeerDial::punch);
     m_punchTimer.setSingleShot(true);
@@ -1065,13 +1072,14 @@ PeerDial::PeerDial(Node *n, const PeerAddr &p, bool outbound)
     else if (!m_open) QTimer::singleShot(0, this, &PeerDial::checkOver);
 }
 
-void PeerDial::dial(const Endpoint &to, int timeoutMs)
+void PeerDial::dial(const Endpoint &to, int timeoutMs, const QByteArray &helper)
 {
     if (m_done || m_dialled.contains(to.wire()) || !m_node->mayDial(to, {})) return;
     ++m_open;
     QuicConn *c = m_node->m_quic->dial(m_peer.id, to, timeoutMs);
     m_dialled.insert(to.wire(), c);
     m_node->addConn(c);
+    if (const auto s = m_node->m_sessions.find(c); s != m_node->m_sessions.end()) s->helper = helper;   // [maps-1]
     connect(c, &QuicConn::closed, this, [this, c, to] {
         if (c->peerId().isEmpty()) m_node->dialFailed(to, {});
         m_dialled.remove(to.wire());
@@ -1097,7 +1105,7 @@ void PeerDial::dialAnswer(const Endpoint &to, int timeoutMs)
         }
         ++m_node->m_redials;
     }
-    dial(to, timeoutMs);
+    dial(to, timeoutMs, m_asked);
 }
 
 void PeerDial::punch()
@@ -1113,6 +1121,7 @@ void PeerDial::punch()
     ++m_inTry;
     if (m_node->m_relayBusy.value(r.id + m_peer.id, 0) > Node::now()) return nextRelay(false);   // BUSY for (R, T)
     m_asking = true;
+    m_asked = r.id;
     m_nonce = QRandomGenerator::global()->generate64() | 1;    // a new nonce for each relay asked: a new punch
     m_nonceList << m_nonce;
     m_answerAt = 0;

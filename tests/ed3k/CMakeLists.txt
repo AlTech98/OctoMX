@@ -86,6 +86,12 @@ if(TARGET mxcore)
     add_test(NAME ed3k_publish_parts COMMAND ${CMAKE_COMMAND} -DPROG=$<TARGET_FILE:tst_ed3k_publish>
         "-DPARTS=${mx_parts_a}|${mx_parts_63}|${mx_parts_links}" -P ${CMAKE_CURRENT_SOURCE_DIR}/publish_parts.cmake)
     set_tests_properties(ed3k_publish_parts PROPERTIES TIMEOUT 60 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    # [maps-1] the map of the Networks page (SimpleSettings: mxcore)
+    add_executable(tst_ed3k_map tst_ed3k_map.cpp ed3k_test_util.h)
+    target_link_libraries(tst_ed3k_map PRIVATE mxnet_ed3k mxcore Qt6::Test Qt6::Network)
+    add_test(NAME ed3k_map COMMAND tst_ed3k_map)
+    set_tests_properties(ed3k_map PROPERTIES TIMEOUT 300
+        ENVIRONMENT "MX_PORT_MAPPING=0;QT_QPA_PLATFORM=offscreen;HOME=${CMAKE_BINARY_DIR}/test-home;XDG_CONFIG_HOME=${CMAKE_BINARY_DIR}/test-home/.config;XDG_DATA_HOME=${CMAKE_BINARY_DIR}/test-home/.local/share")
     # [net-612] issue 61: 5,000 files on a fast clock, none left waiting, also through the troubles of a store
     add_executable(tst_ed3k_publish_many tst_ed3k_publish_many.cpp ed3k_test_util.h)
     target_link_libraries(tst_ed3k_publish_many PRIVATE mxnet_ed3k mxcore Qt6::Test Qt6::Network)
