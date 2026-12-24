@@ -145,6 +145,9 @@ err  # error: what the system said about a rename (mx::names::moveResultText), n
 text.logged()  # marked where built: a Sentence (mx/log_text.h), the old and the new name marked
 userPathsIn(err)  # error of the BitTorrent backend, the home and program folders in it marked
 userValuesIn(why, {m_keepName, m_rec.name})  # program: why the name a promoted download keeps waits, the names marked
+open  # number: [hash-614] files our readers still had open when the rename went on
+since->elapsed()  # number: [hash-614] milliseconds the rename waited for the readers
+ceiling / 1000  # number: [hash-614b] seconds a rename may hold its paths
 
 [src/core/engine/download_choose.cpp]
 m_rec.id  # id: the download's id (random)

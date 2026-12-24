@@ -649,6 +649,16 @@ void BundleFilesDialog::addExtraLine(QWidget *w)
     w->show();
 }
 
+void BundleFilesDialog::showInList()
+{
+    auto *l = new QLabel(this);
+    l->setObjectName(QStringLiteral("bundleInList"));
+    //: Select Files, a line under the totals when the torrent opened is in the Transfers list already: the files ticked
+    //: are those its download gets now; OK changes them, Cancel changes nothing
+    l->setText(tr("This torrent is in the list already: your choice changes its download."));
+    addExtraLine(l);
+}
+
 QList<int> BundleFilesDialog::selectedIndexes() const
 {
     QList<int> out;

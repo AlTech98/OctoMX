@@ -5389,6 +5389,16 @@ TransferInfo Download::info() const
                 t.statusText = MX_TT("%1, seeding").arg(mx::transferStateTyped(TransferState::Completed));
         }
     }
+    // [mine-614b] a download of a torrent that also holds a file the user took out of the shared files (or out of
+    // BitTorrent) since it was complete: the torrent is stopped, it would offer that file's pieces; shared again, it goes on
+    if (!isFinished() && m_active && !m_userPaused && m_torrent && m_torrent->hasMetadata()) {
+        const TorrentSnapshot &sn = m_torrent->snap();
+        if (sn.paused && !sn.unsharedFile.isEmpty() && sn.unsharedFile != QLatin1String("?"))
+            //: Transfers, the Status of a torrent download that stopped: %1 is the name of a file of the same torrent
+            //: that the user took out of Shared Files (or out of BitTorrent there) after it was complete. The torrent
+            //: would offer that file to other users; it downloads again when the file is shared again
+            t.statusText = MX_TT("Stopped: \"%1\" is no longer shared on BitTorrent").user(QFileInfo(sn.unsharedFile).fileName());
+    }
     if (!m_verify.running && !m_verifyNote.isEmpty() && m_verifyNoteUntilMs > now && !isFinished() && !m_userPaused)
         t.statusText = MX_TT("%1 (verified: %2)").arg(t.statusText.toTyped()).arg(m_verifyNote);   // [lang-1] review 5: the status with its pieces   // [ver-1] the check's outcome, a moment
     if (m_verify.running) {   // [ver-1] Verify File: the state of the row while it is checked

@@ -35,6 +35,7 @@ public:
     bool scanComplete() const override { return m_lib->scanComplete(); }          // [audit-611]
     QList<SharedFile> awayFiles() const override { return m_lib->awayFiles(); }
     FolderNets folderNets() const override { return m_lib->folderNets(); }   // [net-611] G4
+    bool heldForDownload(const QString &path) const override { return m_lib->heldForDownload(path); }   // [mine-614b]
 
 private:
     Library *m_lib;

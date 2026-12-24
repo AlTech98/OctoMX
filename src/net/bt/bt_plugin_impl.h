@@ -4,6 +4,7 @@
 
 #include <functional>
 
+#include <QtCore/QDir>
 #include <QtCore/QElapsedTimer>
 #include <QtCore/QHash>
 #include <QtCore/QPointer>
@@ -204,6 +205,8 @@ public:
     void wFlushed(const QString &id) override;
     void wTorrentFinished(const TorrentSnapshot &snap) override;
     void wTorrentRemoved(const QString &id) override;
+    void wNoRowSettled(const QString &id, quint64 seq) override;   // [mine-614e]
+    void keepNoRowWord(TorrentSnapshot &s) const;   // [mine-614e]
     void wLeftWord(const QString &id, const FileOrigins &word) override { m_leftWords.insert(id, word); }   // [own2-612]
     void wTorrentError(const QString &id, const QString &text) override;
     void wStorageMoved(const QString &id, const QString &path, bool ok, const QString &error) override;
@@ -296,6 +299,11 @@ private:
     BitTorrentEvents *m_events = nullptr;
     NetworkStatus m_status;
     QHash<QString, TorrentSnapshot> m_snap;
+    // [mine-614e] the plugin's word on a torrent's row (keepWithoutRow, takeRowBack) until the worker has settled it: a
+    // report the worker made before it took the word, and that comes after it, does not undo it
+    struct NoRowWord { quint64 seq = 0; bool noRow = false; };
+    QHash<QString, NoRowWord> m_noRowWord;
+    quint64 m_noRowSeq = 0;
     QStringList m_order;
     QHash<QString, QByteArray> m_pieceHashes;
     QHash<QString, std::shared_ptr<const lt::torrent_info>> m_seedTi;   // [iss-9] library seeds: no copy of their hashes
@@ -385,6 +393,12 @@ private:
     // the snapshots when asked and older than m_ownMaxAgeMs (publishInfo is asked for many files in a row)
     PublishInfo torrentInfo(const BtPlugin *side, const QString &id, PublishReason kind) const;
     mutable QHash<QString, QString> m_ownFiles;
+    // [mine-614] files of those torrents that are not wanted (priority 0) and complete: every piece that touches them
+    // is had, and libtorrent serves pieces it has whatever the priority (a torrent added again with only a new file
+    // ticked). Full path -> torrent id, and their sizes; only for what the column says (publishInfo), not for
+    // coveringTorrent
+    mutable QHash<QString, QString> m_heldFiles;
+    mutable QHash<QString, qint64> m_heldSizes;
     mutable QElapsedTimer m_ownBuilt;
     qint64 m_ownMaxAgeMs = 2000;
     // [seed-611] bt_norow.cpp. A shared file that is a file of a torrent in the session (with its row or without it) is
@@ -396,6 +410,12 @@ private:
     // [net-611] G4 the folders switched off per network, as the library spells them and canonical (setSharedFiles)
     FolderNets m_nets;
     bool offByFolder(const QString &path) const { return !path.isEmpty() && (m_nets.offAt(path) & FolderNets::bit(Net::BitTorrent)); }
+    // [mine-614b] a BEP 47 pad file (priority 0 and counted as had: never a file it serves or that is listed)
+    static bool padFile(const TorrentFile &tf)
+    {
+        const QString p = QDir::fromNativeSeparators(tf.path);
+        return p.startsWith(QLatin1String(".pad/")) || p.contains(QLatin1String("/.pad/"));
+    }
     void ownFilesChanged() { m_ownBuilt.invalidate(); }
     mutable QHash<QString, qint64> m_ownSizes;     // full path -> the size of that file in its torrent
     QString coveringTorrent(const QString &canonPath, qint64 size, const QString &asListed = QString()) const;   // id, or empty

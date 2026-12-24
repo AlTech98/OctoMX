@@ -335,6 +335,9 @@ void Download::endExisting(const QMap<int, QString> &names, bool useMine, const 
         m_dirtyBlob = true;
     }
     persist(true);   // stage 3 and the names first: a stop right after the session took them gives them again (existTick)
+    // [mine-614d] the files at its names leave the networks' lists before the session has the names (it opens them to
+    // write a moment after, and cuts one of another size: before, they were held only at the engine's next look)
+    m_host->sharingChanged();
     if (!be->decideNames(m_torrentId, names))
         qCInfo(lcEngine) << m_rec.id << "the names of its torrent were decided already";
     if (m_torrent) m_torrent->refresh();   // its files under the names they have now (a delete right after looks at those)

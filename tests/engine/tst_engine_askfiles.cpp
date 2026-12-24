@@ -17,7 +17,8 @@
 //   apiUnchanged             a request without askFiles (the local API): every file at once
 //   singleFileNoAsk          a torrent of one file: downloads without asking
 //   waitingHoldsNoSlot       with one download at a time, a waiting row does not keep another one queued
-//   widenAsks                the whole torrent asked for while one file of it is here: the user is asked, nothing added
+//   widenAsks                the whole torrent asked for while one file of it is here: the user is asked with the row's
+//                            present choice ticked [mine-614], nothing added
 //   oldRecordContinues       a running download of 6.02 (no "askFiles" in its state) after the update: goes on
 //   padFilesNotListed        [small-611] a torrent with pad files of other names (BitComet's, and ".____padding_file/1"
 //                            with the attribute "p"): the row lists its three real files with the torrent's indexes
@@ -528,7 +529,8 @@ private slots:
         QCOMPARE(r.env.engine->download(whole), id);
         QCOMPARE(r.asked->size(), 1);
         QCOMPARE(r.asked->first().value(0).toString(), id);
-        QCOMPARE(r.asked->first().value(1).value<QList<int>>(), QList<int>({0, 1, 2}));
+        // [mine-614] the window shows what the row wants now (before: every file ticked, which OK would have added)
+        QCOMPARE(r.asked->first().value(1).value<QList<int>>(), QList<int>({0}));
         QTest::qWait(2000);
         QCOMPARE(r.env.engine->transfer(id).state, TransferState::Completed);
         r.verifyFiles({0});

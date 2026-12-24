@@ -977,7 +977,8 @@ void Node::sweep()
         if (s == m_sessions.constEnd() || !s->helloDone || c->streamCount() > 0 || s->relayForUs || s->leafOfOurs) continue;
         // QUIC here keeps a connection alive by itself, so an unused one is closed, not left to time out
         const bool second = connectionTo(c->peerId()) != c;
-        if (t - s->lastUse > (second ? 5000 : 30000)) c->close(CloseNormal);
+        // [ed3k-614d] an index node keeps an unused connection 300 s (spec 11 "Keepalive"), as its clients' kept links
+        if (t - s->lastUse > (second ? 5000 : m_opt.indexNode ? 300000 : 30000)) c->close(CloseNormal);
     }
     // a router no longer reachable from outside drops ROUTER and RELAY on new connections (Hello), keeps no
     // records any more and takes relays itself; its own Peer changed (10.4 "Own address changed")

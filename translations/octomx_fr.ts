@@ -5819,6 +5819,10 @@
         <translation>Impossible de lire &quot;%1&quot;</translation>
     </message>
     <message>
+        <source>Cannot rename %1: %2. Nothing was changed. Close the program that has it open, or try again in a moment.</source>
+        <translation>Impossible de renommer %1 : %2. Rien n&apos;a été modifié. Fermez le programme qui le garde ouvert, ou réessayez dans un instant.</translation>
+    </message>
+    <message>
         <source>Cannot start: %1</source>
         <translation>Démarrage impossible : %1</translation>
     </message>
@@ -6564,6 +6568,11 @@
     <message>
         <source>Stopped by the other side: %1</source>
         <translation>Arrêté par l&apos;autre côté : %1</translation>
+    </message>
+    <message>
+        <source>Stopped: &quot;%1&quot; is no longer shared on BitTorrent</source>
+        <extracomment>Transfers, the Status of a torrent download that stopped: %1 is the name of a file of the same torrent that the user took out of Shared Files (or out of BitTorrent there) after it was complete. The torrent would offer that file to other users; it downloads again when the file is shared again</extracomment>
+        <translation>Arrêté : &quot;%1&quot; n&apos;est plus partagé sur BitTorrent</translation>
     </message>
     <message>
         <source>Stopped: the user is on your ignore list</source>
@@ -7350,6 +7359,10 @@
         <translation>URL non valide</translation>
     </message>
     <message>
+        <source>it changed meanwhile</source>
+        <translation>il a changé entre-temps</translation>
+    </message>
+    <message>
         <source>it gave no reason</source>
         <translation>il n&apos;a donné aucune raison</translation>
     </message>
@@ -7794,6 +7807,10 @@
     <message>
         <source>the demo core does not touch files outside its profile</source>
         <translation>le moteur de démo ne touche pas aux fichiers hors de son profil</translation>
+    </message>
+    <message>
+        <source>the file is being renamed</source>
+        <translation>le fichier est en cours de renommage</translation>
     </message>
     <message>
         <source>the network adapter &quot;%1&quot; has no IPv4 address</source>
@@ -17609,6 +17626,11 @@ Le télécharger quand même ?
         <source>%1, here already</source>
         <translation>%1, déjà présent</translation>
     </message>
+    <message>
+        <source>This torrent is in the list already: your choice changes its download.</source>
+        <extracomment>Select Files, a line under the totals when the torrent opened is in the Transfers list already: the files ticked are those its download gets now; OK changes them, Cancel changes nothing</extracomment>
+        <translation>Ce torrent est déjà dans la liste : votre choix modifie son téléchargement.</translation>
+    </message>
     <message numerus="yes">
         <source>%n file(s)</source>
         <translation>
@@ -20049,6 +20071,7 @@ répondeur automatique</translation>
     </message>
     <message>
         <source>File %1</source>
+        <extracomment>Where Is This Shared? window, first line for a file: %1 the file&apos;s path</extracomment>
         <translation>Fichier %1</translation>
     </message>
     <message>
@@ -20273,6 +20296,7 @@ répondeur automatique</translation>
     </message>
     <message>
         <source>seeding, announced to %1 of %2 trackers</source>
+        <extracomment>Published tool tip, BitTorrent: the user&apos;s own torrent seeds; %1 trackers of %2 answered its announce</extracomment>
         <translation>en partage, annoncé aux trackers : %1 sur %2</translation>
     </message>
     <message numerus="yes">
@@ -20300,6 +20324,7 @@ répondeur automatique</translation>
     </message>
     <message>
         <source>in the list sent to %1</source>
+        <extracomment>Published tool tip, eD2k: %1 is the server&apos;s name</extracomment>
         <translation>dans la liste envoyée à %1</translation>
     </message>
     <message>
@@ -20309,6 +20334,7 @@ répondeur automatique</translation>
     </message>
     <message>
         <source>seeding, announced to the DHT</source>
+        <extracomment>Published tool tip, BitTorrent: the user&apos;s torrent seeds and is announced to the DHT (the replies are not counted)</extracomment>
         <translation>en partage, annoncé à la DHT</translation>
     </message>
     <message>
@@ -20323,6 +20349,7 @@ répondeur automatique</translation>
     </message>
     <message>
         <source>seeding, no announce answered yet</source>
+        <extracomment>Published tool tip, BitTorrent: the user&apos;s torrent seeds, no announce answered yet</extracomment>
         <translation>en partage, aucune annonce n&apos;a encore reçu de réponse</translation>
     </message>
     <message>
@@ -20402,6 +20429,7 @@ répondeur automatique</translation>
     </message>
     <message>
         <source>waiting for its turn in the list sent to %1</source>
+        <extracomment>Published tool tip, eD2k: %1 is the server&apos;s name; the list goes in parts, one a minute</extracomment>
         <translation>en attente de son tour dans la liste envoyée à %1</translation>
     </message>
     <message>
@@ -22248,6 +22276,7 @@ Fichiers reçus :  %6</translation>
     </message>
     <message>
         <source>%1 is on for &quot;%2&quot; again: its files are offered there.</source>
+        <extracomment>Shared Files, the status bar after a network was switched on again for a folder</extracomment>
         <translation>%1 est de nouveau activé pour &quot;%2&quot; : ses fichiers y sont proposés.</translation>
     </message>
     <message numerus="yes">
@@ -22260,6 +22289,7 @@ Fichiers reçus :  %6</translation>
     </message>
     <message numerus="yes">
         <source>%1 is on for %n folder(s) again: their files are offered there.</source>
+        <extracomment>Shared Files, the status bar after a network was switched on again for several folders</extracomment>
         <translation>
             <numerusform>%1 est de nouveau activé pour %n dossier : ses fichiers y sont proposés.</numerusform>
             <numerusform>%1 est de nouveau activé pour %n dossiers : leurs fichiers y sont proposés.</numerusform>
@@ -22282,6 +22312,7 @@ Fichiers reçus :  %6</translation>
     </message>
     <message>
         <source>Not offered on %1 (set for %2).</source>
+        <extracomment>Shared Files, tool tip of a folder row (%1: the networks, %2: the folder above it whose choice it follows)</extracomment>
         <translation>Non proposé sur %1 (réglé pour %2).</translation>
     </message>
     <message>

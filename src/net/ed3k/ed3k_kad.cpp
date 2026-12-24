@@ -1092,6 +1092,7 @@ void Kad::firstContact()
         ++m_seedDials;
         ++m_seedPending;
         m_dialled.insert(l[i].id);
+        if (dialHookForTests) dialHookForTests(l[i].id);
         const QPointer<Kad> self(this);
         m_node->reach(p, [this, self, c = l[i]](QuicConn *conn) {
             if (!self) return;
@@ -1186,13 +1187,37 @@ void Kad::maintain()
             emit fetchNodeLists();
         }
     }
-    for (const Contact &c : std::as_const(m_kept)) {           // the user's own nodes stay connected when they keep an index
-        PeerAddr p;
-        p.id = c.id;
-        p.ep = c.ep;
-        if (QuicConn *conn = m_node->connectionTo(c.id)) {
-            const Node::Session *s = m_node->session(conn);
-            if (s && (s->hello.caps & CapIndex)) m_node->touch(conn);
+    // the user's own nodes stay connected when they keep an index. [ed3k-614d] spec 11 "Redial": one whose link ended
+    // (the index node closes it after 300 s unused) is dialled again 30 s later; the wait doubles after a failed try (no
+    // link, or one that ended within 60 s) up to 10 min, and is 30 s again once a link held 60 s. Before, the address was
+    // built and never dialled: the link came back only with the seeds, 5 min to 6 h later. While no store can go
+    // (canStore()), the kept nodes not connected, or without any the seeds, are dialled on the same wait, each once
+    bool keptDown = false;
+    for (const Contact &c : std::as_const(m_kept)) {
+        QuicConn *conn = m_node->connectionTo(c.id);
+        const Node::Session *s = conn ? m_node->session(conn) : nullptr;
+        if (s && (s->hello.caps & CapIndex)) {
+            m_node->touch(conn);
+            m_keptIndex.insert(c.id);
+            if (t - s->since >= kMin) m_redialWait = 0;
+        } else if (!conn && m_keptIndex.contains(c.id)) {
+            keptDown = true;
+        }
+    }
+    const bool stuck = m_everLinked && !canStore() && !m_seeds.isEmpty();   // (before the first link: the seeds' rule)
+    if (m_offline || (!keptDown && !stuck)) m_redialAt = 0;
+    else if (!m_redialAt) m_redialAt = t + (m_redialWait ? m_redialWait : 30000);
+    else if (t >= m_redialAt) {
+        m_redialAt = 0;
+        m_redialWait = qMin<qint64>(m_redialWait ? 2 * m_redialWait : kMin, 10 * kMin);   // a failed try, unless it holds
+        if (stuck && m_kept.isEmpty()) firstContact();
+        for (const Contact &c : std::as_const(m_kept)) {
+            if (m_node->connectionTo(c.id) || (!stuck && !m_keptIndex.contains(c.id))) continue;
+            PeerAddr p;
+            p.id = c.id;
+            p.ep = c.ep;
+            if (dialHookForTests) dialHookForTests(c.id);
+            m_node->reach(p, [](QuicConn *) {});
         }
     }
     if (!m_table.isEmpty() && t >= m_nextSelf) {

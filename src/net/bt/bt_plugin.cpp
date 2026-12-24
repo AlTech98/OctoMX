@@ -123,6 +123,7 @@ void BtPlugin::init(const PluginContext &ctx)
     m_thread->setObjectName(QStringLiteral("mx.bt.session"));
     m_worker = new Worker(this, this, m_dataDir);
     m_worker->setProfileClock(ctx.profileClock);   // [audit-611]
+    m_worker->setHeldKnown(ctx.library != nullptr);   // [mine-614b] from the start, before its first list
     m_worker->moveToThread(m_thread);
     m_thread->start();
     Worker *w = m_worker;
@@ -499,6 +500,16 @@ PublishInfo BtPlugin::publishInfo(const SharedFile &f) const
     const QString c = m_canon.value(f.path);
     QString own = m_ownFiles.value(QDir::cleanPath(f.path));
     if (own.isEmpty() && !c.isEmpty()) own = m_ownFiles.value(c);
+    // [mine-614] a file of such a torrent that is not wanted now but complete in it (every piece that touches it had):
+    // the torrent serves its pieces (libtorrent serves what it has, whatever the priority), so the column says the
+    // torrent's state, not "seeding of shared files is off". At the size the torrent knows only
+    if (own.isEmpty()) {
+        for (const QString &k : {QDir::cleanPath(f.path), c})
+            if (!k.isEmpty() && m_heldFiles.contains(k) && m_heldSizes.value(k, -1) == f.size) {
+                own = m_heldFiles.value(k);
+                break;
+            }
+    }
     if (!own.isEmpty()) {
         const BtPlugin *side = m_hidden && hiddenSide(own) ? m_hidden : this;
         const TorrentSnapshot sn = side->m_snap.value(own);
@@ -608,7 +619,8 @@ void BtPlugin::setSharedFiles(const QList<SharedFile> &files)
             continue;
         const QDir dir(it->savePath);
         for (const TorrentFile &tf : it->files)
-            if (tf.priority > 0 && m_offline.contains(QDir::cleanPath(dir.filePath(QDir::fromNativeSeparators(tf.path))))) {
+            if ((tf.priority > 0 || (tf.size > 0 && tf.done >= tf.size && !padFile(tf)))   // [mine-614b] one it has whole is served too
+                && m_offline.contains(QDir::cleanPath(dir.filePath(QDir::fromNativeSeparators(tf.path))))) {
                 offlineSeeds.insert(it.key());
                 break;
             }
@@ -616,10 +628,35 @@ void BtPlugin::setSharedFiles(const QList<SharedFile> &files)
     m_seedWanted = seedLibrary ? paths : QSet<QString>();
     for (auto it = m_libraryDupes.begin(); it != m_libraryDupes.end();)   // the download went, or its file
         it = paths.contains(it.key()) && m_snap.contains(it.value()) ? std::next(it) : m_libraryDupes.erase(it);
+    // [mine-614b] the files of its torrents that are out of the list because a download of OctoMX holds them (it may
+    // write into them): the library says so, at the same moment as the list (both are read on this thread, from one
+    // state of it). Those are not unshared: the worker does not stop a torrent for them
+    QSet<QString> held;
+    if (m_ctx.library) {
+        for (auto it = m_snap.cbegin(); it != m_snap.cend(); ++it) {
+            if (!it->seededPath.isEmpty() || !it->hasMetadata)
+                continue;
+            const QDir dir(it->savePath);
+            for (const TorrentFile &tf : it->files) {
+                if (tf.size <= 0 || padFile(tf) || (tf.priority <= 0 && tf.done < tf.size))
+                    continue;
+                const QString p = QDir::cleanPath(dir.filePath(QDir::fromNativeSeparators(tf.path)));
+                if (!m_ctx.library->heldForDownload(p))   // held, and shared by the user's rules
+                    continue;
+                const QString c = canonicalPath(p);
+                if (offByFolder(p) || offByFolder(c))   // the user switched BitTorrent off for its folder: not held
+                    continue;
+                if (!c.isEmpty() && !paths.contains(c))
+                    held.insert(c);
+            }
+        }
+    }
     // finished downloads whose shared files left the list stop seeding (the worker knows their files)
     {
         Worker *w = m_worker;
-        toWorker([w, paths, offlineSeeds, nets = m_nets] { w->applySharing(paths, offlineSeeds, nets); });
+        toWorker([w, paths, offlineSeeds, nets = m_nets, held, known = m_ctx.library != nullptr] {
+            w->applySharing(paths, offlineSeeds, nets, held, known);
+        });
     }
     if (!seedLibrary)
         return;
@@ -1337,6 +1374,8 @@ bool BtPlugin::startSeed(const QString &path, QString *error, bool background)
         };
         try {
             constexpr qint64 Block = 2 * 1024 * 1024;
+            if (gate)
+                gate->onFile(*job, c);   // [hash-614b] its job is this file's now: a rename's hold on the last one does not stop it
             if (gate && gate->mustWait(*job) && !gate->wait(*job))
                 return stopped();
             const QDateTime modified = QFileInfo(c).lastModified();
@@ -1538,6 +1577,7 @@ void BtPlugin::wTorrentAdded(const TorrentSnapshot &snap, const QString &seededP
     s = snap;
     keepRanOpenly(s);   // [flaky-1]
     keepPaused(s);   // [i2p-2]
+    keepNoRowWord(s);   // [mine-614e]
     showI2pWait(s);
     if (!seededPath.isEmpty())
         m_seeds.note(seededPath, snap.id);
@@ -1663,6 +1703,7 @@ void BtPlugin::wTorrentMetadata(const QString &id, const QByteArray &pieceHashes
     const auto it = m_snap.insert(id, snap);
     keepRanOpenly(*it);   // [flaky-1]
     keepPaused(*it);   // [i2p-2]
+    keepNoRowWord(*it);   // [mine-614e]
     showI2pWait(*it);
     if (!m_metaEmitted.contains(id)) {
         m_metaEmitted.insert(id);
@@ -1706,6 +1747,14 @@ void BtPlugin::keepPaused(TorrentSnapshot &s) const
         s.paused = true;
 }
 
+// [mine-614e] the plugin's word on the row (keepWithoutRow, takeRowBack) that the worker has not settled yet: a report
+// the worker made before it took the word (on its way here, or made while the worker was busy) does not set it back
+void BtPlugin::keepNoRowWord(TorrentSnapshot &s) const
+{
+    if (const auto w = m_noRowWord.constFind(s.id); w != m_noRowWord.cend())
+        s.noRow = w->noRow;
+}
+
 void BtPlugin::wSnapshots(const QList<TorrentSnapshot> &snaps)
 {
     for (const TorrentSnapshot &s : snaps) {
@@ -1715,6 +1764,7 @@ void BtPlugin::wSnapshots(const QList<TorrentSnapshot> &snaps)
         *it = s;
         keepRanOpenly(*it);   // [flaky-1]
         keepPaused(*it);   // [i2p-2]
+        keepNoRowWord(*it);   // [mine-614e]
         overlayNames(*it);   // [iss-12]
         showI2pWait(*it);
         noteChanged(s.id);
@@ -1762,15 +1812,23 @@ void BtPlugin::wTorrentFinished(const TorrentSnapshot &snap)
     *it = snap;
     keepRanOpenly(*it);   // [flaky-1]
     keepPaused(*it);   // [i2p-2]
+    keepNoRowWord(*it);   // [mine-614e]
     overlayNames(*it);   // [iss-12]
     showI2pWait(*it);
     it->finished = true;
     emit m_events->torrentFinished(snap.id);
 }
 
+void BtPlugin::wNoRowSettled(const QString &id, quint64 seq)
+{
+    if (const auto w = m_noRowWord.constFind(id); w != m_noRowWord.cend() && w->seq == seq)
+        m_noRowWord.erase(w);
+}
+
 void BtPlugin::wTorrentRemoved(const QString &id)
 {
     m_namesOverlay.remove(id);   // [iss-12]
+    m_noRowWord.remove(id);   // [mine-614e]
     if (m_moving.remove(id)) {   // [i2p-1] its files are closed: the other session takes them
         BtPlugin *to = m_isHidden ? qobject_cast<BtPlugin *>(parent()) : m_hidden;
         Worker *w = to ? to->m_worker : nullptr;

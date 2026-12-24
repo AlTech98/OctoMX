@@ -812,8 +812,10 @@ PublishInfo Ed3kPlugin::publishInfo(const SharedFile &f) const
     }
     if (!m_node->sourceReachable())   // only keyword records go out: found by name, no source to connect to
         return PublishInfo::make(Net::Ed3k, PublishState::NotPossible, PublishReason::Ed3kNotReachable);
+    // [ed3k-614b] issue 63: "spread over 4 hours" only until its deadline in the spread; past it the file waits for a
+    // free lookup like any other (before, a file whose first store had not begun still said so after 10 hours)
     PublishInfo i = PublishInfo::make(Net::Ed3k, PublishState::Waiting,
-                                      r.spread   ? PublishReason::Ed3kFirstStores
+                                      r.spread && r.due > Node::now() ? PublishReason::Ed3kFirstStores
                                       : r.failed ? PublishReason::Ed3kStoreFailed   // [net-612] not "its turn": it failed
                                                  : PublishReason::Ed3kStoreQueue);
     i.due = dueAt();

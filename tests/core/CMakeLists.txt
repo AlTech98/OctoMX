@@ -28,6 +28,20 @@ mx_core_test(tst_safe_tree)       # [del-611] the safe walk: no link, junction, 
 mx_core_test(tst_profile_clock)   # [audit-611] the clock of a profile: only forward, at most 7 days a start
 mx_core_test(tst_database)
 mx_core_test(tst_library)
+if(TEST core_library)
+    # [mine-614i] the rows of files a download lets go of wait for scans, slowed readings and 2,000 files: past 120 s
+    set_tests_properties(core_library PROPERTIES TIMEOUT 600)
+endif()
+if(TARGET tst_library)
+    # [mine-614j] the quit while a look of a file a download let go of hangs or answers (rev2QuitLook): one process per
+    # case, the process ends right after it (the look's thread runs into the exit). Not part of core_library
+    foreach(tag hangs answers0 answers1 answers2 answers3 answers5 answers8 answers12 answers20 answers40)
+        add_test(NAME core_library_quit_${tag} COMMAND tst_library rev2QuitLook:${tag})
+        set_tests_properties(core_library_quit_${tag} PROPERTIES
+            ENVIRONMENT "REV2_QUIT=1;MX_PORT_MAPPING=0;TMPDIR=${MX_CORE_TEST_TMP};QT_QPA_PLATFORM=offscreen;HOME=${MX_TEST_HOME};XDG_DOWNLOAD_DIR=${MX_TEST_HOME}/Downloads;XDG_CONFIG_HOME=${MX_TEST_HOME}/.config;XDG_DATA_HOME=${MX_TEST_HOME}/.local/share"
+            TIMEOUT 60)
+    endforeach()
+endif()
 mx_core_test(tst_folder_nets)    # [net-611] networks switched off for a folder: the rule, the views, when a choice goes
 mx_core_test(tst_profile_sweep)   # [audit-611] what no longer means anything goes; a profile of 6.10 cleaned
 if(TEST core_profile_sweep)

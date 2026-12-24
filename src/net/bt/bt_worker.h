@@ -76,6 +76,8 @@ public:
     virtual void wFlushed(const QString &id) { Q_UNUSED(id) }
     virtual void wTorrentFinished(const TorrentSnapshot &snap) = 0;   // fresh snapshot
     virtual void wTorrentRemoved(const QString &id) = 0;
+    // [mine-614e] the plugin's word number seq on the row of torrent id is settled: the snapshots from now on show it
+    virtual void wNoRowSettled(const QString &id, quint64 seq) { Q_UNUSED(id) Q_UNUSED(seq) }
     // [own2-612] TorrentBackend::leftWord, posted before the torrent's wTorrentRemoved
     virtual void wLeftWord(const QString &id, const TorrentBackend::FileOrigins &word) { Q_UNUSED(id) Q_UNUSED(word) }
     virtual void wTorrentError(const QString &id, const QString &text) = 0;
@@ -127,6 +129,7 @@ public:
     Worker(QObject *sinkObject, WorkerSink *sink, const QString &dataDir);
     // [audit-611] the clock of the profile (null: the wall clock); set before the worker runs, read on its thread
     void setProfileClock(const ProfileClock *c) { m_profileClock = c; }
+    void setHeldKnown(bool known) { m_heldKnown = known; }   // [mine-614b] before the thread starts
     const ProfileClock &profileClock() const
     {
         static const ProfileClock wall;   // not started: the wall clock (with a test's shift)
@@ -169,8 +172,10 @@ public:
     // the list stops seeding ("not shared"), and seeds again once all of them are back
     // [net-611] G4 nets: the folders switched off per network (canonical spellings too). The paths are without the files
     // of a folder switched off for BitTorrent; nets only names that reason (the uploads' end, the row's words)
+    // [mine-614b] heldPaths: files of torrents out of the list because a download of OctoMX holds them (canonical): not
+    // unshared
     void applySharing(const QSet<QString> &sharedPaths, const QSet<QString> &offlineSeeds = {},   // [iss-47] B6 offlineSeeds: library seeds kept while their folder is offline
-                      const FolderNets &nets = {});
+                      const FolderNets &nets = {}, const QSet<QString> &heldPaths = {}, bool heldKnown = false);
     void pauseTorrent(const QString &id);
     void resumeTorrent(const QString &id);
     // [iss-5] the user pauses the seeding of a finished torrent, or lets it seed again (Record::seedPaused)
@@ -224,8 +229,10 @@ public:
     int addedInInit() const { return m_addedInInit.load(); }   // [iss-9] torrents init() handed to libtorrent (tests)
     qint64 pieceFlushSteps() const { return m_pieceFlushSteps.load(); }   // [iss-9] torrents looked at for piece events (tests)
     // [seed-611] bt_norow.cpp: a finished torrent without its row in Transfers (Record::noRow, its note in rowless.json)
-    void keepWithoutRow(const QString &id);
-    void takeRowBack(const QString &id);
+    // [mine-614e] seq: the number of the plugin's word on the row (0: the worker's own call). The plugin keeps its word in
+    // its snapshot until wNoRowSettled(id, seq) says that the snapshots after it show what the worker made of it
+    void keepWithoutRow(const QString &id, quint64 seq = 0);
+    void takeRowBack(const QString &id, quint64 seq = 0);
     QList<int> foreignFiles(const QString &id, const QList<int> &indexes);   // [seed-611] BtPlugin::foreignFiles
     TorrentBackend::FileOrigins fileOrigins(const QString &id);   // [own2-612] BtPlugin::fileOrigins
     void wantLeftWord(const QString &id);   // [own2-612] BtPlugin::wantLeftWord
@@ -318,6 +325,10 @@ private:
         bool haveStatus = false;
         qint64 uploadedAtStart = 0;      // [ui-l] uploaded before this session (from the resume data)
         bool finishedReported = false;
+        // [mine-614] a file made wanted that it does not have whole (applyWanted): it downloads again, with its row,
+        // until libtorrent says it is finished (checkSharing)
+        bool wantsMore = false;
+        bool sharePausedRun = false;   // [mine-614b] checkSharing paused it while it downloaded (a file unshared)
         bool metadataReported = false;
         bool torrentFileWritten = false;
         bool removing = false;
@@ -590,9 +601,13 @@ private:
     QSet<QString> m_recordNames;                       // loadPersisted: the names in the records' folder
     bool m_recordsListed = false;                      // ... and whether it could be listed whole
     QString rowlessUnshared(const Torrent &t) const;   // a covered file of a rowless torrent not in the shared list
+    // [mine-614b] the bytes of each file it has in whole pieces, when a file of it is not wanted (else empty: no look)
+    std::vector<std::int64_t> completeUnwanted(const Torrent &t) const;
     void rowlessChanged();                             // the notes are written within kRowlessBatchMs
     bool flushRowless();                               // the notes, one synced write; then the pending ones run rowless
     void applyRowless(const QString &id);
+    void noRowSettled(const QString &id);   // [mine-614e] see keepWithoutRow
+    QHash<QString, quint64> m_noRowWordSeq;   // [mine-614e] the plugin's last word on a row that is not settled yet
     QMap<QString, RowStamp> stampsNow(Torrent &t);     // its complete wanted files as they are now
     void cleanRecords();                               // after init(): cleanStrays(), settleUnrestorable()
     void cleanStrays();                                // files of a record that is gone (a crash in deletePersisted)
@@ -788,6 +803,8 @@ private:
     QStringList m_userNodes, m_userTrackers;
     std::map<QString, Torrent> m_t;
     QSet<QString> m_sharedPaths;   // [net-3] the last shared list (canonical paths)
+    QSet<QString> m_heldPaths;     // [mine-614b] files held by a download of OctoMX (applySharing)
+    bool m_heldKnown = false;       // [mine-614b] the plugin can say which files a download holds (it has the library)
     QSet<QString> m_offlineSeeds;   // [iss-47] B6 ids of library seeds the plugin keeps while their folder is offline
     FolderNets m_nets;              // [net-611] G4 applySharing
     bool offByFolder(const QString &path) const { return m_nets.offAt(path) & FolderNets::bit(Net::BitTorrent); }

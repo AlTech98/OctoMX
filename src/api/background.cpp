@@ -1,7 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "mx/background.h"
 
+#include "mx/ui_text.h"
+
+#include <QtCore/QDir>
+#include <QtCore/QHash>
 #include <QtCore/QStringList>
+
+#include <atomic>
+#include <map>
+#include <mutex>
 
 #if defined(Q_OS_WIN)
 #include <qt_windows.h>
@@ -90,6 +98,83 @@ QString threadPriorityText()
     return out.join(QStringLiteral(", "));
 }
 
+// ------------------------------------------------------------------------------------------- [hash-614] open files, holds
+namespace {
+struct Files {
+    std::mutex mutex;
+    QHash<QString, int> open;            // path (cleanPath) -> Readers that have it open
+    std::map<quint64, QString> holds;    // token -> path
+    quint64 next = 0;
+    std::atomic<int> holdCount{0};       // read without the lock: no hold, nothing to look up
+};
+
+Files &files()
+{
+    static Files f;
+    return f;
+}
+
+constexpr Qt::CaseSensitivity kCase =
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
+    Qt::CaseInsensitive;
+#else
+    Qt::CaseSensitive;
+#endif
+
+QString clean(const QString &path) { return path.isEmpty() ? path : QDir::cleanPath(QDir::fromNativeSeparators(path)); }
+
+// path is dir or lies under it (both clean)
+bool atOrUnder(const QString &path, const QString &dir)
+{
+    if (dir.isEmpty() || !path.startsWith(dir, kCase)) return false;
+    return path.size() == dir.size() || dir.endsWith(QLatin1Char('/')) || path.at(dir.size()) == QLatin1Char('/');
+}
+
+bool heldLocked(Files &f, const QString &p)
+{
+    for (const auto &h : f.holds)
+        if (atOrUnder(p, h.second)) return true;
+    return false;
+}
+} // namespace
+
+int openUnder(const QString &path)
+{
+    const QString p = clean(path);
+    Files &f = files();
+    std::lock_guard<std::mutex> l(f.mutex);
+    int n = 0;
+    for (auto it = f.open.cbegin(); it != f.open.cend(); ++it)
+        if (atOrUnder(it.key(), p)) n += it.value();
+    return n;
+}
+
+quint64 holdFiles(const QString &path)
+{
+    Files &f = files();
+    std::lock_guard<std::mutex> l(f.mutex);
+    const quint64 token = ++f.next;
+    f.holds.emplace(token, clean(path));
+    ++f.holdCount;
+    return token;
+}
+
+void releaseFiles(quint64 token)
+{
+    Files &f = files();
+    std::lock_guard<std::mutex> l(f.mutex);
+    if (f.holds.erase(token)) --f.holdCount;
+}
+
+bool heldFile(const QString &path)
+{
+    Files &f = files();
+    if (f.holdCount.load() == 0 || path.isEmpty()) return false;
+    const QString p = clean(path);
+    std::lock_guard<std::mutex> l(f.mutex);
+    return heldLocked(f, p);
+}
+
 // ------------------------------------------------------------------------------------------- Reader
 Reader::Reader(qint64 blockSize)
     : m_block(blockSize)
@@ -101,10 +186,25 @@ Reader::~Reader() { close(); }
 bool Reader::open(const QString &path, qint64 offset, qint64 end)
 {
     close();
+    m_held = false;
+    {   // [hash-614] listed before the system opens it, and not at all under a hold: a rename that saw no Reader there
+        // (openUnder) finds none open while it runs
+        Files &f = files();
+        const QString p = clean(path);
+        std::lock_guard<std::mutex> l(f.mutex);
+        if (f.holdCount.load() > 0 && heldLocked(f, p)) {
+            m_held = true;
+            m_error = MX_TR("the file is being renamed");
+            return false;
+        }
+        ++f.open[p];
+        m_listed = p;
+    }
     m_file.setFileName(path);
     if (!m_file.open(QIODevice::ReadOnly | QIODevice::Unbuffered) || (offset > 0 && !m_file.seek(offset))) {
         m_error = m_file.errorString();
         m_file.close();
+        unlist();
         return false;
     }
     m_pos = offset;
@@ -141,6 +241,17 @@ void Reader::close()
     }
 #endif
     m_file.close();
+    unlist();
+}
+
+void Reader::unlist()
+{
+    if (m_listed.isEmpty()) return;
+    Files &f = files();
+    std::lock_guard<std::mutex> l(f.mutex);
+    auto it = f.open.find(m_listed);
+    if (it != f.open.end() && --it.value() <= 0) f.open.erase(it);
+    m_listed.clear();
 }
 
 void Reader::look(qint64 from, std::vector<unsigned char> *resident)

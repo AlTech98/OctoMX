@@ -960,6 +960,13 @@ void runAll(Core *core, MainWindow *mw)
             files << f;
         }
         dialog(new BundleFilesDialog(QStringLiteral("Big Buck Bunny"), files, {0, 1}, mw), QStringLiteral("dlg-bundle-files"));
+        {   // [mine-614] opened again while its row is in the list: the line that says so
+            auto *d = new BundleFilesDialog(QStringLiteral("Big Buck Bunny"), files, {0}, mw);
+            d->showAskSetting(core->settings());
+            d->setFilesHere({0});
+            d->showInList();
+            dialog(d, QStringLiteral("dlg-bundle-files-in-list"));
+        }
         // [parent-files] the same window while it fetches the list, and when the fetch failed (Try Again)
         TorrentFilesAsk ask;
         ask.hashes.btih = QByteArray(20, 'b');

@@ -5947,6 +5947,10 @@
         <translation>Не удается прочитать «%1»</translation>
     </message>
     <message>
+        <source>Cannot rename %1: %2. Nothing was changed. Close the program that has it open, or try again in a moment.</source>
+        <translation>Не удается переименовать %1: %2. Ничего не изменено. Закройте программу, в которой открыт файл, или повторите попытку чуть позже.</translation>
+    </message>
+    <message>
         <source>Cannot start: %1</source>
         <translation>Не удалось запустить: %1</translation>
     </message>
@@ -6692,6 +6696,11 @@
     <message>
         <source>Stopped by the other side: %1</source>
         <translation>Остановлено другой стороной: %1</translation>
+    </message>
+    <message>
+        <source>Stopped: &quot;%1&quot; is no longer shared on BitTorrent</source>
+        <extracomment>Transfers, the Status of a torrent download that stopped: %1 is the name of a file of the same torrent that the user took out of Shared Files (or out of BitTorrent there) after it was complete. The torrent would offer that file to other users; it downloads again when the file is shared again</extracomment>
+        <translation>Остановлено: «%1» больше не в общем доступе для BitTorrent</translation>
     </message>
     <message>
         <source>Stopped: the user is on your ignore list</source>
@@ -7478,6 +7487,10 @@
         <translation>неверный URL</translation>
     </message>
     <message>
+        <source>it changed meanwhile</source>
+        <translation>загрузка за это время изменилась</translation>
+    </message>
+    <message>
         <source>it gave no reason</source>
         <translation>причина не указана</translation>
     </message>
@@ -7922,6 +7935,10 @@
     <message>
         <source>the demo core does not touch files outside its profile</source>
         <translation>демонстрационное ядро не трогает файлы вне своего профиля</translation>
+    </message>
+    <message>
+        <source>the file is being renamed</source>
+        <translation>файл сейчас переименовывается</translation>
     </message>
     <message>
         <source>the network adapter &quot;%1&quot; has no IPv4 address</source>
@@ -17812,6 +17829,11 @@ Download it all the same?
         <source>%1, here already</source>
         <translation>%1, уже есть</translation>
     </message>
+    <message>
+        <source>This torrent is in the list already: your choice changes its download.</source>
+        <extracomment>Select Files, a line under the totals when the torrent opened is in the Transfers list already: the files ticked are those its download gets now; OK changes them, Cancel changes nothing</extracomment>
+        <translation>Этот торрент уже есть в списке: ваш выбор изменит его загрузку.</translation>
+    </message>
     <message numerus="yes">
         <source>%n file(s)</source>
         <translation>
@@ -20276,6 +20298,7 @@ auto-responder</source>
     </message>
     <message>
         <source>File %1</source>
+        <extracomment>Where Is This Shared? window, first line for a file: %1 the file&apos;s path</extracomment>
         <translation>Файл %1</translation>
     </message>
     <message>
@@ -20504,6 +20527,7 @@ auto-responder</source>
     </message>
     <message>
         <source>seeding, announced to %1 of %2 trackers</source>
+        <extracomment>Published tool tip, BitTorrent: the user&apos;s own torrent seeds; %1 trackers of %2 answered its announce</extracomment>
         <translation>раздается, анонс принят трекерами: %1 из %2</translation>
     </message>
     <message numerus="yes">
@@ -20532,6 +20556,7 @@ auto-responder</source>
     </message>
     <message>
         <source>in the list sent to %1</source>
+        <extracomment>Published tool tip, eD2k: %1 is the server&apos;s name</extracomment>
         <translation>в списке, отправленном на сервер %1</translation>
     </message>
     <message>
@@ -20541,6 +20566,7 @@ auto-responder</source>
     </message>
     <message>
         <source>seeding, announced to the DHT</source>
+        <extracomment>Published tool tip, BitTorrent: the user&apos;s torrent seeds and is announced to the DHT (the replies are not counted)</extracomment>
         <translation>раздается, анонсирован в DHT</translation>
     </message>
     <message>
@@ -20555,6 +20581,7 @@ auto-responder</source>
     </message>
     <message>
         <source>seeding, no announce answered yet</source>
+        <extracomment>Published tool tip, BitTorrent: the user&apos;s torrent seeds, no announce answered yet</extracomment>
         <translation>раздается, ответа на анонс пока нет</translation>
     </message>
     <message>
@@ -20634,6 +20661,7 @@ auto-responder</source>
     </message>
     <message>
         <source>waiting for its turn in the list sent to %1</source>
+        <extracomment>Published tool tip, eD2k: %1 is the server&apos;s name; the list goes in parts, one a minute</extracomment>
         <translation>ожидает своей очереди в списке для сервера %1</translation>
     </message>
     <message>
@@ -22505,6 +22533,7 @@ Incoming files:  %6</source>
     </message>
     <message>
         <source>%1 is on for &quot;%2&quot; again: its files are offered there.</source>
+        <extracomment>Shared Files, the status bar after a network was switched on again for a folder</extracomment>
         <translation>Для папки «%2» снова включено: %1. Ее файлы предлагаются там.</translation>
     </message>
     <message numerus="yes">
@@ -22518,6 +22547,7 @@ Incoming files:  %6</source>
     </message>
     <message numerus="yes">
         <source>%1 is on for %n folder(s) again: their files are offered there.</source>
+        <extracomment>Shared Files, the status bar after a network was switched on again for several folders</extracomment>
         <translation>
             <numerusform>Для %n папки снова включено: %1. Их файлы предлагаются там.</numerusform>
             <numerusform>Для %n папок снова включено: %1. Их файлы предлагаются там.</numerusform>
@@ -22541,6 +22571,7 @@ Incoming files:  %6</source>
     </message>
     <message>
         <source>Not offered on %1 (set for %2).</source>
+        <extracomment>Shared Files, tool tip of a folder row (%1: the networks, %2: the folder above it whose choice it follows)</extracomment>
         <translation>Не предлагается в %1 (задано для %2).</translation>
     </message>
     <message>

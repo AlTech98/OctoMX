@@ -132,6 +132,7 @@ engine_engine_delete	2	327
 soulseek_engine	2	310	pin
 ed3k_core	2	282
 bt_drop	2	700
+engine_engine_again_unshare	2	295
 engine_engine_seedpause	2	191
 i2p_bt	2	183
 engine_engine	2	136
@@ -184,7 +185,7 @@ engine_crash_closenow_torrent	2	11
 engine_crash_slowquit_torrent	2	10
 i2p_router	2	10
 ui_tst_uih	2	8
-core_library	2	7
+core_library	2	320
 ui_tst_themes	2	6
 core_glue3	2	6
 ui_tst_update_install	2	6
@@ -193,6 +194,15 @@ ui_tst_shown_text	2	4
 ui_tst_nodashes	2	3
 ui_tst_iss10	2	3
 overlay_tst_overlay_users	2	3
+core_library_quit_answers0	2	3
+core_library_quit_answers1	2	3
+core_library_quit_answers2	2	3
+core_library_quit_answers3	2	3
+core_library_quit_answers5	2	3
+core_library_quit_answers8	2	3
+core_library_quit_answers12	2	3
+core_library_quit_answers20	2	3
+core_library_quit_answers40	2	3
 hash	2	2
 ui_tst_str1	2	2
 ui_tst_dl1	2	2
@@ -212,6 +222,7 @@ bt_seed	3	1062
 engine_engine_widen	3	517
 ed3k_queue	3	420
 ed3k_sources	3	315
+engine_engine_again	3	277
 ed3k_avail	3	30
 stream_stream_play	3	226
 netpolicy_settings_bt	3	191
@@ -288,7 +299,9 @@ core_mac_core	3	0
 mxversion_matches_cmake	3	0
 # ---- part 4: about 27 min, offscreen+cocoa+live
 engine_engine_widen_files	4	720
+ed3k_publish_63	4	359
 engine_engine_askfiles	4	269
+engine_engine_again_rule	4	264
 bt_frag_origin	4	180
 engine_engine_winpaths	4	111
 bt_folder_off	4	76
@@ -335,6 +348,8 @@ bt_written	3	30
 engine_engine_partfile	4	6
 engine_engine_exist	4	120
 engine_engine_exist2	3	240
+ed3k_publish_links	3	245
+ed3k_publish_parts	3	2
 ui_tst_exist	4	20
 core_profile_clock	4	15
 core_memory_watch	4	7
@@ -345,6 +360,8 @@ engine_mxcli_no_marks	4	5
 core_hashing	4	5
 ui_tst_uie	4	3
 tools_check_arg_chains	4	3
+core_library_quit_hangs	4	3
+ui_tst_shared_start	4	3
 ui_tst_smoke	4	2
 ui_tst_iss15	4	2
 ui_tst_bundle1	4	2

@@ -23,7 +23,8 @@ struct BtNode {
     BitTorrentEvents *ev = nullptr;
     QString profile;
 
-    explicit BtNode(const QString &prof, bool limitLan = false) : profile(prof)
+    // library: [mine-614b] the library the plugin reads (which of its files a download holds), as in the program
+    explicit BtNode(const QString &prof, bool limitLan = false, LibraryAccess *library = nullptr) : profile(prof)
     {
         namespace k = keys;
         settings.setValue(QString(k::bt::Dht), false);
@@ -47,6 +48,7 @@ struct BtNode {
         ctx.dataDir = profile + QStringLiteral("/bt");
         ctx.clientName = QStringLiteral("OctoMX");
         ctx.clientVersion = QStringLiteral(MX_VERSION_STRING);
+        ctx.library = library;
         plugin->init(ctx);
     }
     // [eng-1] an engine that runs on this plugin is shut down first (plugin_users.h)

@@ -405,7 +405,8 @@ private slots:
         t.lib->setBusyPaths({other});
         QCOMPARE(t.lib->sharedFiles().size(), 0);
         t.lib->setBusyPaths({});
-        QCOMPARE(t.lib->sharedFiles().size(), 1);
+        // [mine-614i] offered again once the look at it (size and time, off the main thread) has answered: a few ms
+        QTRY_COMPARE_WITH_TIMEOUT(t.lib->sharedFiles().size(), 1, 2000);
     }
 
     // a file that really changed is hashed again, also when it changes while it is read

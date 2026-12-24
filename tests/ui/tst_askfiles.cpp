@@ -14,6 +14,9 @@
 //   trayThenBack             main window in the tray: no window, the tray message; back: the window opens
 //   tickBoxIsTheSetting      "Ask this for every torrent of several files" is transfers/askTorrentFiles
 //   waitingIsNotRunning      the exit question does not count a waiting row
+//   openedAgainShowsTheRow   [mine-614] the torrent opened again while its row is in the list: its present choice
+//                            ticked, its complete file marked, the line that says so; Cancel and OK unchanged change
+//                            nothing
 #include <QtCore/QElapsedTimer>
 #include <QtCore/QTemporaryDir>
 #include <QtTest/QtTest>
@@ -457,6 +460,54 @@ private slots:
         q.chooseFiles = 0;
         mockInsertDownload(m_app.core, q);
         QCOMPARE(tray->activeDownloads(), before + 1);
+    }
+
+    void openedAgainShowsTheRow()
+    {
+        // a row of the torrent that got file 1 of 3 (complete); the same .torrent opened again in the window: the engine
+        // proposes what the row wants now (tst_engine_askfiles widenAsks)
+        const QString id = QStringLiteral("ask-i");
+        TransferInfo t = waitingRow(id, QStringLiteral("Sample Pack I"));
+        t.chooseFiles = 0;
+        t.state = TransferState::Completed;
+        t.statusText = MX_TT("Complete");
+        for (BundleFile &f : t.files) {
+            f.wanted = f.index == 0;
+            f.done = f.wanted ? f.size : 0;
+        }
+        t.size = t.done = t.files[0].size;
+        mockInsertDownload(m_app.core, t);
+        auto wantedOf = [&] {
+            QList<int> w;
+            for (const BundleFile &f : row(id).files)
+                if (f.wanted) w << f.index;
+            return w;
+        };
+        for (const bool ok : {false, true}) {
+            emit m_app.core->transfers()->filesToChoose(id, {0});
+            BundleFilesDialog *d = shown();
+            QVERIFY(d);
+            QCOMPARE(FileChoice::of(m_app.mw)->windowId(), id);
+            QCOMPARE(d->selectedIndexes(), QList<int>({0}));
+            auto *line = d->findChild<QLabel *>(QStringLiteral("bundleInList"));
+            QVERIFY(line && line->isVisible());
+            QCOMPARE(line->text(), QStringLiteral("This torrent is in the list already: your choice changes its download."));
+            auto *tree = d->findChild<QTreeWidget *>(QStringLiteral("bundleTree"));
+            QTreeWidgetItem *one = itemNamed(tree, QStringLiteral("Part 1.bin"));
+            QVERIFY(one && one->font(0).italic() && one->toolTip(0).contains(QStringLiteral("here already")));
+            QVERIFY(!itemNamed(tree, QStringLiteral("Part 2.bin"))->font(0).italic());
+            if (ok) d->findChild<QPushButton *>(QStringLiteral("bundleOk"))->click();
+            else d->reject();
+            QTRY_VERIFY(!FileChoice::of(m_app.mw)->window());
+            QCOMPARE(wantedOf(), QList<int>({0}));
+            QCOMPARE(row(id).state, TransferState::Completed);
+        }
+        // a row that waits for its choice: no such line (it is the first choice of that row)
+        mockInsertDownload(m_app.core, waitingRow(QStringLiteral("ask-j"), QStringLiteral("Sample Pack J")));
+        ask(QStringLiteral("ask-j"));
+        BundleFilesDialog *d = shown();
+        QVERIFY(d);
+        QVERIFY(!d->findChild<QLabel *>(QStringLiteral("bundleInList")));
     }
 };
 

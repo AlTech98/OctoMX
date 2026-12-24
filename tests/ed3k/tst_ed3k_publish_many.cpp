@@ -153,18 +153,50 @@ private slots:
             for (int i : trouble) m_files[i] = unhashed(all[i]);
         // the targets of the trouble files, once their roots are known
         QSet<QByteArray> troubleTargets;
+        QHash<QByteArray, int> troubleOf;                      // [ed3k-614] target -> file
         const auto targetsKnown = [&] {
             troubleTargets.clear();
+            troubleOf.clear();
             for (int i : trouble)
-                if (const QByteArray r = m_p->share()->rootOf(all[i]); !r.isEmpty()) troubleTargets.insert(fileTarget(r));
+                if (const QByteArray r = m_p->share()->rootOf(all[i]); !r.isEmpty()) {
+                    troubleTargets.insert(fileTarget(r));
+                    troubleOf.insert(fileTarget(r), i);
+                }
         };
         bool troubleOn = how == "stores keep failing" || how == "holders never answer";
+        // what a trouble file shows. [ed3k-614] "its turn" (due now) is right while its own first store runs: its turn
+        // came. After a failed store it is never "its turn", also while it is tried again; nor while it waits for a later
+        // time. Before, a look every 2 s caught a first store running now and then, and the row failed now and then
+        // (seen from 20 Dec 2026; not the date: also with the clock put back before the 7-day switch)
+        int saidFailed = 0, saidTurn = 0;                      // [net-612] trouble files waiting after a failed store
+        int confirmedInTrouble = 0;                            // ... or shown confirmed while no store of theirs is taken
+        int inOwnStore = 0, turnInOwnStore = 0;                // [ed3k-614] looked at while a router answers its store
+        QSet<int> failedSeen;
+        qint64 lookAt = 0;                                     // virtual ms after the start, for the trace
+        const auto lookAtTrouble = [&](int i, bool ownStore) {
+            const PublishInfo pi = m_p->publishInfo(m_files[i]);
+            const qint64 dueIn = m_p->publisher()->sourceDueIn(m_p->share()->rootOf(all[i]));
+            confirmedInTrouble += pi.state == PublishState::Confirmed;
+            if (pi.reason == PublishReason::Ed3kStoreFailed) {
+                ++saidFailed;
+                failedSeen.insert(i);
+            }
+            if (pi.reason == PublishReason::Ed3kStoreQueue) {
+                if (failedSeen.contains(i) || dueIn > 0) ++saidTurn;
+                else turnInOwnStore += ownStore;
+            }
+            inOwnStore += ownStore;
+            if (qEnvironmentVariableIsSet("MX_ED3K_MANY_TRACE"))
+                qInfo("%.0f min: trouble file %d%s: state %d reason %d due in %lld s", lookAt / 60000.0, i,
+                      ownStore ? " in its store" : "", int(pi.state), int(pi.reason), dueIn / 1000);
+        };
         for (const auto &r : m_routers) {
             if (how == "stores keep failing")              // BUSY for them, also among the `also` of another store
                 r->n->kad()->answerHookForTests = [&](const KadRequestMsg &m, KadAnswerMsg *a) {
                     if (!troubleOn || !m.store || m.kind != int(Kind::Source)) return;
                     targetsKnown();                            // also a file whose tree was read a moment ago
                     if (troubleTargets.contains(m.target)) {
+                        lookAtTrouble(troubleOf.value(m.target), true);   // [ed3k-614] its store runs now
                         a->results = {quint64(BusyResult)};
                         for (qsizetype k = 0; k < m.store->also.size() / 16; ++k) a->results << quint64(Stored);
                     }
@@ -197,12 +229,11 @@ private slots:
         qint64 readAt = -1;                                    // every tree read
         bool done1 = false, done2 = false;
         qint64 lastLook = 0, worstLook = 0;
-        int saidFailed = 0, saidTurn = 0;                      // [net-612] trouble files waiting after a failed store
-        int confirmedInTrouble = 0;                            // ... or shown confirmed while no store of theirs is taken
         const qint64 limit = 8 * 3600 * 1000;                  // the spread (4 h) and 4 h more for the trouble's end
         while (Node::now() - t0 < limit) {
             QTest::qWait(200);
             const qint64 at = Node::now() - t0;
+            lookAt = at;
             if (troubleOn) targetsKnown();
             if (!done1 && at >= 20 * 60 * 1000) {              // 20 min: the trouble begins
                 done1 = true;
@@ -236,22 +267,14 @@ private slots:
                 if (how != "plain" && how != "stores keep failing" && how != "holders never answer") m_p->setSharedFiles(m_files);
             }
             if (readAt < 0 && m_p->share()->files().size() == n) readAt = at;
+            if (troubleOn)                                     // [ed3k-614] every 200 ms, not every 2 s
+                for (int i : trouble) lookAtTrouble(i, false);
             if (real.elapsed() - lastLook < 2000) continue;
             QElapsedTimer look;
             look.start();
             for (int i = 0; i < n; ++i)
                 if (!confirmedAt.contains(i) && stateOf(m_files[i]) == PublishState::Confirmed) confirmedAt.insert(i, at);
             worstLook = qMax(worstLook, look.elapsed());
-            if (troubleOn)                                     // a store failed: not "its turn", and not stored
-                for (int i : trouble) {
-                    const PublishInfo pi = m_p->publishInfo(m_files[i]);
-                    confirmedInTrouble += pi.state == PublishState::Confirmed;
-                    saidFailed += pi.reason == PublishReason::Ed3kStoreFailed;
-                    saidTurn += pi.reason == PublishReason::Ed3kStoreQueue;
-                    if (qEnvironmentVariableIsSet("MX_ED3K_MANY_TRACE"))
-                        qInfo("%.0f min: trouble file %d: state %d reason %d due in %lld s", at / 60000.0, i, int(pi.state), int(pi.reason),
-                              m_p->publisher()->sourceDueIn(m_p->share()->rootOf(all[i])) / 1000);
-                }
             lastLook = real.elapsed();
             if (qEnvironmentVariableIsSet("MX_ED3K_MANY_TRACE")) {
                 QMap<QString, int> l;
@@ -293,8 +316,11 @@ private slots:
                                                    .arg(waiting.join("; "))));
         QCOMPARE(confirmedInTrouble, 0);
         if (how == "stores keep failing") {
-            qInfo("trouble files seen waiting after a failed store: %d times as such, %d as \"its turn\"", saidFailed, saidTurn);
+            qInfo("trouble files seen waiting after a failed store: %d times as such, %d as \"its turn\"; looked at %d times "
+                  "while a router answered their store, %d of them \"its turn\" before any failed", saidFailed, saidTurn,
+                  inOwnStore, turnInOwnStore);
             QVERIFY(saidFailed > 0);
+            QVERIFY(inOwnStore > 0);
             QCOMPARE(saidTurn, 0);
         }
         // fair: a file without trouble is confirmed within the spread (4 h) and a few minutes

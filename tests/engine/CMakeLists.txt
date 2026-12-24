@@ -147,6 +147,31 @@ if(TARGET mxnet_bt)
     mx_engine_test(tst_engine_rowless bt_node.h)
     target_link_libraries(tst_engine_rowless PRIVATE mxnet_bt LibtorrentRasterbar::torrent-rasterbar)
     set_tests_properties(engine_engine_rowless PROPERTIES TIMEOUT 1800)
+    # [mine-614] a torrent added again while it seeds without its row: what it seeds and shares meanwhile
+    # [tests-614] three entries of a few minutes each (one of 15 minutes made a part of the macOS run late and came near its
+    # limit under load): the functions named here in engine_engine_again_rule and engine_engine_again_unshare, every other
+    # one, also a new one, in engine_engine_again. Each about 3 minutes here (ctest -j3 of the three: 128, 178, 198 s with
+    # rev2PauseThenShare, 39 s, in _rule then), its limit 600 s
+    set(_again_rule unshareRule rev2RuleDuring)
+    set(_again_unshare rev2UnshareRule unshareRestart)
+    file(READ tst_engine_again.cpp _again_src)
+    string(REGEX MATCHALL "\n    void [A-Za-z0-9]+\\(\\)\n" _again_all "${_again_src}")
+    list(TRANSFORM _again_all REPLACE "\n    void ([A-Za-z0-9]+).*" "\\1")
+    foreach(f IN LISTS _again_rule _again_unshare)
+        if(NOT f IN_LIST _again_all)
+            message(FATAL_ERROR "tst_engine_again has no function ${f} (tests/engine/CMakeLists.txt, _again_rule / _again_unshare)")
+        endif()
+    endforeach()
+    set(MX_ENGINE_TEST_FUNCTIONS ${_again_all})
+    list(REMOVE_ITEM MX_ENGINE_TEST_FUNCTIONS ${_again_rule} ${_again_unshare} initTestCase cleanupTestCase init cleanup)
+    mx_engine_test(tst_engine_again bt_node.h)
+    unset(MX_ENGINE_TEST_FUNCTIONS)
+    target_link_libraries(tst_engine_again PRIVATE mxnet_bt LibtorrentRasterbar::torrent-rasterbar)
+    get_test_property(engine_engine_again ENVIRONMENT _again_env)
+    add_test(NAME engine_engine_again_rule COMMAND tst_engine_again ${_again_rule})
+    add_test(NAME engine_engine_again_unshare COMMAND tst_engine_again ${_again_unshare})
+    set_tests_properties(engine_engine_again_rule engine_engine_again_unshare PROPERTIES ENVIRONMENT "${_again_env}")
+    set_tests_properties(engine_engine_again engine_engine_again_rule engine_engine_again_unshare PROPERTIES TIMEOUT 600)
     mx_engine_test(tst_engine_askfiles bt_node.h)   # [ask-files] a torrent of several files waits for the choice of its files
     target_link_libraries(tst_engine_askfiles PRIVATE mxnet_bt LibtorrentRasterbar::torrent-rasterbar)
     set_tests_properties(engine_engine_askfiles PROPERTIES TIMEOUT 1800)

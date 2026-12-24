@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "mx/hash_gate.h"
 
+#include "mx/background.h"
+
 #include <QtCore/QLoggingCategory>
 
 #include <algorithm>
@@ -72,6 +74,15 @@ void HashGate::onFile(const Job &job, const QString &path)
     // [hash-612c] off: nothing is looked up and no controller is made (6.11); pace() finds the disk when the
     // control is switched on while this file is read
     job.disk = m_byDisk ? attach(l, path) : -1;
+}
+
+QString HashGate::startFile(const Job &job, const QString &path)
+{
+    std::unique_lock<std::mutex> l(m_mutex);
+    if (job.path.isEmpty()) job.path = path;
+    const QString p = job.path;
+    job.disk = m_byDisk ? attach(l, p) : -1;
+    return p;
 }
 
 int HashGate::attach(std::unique_lock<std::mutex> &l, const QString &path)
@@ -257,7 +268,36 @@ void HashGate::reset()
 
 bool HashGate::mustWaitLocked(const Job &job) const
 {
+    // [hash-614] a rename holds its file: every job lets go of it, also one somebody waits for
+    if (background::heldFile(job.path)) return true;
     return !job.prompt && !job.asked && (m_paused || m_promptJobs > 0 || (job.last && m_bulkJobs > 0));
+}
+
+quint64 HashGate::hold(const QString &path)
+{
+    const quint64 token = background::holdFiles(path);
+    { std::lock_guard<std::mutex> l(m_mutex); }   // a job between its look and its wait sees it on waking
+    m_cond.notify_all();   // a job resting after a block goes on to close its file now
+    return token;
+}
+
+void HashGate::release(quint64 token)
+{
+    background::releaseFiles(token);
+    { std::lock_guard<std::mutex> l(m_mutex); }
+    m_cond.notify_all();
+}
+
+void HashGate::setPath(const Job &job, const QString &path)
+{
+    std::lock_guard<std::mutex> l(m_mutex);
+    job.path = path;
+}
+
+QString HashGate::pathOf(const Job &job) const
+{
+    std::lock_guard<std::mutex> l(m_mutex);
+    return job.path;
 }
 
 bool HashGate::mustWait(const Job &job) const
@@ -318,7 +358,9 @@ bool HashGate::pace(const Job &job, qint64 bytes, qint64 workUs, qint64 readUs)
     w.diskRate = diskRate;
     for (;;) {
         if (m_cancelled || job.cancelled) return false;
-        if (job.prompt || mustWaitLocked(job)) return true;   // a pause is the caller's to handle
+        // a pause is the caller's to handle. [hash-614b] Not for an asked job (Verify File): it never stands still, also
+        // not for a rename's hold (it does not ask mustWait), so it keeps its pace under one
+        if (job.prompt || (!job.asked && mustWaitLocked(job))) return true;
         // every change (a download that started or ended, another limit) is looked at again at once
         qint64 until = job.asked ? start : start + restUs(m_load, workUs, readUs);
         w.restUs = until - start;

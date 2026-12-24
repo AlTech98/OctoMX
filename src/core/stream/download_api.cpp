@@ -728,7 +728,7 @@ void StreamService::downloadsCall(const HttpRequest &req, HttpResponse &resp, co
         QJsonObject o = downloadJson(m_engine->transfer(id), true, false);
         const bool running = d && d->isRenaming();
         o.insert(QStringLiteral("renaming"), running);
-        if (running) o.insert(QStringLiteral("message"), QStringLiteral("BitTorrent renames its files now; GET the download to see when \"renaming\" is false."));
+        if (running) o.insert(QStringLiteral("message"), QStringLiteral("The rename runs now (BitTorrent renames its files, or the hashing lets go of them first); GET the download to see when \"renaming\" is false."));   // [hash-614]
         json(resp, running ? 202 : 200, o);
         return;
     }

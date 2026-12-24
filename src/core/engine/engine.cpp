@@ -4250,12 +4250,13 @@ QString DownloadEngine::download(const DownloadRequest &reqIn)
                 d->filesToChoose(x, want);
                 return x->id();
             }
-            // [ask-files] the whole torrent asked for in the window would add files to its download: the user chooses first
+            // [ask-files] the whole torrent asked for in the window would add files to its download: the user chooses first.
+            // [mine-614] The window shows what the row wants now (OK unchanged changes nothing; it said that the torrent is
+            // in the list): not every file ticked, which OK would have added without a word
             if (!more.isEmpty() && d->asksFiles(req)) {
                 QList<int> proposed = x->wantedNow();
-                for (int i : more)
-                    if (!proposed.contains(i)) proposed << i;
                 std::sort(proposed.begin(), proposed.end());
+                if (proposed.isEmpty()) proposed = {-1};   // nothing ticked (an empty list ticks every file)
                 qCInfo(lcEngine) << "request for" << userText(req.name) << "would widen download" << x->id() << "by" << more.size()
                                  << "files: the user chooses first";
                 place(x);

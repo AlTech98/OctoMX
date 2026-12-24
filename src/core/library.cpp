@@ -28,9 +28,15 @@
 #include <QtCore/QLocale>
 #include <QtCore/QPointer>
 #include <QtCore/QRegularExpression>
+#include <QtCore/QScopeGuard>
 #include <QtCore/QStandardPaths>
 #include <QtCore/QThread>
 #include <QtCore/QUuid>
+
+#include <chrono>
+#include <mutex>
+#include <optional>
+#include <thread>
 
 #ifdef Q_OS_WIN
 #include <qt_windows.h>
@@ -77,7 +83,9 @@ struct Library::HashResult {
     bool prompt = false;        // ... of m_promptPool
     bool busy = false;          // not read: a download is writing the file
     bool changed = false;       // [net-612] its size or time changed while it was read
+    bool gone = false;          // [mine-614k] not opened, and not there (looked at on the job's thread)
     qint64 startedMs = 0;
+    qint64 startedMono = 0;     // [mine-614j] the same moment on monoMs() (compared with the release, not with file times)
     qint64 size = 0;
     qint64 mtimeMs = 0;
     FileHashes hashes;
@@ -96,11 +104,27 @@ QString normPath(const QString &p)
 
 // [set-1] the length of a minute for "Rescan shared folders every ... minutes"; MX_TEST_MINUTE_MS
 // shortens it in the tests
+// [mine-614j] a clock that never steps back (the wall clock can: the network time, the user): when a path was let go
+// of, when a scan started, when a reading began are compared on it
+qint64 monoMs()
+{
+    return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
 int minuteMs()
 {
     bool ok = false;
     const int t = qEnvironmentVariableIntValue("MX_TEST_MINUTE_MS", &ok);
     return ok && t > 0 ? t : 60 * 1000;
+}
+
+// [mine-614k] how long a file a download let go of stays held while its readings are refused: five minutes, as
+// mine-614b holds a file let go of when no scan comes. A virus scanner or a backup lets go of a file within seconds;
+// longer, it is taken for one that cannot be read (hidden, and the next scan decides). On Windows a file another
+// program keeps open without sharing is not told apart from a file without read rights: this ends its hold
+qint64 refusedHoldMs()
+{
+    return 5 * qint64(minuteMs());
 }
 
 bool isUnder(const QString &path, const QString &dir)
@@ -355,6 +379,8 @@ void Library::start()
     m_started = true;
     m_stopped = false;
     m_cancel = false;
+    // [mine-614k] a library is started once: m_started stays true after stop(), so this never runs again (no state of
+    // the looks to renew)
     m_gate->reset();
     applyHashSettings();
     m_db->flush();   // pending hash-cache writes of an earlier instance
@@ -401,6 +427,7 @@ void Library::start()
             if (!e.offline) indexEntryLocked(e);
         }
     }
+    entriesChanged();   // [iss-64]
     setOfflineRoots(offlineRoots);
     emitOfflineFiles();
     const int min = m_settings->i(keys::library::RescanIntervalMin);
@@ -414,6 +441,11 @@ void Library::stop(int waitMs)
     if (m_stopped) return;
     m_stopped = true;
     m_cancel = true;
+    {   // [mine-614i] a look that runs gives nothing more (not waited for). [mine-614j] under its lock: once this
+        // returns, no look posts anything (the application may be gone after it)
+        std::lock_guard<std::mutex> l(m_look->mutex);
+        m_look->stop = true;
+    }
     m_gate->cancel();
     m_hashQueue.clear();
     m_promptQueue.clear();
@@ -575,8 +607,7 @@ void Library::unshareFile(const QString &path)
         QWriteLocker l(&m_lock);
         for (auto it = m_entries.begin(); it != m_entries.end();) {
             if (it->shared && isUnder(it.key(), p)) {
-                unindexLocked(*it);
-                it = m_entries.erase(it);
+                it = eraseEntryLocked(it);
             } else {
                 ++it;
             }
@@ -602,8 +633,7 @@ void Library::forgetPaths(const QStringList &paths)
         QWriteLocker l(&m_lock);
         for (auto it = m_entries.begin(); it != m_entries.end();) {
             if (it->shared && gone(it.key())) {
-                unindexLocked(*it);
-                it = m_entries.erase(it);
+                it = eraseEntryLocked(it);
             } else {
                 ++it;
             }
@@ -737,6 +767,10 @@ void Library::startScan()
     }
     m_scanning = true;
     m_scanClock.start();
+    {
+        QWriteLocker l(&m_lock);
+        m_scanStartMs = monoMs();   // [mine-614b] [mine-614j]
+    }
     m_rescanPending = false;
     MemoryWatch::note(QStringLiteral("library scan"));   // [iss-11]
     m_current.clear();
@@ -1039,6 +1073,27 @@ void Library::onScanDone()
 {
     ScanResult *r = m_scanWatcher.result();
     m_scanning = false;
+    QHash<QString, qint64> ended;   // [mine-614i] the holds this scan ends
+    {   // [mine-614b] what was let go of before this scan started is in its list now, if it is there
+        QWriteLocker l(&m_lock);
+        for (auto it = m_released.begin(); it != m_released.end();)
+            if (it.value() < m_scanStartMs) {
+                ended.insert(it.key(), it.value());
+                it = m_released.erase(it);
+            } else {
+                ++it;
+            }
+    }
+    // [mine-614i] when a path was let go of whose hold this scan ends (the path or a folder above it), -1 if none
+    auto releasedAt = [&ended](const QString &path) -> qint64 {
+        if (ended.isEmpty()) return -1;
+        for (QString q = path;;) {
+            if (const auto it = ended.constFind(q); it != ended.cend()) return it.value();
+            const qsizetype slash = q.lastIndexOf(QLatin1Char('/'));
+            if (slash <= 0 || slash == q.size() - 1) return -1;
+            q.truncate(slash);
+        }
+    };
     if (!r) return;
     if (m_stopped) {
         delete r;
@@ -1107,8 +1162,14 @@ void Library::onScanDone()
             if (!lateExcluded.isEmpty() && underAny(item.path, lateExcluded)) continue;
             found.insert(item.path);
             auto it = m_entries.find(item.path);
+            // [mine-614h] a file let go of by a download before this scan started: what the scan found is what is there.
+            // [mine-614i] settled when the scan gives its hashes (the same as the entry, or the cache's): one that is
+            // to be read again stays hidden, and held, until it is read (onHashed)
+            const auto ab = m_afterBusy.constFind(item.path);
+            const bool settles = ab != m_afterBusy.cend() && ab->sinceMs < m_scanStartMs;
             if (it != m_entries.end() && it->file.size == item.size
                 && it->file.mtime.toMSecsSinceEpoch() == item.mtimeMs) {
+                if (settles && it->file.hashed) m_afterBusy.erase(ab);
                 it->shared = true;
                 if (std::exchange(it->offline, false)) {   // [iss-47] B6 as it was: offered again, not read again
                     if (it->file.hashed) indexEntryLocked(*it);
@@ -1140,6 +1201,12 @@ void Library::onScanDone()
                 ++cachedCount;
             }
             if (it != m_entries.end()) unindexLocked(*it);
+            if (settles && e.file.hashed) m_afterBusy.erase(ab);   // [mine-614i]
+            // [mine-614i] a file a download let go of that a scan while it was busy took out of the list (it skips busy
+            // files), found again now and to be read: held for that download until it is read (mine-614b's hold ends
+            // with this scan, the reading may take minutes)
+            if (!e.file.hashed && ab == m_afterBusy.cend())
+                if (const qint64 rel = releasedAt(item.path); rel >= 0) m_afterBusy.insert(item.path, AfterBusy{rel, true});
             stampLocked(e);   // [net-611]
             m_entries.insert(item.path, e);
             if (e.file.hashed) indexEntryLocked(e);
@@ -1154,14 +1221,14 @@ void Library::onScanDone()
                 }
                 ++it;
             } else if (it->shared && !found.contains(it.key())) {
-                unindexLocked(*it);
-                it = m_entries.erase(it);
+                it = eraseEntryLocked(it);
                 ++removed;
             } else {
                 ++it;
             }
         }
     }
+    entriesChanged();   // [iss-64]
     for (const QString &p : std::as_const(toQueue)) {
         if (m_queued.contains(p)) continue;
         m_queued.insert(p);
@@ -1294,12 +1361,17 @@ void Library::requestHash(const QString &path)
     if (p != asked && !m_spellings.contains(p, asked)) m_spellings.insert(p, asked);
     const QFileInfo fi(p);
     {
-        QReadLocker l(&m_lock);
+        QWriteLocker l(&m_lock);
         const auto it = m_entries.constFind(p);
         if (it != m_entries.constEnd() && it->file.hashed && it->file.size == fi.size()
             && it->file.mtime.toMSecsSinceEpoch() == fi.lastModified().toMSecsSinceEpoch()) {
+            const bool shown = m_afterBusy.remove(p);   // [mine-614h] compared with the disk: the same
+            if (shown) entriesChanged();   // [iss-64]
             const SharedFile f = it->file;
-            QMetaObject::invokeMethod(this, [this, f] { announce(f); }, Qt::QueuedConnection);
+            QMetaObject::invokeMethod(this, [this, f, shown] {
+                if (shown) scheduleUpdate();
+                announce(f);
+            }, Qt::QueuedConnection);
             return;
         }
     }
@@ -1334,6 +1406,8 @@ bool Library::deliverFromCache(const QString &p, bool priority)
     HashResult r;
     r.path = p;
     r.ok = true;
+    r.startedMs = QDateTime::currentMSecsSinceEpoch();   // [mine-614i] the file was looked at now
+    r.startedMono = monoMs();
     r.size = rec.size;
     r.mtimeMs = rec.mtimeMs;
     r.hashes = rec.hashes;
@@ -1413,7 +1487,13 @@ void Library::startHashJob(const QString &path, bool prompt)
         HashResult r = hashNow(path, *job);
         r.read = true;
         r.prompt = prompt;
-        QMetaObject::invokeMethod(this, [this, r] { onHashed(r); }, Qt::QueuedConnection);
+        QMetaObject::invokeMethod(this, [this, r, job] {
+            // [hash-614b] under the name it has when the result is taken, on the main thread: a rename moves the job
+            // (Library::renamePaths, also on the main thread) up to that moment, its running entry and its marks with it
+            HashResult x = r;
+            if (const QString now = m_gate->pathOf(*job); !now.isEmpty()) x.path = now;
+            onHashed(x);
+        }, Qt::QueuedConnection);
     });
 }
 
@@ -1441,28 +1521,42 @@ Library::HashResult Library::hashNow(const QString &path, const HashGate::Job &j
     QElapsedTimer clock;
     clock.start();
     r.startedMs = QDateTime::currentMSecsSinceEpoch();
-    const QFileInfo before(path);
+    r.startedMono = monoMs();   // [mine-614j]
+    // [hash-612] the disk below it decides how fast too. [hash-614] Known before the file is opened: a rename that holds
+    // it (HashGate::hold) makes this job wait with the file closed, and the job reads on under the name the file has
+    // then (pathOf: Library::renamePaths moved it), from where it was. Nothing is read twice
+    const QFileInfo before(m_gate->startFile(job, path));
     r.size = before.size();
     r.mtimeMs = before.lastModified().toMSecsSinceEpoch();
     hash::MultiHasher h(hash::MultiHasher::Default);
     background::Reader in(Block);
     QByteArray buf(Block, Qt::Uninitialized);
-    if (!in.open(path)) {
-        r.error = in.errorString();
-        return r;
-    }
-    m_gate->onFile(job, path);   // [hash-612] the disk below it decides how fast too
+    const auto openAt = [&](qint64 at) {
+        for (;;) {
+            if (m_gate->mustWait(job) && !m_gate->wait(job)) return false;
+            const QString p = m_gate->pathOf(job);
+            if (in.open(p, at)) {
+                // [hash-614b] a whole rename between the look and the open (held, renamed, released): another file may
+                // have the old name now. Listed as open from here on, so a rename after this waits for it
+                if (m_gate->pathOf(job) == p) return true;
+                in.close();
+                continue;
+            }
+            if (!in.held()) {   // held between the look and the open: waits for the rename's end
+                r.error = in.errorString();
+                r.gone = !QFileInfo::exists(p);   // [mine-614k] refused, or not there any more
+                return false;
+            }
+        }
+    };
+    if (!openAt(0)) return r;
     for (;;) {
         if (m_cancel.load(std::memory_order_relaxed)) return r;
-        if (m_gate->mustWait(job)) {   // paused for a while: the file is not held open meanwhile
+        if (m_gate->mustWait(job)) {   // paused for a while, or a rename holds it: the file is not held open meanwhile
             const qint64 at = in.offset();
             in.close();
-            if (!m_gate->wait(job)) return r;
+            if (!openAt(at)) return r;
             clock.start();
-            if (!in.open(path, at)) {
-                r.error = in.errorString();
-                return r;
-            }
         }
         const qint64 n = in.read(buf.data());
         const qint64 readUs = clock.nsecsElapsed() / 1000;
@@ -1477,7 +1571,8 @@ Library::HashResult Library::hashNow(const QString &path, const HashGate::Job &j
     }
     in.close();
     h.finish();
-    const QFileInfo after(path);
+    const QString now = m_gate->pathOf(job);   // [hash-614] renamed meanwhile: the same file under its new name
+    const QFileInfo after(now);
     if (after.size() != r.size || after.lastModified().toMSecsSinceEpoch() != r.mtimeMs) {
         r.error = MX_TR("file changed while hashing");
         r.changed = true;
@@ -1491,7 +1586,7 @@ Library::HashResult Library::hashNow(const QString &path, const HashGate::Job &j
     r.hashes = h.hashes();
     r.ed2kParts = h.ed2kPartHashes();
     r.aichParts = h.aichPartHashes();
-    if (mediaTypeForFileName(path) == MediaType::Audio) r.media = readMediaInfo(path);
+    if (mediaTypeForFileName(now) == MediaType::Audio) r.media = readMediaInfo(now);
     return r;
 }
 
@@ -1552,8 +1647,18 @@ void Library::onHashed(const HashResult &result)
     } else if (r.ok) {   // also while stopping: finished work is still worth caching
         SharedFile file;
         bool keep = false;
+        bool stale = false;   // [mine-614h]
         {
             QWriteLocker l(&m_lock);
+            // [iss-64] what this reading changes of the counts: its own file (counted before and after)
+            const quint64 gen = m_entriesGen.load();
+            const int before = countedLocked(r.path);
+            auto countAfter = qScopeGuard([&] {
+                const int after = countedLocked(r.path);
+                if (gen != m_entriesGen.load() || m_countedGen != gen || after == before) return;
+                m_countShared += (after > 0) - (before > 0);
+                m_countHashed += (after == 2) - (before == 2);
+            });
             auto it = m_entries.find(r.path);
             if (it == m_entries.end() && priority) {
                 Entry e;
@@ -1566,7 +1671,16 @@ void Library::onHashed(const HashResult &result)
             } else if (it != m_entries.end() && priority && !it->shared) {
                 it->shared = isUnderSharedFolder(r.path);
             }
-            if (it != m_entries.end()) {
+            // [mine-614h] let go of by a download: offered again only with a reading of what is on the disk now (a read
+            // that began before the download let go of it is of the file as it was then). [mine-614i] told by when the
+            // read began (or the cache's row was looked up), not by looking at the file here on the main thread
+            if (const auto ab = m_afterBusy.constFind(r.path); ab != m_afterBusy.cend()) {
+                if (r.startedMono >= ab->sinceMs) m_afterBusy.erase(ab);
+                else stale = true;
+            }
+            if (stale) {
+                // read again below
+            } else if (it != m_entries.end()) {
                 unindexLocked(*it);
                 it->file.size = r.size;
                 it->file.mtime = QDateTime::fromMSecsSinceEpoch(r.mtimeMs);
@@ -1582,12 +1696,39 @@ void Library::onHashed(const HashResult &result)
                 keep = true;
             }
         }
-        if (keep || priority) {
+        if (stale && !m_stopped && !m_queued.contains(r.path)) {   // [mine-614h] the asker waits for this reading
+            m_queued.insert(r.path);
+            ++m_hashTotal;
+            if (priority) {
+                m_priority.insert(r.path);
+                m_promptQueue << r.path;
+            } else {
+                m_hashQueue << r.path;
+            }
+        } else if (keep || priority) {
             store(r);
             announce(file);
         }
     } else if (!r.ok && !m_cancel) {
         qCInfo(lcLibrary) << "could not hash" << userText(r.path) << r.error;
+        // [mine-614j] a file a download let go of that cannot be read: still hidden (what the library knows of it is from
+        // before). [mine-614k] A refusal may last a moment (a virus scanner that opens a finished file without sharing
+        // it, a backup, the read right taken for a while): still held, read again with growing pauses. Not held when it
+        // is not there any more, or when readings were refused for refusedHoldMs(); a file that cannot be read for good
+        // is dropped by the scan (it lists only what can be read), and its mark with it
+        if (!r.changed) {
+            std::optional<AfterBusy> retry;
+            {
+                QWriteLocker l(&m_lock);
+                if (const auto ab = m_afterBusy.find(r.path); ab != m_afterBusy.end() && r.startedMono >= ab->sinceMs) {
+                    const qint64 now = monoMs();
+                    if (!ab->refused++) ab->refusedSinceMs = now;
+                    if (r.gone || now - ab->refusedSinceMs >= refusedHoldMs()) ab->held = false;
+                    else if (ab->held) retry = *ab;
+                }
+            }
+            if (retry) refusedLater(r.path, *retry);
+        }
         if (priority) {
             SharedFile f;
             f.path = r.path;
@@ -1598,17 +1739,38 @@ void Library::onHashed(const HashResult &result)
     const bool idle = m_inFlight == 0 && m_hashQueue.isEmpty() && m_promptQueue.isEmpty();
     scheduleUpdate(priority || idle);
     if (idle) {
-        const int total = m_hashTotal;
         m_hashTotal = m_hashDone = 0;
+        m_shownDone = m_shownTotal = 0;   // [iss-64]
         m_current.clear();
         if (!m_scanning) {
-            emit scanProgress(total, total, QString());
+            countShown();   // [iss-64] all of them: N of N
+            emit scanProgress(m_countShared, m_countShared, QString());
             emit scanFinished();
         }
     } else {
         emitProgress(m_current);
     }
     pumpHashQueue();
+}
+
+// [mine-614k] a file a download let go of whose reading was refused: read again after 1, 2, 4... s (at most 30 s
+// between two), while its mark is the same one (not settled, not let go of again)
+void Library::refusedLater(const QString &path, const AfterBusy &mark)
+{
+    const qint64 waitMs = qMin<qint64>(qint64(1000) << qMin(mark.refused - 1, 5), 30000);
+    QTimer::singleShot(waitMs, this, [this, path, since = mark.sinceMs] {
+        if (m_stopped || m_queued.contains(path) || m_running.contains(path)) return;
+        {
+            QReadLocker l(&m_lock);
+            const auto ab = m_afterBusy.constFind(path);
+            if (ab == m_afterBusy.cend() || ab->sinceMs != since || !ab->held) return;
+        }
+        qCInfo(lcLibrary) << "reading again (it was refused):" << userText(path);
+        m_queued.insert(path);
+        m_hashQueue << path;
+        ++m_hashTotal;
+        pumpHashQueue();
+    });
 }
 
 // [net-612] a shared file that changed while it was read is read again once it has been still for a while: before, it
@@ -1624,7 +1786,8 @@ void Library::queueChangedLater(const QString &path)
         {
             QReadLocker l(&m_lock);
             const auto it = m_entries.constFind(path);
-            if (it == m_entries.constEnd() || !it->shared || it->offline || it->file.hashed) {
+            // [mine-614i] hashed and still hidden after a download let go of it: those hashes are of the file as it was
+            if (it == m_entries.constEnd() || !it->shared || it->offline || (it->file.hashed && !m_afterBusy.contains(path))) {
                 m_changedTries.remove(path);   // gone, unshared, or read meanwhile (a scan)
                 return;
             }
@@ -1652,7 +1815,59 @@ void Library::emitProgress(const QString &current)
     const qint64 now = QDateTime::currentMSecsSinceEpoch();
     if (!current.isEmpty() && now - m_lastProgressMs < 200) return;
     m_lastProgressMs = now;
-    emit scanProgress(m_hashDone, m_hashTotal, current);
+    // [iss-64] the whole library: "Hashing 111 of 1001" after a restart with 110 of them hashed before (it said "1 of
+    // 891", the files of this round only, and looked like all of them read again); nothing reads: (0, 0) as before
+    int done = 0, total = 0;
+    if (m_inFlight > 0 || !m_hashQueue.isEmpty() || !m_promptQueue.isEmpty()) {
+        shownProgress(&done, &total, true);
+    } else {
+        m_shownDone = m_shownTotal = 0;
+    }
+    emit scanProgress(done, total, current);
+}
+
+// [iss-64] the shared files the first field counts, and how many of them are hashed: counted again only when the
+// entries changed since (entriesChanged()); a finished reading counts its own file (onHashed)
+void Library::countShown() const
+{
+    const quint64 gen = m_entriesGen.load();
+    if (m_countedGen == gen) return;
+    QReadLocker l(&m_lock);
+    int shared = 0, hashed = 0;
+    for (const Entry &e : m_entries)
+        if (e.shared && !hiddenLocked(e)) {
+            ++shared;
+            if (e.file.hashed) ++hashed;
+        }
+    m_countShared = shared;
+    m_countHashed = hashed;
+    m_countedGen = gen;
+}
+
+int Library::countedLocked(const QString &path) const
+{
+    const auto it = m_entries.constFind(path);
+    if (it == m_entries.constEnd() || !it->shared || hiddenLocked(*it)) return 0;
+    return it->file.hashed ? 2 : 1;
+}
+
+// [iss-64] while it reads: done = the shared files hashed (the file being read is done + 1), total = the shared files
+// (as "N files shared"), at least 1. Not back while the list does not get shorter (a changed file found by a scan is
+// not hashed until it is read again), and below total until it ends (the last file: "N of N"). A file read again that
+// is shared and offered meanwhile (with its hashes) is counted as hashed; one read for somebody who asked, outside the
+// shares, is in neither number. keep: remembered for the next update (the status bar's own)
+void Library::shownProgress(int *done, int *total, bool keep) const
+{
+    countShown();
+    const int t = qMax(m_countShared, 1);
+    int d = qMin(m_countHashed, t - 1);
+    if (t >= m_shownTotal) d = qMax(d, qMin(m_shownDone, t - 1));
+    if (keep) {
+        m_shownDone = d;
+        m_shownTotal = t;
+    }
+    *done = d;
+    *total = t;
 }
 
 bool Library::isScanning() const
@@ -1662,10 +1877,14 @@ bool Library::isScanning() const
 
 QString Library::scanStatus() const
 {
+    // [iss-64] of the whole library (shownProgress)
+    int done = 0, total = 0;
+    const bool reading = m_inFlight > 0 || !m_hashQueue.isEmpty() || !m_promptQueue.isEmpty();
+    if (reading) shownProgress(&done, &total, false);
     if (hashingNote() == QLatin1String("paused"))
-        return MX_TR("Hashing paused at %1 of %2").arg(QString::number(m_hashDone), QString::number(m_hashTotal));
-    if (m_inFlight > 0 || !m_hashQueue.isEmpty() || !m_promptQueue.isEmpty())
-        return MX_TR("Hashing %1 of %2: %3").arg(QString::number(qMin(m_hashDone + 1, m_hashTotal)), QString::number(m_hashTotal), outsideText(m_current));
+        return MX_TR("Hashing paused at %1 of %2").arg(QString::number(done), QString::number(total));
+    if (reading)
+        return MX_TR("Hashing %1 of %2: %3").arg(QString::number(done + 1), QString::number(total), outsideText(m_current));
     if (m_scanning) return MX_TR("Scanning shared folders...");
     return MX_TR("Sharing %1 (%2)").arg(countNoun(fileCount(), MX_TR("file")), humanSize(totalBytes()));
 }
@@ -1699,6 +1918,16 @@ void Library::indexEntryLocked(const Entry &e)
     addIndex(m_index, 't', h.tth, e.file.path);
     addIndex(m_index, '2', h.sha256, e.file.path);
     addIndex(m_index, 'm', h.md5, e.file.path);
+}
+
+// [mine-614j] an entry leaves the list with its mark (a later entry of that name would take it and be hidden): every
+// erase of an entry goes through here
+QHash<QString, Library::Entry>::iterator Library::eraseEntryLocked(QHash<QString, Entry>::iterator it)
+{
+    unindexLocked(*it);
+    m_afterBusy.remove(it.key());
+    entriesChanged();   // [iss-64]
+    return m_entries.erase(it);
 }
 
 void Library::unindexLocked(const Entry &e)
@@ -1810,6 +2039,31 @@ bool Library::isBusy(const QString &path) const
     return busyLocked(normPath(path));
 }
 
+bool Library::heldForDownload(const QString &path) const
+{
+    const QString p = normPath(path);
+    // only a file the user shares (its folder, the types, not unshared): one the user took out while a download held
+    // it is not held, it is unshared (main thread, as the rules)
+    if (!isUnderSharedFolder(p)) return false;
+    QReadLocker l(&m_lock);
+    if (busyLocked(p) && !underAny(p, m_deleting)) return true;
+    // [mine-614i] let go of and hidden until compared with the disk or read again (a long file, hashing paused): held for
+    // exactly as long as it is hidden for that
+    if (const auto ab = m_afterBusy.constFind(p); ab != m_afterBusy.cend() && ab->held) {
+        const auto e = m_entries.constFind(p);
+        if (e != m_entries.cend() && !e->offline) return true;   // a file of a folder that is away is not held
+    }
+    // let go of a moment ago, not listed again yet (the scan after it lists it); a limit if no scan comes
+    const qint64 nowMs = monoMs();   // [mine-614j]
+    for (QString q = p;;) {
+        const auto it = m_released.constFind(q);
+        if (it != m_released.cend() && nowMs - it.value() < 5 * 60 * 1000) return true;
+        const qsizetype slash = q.lastIndexOf(QLatin1Char('/'));
+        if (slash <= 0 || slash == q.size() - 1) return false;
+        q.truncate(slash);
+    }
+}
+
 void Library::setBusyPaths(const QSet<QString> &paths, const QSet<QString> &deleting)
 {
     QSet<QString> norm, normDeleting;   // [del-611] normDeleting: the spellings of what a delete wants
@@ -1855,14 +2109,32 @@ void Library::setBusyPaths(const QSet<QString> &paths, const QSet<QString> &dele
     {
         QWriteLocker l(&m_lock);
         if (norm == m_busy && normDeleting == m_deleting) return;
+        const qint64 nowMs = monoMs();   // [mine-614j] as m_released, the marks and the scans
+        QSet<QString> letGo;   // [mine-614h]
         for (const QString &p : std::as_const(m_busy))
-            if (!norm.contains(p)) released = true;
+            if (!norm.contains(p)) {
+                released = true;
+                letGo.insert(p);
+                if (!m_deleting.contains(p) && !normDeleting.contains(p)) m_released.insert(p, nowMs);   // [mine-614b]
+            }
+        for (const QString &p : std::as_const(norm)) m_released.remove(p);
+        // [mine-614h] what the library knows of a file from before it was busy may be untrue now (a download wrote it,
+        // cut a longer file of the user's to the torrent's size, completed a partial one): not offered until compared.
+        // [mine-614i] not one of a folder that is away (offline: the scan that takes it back compares it); held for the
+        // download that let go of it, not for a delete
+        for (auto it = m_entries.constBegin(); !letGo.isEmpty() && it != m_entries.constEnd(); ++it)
+            if (!it->offline && underAny(it.key(), letGo) && !underAny(it.key(), norm)) {
+                const bool del = underAny(it.key(), m_deleting) || underAny(it.key(), normDeleting);
+                m_afterBusy.insert(it.key(), AfterBusy{nowMs, !del});
+                m_toLook.insert(it.key());
+            }
         // [ver-1] a shared file that became busy (a finished download found damaged by Verify File):
         // every network stops offering it at once, as for an unshared file
         const QSet<QString> added = QSet<QString>(norm).subtract(m_busy);
         for (auto it = m_entries.constBegin(); !added.isEmpty() && it != m_entries.constEnd() && !hidden; ++it)
             if (it->shared && underAny(it.key(), added)) hidden = true;
         m_busy = norm;
+        entriesChanged();   // [iss-64] (and the marks set above)
         // [del-611] a file a delete is to take is not read on: the read stops at its next block and closes the file (on
         // Windows it is open without FILE_SHARE_DELETE, the delete would fail). A file a download holds is read to its end
         // as before (a torrent added for a file being read: its hashes are kept) and only not offered
@@ -1874,11 +2146,107 @@ void Library::setBusyPaths(const QSet<QString> &paths, const QSet<QString> &dele
                 m_gate->cancel(*it.value());
             }
     }
+    lookAfterBusy();   // [mine-614h] before the lists the networks see change
     if (hidden && m_started) pushRemovalNow();
     else scheduleUpdate();   // the lists the networks see change at once (busy entries are left out)
     // a download that finished (or was removed and left its file): look at the folder again soon,
     // so the file is hashed as a whole and shared (the engine also asks for the hash on completion)
     if (released && m_started && !m_stopped) m_watchDebounce.start();
+}
+
+// [mine-614h] the entries a download let go of, compared with the disk (size and modification time, as the cache does):
+// the same are offered again at once, without a read; the others stay hidden and are read again.
+// [mine-614i] looked at on a thread of its own, never on the main thread (a network drive that does not answer would
+// hold the window at every start and end of a download): the entries stay hidden until their look has answered. One
+// look per entry and release; a look that does not answer is not waited for (not at the quit either: the thread is
+// let go of and its answer dropped), the next ones go on beside it after a second, at most four at a time
+void Library::lookAfterBusy()
+{
+    if (m_toLook.isEmpty() || m_stopped) return;
+    const qint64 nowMs = monoMs();
+    if (m_looksRunning > 0 && (nowMs - m_lookStartedMs < 1000 || m_looksRunning >= 4)) {
+        if (!std::exchange(m_lookRetry, true))
+            QTimer::singleShot(1000, this, [this] {
+                m_lookRetry = false;
+                lookAfterBusy();
+            });
+        return;
+    }
+    QList<LookResult> look;
+    {
+        QWriteLocker l(&m_lock);
+        for (const QString &p : std::as_const(m_toLook)) {
+            const auto ab = m_afterBusy.constFind(p);
+            if (ab == m_afterBusy.cend()) continue;   // settled meanwhile (a reading, a scan)
+            const auto e = m_entries.constFind(p);
+            if (e == m_entries.constEnd()) {   // gone from the list meanwhile (a scan): nothing to hide
+                m_afterBusy.erase(ab);
+                continue;
+            }
+            if (e->offline || busyLocked(p)) continue;   // away: the scan that takes it back; busy again: at its release
+            look << LookResult{p, ab->sinceMs, e->file.size, e->file.mtime.toMSecsSinceEpoch(), 0};
+        }
+        m_toLook.clear();
+    }
+    if (look.isEmpty()) return;
+    ++m_looksRunning;
+    m_lookStartedMs = nowMs;
+    QPointer<Library> self(this);
+    std::thread([self, look, state = m_look, hook = m_lookHook]() mutable {
+        background::lowerThread(background::Level::Low);
+        for (LookResult &k : look) {
+            if (state->stop.load()) return;
+            if (hook) hook(k.path);
+            const QFileInfo fi(k.path);
+            k.state = !fi.isFile() ? 2 : fi.size() == k.size && fi.lastModified().toMSecsSinceEpoch() == k.mtimeMs ? 0 : 1;
+        }
+        // [mine-614j] the flag and the post under one lock with stop(): never a post after stop() has returned
+        std::lock_guard<std::mutex> l(state->mutex);
+        if (state->stop.load()) return;
+        QMetaObject::invokeMethod(qApp, [self, look] {
+            if (self) self->tookLooks(look);
+        }, Qt::QueuedConnection);
+    }).detach();
+}
+
+// [mine-614i] the answers of a look, on the main thread
+void Library::tookLooks(const QList<LookResult> &results)
+{
+    --m_looksRunning;
+    if (m_stopped) return;
+    int shown = 0;
+    QStringList changed;
+    {
+        QWriteLocker l(&m_lock);
+        for (const LookResult &k : results) {
+            const auto ab = m_afterBusy.constFind(k.path);
+            const auto e = m_entries.constFind(k.path);
+            // marked again since (busy and let go of once more: that look decides), or the entry changed meanwhile
+            if (ab == m_afterBusy.cend() || ab->sinceMs != k.sinceMs || e == m_entries.constEnd() || e->file.size != k.size
+                || e->file.mtime.toMSecsSinceEpoch() != k.mtimeMs)
+                continue;
+            if (k.state == 0) {
+                m_afterBusy.erase(ab);
+                entriesChanged();   // [iss-64]
+                ++shown;
+            } else if (k.state == 1) {
+                changed << k.path;
+            }   // 2 not there: hidden until a scan drops it
+        }
+    }
+    for (const QString &p : std::as_const(changed)) {
+        // a read that runs: its result is compared with the disk (onHashed) and read again if it is of the file as it was
+        if (m_running.contains(p) || m_queued.contains(p)) continue;
+        m_queued.insert(p);
+        m_hashQueue << p;
+        ++m_hashTotal;
+    }
+    if (!changed.isEmpty()) {
+        qCInfo(lcLibrary) << changed.size() << "file(s) changed while a download held them: not offered until read again";
+        pumpHashQueue();
+    }
+    if (shown) scheduleUpdate();
+    lookAfterBusy();   // marked while this one looked
 }
 
 // ---------------------------------------------------------------- LibraryService lists
@@ -2225,21 +2593,33 @@ QList<QPair<QString, QString>> Library::renamePaths(const QString &fromIn, const
         QStringList keys;
         for (auto it = m_entries.cbegin(); it != m_entries.cend(); ++it)
             if (isUnder(it.key(), from)) keys << it.key();
+        // [mine-614h] [mine-614i] not compared yet: under its new name neither, from the same moment as its entry (a
+        // network that looks it up by hash in between finds it hidden)
+        QHash<QString, AfterBusy> marks;
+        {
+            QStringList in;
+            for (auto it = m_afterBusy.cbegin(); it != m_afterBusy.cend(); ++it)
+                if (isUnder(it.key(), from)) in << it.key();
+            for (const QString &p : std::as_const(in)) marks.insert(moved(p), m_afterBusy.take(p));
+        }
         for (const QString &k : std::as_const(keys)) {
             Entry e = m_entries.take(k);
             unindexLocked(e);
             const QString np = moved(k);
-            if (auto old = m_entries.find(np); old != m_entries.end()) {   // an entry of a file that was there once
-                unindexLocked(*old);
-                m_entries.erase(old);
-            }
+            if (auto old = m_entries.find(np); old != m_entries.end())   // an entry of a file that was there once
+                eraseEntryLocked(old);   // [mine-614i] with its mark (a moved one comes with its own entry)
             e.file.path = np;
             e.file.name = QFileInfo(np).fileName().normalized(QString::NormalizationForm_C);   // [mac-1]
             e.file.type = mediaTypeForFileName(e.file.name);
+            if (const auto mk = marks.constFind(np); mk != marks.cend()) m_afterBusy.insert(np, *mk);   // [mine-614i]
             if (e.file.hashed) indexEntryLocked(e);
             m_entries.insert(np, e);
             moves << qMakePair(k, np);
         }
+        entriesChanged();   // [iss-64]
+        // [mine-614i] looked at under the new name (a look that runs answers for the old one: dropped)
+        for (auto it = marks.cbegin(); it != marks.cend(); ++it)
+            if (m_afterBusy.contains(it.key())) m_toLook.insert(it.key());
         // [net-611] the choices of the folder and of those below it go with it
         for (const auto &m : m_nets.move(from, to)) {
             KvStore(m_db).remove(QStringLiteral("folderNets"), m.first);
@@ -2249,6 +2629,29 @@ QList<QPair<QString, QString>> Library::renamePaths(const QString &fromIn, const
         for (const auto &m : std::as_const(moves)) stampLocked(m_entries[m.second]);
         for (auto it = m_spellings.begin(); it != m_spellings.end();)   // asked for under another spelling: no longer
             it = isUnder(it.key(), from) ? m_spellings.erase(it) : std::next(it);
+    }
+    // [hash-614] being read now (the rename held it: HashGate::hold, the job waits with the file closed): read on under
+    // the new name from where it was, its result comes under that name
+    {
+        QStringList running;
+        for (auto it = m_running.cbegin(); it != m_running.cend(); ++it)
+            if (isUnder(it.key(), from)) running << it.key();
+        for (const QString &k : std::as_const(running)) {
+            const std::shared_ptr<HashGate::Job> job = m_running.take(k);
+            const QString np = moved(k);
+            if (job) m_gate->setPath(*job, np);   // also one that has not begun: it begins there (HashGate::startFile)
+            m_running.insert(np, job);
+        }
+        QWriteLocker l(&m_lock);
+        for (QSet<QString> *set : {&m_again, &m_busyStopped}) {
+            QStringList in;
+            for (const QString &p : std::as_const(*set))
+                if (isUnder(p, from)) in << p;
+            for (const QString &p : std::as_const(in)) {
+                set->remove(p);
+                set->insert(moved(p));
+            }
+        }
     }
     // waiting to be hashed under the old name: under the new one
     auto requeue = [&](QStringList &q) {
@@ -2272,6 +2675,7 @@ QList<QPair<QString, QString>> Library::renamePaths(const QString &fromIn, const
     for (const QString &f : m_nets.folders())   // [net-611] stored under the new names
         if (isUnder(f, to)) saveFolderNet(f);
     qCInfo(lcLibrary) << "renamed on the disk:" << userText(from) << "->" << userText(to) << "," << moves.size() << "shared files follow without hashing";
+    lookAfterBusy();   // [mine-614i] the marks that moved
     if (!moves.isEmpty() && m_started) pushRemovalNow();   // the old name leaves every network at once
     return moves;
 }

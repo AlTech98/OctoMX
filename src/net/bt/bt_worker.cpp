@@ -1662,9 +1662,12 @@ QString canonicalFile(const QString &path)
 }
 } // namespace
 
-void Worker::applySharing(const QSet<QString> &sharedPaths, const QSet<QString> &offlineSeeds, const FolderNets &nets)
+void Worker::applySharing(const QSet<QString> &sharedPaths, const QSet<QString> &offlineSeeds, const FolderNets &nets,
+                          const QSet<QString> &heldPaths, bool heldKnown)
 {
     m_sharedPaths = sharedPaths;
+    m_heldPaths = heldPaths;   // [mine-614b]
+    m_heldKnown = m_heldKnown || heldKnown;
     m_offlineSeeds = offlineSeeds;   // [iss-47] B6
     m_nets = nets;                   // [net-611] G4
     m_haveSharing = true;
@@ -1752,6 +1755,20 @@ void Worker::pauseWaited(Torrent &t, bool timeUp)
     t.resumeDirty = true;   // the hold is not saved
 }
 
+std::vector<std::int64_t> Worker::completeUnwanted(const Torrent &t) const
+{
+    std::vector<std::int64_t> fp;
+    if (!t.inSession || !t.ti)
+        return fp;
+    const lt::file_storage &fs = t.ti->layout();
+    bool any = false;
+    for (std::size_t i = 0; i < t.filePrio.size() && int(i) < fs.num_files() && !any; ++i)
+        any = t.filePrio[i] == lt::dont_download && !fs.pad_file_at(lt::file_index_t(int(i))) && fs.file_size(lt::file_index_t(int(i))) > 0;
+    if (any)
+        t.h.file_progress(fp, lt::torrent_handle::piece_granularity);
+    return fp;
+}
+
 void Worker::checkSharing(Torrent &t)
 {
     if (!m_haveSharing || t.sharingChecked || !t.inSession || t.removing || !t.ti || !t.haveStatus)
@@ -1765,9 +1782,16 @@ void Worker::checkSharing(Torrent &t)
     const lt::file_storage &fs = t.ti->layout();
     QStringList current;
     QString offFile;   // [net-611] G4 a wanted file with bytes in a folder switched off for BitTorrent
+    // [mine-614b] and a file it does not want but has whole (every piece that touches it): libtorrent serves the pieces
+    // it has whatever the priority, so such a file is one of the files it offers ("if you don't want to seed, you
+    // unshare": unsharing it stops the torrent as for a wanted one)
+    const std::vector<std::int64_t> whole = completeUnwanted(t);
     for (int i = 0; i < fs.num_files(); ++i) {
         const lt::file_index_t fi(i);
-        if (fs.pad_file_at(fi) || (std::size_t(i) < t.filePrio.size() && t.filePrio[std::size_t(i)] == lt::dont_download))
+        if (fs.pad_file_at(fi))
+            continue;
+        if (std::size_t(i) < t.filePrio.size() && t.filePrio[std::size_t(i)] == lt::dont_download
+            && !(fs.file_size(fi) > 0 && std::size_t(i) < whole.size() && whole[std::size_t(i)] >= fs.file_size(fi)))
             continue;
         current << canonicalFile(QDir(save).filePath(filePathOf(fs, t.rec.names, i)));   // [iss-12]
         if (offFile.isEmpty() && fs.file_size(fi) > 0 && offByFolder(current.constLast()))
@@ -1779,23 +1803,30 @@ void Worker::checkSharing(Torrent &t)
             t.rec.sharedFiles.removeAt(i);
             dirty = true;
         }
-    if (t.st.is_finished || t.st.is_seeding)
+    if ((t.st.is_finished || t.st.is_seeding) && !(t.wantsMore && !t.rec.noRow))   // [mine-614] a status from before
         for (const QString &p : std::as_const(current))
             if (m_sharedPaths.contains(p) && !t.rec.sharedFiles.contains(p)) {
                 t.rec.sharedFiles << p;
                 dirty = true;
             }
+    // [mine-614b] a file out of the list because a download of OctoMX holds it (the library's busy files: it may write
+    // into it, a Verify, a drop, the moments after it completed) is not unshared: the user did not take it out
     QString gone;
     for (const QString &p : std::as_const(t.rec.sharedFiles))
-        if (!m_sharedPaths.contains(p)) {
+        if (!m_sharedPaths.contains(p) && !m_heldPaths.contains(p)) {
             gone = p;
             break;
         }
+    // [mine-614] [mine-614b] with its row and a file made wanted that it does not have (Select Files... on a finished
+    // row, or the torrent that seeded without its row taken back with a new file) it downloads: the files it shared
+    // are held for that download (busy: m_heldPaths), which never stops it (before, it was paused for good, "no longer
+    // shared", and the download never came). What it shared stays noted, and a file of them the user unshares
+    // meanwhile (out of the list and not held) stops it at once, as when it is finished; shared again, it goes on
     if (t.rec.noRow)   // [seed-611] without a row: every file it covers, a file never in the list is not shared
         gone = rowlessUnshared(t);
     // [net-611] G4 complete, it is held like a finished one whether its file was ever in the list or not (a download
     // that completes in such a folder); while it downloads it gives and takes as before
-    if (gone.isEmpty() && !offFile.isEmpty() && (t.st.is_finished || t.st.is_seeding))
+    if (gone.isEmpty() && !offFile.isEmpty() && (t.st.is_finished || t.st.is_seeding) && !(t.wantsMore && !t.rec.noRow))
         gone = offFile;
     if (gone.isEmpty() || gone == QLatin1String("?"))   // [seed-611] the file that keeps it from seeding
         m_unsharedFile.remove(t.id);
@@ -1804,20 +1835,35 @@ void Worker::checkSharing(Torrent &t)
     if (!gone.isEmpty() && !t.rec.notShared) {
         t.rec.notShared = true;
         dirty = true;
+        // [mine-614b] a download that runs: it runs again when the file is shared again (not by the seeding settings)
+        t.sharePausedRun = !t.rec.noRow && (t.wantsMore || !reallyFinished(t)) && !(t.st.flags & lt::torrent_flags::paused);
         const bool off = offByFolder(gone);   // [net-611] G4
         qCInfo(lcBt) << "not seeding" << t.id << "any more:" << userText(QFileInfo(gone).fileName())
                      << (off ? "is in a folder switched off for BitTorrent" : "is no longer shared");
         endUploads(t.id, off ? MX_TT("Stopped: its folder is switched off for this network") : MX_TT("Stopped: the file is no longer shared"));
         pauseTellingTrackers(t, [](const Torrent &x) { return x.rec.notShared; });   // [seed-611]
         t.resumeDirty = true;
+    } else if (!gone.isEmpty() && t.rec.notShared && m_heldKnown && !t.rec.noRow && t.rec.seededPath.isEmpty() && t.haveStatus
+               && !reallyFinished(t) && !(t.h.flags() & lt::torrent_flags::paused)) {   // its flags now, not the last status
+        // [mine-614b] its row ran it again before the plugin could say what a download holds (at a start): stopped again
+        t.sharePausedRun = true;
+        qCInfo(lcBt) << "torrent" << t.id << "paused again:" << userText(QFileInfo(gone).fileName()) << "is still not shared";
+        endUploads(t.id, MX_TT("Stopped: the file is no longer shared"));
+        pauseTellingTrackers(t, [](const Torrent &x) { return x.rec.notShared; });   // [seed-611]
+        t.resumeDirty = true;
     } else if (gone.isEmpty() && t.rec.notShared) {
         t.rec.notShared = false;
         dirty = true;
-        if (m_cfg.seedCompleted && !t.rec.seedLimitReached && !t.rec.seedPaused) {   // [iss-5] nor one the user paused
+        if (t.sharePausedRun && !reallyFinished(t)) {   // [mine-614b] the download it stopped goes on (not paused since)
+            qCInfo(lcBt) << "torrent" << t.id << "downloads again: its files are shared again";
+            runAgain(t);
+            t.resumeDirty = true;
+        } else if (m_cfg.seedCompleted && !t.rec.seedLimitReached && !t.rec.seedPaused) {   // [iss-5] nor one the user paused
             qCInfo(lcBt) << "seeding" << t.id << "again: its files are shared again";
             runAgain(t);
             t.resumeDirty = true;
         }
+        t.sharePausedRun = false;
     }
     if (dirty)
         persistRecord(t);
@@ -2026,6 +2072,7 @@ void Worker::pauseTorrent(const QString &id)
     }
     if (!t || !t->inSession)
         return;
+    t->sharePausedRun = false;   // [mine-614b] paused by the user (or the engine): sharing again does not run it
     if (t->namesHeld || (!t->rec.namesDecided && t->rec.seededPath.isEmpty())) {   // [iss-12] its resume data waits: the record keeps it
         t->rec.namesRun = 3;
         persistRecord(*t);
@@ -2063,6 +2110,18 @@ void Worker::resumeTorrent(const QString &id)
         if (!t)
             return;
     }
+    // [mine-614b] a download its row runs again that a file the user unshared stopped (see checkSharing): it stays
+    // stopped (it would offer that file's pieces) and goes on when the file is shared again. Also before its first
+    // status (at a start): a finished one shared again follows the seeding settings as before (checkSharing). Only when
+    // the plugin can tell a file a download holds from one the user unshared (it has the library): without it, a file
+    // held for a repair looks unshared, and the row's resume goes on as before
+    if (m_heldKnown && t->rec.notShared && !t->rec.noRow && t->rec.seededPath.isEmpty() && !(t->haveStatus && reallyFinished(*t))) {
+        t->sharePausedRun = true;
+        qCInfo(lcBt) << "torrent" << id.left(8) << "stays paused: a file of it is no longer shared; it downloads again when it is";
+        return;
+    }
+    if (t->rec.notShared)   // [mine-614b] looked at again with the next list (the plugin may not have said yet what it holds)
+        t->sharingChecked = false;
     t->h.clear_error();
     // [part-612] Resume after the repairs ran out: the priorities wanted are given again (and repaired again)
     if (std::exchange(t->partPadTries, 0) >= 3 && !t->filePrio.empty() && t->h.get_file_priorities() != t->filePrio)
@@ -2723,8 +2782,10 @@ void Worker::applyWanted(Torrent &t, const QList<int> &indexes)
         t.h.file_progress(fp, lt::torrent_handle::piece_granularity);
         for (std::size_t i = 0; i < v.size(); ++i) {
             const bool was = i < t.filePrio.size() ? t.filePrio[i] != lt::dont_download : true;
-            if (v[i] != lt::dont_download && !was && i < fp.size() && fp[i] < fs.file_size(lt::file_index_t(int(i))))
+            if (v[i] != lt::dont_download && !was && i < fp.size() && fp[i] < fs.file_size(lt::file_index_t(int(i)))) {
                 t.finishedReported = false;
+                t.wantsMore = true;   // [mine-614]
+            }
         }
     }
     // [bundle-1] a file that is no longer wanted and holds nothing, made by this session when it was wanted (a widening
@@ -4662,6 +4723,7 @@ void Worker::handleAlert(lt::alert *a)
             t->st = t->h.status(kStatusFlags);
             t->haveStatus = true;
             t->sharingChecked = false;   // [net-611] G4 complete now: looked at again (the next tick)
+            t->wantsMore = false;        // [mine-614]
             checkFinished(*t);
             requestResume(*t);
         }

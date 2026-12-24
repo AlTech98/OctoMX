@@ -202,6 +202,17 @@ void FileChoice::open(const Ask &a)
     // the disk of the target folder (a torrent's row: its folder; the bundle folder need not exist yet)
     dlg->setTargetFolder(QFileInfo(t.savePath).absolutePath());
     dlg->showAskSetting(m_mw->core()->settings());
+    if (!waits) {
+        // [mine-614] the torrent opened again while its row is in the list: the ticks are what the row wants now (the
+        // engine's proposal), its complete files among them marked as here, and one line says that OK changes that
+        // download (Cancel changes nothing)
+        QList<int> here;
+        for (const BundleFile &f : files)
+            if (f.wanted && f.size > 0 && f.done >= f.size && (a.proposed.contains(f.index) || a.proposed.isEmpty()))
+                here << f.index;
+        dlg->setFilesHere(here);
+        dlg->showInList();
+    }
     m_dlg = dlg;
     m_dlgId = a.id;
     m_dlgWaits = waits;

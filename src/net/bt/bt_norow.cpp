@@ -312,10 +312,12 @@ QMap<QString, Worker::RowStamp> Worker::stampsNow(Torrent &t)
     for (int i = 0; i < fs.num_files(); ++i) {
         const lt::file_index_t fi(i);
         // an empty file gives nothing and is never in the library's list: not covered
-        if (fs.pad_file_at(fi) || fs.file_size(fi) <= 0 || (std::size_t(i) < t.filePrio.size() && t.filePrio[std::size_t(i)] == lt::dont_download))
+        if (fs.pad_file_at(fi) || fs.file_size(fi) <= 0)
             continue;
         const bool whole = std::size_t(i) < progress.size() && progress[std::size_t(i)] >= fs.file_size(fi);
-        if (!whole && !finished)
+        // [mine-614b] a file it does not want is covered when it has it whole: it serves its pieces
+        const bool unwanted = std::size_t(i) < t.filePrio.size() && t.filePrio[std::size_t(i)] == lt::dont_download;
+        if (unwanted ? !whole : (!whole && !finished))
             continue;
         const QString path = canonicalOf(QDir(save).filePath(filePathOf(fs, t.rec.names, i)));
         const QFileInfo info(path);
@@ -401,7 +403,9 @@ QString Worker::rowlessUnshared(const Torrent &t) const
     if (st == m_rowStamps.cend() || st->isEmpty())
         return QStringLiteral("?");
     for (auto it = st->cbegin(); it != st->cend(); ++it)
-        if (it->size > 0 && !m_sharedPaths.contains(it.key()))   // an empty file is never listed (a note of a test build)
+        // an empty file is never listed (a note of a test build); [mine-614b] one a download of OctoMX holds (the row that
+        // takes it back) is not unshared
+        if (it->size > 0 && !m_sharedPaths.contains(it.key()) && !m_heldPaths.contains(it.key()))
             return it.key();
     return QString();
 }
@@ -411,13 +415,19 @@ bool Worker::rowlessMayRun(const Torrent &t) const
     return m_haveSharing && !m_offlineSeeds.contains(t.id) && rowlessUnshared(t).isEmpty();
 }
 
-void Worker::keepWithoutRow(const QString &id)
+void Worker::keepWithoutRow(const QString &id, quint64 seq)
 {
+    if (seq)
+        m_noRowWordSeq.insert(id, seq);
     Torrent *t = find(id);
     if (defer(t, [this, id] { keepWithoutRow(id); }))
         return;
-    if (!t || t->removing || librarySeed(*t) || t->rec.noRow || m_rowlessPending.contains(id))
+    if (m_rowlessPending.contains(id))   // noted already: applyRowless settles it
         return;
+    if (!t || t->removing || librarySeed(*t) || t->rec.noRow) {
+        noRowSettled(id);
+        return;
+    }
     if (t->swap.step != Torrent::Swap::None) {   // [frag-611] a drop of files runs: it ends first (no engine deletes then)
         swapRowGoes(*t);
         return;
@@ -425,6 +435,7 @@ void Worker::keepWithoutRow(const QString &id)
     if (m_rowlessFrozen) {   // its note could not be kept (BtPlugin::keepWithoutRow says no before this)
         qCInfo(lcBt) << "torrent" << id << "cannot be noted without its row now: it leaves with its row";
         removeTorrent(id, false);
+        noRowSettled(id);
         return;
     }
     const QMap<QString, RowStamp> stamps = stampsNow(*t);
@@ -432,6 +443,7 @@ void Worker::keepWithoutRow(const QString &id)
         qCInfo(lcBt) << "torrent" << id << "has no complete file on the disk: it leaves with its row";
         t->rec.noRow = true;      // its part file goes with it (removeTorrent)
         removeTorrent(id, false);
+        noRowSettled(id);
         return;
     }
     // first its note on the disk (flushRowless, with the others that go now), then it runs as a rowless torrent
@@ -441,12 +453,22 @@ void Worker::keepWithoutRow(const QString &id)
     refreshSoon(id);
 }
 
+// [mine-614e] the snapshots posted from now on show what the worker made of the plugin's last word on the row
+void Worker::noRowSettled(const QString &id)
+{
+    if (const quint64 seq = m_noRowWordSeq.take(id))
+        post([sink = m_sink, id, seq] { sink->wNoRowSettled(id, seq); });
+}
+
 void Worker::applyRowless(const QString &id)
 {
     Torrent *t = find(id);
-    if (!t || t->removing || !m_rowStamps.contains(id))
+    if (!t || t->removing || !m_rowStamps.contains(id)) {
+        noRowSettled(id);
         return;
+    }
     t->rec.noRow = true;
+    noRowSettled(id);
     const bool priv = t->ti && t->ti->priv();
     qCInfo(lcBt) << "torrent" << id << "stays without its row:" << m_rowStamps.value(id).size() << "files" << (priv ? "(private)" : "");
     if (t->inSession) {
@@ -529,8 +551,10 @@ void Worker::takeLeftWord(Torrent &t)
     post([sink = m_sink, id = t.id, out] { sink->wLeftWord(id, out); });
 }
 
-void Worker::takeRowBack(const QString &id)
+void Worker::takeRowBack(const QString &id, quint64 seq)
 {
+    if (seq)
+        m_noRowWordSeq.insert(id, seq);
     Torrent *t = find(id);
     // one held without its row (its files not shared, or the shared list not come yet) is not in the session: kept
     // for later, the call would wait as long as it is held, and the row's torrent with it. It is taken now (below)
@@ -541,12 +565,16 @@ void Worker::takeRowBack(const QString &id)
         m_rowStamps.remove(id);
         rowlessChanged();
         qCInfo(lcBt) << "torrent" << id << "has its row again";
+        noRowSettled(id);
         refreshSoon(id);
         return;
     }
-    if (!t || t->removing || !t->rec.noRow)
+    if (!t || t->removing || !t->rec.noRow) {
+        noRowSettled(id);
         return;
+    }
     t->rec.noRow = false;
+    noRowSettled(id);
     m_rowStamps.remove(id);
     rowlessChanged();   // a row with a note left by a crash: the row wins (the engine takes the row back)
     qCInfo(lcBt) << "torrent" << id << "has its row again";
@@ -661,7 +689,8 @@ bool BtPlugin::keepWithoutRow(const QString &id)
     QString unshared;
     const QDir dir(it->savePath);
     for (const TorrentFile &tf : std::as_const(it->files)) {
-        if (tf.priority <= 0 || tf.size <= 0)
+        // [mine-614b] a file it does not want but has whole is served too: it counts as a wanted one
+        if (tf.size <= 0 || padFile(tf) || (tf.priority <= 0 && tf.done < tf.size))
             continue;
         const QString p = QDir::cleanPath(dir.filePath(QDir::fromNativeSeparators(tf.path)));
         if (tf.done >= tf.size && sharedOnBitTorrent(p))
@@ -676,9 +705,11 @@ bool BtPlugin::keepWithoutRow(const QString &id)
     if (shared.isEmpty() || !unshared.isEmpty())
         return false;
     it->noRow = true;
+    const quint64 seq = ++m_noRowSeq;   // [mine-614e] kept in its snapshot until the worker has settled it
+    m_noRowWord.insert(id, {seq, true});
     ownFilesChanged();
     Worker *w = m_worker;
-    toWorker([w, id] { w->keepWithoutRow(id); });
+    toWorker([w, id, seq] { w->keepWithoutRow(id, seq); });
     noteChanged(id);
     return true;
 }
@@ -828,8 +859,10 @@ bool BtPlugin::takeRowBack(const QString &id)
     if (it == m_snap.end() || !it->noRow)
         return false;
     it->noRow = false;
+    const quint64 seq = ++m_noRowSeq;   // [mine-614e] see keepWithoutRow
+    m_noRowWord.insert(id, {seq, false});
     Worker *w = m_worker;
-    toWorker([w, id] { w->takeRowBack(id); });
+    toWorker([w, id, seq] { w->takeRowBack(id, seq); });
     noteChanged(id);
     return true;
 }
@@ -896,18 +929,33 @@ void BtPlugin::buildOwnFiles() const
         return;
     m_ownFiles.clear();
     m_ownSizes.clear();
+    m_heldFiles.clear();
+    m_heldSizes.clear();
+    // [mine-614b] two torrents with a file at the same path: the one that runs, then the smaller id (not the order of
+    // the hash, which may differ from one build of the list to the next)
+    QHash<QString, bool> stopped;
+    const auto put = [&stopped](QHash<QString, QString> &files, QHash<QString, qint64> &sizes, const QString &p,
+                                const QString &id, bool idStopped, qint64 size) {
+        stopped.insert(id, idStopped);
+        if (const auto old = files.constFind(p); old != files.cend()) {
+            const bool oldStopped = stopped.value(old.value());
+            if (oldStopped != idStopped ? idStopped : old.value() < id) return;
+        }
+        files.insert(p, id);
+        sizes.insert(p, size);
+    };
     for (const BtPlugin *side : {static_cast<const BtPlugin *>(this), static_cast<const BtPlugin *>(m_hidden)}) {
         if (!side) continue;
         for (auto it = side->m_snap.cbegin(); it != side->m_snap.cend(); ++it) {
             const TorrentSnapshot &sn = it.value();
             if (!sn.seededPath.isEmpty() || !sn.hasMetadata) continue;   // library seeds: m_seeds
             const QDir dir(sn.savePath);
+            const bool runs = !sn.paused && sn.notSeeding.isEmpty();
             for (const TorrentFile &tf : sn.files)
-                if (tf.priority > 0) {
-                    const QString p = QDir::cleanPath(dir.filePath(QDir::fromNativeSeparators(tf.path)));
-                    m_ownFiles.insert(p, it.key());
-                    m_ownSizes.insert(p, tf.size);
-                }
+                if (tf.priority > 0)
+                    put(m_ownFiles, m_ownSizes, QDir::cleanPath(dir.filePath(QDir::fromNativeSeparators(tf.path))), it.key(), !runs, tf.size);
+                else if (tf.size > 0 && tf.done >= tf.size && !padFile(tf))   // [mine-614] done counts whole pieces it has
+                    put(m_heldFiles, m_heldSizes, QDir::cleanPath(dir.filePath(QDir::fromNativeSeparators(tf.path))), it.key(), !runs, tf.size);
         }
     }
     m_ownBuilt.start();

@@ -5819,6 +5819,10 @@
         <translation>„%1“ kann nicht gelesen werden</translation>
     </message>
     <message>
+        <source>Cannot rename %1: %2. Nothing was changed. Close the program that has it open, or try again in a moment.</source>
+        <translation>%1 kann nicht umbenannt werden: %2. Nichts wurde geändert. Schließen Sie das Programm, das darauf zugreift, oder versuchen Sie es gleich noch einmal.</translation>
+    </message>
+    <message>
         <source>Cannot start: %1</source>
         <translation>Start nicht möglich: %1</translation>
     </message>
@@ -6564,6 +6568,11 @@
     <message>
         <source>Stopped by the other side: %1</source>
         <translation>Von der Gegenseite beendet: %1</translation>
+    </message>
+    <message>
+        <source>Stopped: &quot;%1&quot; is no longer shared on BitTorrent</source>
+        <extracomment>Transfers, the Status of a torrent download that stopped: %1 is the name of a file of the same torrent that the user took out of Shared Files (or out of BitTorrent there) after it was complete. The torrent would offer that file to other users; it downloads again when the file is shared again</extracomment>
+        <translation>Angehalten: „%1“ ist für BitTorrent nicht mehr freigegeben</translation>
     </message>
     <message>
         <source>Stopped: the user is on your ignore list</source>
@@ -7350,6 +7359,10 @@
         <translation>ungültige URL</translation>
     </message>
     <message>
+        <source>it changed meanwhile</source>
+        <translation>der Download hat sich inzwischen geändert</translation>
+    </message>
+    <message>
         <source>it gave no reason</source>
         <translation>ohne Angabe von Gründen</translation>
     </message>
@@ -7794,6 +7807,10 @@
     <message>
         <source>the demo core does not touch files outside its profile</source>
         <translation>der Demo-Core berührt keine Dateien außerhalb seines Profils</translation>
+    </message>
+    <message>
+        <source>the file is being renamed</source>
+        <translation>die Datei wird gerade umbenannt</translation>
     </message>
     <message>
         <source>the network adapter &quot;%1&quot; has no IPv4 address</source>
@@ -17611,6 +17628,11 @@ Trotzdem herunterladen?
         <source>%1, here already</source>
         <translation>%1, bereits vorhanden</translation>
     </message>
+    <message>
+        <source>This torrent is in the list already: your choice changes its download.</source>
+        <extracomment>Select Files, a line under the totals when the torrent opened is in the Transfers list already: the files ticked are those its download gets now; OK changes them, Cancel changes nothing</extracomment>
+        <translation>Dieser Torrent ist schon in der Liste: Ihre Auswahl ändert seinen Download.</translation>
+    </message>
     <message numerus="yes">
         <source>%n file(s)</source>
         <translation>
@@ -20051,6 +20073,7 @@ automatische Antwort ein</translation>
     </message>
     <message>
         <source>File %1</source>
+        <extracomment>Where Is This Shared? window, first line for a file: %1 the file&apos;s path</extracomment>
         <translation>Datei %1</translation>
     </message>
     <message>
@@ -20275,6 +20298,7 @@ automatische Antwort ein</translation>
     </message>
     <message>
         <source>seeding, announced to %1 of %2 trackers</source>
+        <extracomment>Published tool tip, BitTorrent: the user&apos;s own torrent seeds; %1 trackers of %2 answered its announce</extracomment>
         <translation>wird geseedet, an %1 von %2 Trackern gemeldet</translation>
     </message>
     <message numerus="yes">
@@ -20302,6 +20326,7 @@ automatische Antwort ein</translation>
     </message>
     <message>
         <source>in the list sent to %1</source>
+        <extracomment>Published tool tip, eD2k: %1 is the server&apos;s name</extracomment>
         <translation>in der an %1 gesendeten Liste</translation>
     </message>
     <message>
@@ -20311,6 +20336,7 @@ automatische Antwort ein</translation>
     </message>
     <message>
         <source>seeding, announced to the DHT</source>
+        <extracomment>Published tool tip, BitTorrent: the user&apos;s torrent seeds and is announced to the DHT (the replies are not counted)</extracomment>
         <translation>wird geseedet, an die DHT gemeldet</translation>
     </message>
     <message>
@@ -20325,6 +20351,7 @@ automatische Antwort ein</translation>
     </message>
     <message>
         <source>seeding, no announce answered yet</source>
+        <extracomment>Published tool tip, BitTorrent: the user&apos;s torrent seeds, no announce answered yet</extracomment>
         <translation>wird geseedet, noch kein Announce beantwortet</translation>
     </message>
     <message>
@@ -20404,6 +20431,7 @@ automatische Antwort ein</translation>
     </message>
     <message>
         <source>waiting for its turn in the list sent to %1</source>
+        <extracomment>Published tool tip, eD2k: %1 is the server&apos;s name; the list goes in parts, one a minute</extracomment>
         <translation>wartet auf den Versand in der Liste an %1</translation>
     </message>
     <message>
@@ -22250,6 +22278,7 @@ Eingehende Dateien:  %6</translation>
     </message>
     <message>
         <source>%1 is on for &quot;%2&quot; again: its files are offered there.</source>
+        <extracomment>Shared Files, the status bar after a network was switched on again for a folder</extracomment>
         <translation>%1 ist für „%2“ wieder an: Die Dateien darin werden dort angeboten.</translation>
     </message>
     <message numerus="yes">
@@ -22262,6 +22291,7 @@ Eingehende Dateien:  %6</translation>
     </message>
     <message numerus="yes">
         <source>%1 is on for %n folder(s) again: their files are offered there.</source>
+        <extracomment>Shared Files, the status bar after a network was switched on again for several folders</extracomment>
         <translation>
             <numerusform>%1 ist für %n Ordner wieder an: Die Dateien darin werden dort angeboten.</numerusform>
             <numerusform>%1 ist für %n Ordner wieder an: Die Dateien darin werden dort angeboten.</numerusform>
@@ -22284,6 +22314,7 @@ Eingehende Dateien:  %6</translation>
     </message>
     <message>
         <source>Not offered on %1 (set for %2).</source>
+        <extracomment>Shared Files, tool tip of a folder row (%1: the networks, %2: the folder above it whose choice it follows)</extracomment>
         <translation>Nicht angeboten in %1 (eingestellt für %2).</translation>
     </message>
     <message>

@@ -39,19 +39,24 @@ public:
     Reader &operator=(const Reader &) = delete;
 
     // end >= 0: nothing at or after it is read or read ahead ([hash-612] Verify File's parts)
+    // [hash-614] a file under a hold (holdFiles: a rename runs there) is not opened: false with held() true
     bool open(const QString &path, qint64 offset = 0, qint64 end = -1);
     void close();                       // nothing stays open: the file can be moved or deleted meanwhile
     bool isOpen() const { return m_file.isOpen(); }
+    bool held() const { return m_held; }   // the last open() was refused for a hold
     qint64 read(char *buf);             // up to one block; 0 = end, -1 = error. `buf` holds blockSize bytes
     qint64 offset() const { return m_pos; }
     QString errorString() const { return m_error; }
 
 private:
     void dropCached();
+    void unlist();                      // [hash-614] out of the list of open files
     void look(qint64 from, std::vector<unsigned char> *resident);   // which pages of the block are cached now
 
     QFile m_file;
     QString m_error;
+    QString m_listed;                   // [hash-614] its path in the list of open files (openUnder), empty: not listed
+    bool m_held = false;
     const qint64 m_block;
     qint64 m_pos = 0;
     qint64 m_end = -1;
@@ -62,5 +67,15 @@ private:
 
 // Pages of the file in the disk cache, 0 ... 1; -1 where the system cannot say (tests, measurements).
 double cachedShare(const QString &path);
+
+// [hash-614] The files the Readers of this process have open, and holds on paths. On Windows a file a Reader has
+// open cannot be renamed or deleted, nor can a folder above it (QFile opens without FILE_SHARE_DELETE), so a
+// rename on the disk holds the path first: no Reader opens a file at or under it until it is released, and
+// mx::HashGate makes the jobs that read one close it at their next block. Paths as QDir::cleanPath gives them;
+// case is ignored where the file system ignores it (Windows, macOS). Thread-safe.
+int openUnder(const QString &path);          // Readers with a file at or under `path` open (or opening) now
+quint64 holdFiles(const QString &path);      // a token for releaseFiles(); never 0
+void releaseFiles(quint64 token);
+bool heldFile(const QString &path);          // at or under a path that is held now
 
 } // namespace mx::background

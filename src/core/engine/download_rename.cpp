@@ -24,6 +24,7 @@
 
 #include "core/library.h"
 #include "core/log.h"
+#include "mx/background.h"
 #include "mx/durable_file.h"
 #include "mx/file_names.h"
 #include "mx/log_text.h"
@@ -33,6 +34,7 @@
 #include <system_error>
 
 #include <QtCore/QDir>
+#include <QtCore/QElapsedTimer>
 #include <QtCore/QHash>
 #include <QtCore/QFile>
 #include <QtCore/QFileInfo>
@@ -54,14 +56,28 @@ bool padFile(const QString &p)
 
 // Rename one file in its folder, never over another one (also one that appears between the check and the
 // rename: renameNoReplace is atomic); *error in plain words
-bool renameOnDisk(const QString &from, const QString &to, QString *error)
+bool renameOnDisk(const QString &from, const QString &to, QString *error, names::MoveResult *result)
 {
     QString sys;
     const names::MoveResult r = names::renameNoReplace(from, to, &sys);
+    *result = r;
     if (r == names::MoveResult::Done)
         return true;
     *error = names::moveResultText(r, sys);
     return false;
+}
+
+// [hash-614] how long a rename waits for our own readers to close the files it moves (one block of each: 2 MiB)
+constexpr int kReadersWaitMs = 10000;
+
+// [hash-614b] how long a rename may hold its paths at most: a BitTorrent rename whose answer never comes (BitTorrent
+// switched off meanwhile) would keep the hashing of everything under them, and with it all of the library's, standing.
+// MX_TEST_RENAME_HOLD_MS shortens it in the tests
+int holdCeilingMs()
+{
+    bool ok = false;
+    const int t = qEnvironmentVariableIntValue("MX_TEST_RENAME_HOLD_MS", &ok);
+    return ok && t > 0 ? t : 60000;
 }
 
 const QString kMarkerMagic = QStringLiteral("OctoMX rename marker 1");
@@ -87,6 +103,65 @@ bool torrentData(bool hasTorrentStore, bool hasPart, const QString &partPath, co
 }
 
 } // namespace
+
+// [hash-614] the hold of a rename on its paths: released when the rename has ended (or the download goes)
+struct ReadHold {
+    std::shared_ptr<HashGate> gate;
+    std::vector<quint64> tokens;
+    ~ReadHold()
+    {
+        for (quint64 t : tokens)
+            gate->release(t);
+    }
+};
+
+// `go` runs at once when none of our readers has a file at or under the paths open (true), else once they have closed
+// them (false: the answer of the rename comes with renamed()). They close them at their next block (HashGate::hold);
+// after kReadersWaitMs it goes on anyway and the system's answer decides. The hold stays until endReadHold(): no reader
+// opens a file there meanwhile, and the library reads on under the new name once it knows it (Library::renamePaths)
+bool Download::letReadersGo(const QStringList &paths, std::function<void()> go)
+{
+    endReadHold();
+    Library *lib = m_host->library();
+    const std::shared_ptr<HashGate> gate = lib ? lib->hashGate() : nullptr;
+    if (!gate)
+        return true;
+    auto hold = std::make_shared<ReadHold>();
+    hold->gate = gate;
+    for (const QString &p : paths)
+        if (!p.isEmpty())
+            hold->tokens.push_back(gate->hold(p));
+    m_readHold = hold;
+    const auto openNow = [paths] {
+        int n = 0;
+        for (const QString &p : paths)
+            n += p.isEmpty() ? 0 : background::openUnder(p);
+        return n;
+    };
+    if (openNow() == 0)
+        return true;
+    m_renameWaiting = true;
+    qCInfo(lcEngine) << m_rec.id << "the rename waits until the hashing has closed the files under" << userText(paths.value(0));
+    auto *timer = new QTimer(this);
+    timer->setInterval(20);
+    auto since = std::make_shared<QElapsedTimer>();
+    since->start();
+    connect(timer, &QTimer::timeout, this, [this, timer, since, openNow, go] {
+        const int open = openNow();
+        if (open > 0 && since->elapsed() < kReadersWaitMs)
+            return;
+        timer->stop();
+        timer->deleteLater();
+        m_renameWaiting = false;
+        if (open > 0)
+            qCInfo(lcEngine) << m_rec.id << open << "files still open after" << since->elapsed() << "ms: renamed anyway";
+        else
+            qCInfo(lcEngine) << m_rec.id << "the hashing let go after" << since->elapsed() << "ms";
+        go();
+    });
+    timer->start();
+    return false;
+}
 
 bool Download::isOwnName(const QString &name, const QString &inner) const
 {
@@ -184,7 +259,7 @@ bool Download::canRename(QString *why) const
         return no(MX_TR("It is being moved to another folder."));
     if (m_promoting)
         return no(MX_TR("Its data is being handed over to BitTorrent right now; rename it in a moment."));
-    if (m_renaming)
+    if (m_renaming || m_renameWaiting)
         return no(MX_TR("A rename of it runs already."));
     if (torrentData(m_torrent != nullptr, m_part != nullptr, m_partPath, m_torrentId)) {
         TorrentBackend *be = m_host->backend();
@@ -255,12 +330,43 @@ bool Download::rename(const QString &newNameIn, const QString &inner, QString *e
     const QString to = QDir(dir).filePath(newName);
     if (takenByOther(to))
         return fail(names::problemText(names::Problem::Taken, newName));
+    // [hash-614] the library may be reading the file (hashing it): it lets go first
+    if (!letReadersGo({from, to}, [this, from, to] {
+            bool ok = false;
+            QString text;
+            if (!isFinished() || m_removing || QDir::cleanPath(m_rec.savePath) != from) {
+                text = MX_TR("Cannot rename %1: %2. Nothing was changed.")
+                           .arg(outsideText(quoted(QFileInfo(from).fileName())), programText(MX_TR("it changed meanwhile")));
+            } else {
+                text = renameFileNow(from, to, &ok);
+            }
+            endReadHold();
+            m_host->renamed(this, ok, text);
+            runAfterRename();
+        }))
+        return true;   // the answer comes with renamed()
+    bool ok = false;
+    const QString text = renameFileNow(from, to, &ok);
+    endReadHold();
+    if (!ok)
+        return fail(text);
+    m_host->renamed(this, true, text);
+    return true;
+}
+
+// A finished file under its new name: the marker, the rename on the disk, the record and the library. The text for the
+// user (*ok false: nothing was changed)
+QString Download::renameFileNow(const QString &from, const QString &to, bool *ok)
+{
+    *ok = false;
+    const QString dir = QFileInfo(from).absolutePath();
+    const QString oldLeaf = QFileInfo(from).fileName(), newName = QFileInfo(to).fileName();
     const QString marker = renameMarkerPath();
     if (!marker.isEmpty()) {
         QDir().mkpath(QFileInfo(marker).absolutePath());
         QFile m(marker);
         if (!m.open(QIODevice::WriteOnly | QIODevice::Truncate))
-            return fail(MX_TR("Cannot write in the profile folder (%1): nothing was renamed.").arg(QDir::toNativeSeparators(QFileInfo(marker).absolutePath())));
+            return MX_TR("Cannot write in the profile folder (%1): nothing was renamed.").arg(QDir::toNativeSeparators(QFileInfo(marker).absolutePath()));
         m.write((kMarkerMagic + QLatin1Char('\n') + m_rec.id + QLatin1Char('\n') + from + QLatin1Char('\n') + to + QLatin1Char('\n')).toUtf8());
         durable::syncFile(m);
         m.close();
@@ -268,11 +374,16 @@ bool Download::rename(const QString &newNameIn, const QString &inner, QString *e
     }
     crashPoint(0);
     QString err;
-    if (!renameOnDisk(from, to, &err)) {
+    names::MoveResult result = names::MoveResult::Failed;
+    if (!renameOnDisk(from, to, &err, &result)) {
         if (!marker.isEmpty())
             QFile::remove(marker);
         qCInfo(lcEngine) << m_rec.id << "rename of" << userText(from) << "to" << userText(newName) << "failed:" << err;
-        return fail(MX_TR("Cannot rename %1: %2. Nothing was changed.").arg(outsideText(quoted(oldLeaf)), maybeProgramText(err)));
+        // [hash-614] another program has it open (a player, a virus scanner that looks at a new file): it may let go soon
+        if (result == names::MoveResult::Denied)
+            return MX_TR("Cannot rename %1: %2. Nothing was changed. Close the program that has it open, or try again in a moment.")
+                .arg(outsideText(quoted(oldLeaf)), maybeProgramText(err));
+        return MX_TR("Cannot rename %1: %2. Nothing was changed.").arg(outsideText(quoted(oldLeaf)), maybeProgramText(err));
     }
     durable::syncDir(dir);
     durable::noteRenamed(from, to);
@@ -280,8 +391,8 @@ bool Download::rename(const QString &newNameIn, const QString &inner, QString *e
     finishFileRename(from, to);
     // the marker stays until the next start reads it (resolveInterruptedRename): the record is written
     // by the database when it can, and a stop before that must not lose the new name
-    m_host->renamed(this, true, MX_TR("%1 is now called %2.").arg(outsideText(quoted(oldLeaf)), outsideText(quoted(newName))));
-    return true;
+    *ok = true;
+    return MX_TR("%1 is now called %2.").arg(outsideText(quoted(oldLeaf)), outsideText(quoted(newName)));
 }
 
 // the file is under its new name: record, library and BitTorrent library seed follow (nothing is hashed)
@@ -456,20 +567,61 @@ bool Download::renameTorrentFiles(const QString &newName, const QString &innerIn
     for (const QString &np : std::as_const(paths))
         if (takenByOther(QDir(save).filePath(np)))
             return fail(names::problemText(names::Problem::Taken, newName));
-    QString err;
-    if (!be->renameTorrentFiles(m_torrentId, paths, &err))
-        // [lang-1] "BitTorrent cannot ...": with the start of "Cannot rename %1: %2. Nothing was changed." this one would
-        // read those sentences (and the plugin's "Cannot rename the file ...") as a name and a reason of someone else
-        return fail(MX_TR("BitTorrent cannot rename %1: %2.")
-                        .arg(outsideText(quoted(oldLeaf)), err.isEmpty() ? programText(MX_TR("it gave no reason")) : maybeProgramText(err)));
-    m_renaming = true;
-    m_renameIsKeep = false;   // keepNameInTorrent says so after this
-    m_renameOld = oldLeaf;
-    m_renameFrom = before;
-    m_renameFromAbs = QDir::cleanPath(QDir(save).filePath(from));
-    m_renameToAbs = QDir::cleanPath(QDir(save).filePath(to));
-    qCInfo(lcEngine) << m_rec.id << "renaming" << (isFile ? "file" : "folder") << userText(from) << "->" << userText(to) << "(" << paths.size() << "files)";
-    markDirty(true);
+    // [hash-614] the library may be reading files of it (hashing them): it lets go first; BitTorrent renames them then
+    const QString fromAbs = QDir::cleanPath(QDir(save).filePath(from)), toAbs = QDir::cleanPath(QDir(save).filePath(to));
+    auto start = [this, paths, oldLeaf, before, fromAbs, toAbs, from, to, isFile]() -> QString {
+        TorrentBackend *b = m_host->backend();
+        QString err;
+        if (!b || !b->renameTorrentFiles(m_torrentId, paths, &err))
+            // [lang-1] "BitTorrent cannot ...": with the start of "Cannot rename %1: %2. Nothing was changed." this one would
+            // read those sentences (and the plugin's "Cannot rename the file ...") as a name and a reason of someone else
+            return MX_TR("BitTorrent cannot rename %1: %2.")
+                .arg(outsideText(quoted(oldLeaf)), err.isEmpty() ? programText(MX_TR("it gave no reason")) : maybeProgramText(err));
+        m_renaming = true;
+        m_renameOld = oldLeaf;
+        m_renameFrom = before;
+        m_renameFromAbs = fromAbs;
+        m_renameToAbs = toAbs;
+        qCInfo(lcEngine) << m_rec.id << "renaming" << (isFile ? "file" : "folder") << userText(from) << "->" << userText(to) << "(" << paths.size() << "files)";
+        markDirty(true);
+        // [hash-614b] the hold lasts until BitTorrent's answer (onTorrentRenamed), and no longer than the ceiling
+        if (m_readHold) {
+            const int ceiling = holdCeilingMs();
+            QTimer::singleShot(ceiling, this, [this, weak = std::weak_ptr<ReadHold>(m_readHold), ceiling] {
+                if (const auto h = weak.lock(); h && h == m_readHold) {
+                    qCInfo(lcEngine) << m_rec.id << "the rename has not ended after" << ceiling / 1000 << "s: the hashing of its files goes on";
+                    endReadHold();
+                }
+            });
+        }
+        return QString();
+    };
+    m_renameIsKeep = false;   // keepNameInTorrent says so after this (also while the rename waits for the readers)
+    if (!letReadersGo({fromAbs, toAbs}, [this, start, oldLeaf] {
+            const QString err = m_removing ? MX_TR("Cannot rename %1: %2. Nothing was changed.")
+                                                 .arg(outsideText(quoted(oldLeaf)), programText(MX_TR("it changed meanwhile")))
+                                           : start();
+            if (err.isEmpty())
+                return;   // BitTorrent answers (onTorrentRenamed)
+            endReadHold();
+            if (std::exchange(m_renameIsKeep, false)) {   // the name a promoted download keeps: tried again, no message
+                if (m_keepNameIdx >= 0) {
+                    m_rec.name = m_keepName;
+                    keepNameLater(err);
+                }
+            } else {
+                m_host->renamed(this, false, err);
+            }
+            runAfterRename();
+        })) {
+        markDirty(true);
+        return true;
+    }
+    const QString err = start();
+    if (!err.isEmpty()) {
+        endReadHold();
+        return fail(err);
+    }
     return true;
 }
 
@@ -488,6 +640,8 @@ void Download::onTorrentRenamed(bool ok, const QString &error)
             partly = partly || (it.key() < sn.files.size() && slashes(sn.files.at(it.key()).path) != it.value());
     }
     adoptTorrentNames((ok || partly) && mine);
+    if (mine)
+        endReadHold();   // [hash-614] the library knows the new names: its readers go on under them
     if (!mine) {
         // a rename the backend finished on its own (the rest of one a stop cut), or free names it gave files before the
         // torrent could write (TorrentBackend::setKnownFiles): the record follows, the latter is told
@@ -518,8 +672,12 @@ void Download::onTorrentRenamed(bool ok, const QString &error)
     Sentence text = ok ? Sentence(MX_TR("%1 is now called %2.")).user(quoted(m_renameOld)).user(quoted(newLeaf))
                   : partly ? Sentence(MX_TR("Cannot rename %1: %2. Some of its files have the new name; see the list of its files."))
                                  .user(quoted(m_renameOld)).both(maybeProgramText(error), userValuesIn(error, {m_renameOld, newLeaf}))
-                           : Sentence(MX_TR("Cannot rename %1: %2. Nothing was changed."))
-                                 .user(quoted(m_renameOld)).both(maybeProgramText(error), userValuesIn(error, {m_renameOld, newLeaf}));
+                  // [hash-614] another program has a file of it open: it may let go soon
+                  : error.contains(names::moveResultText(names::MoveResult::Denied))
+                      ? Sentence(MX_TR("Cannot rename %1: %2. Nothing was changed. Close the program that has it open, or try again in a moment."))
+                            .user(quoted(m_renameOld)).both(maybeProgramText(error), userValuesIn(error, {m_renameOld, newLeaf}))
+                      : Sentence(MX_TR("Cannot rename %1: %2. Nothing was changed."))
+                            .user(quoted(m_renameOld)).both(maybeProgramText(error), userValuesIn(error, {m_renameOld, newLeaf}));
     qCInfo(lcEngine).noquote() << m_rec.id << (ok ? "rename done:" : "rename failed:") << text.logged();
     m_renameFrom.clear();
     m_renameFromAbs.clear();
@@ -530,7 +688,7 @@ void Download::onTorrentRenamed(bool ok, const QString &error)
 
 bool Download::isRenaming() const
 {
-    if (m_renaming)
+    if (m_renaming || m_renameWaiting)
         return true;
     TorrentBackend *be = m_host->backend();
     return be && !m_torrentId.isEmpty() && be->snapshot(m_torrentId).renaming;

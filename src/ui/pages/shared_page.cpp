@@ -146,8 +146,11 @@ SharedPage::SharedPage(mx::Core *core, MainWindow *mw, QWidget *parent)
             if (was) reloadSoon();   // final hashed state
             else scheduleReload();
         } else {
-            m_scan = file.isEmpty() ? tr("Hashing %1 of %2").arg(done).arg(total)
-                                    : tr("Hashing %1 of %2: %3").arg(done).arg(total).arg(QFileInfo(file).fileName());
+            // [iss-64] of the whole library: the place of the file being read among the shared files (done of them are
+            // hashed), as the library's own status says it
+            const int place = qMin(done + 1, total);
+            m_scan = file.isEmpty() ? tr("Hashing %1 of %2").arg(place).arg(total)
+                                    : tr("Hashing %1 of %2: %3").arg(place).arg(total).arg(QFileInfo(file).fileName());
             // [hash-1] "paused", "slower while downloads run"
             if (const QString note = this->core()->library()->hashingNote(); !note.isEmpty())
                 m_scan += QStringLiteral(" (%1)").arg(coreText(note));

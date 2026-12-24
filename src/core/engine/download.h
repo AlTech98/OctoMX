@@ -1100,6 +1100,13 @@ private:
     bool m_renameIsKeep = false;               // the running torrent rename is keepNameInTorrent's, not the user's
     std::vector<std::function<void()>> m_afterRename;
     void runAfterRename();
+    // [hash-614] our own readers of the files (the library's hashing, the ed3k and BitTorrent reads of the shares) let go
+    // of what a rename moves: on Windows a file that is read cannot be renamed, nor a folder above it
+    bool letReadersGo(const QStringList &paths, std::function<void()> go);
+    void endReadHold() { m_readHold.reset(); }
+    std::shared_ptr<struct ReadHold> m_readHold;   // the hold on the paths (HashGate::hold) until the rename has ended
+    bool m_renameWaiting = false;                  // ... and the rename waits for the readers to close them
+    QString renameFileNow(const QString &from, const QString &to, bool *ok);   // a finished file: marker, rename, record
     bool takenByOther(const QString &absPath) const;   // pathUsedByOther for a new path and its folders
     // [iss-12] a file of this torrent that a file of another torrent of the session has too (two torrents would
     // write one file): its path, else empty (the backend gives such a file a free name before it writes; a move

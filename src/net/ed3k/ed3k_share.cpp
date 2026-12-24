@@ -292,6 +292,7 @@ void ShareIndex::next()
         // library's gate between two blocks, the disk cache left to other programs (background::Reader)
         background::lowerThread(background::Level::Idle);
         QByteArray root, values;
+        if (gate) gate->onFile(*job, f.path);   // [hash-614b] its job is this file's now: a rename's hold on the last one does not stop it
         bool ok = !gate || !gate->mustWait(*job) || gate->wait(*job);
         // the file the library shares under these hashes, read straight with the reader that leaves the disk
         // cache alone; without a file on the disk (tests) through the library
@@ -508,7 +509,21 @@ void Publisher::save()
     m_lastSave = Node::now();
 }
 
-QByteArray Publisher::addrKey() const { return mx::hash::Blake3::hash(m_node->ownAddr().rec().encode()).left(16); }
+// [ed3k-614c] issue 63: the relays the records name stand while one of them still holds a reservation of ours (spec
+// 10.4 "Own address changed": the Peer changes when every relay in a published list is gone, or a relay comes where
+// there was none). Before, any change of the list (a second relay taken, one of two replaced) was another address,
+// and every source record was stored again
+PeerAddr Publisher::namedAddr() const
+{
+    PeerAddr a = m_node->ownAddr();
+    bool held = false;
+    for (const Contact &c : std::as_const(a.relays))
+        for (const Contact &n : m_namedRelays) held = held || c.id == n.id;
+    if (held) a.relays = m_namedRelays;
+    return a;
+}
+
+QByteArray Publisher::addrKey() const { return mx::hash::Blake3::hash(namedAddr().rec().encode()).left(16); }
 
 void Publisher::filesChanged()
 {
@@ -621,22 +636,46 @@ void Publisher::filesChanged()
 
 void Publisher::addressChanged()
 {
-    // every source record names our address: store them again, at once the first time, then at most
-    // every 10 minutes, doubling up to 4 hours
+    // every source record names our address: store them again (spec 10.4 "Own address changed")
     const qint64 t = Node::now();
     // [small-611] only the records that name another address than ours now (also those of the last run); not while
     // we know no address of ours (the first moments of a start)
+    m_namedRelays = namedAddr().relays;                        // [ed3k-614c] kept while one of them holds
     m_addr = addrKey();
-    if (!m_node->ownEndpoint().isValid()) return;
+    // [ed3k-614c] a node behind a router with no endpoint of its own but relays has an address too: its records name
+    // the relays (before, a change of them never brought a pass: the records named the old ones for 3 h 50 min)
+    if (!m_node->ownEndpoint().isValid() && m_namedRelays.isEmpty()) return;
+    // [ed3k-614c] issue 63: the records that name another address are due from m_restoreAt on (dueOf), not moved:
+    // back at the address they name they stand, untouched. The first pass of a run at once; a further one once the
+    // address has held 10 min (the wait starts again at each change), never more than 1 h after the first change
+    // since the last pass made. An address that comes and goes costs nothing while it does, then one pass; the pace
+    // of one lookup a second bounds it as all stores. Before, each change set the next pass a doubling wait (up to
+    // 4 h) after the last one SET, also while one was waiting: changes in a row parked every file for hours, and a
+    // flap of a moment (A, B, A) stored again records good for A. A store on its way names the address it began
+    // with: counted as naming another one
+    if (m_restoreAt && m_restoreAt <= t) {                     // the last pass was made
+        m_restoreMade = true;
+        m_unsettledFrom = 0;
+    }
     bool other = false;
-    for (const Item &i : std::as_const(m_sources)) other = other || (i.storedAt > 0 && i.addr != m_addr);
-    if (!other) return;
-    if (m_lastRestore && t - m_lastRestore > 4 * kHour) m_restoreWait = 0;
-    const qint64 at = qMax(t, m_lastRestore + m_restoreWait);
-    m_restoreWait = qBound(10 * kMin, m_restoreWait * 2, 4 * kHour);
-    m_lastRestore = at;
-    for (Item &i : m_sources)
-        if (!i.spread && (!i.storedAt || i.addr != m_addr)) i.due = qMin(i.due, at);   // the first deadlines of a start stay spread
+    for (const Item &i : std::as_const(m_sources)) other = other || i.running || (i.storedAt > 0 && i.addr != m_addr);
+    if (!other) {
+        m_restoreAt = m_unsettledFrom = 0;
+        return;
+    }
+    if (!m_unsettledFrom) m_unsettledFrom = t;
+    m_restoreAt = m_restoreMade ? qMin(t + 10 * kMin, m_unsettledFrom + kHour) : t;
+}
+
+// [ed3k-614c] a source record that names another address than ours: due at the pass at the latest (a keyword record
+// names none). The first deadlines of a start stay spread
+qint64 Publisher::dueOf(const Item &i) const
+{
+    // [ed3k-614d] a store of the pass that failed waits its 10 min, as any failed store (before, it was due again at the
+    // pass's time, every second: 1 lookup a second without end, each with the other records of the pass along)
+    if (m_restoreAt && i.word.isEmpty() && !i.spread && i.storedAt > 0 && i.addr != m_addr && !(i.failed && i.due > Node::now()))
+        return qMin(i.due, m_restoreAt);
+    return i.due;
 }
 
 qint64 Publisher::unixNow() { return QDateTime::currentSecsSinceEpoch() + s_clockShift; }
@@ -655,9 +694,13 @@ Publisher::SourceRecord Publisher::sourceRecord(const QByteArray &root) const
         const Item &i = m_sources.at(*at);
         SourceRecord r;
         r.known = true;
-        r.stored = i.storedAt > 0 && i.addr == m_addr && unixNow() < i.storedAt + kSourceLifeSec;   // [small-611] our address
+        // [small-611] our address. [ed3k-614c] its life at the holders counted on the clock that counts sleep and no
+        // setting of the wall clock (a store of the last run: by the wall clock, the one there is)
+        const bool alive = i.storedAwake ? Kad::awakeNow() - i.storedAwake < kSourceLifeSec * kSec
+                                         : unixNow() < i.storedAt + kSourceLifeSec;
+        r.stored = i.storedAt > 0 && i.addr == m_addr && alive;
         r.storedAt = i.storedAt;
-        r.due = i.due;
+        r.due = dueOf(i);
         r.spread = i.spread;
         r.failed = i.failed;
         return r;
@@ -668,7 +711,7 @@ Publisher::SourceRecord Publisher::sourceRecord(const QByteArray &root) const
 qint64 Publisher::sourceDueIn(const QByteArray &root) const
 {
     const auto at = m_sourceAt.constFind(root);
-    return at == m_sourceAt.cend() ? -1 : m_sources.at(*at).due - Node::now();
+    return at == m_sourceAt.cend() ? -1 : dueOf(m_sources.at(*at)) - Node::now();
 }
 
 QList<QByteArray> Publisher::rootsFor(const QString &word, int part) const
@@ -727,22 +770,45 @@ SignedMsg Publisher::recordFor(const QByteArray &root, const QByteArray &target)
     return {};
 }
 
-// [small-611] at most 3 lookups at a time and one new a second; a keyword never before a source that is due
+// [small-611] at most kMaxLookups at a time and one new a second; a keyword never before a source that is due
 void Publisher::tick()
 {
+    // [ed3k-614c] issue 63: the computer slept. Node::now() stops then on Linux and macOS, the holders' clocks do not;
+    // Kad::awakeNow() counts sleep everywhere (CLOCK_BOOTTIME, GetTickCount64, macOS CLOCK_MONOTONIC). What the gap
+    // between the two grew by since the most it was is a sleep: every deadline comes that much sooner. No threshold,
+    // so short sleeps add up; the wall clock plays no part, so setting it moves nothing. Where Node::now() runs on
+    // in a sleep the gap does not grow, and nothing needs to move
+    const qint64 nowMs = Node::now(), gap = Kad::awakeNow() - nowMs;
+    if (m_awakeGapKnown && gap > m_awakeGap) slept(gap - m_awakeGap, nowMs);
+    if (!m_awakeGapKnown || gap > m_awakeGap) m_awakeGap = gap;   // (either may be the larger: no sign assumed)
+    m_awakeGapKnown = true;
     if (addrKey() != m_addr) addressChanged();                 // [small-611] also a change the node does not signal
+    if (m_restoreAt && nowMs >= m_restoreAt) {                 // [ed3k-614c] the pass is made: a new wait from here
+        m_restoreMade = true;
+        m_unsettledFrom = 0;
+    }
     if (m_dirty && Node::now() - m_lastSave >= kMin) save();
     if (m_running >= kMaxLookups || !m_node->kad()->canStore()) return;
     const qint64 t = Node::now();
-    const auto first = [t](const QList<Item> &l) {
+    const auto first = [this, t](const QList<Item> &l) {
         int best = -1;
         for (int i = 0; i < l.size(); ++i)
-            if (!l[i].running && l[i].due <= t && (best < 0 || l[i].due < l[best].due)) best = i;
+            if (!l[i].running && dueOf(l[i]) <= t && (best < 0 || dueOf(l[i]) < dueOf(l[best]))) best = i;
         return best;
     };
     const int s = m_node->sourceReachable() ? first(m_sources) : -1;
     if (s >= 0) return storeSource(s);
     if (const int w = first(m_words); w >= 0) storeKeyword(w);
+}
+
+// [ed3k-614c] issue 63: the computer slept `ms`: the holders' clocks ran on, ours (Node::now()) did not. Every deadline
+// to come is that much sooner, none before now (before, a file whose record had ended in the sleep showed "waiting for
+// its turn" for up to 3 h 50 min and was on no node)
+void Publisher::slept(qint64 ms, qint64 nowMs)
+{
+    for (QList<Item> *l : {&m_sources, &m_words})
+        for (Item &i : *l)
+            if (i.due > nowMs) i.due = qMax(nowMs, i.due - ms);
 }
 
 void Publisher::storeSource(int i)
@@ -762,6 +828,9 @@ void Publisher::storeSource(int i)
     const SharedRoot *f = m_share->find(m_sources[i].root);
     if (f && f->file.name.toUtf8().size() <= 255) op.store->fileNames << f->file.name;
     const auto done = [this, addr](const QByteArray &t, bool ok) {
+        // [ed3k-614c] issue 63: our address may have changed while the store ran (the first seconds of a start, before
+        // the node knows its outside address): the record names the old one and is due at the pass (dueOf;
+        // addressChanged() counted the store on its way). Before, it was parked 3 h 50 min with the old address
         for (Item &x : m_sources) {
             if (x.target != t) continue;
             x.due = Node::now() + (ok ? 4 * kHour - 10 * kMin : 10 * kMin);
@@ -769,6 +838,7 @@ void Publisher::storeSource(int i)
             x.failed = !ok;
             if (ok) {
                 x.storedAt = unixNow();
+                x.storedAwake = Kad::awakeNow();
                 x.addr = addr;
                 m_dirty = true;
             }
@@ -801,9 +871,11 @@ void Publisher::storeSource(int i)
         const bool onlyIndex = r.closest.isEmpty();
         const qint64 soon = Node::now() + 2 * kHour;
         while (more.store->fileNames.size() < 1) more.store->fileNames << QString();
+        QList<QByteArray> due;                                 // [ed3k-614d] the records along that were due
         for (const Item &x : std::as_const(m_sources)) {
-            if (x.target == target || x.running || x.due > soon || more.store->also.size() >= 256 * 16) continue;
+            if (x.target == target || x.running || dueOf(x) > soon || more.store->also.size() >= 256 * 16) continue;
             if (!onlyIndex && !(distance(x.target, target) < furthest)) continue;
+            if (dueOf(x) <= Node::now()) due << x.target;
             more.store->also += x.target;
             const SharedRoot *g = m_share->find(x.root);
             more.store->fileNames << (g && g->file.name.toUtf8().size() <= 255 ? g->file.name : QString());
@@ -811,21 +883,41 @@ void Publisher::storeSource(int i)
         if (more.store->also.isEmpty()) return;
         const auto counts = std::make_shared<QHash<QByteArray, int>>();
         const int need = qMin<int>(4, int(to.size()));
+        // [ed3k-614d] a record that was due and went along is a try of its own: not stored by the end of the batch, it
+        // waits 10 min as a failed store. Before, it went along again in every batch and was due at every tick
+        const auto left = std::make_shared<int>(0);
+        // [rev2 ed3k-614d] only a record that still waits: one a lookup of its own stored meanwhile (due later), or
+        // whose own lookup runs now (that one decides), is not marked failed by the end of the batch
+        const auto over = [this, self, counts, need, done, due] {
+            if (!self) return;
+            for (const QByteArray &t : due) {
+                if (counts->value(t) >= need) continue;
+                for (const Item &x : std::as_const(m_sources))
+                    if (x.target == t) {
+                        if (!x.running && dueOf(x) <= Node::now()) done(t, false);
+                        break;
+                    }
+            }
+        };
         for (const Contact &c : std::as_const(to)) {
             QuicConn *conn = m_node->connectionTo(c.id);
             if (!conn) continue;
+            ++*left;
             m_node->request(conn, Msg::KadRequest, more.encode(), 10000,
-                            [self, counts, need, done, also = more.store->also](int type, const QByteArray &b) {
+                            [self, counts, need, done, left, over, also = more.store->also](int type, const QByteArray &b) {
                 KadAnswerMsg a;
-                if (!self || type != int(Msg::KadAnswer) || !a.parse(b) || !a.responsible) return;
-                for (qsizetype k = 0; k < also.size() / 16; ++k) {
-                    const QByteArray t = also.mid(k * 16, 16);
-                    const quint64 v = a.results.value(k + 1, 0);    // missing entries read STORED
-                    const bool told = v == quint64(Stored) || v == quint64(Rejected) || v == quint64(Older);
-                    if (told && ++(*counts)[t] == need) done(t, true);   // REJECTED, OLDER: any node would answer so
+                if (self && type == int(Msg::KadAnswer) && a.parse(b) && a.responsible) {
+                    for (qsizetype k = 0; k < also.size() / 16; ++k) {
+                        const QByteArray t = also.mid(k * 16, 16);
+                        const quint64 v = a.results.value(k + 1, 0);    // missing entries read STORED
+                        const bool told = v == quint64(Stored) || v == quint64(Rejected) || v == quint64(Older);
+                        if (told && ++(*counts)[t] == need) done(t, true);   // REJECTED, OLDER: any node would answer so
+                    }
                 }
+                if (--*left == 0) over();
             });
         }
+        if (*left == 0) over();
     });
 }
 

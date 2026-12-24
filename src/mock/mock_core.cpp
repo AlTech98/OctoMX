@@ -2386,7 +2386,8 @@ private:
             m_hashTimer.stop();
             return;
         }
-        emit scanProgress(done, total, current);
+        // [iss-64] as the real library: done = the files hashed before the one being read (the page shows done + 1)
+        emit scanProgress(done >= total ? done : qMax(0, done - 1), total, current);
         if (done >= total || done % 9 == 0)
             emit filesChanged();
     }

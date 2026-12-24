@@ -1201,7 +1201,7 @@
     </message>
     <message>
         <source>Files and keywords Kad nodes hold for you now: a file&apos;s entry lasts 5 hours, a keyword&apos;s 24 hours, and each is renewed before it ends. Firewalled, nothing is published while there is no buddy (as in eMule).</source>
-        <translation>Archivos y palabras clave que los nodos Kad guardan ahora para usted: la entrada de un archivo dura 5 horas, la de una palabra clave 24 horas, y cada una se renueva antes de que termine. Detrás de un firewall no se publica nada mientras no haya un buddy (como en eMule).</translation>
+        <translation>Archivos y palabras clave que los nodos Kad guardan ahora para ti: la entrada de un archivo dura 5 horas, la de una palabra clave 24 horas, y cada una se renueva antes de que termine. Detrás de un firewall no se publica nada mientras no haya un buddy (como en eMule).</translation>
     </message>
     <message>
         <source>Finding network connections</source>
@@ -5819,6 +5819,10 @@
         <translation>No se puede leer &quot;%1&quot;</translation>
     </message>
     <message>
+        <source>Cannot rename %1: %2. Nothing was changed. Close the program that has it open, or try again in a moment.</source>
+        <translation>No se puede cambiar el nombre de %1: %2. No se ha cambiado nada. Cierra el programa que lo tiene abierto o vuelve a intentarlo en un momento.</translation>
+    </message>
+    <message>
         <source>Cannot start: %1</source>
         <translation>No se puede iniciar: %1</translation>
     </message>
@@ -6564,6 +6568,11 @@
     <message>
         <source>Stopped by the other side: %1</source>
         <translation>Detenido por el otro lado: %1</translation>
+    </message>
+    <message>
+        <source>Stopped: &quot;%1&quot; is no longer shared on BitTorrent</source>
+        <extracomment>Transfers, the Status of a torrent download that stopped: %1 is the name of a file of the same torrent that the user took out of Shared Files (or out of BitTorrent there) after it was complete. The torrent would offer that file to other users; it downloads again when the file is shared again</extracomment>
+        <translation>Detenido: &quot;%1&quot; ya no se comparte en BitTorrent</translation>
     </message>
     <message>
         <source>Stopped: the user is on your ignore list</source>
@@ -7350,6 +7359,10 @@
         <translation>URL no válida</translation>
     </message>
     <message>
+        <source>it changed meanwhile</source>
+        <translation>ha cambiado mientras tanto</translation>
+    </message>
+    <message>
         <source>it gave no reason</source>
         <translation>no indicó ningún motivo</translation>
     </message>
@@ -7794,6 +7807,10 @@
     <message>
         <source>the demo core does not touch files outside its profile</source>
         <translation>el núcleo de demostración no toca archivos fuera de su perfil</translation>
+    </message>
+    <message>
+        <source>the file is being renamed</source>
+        <translation>se está cambiando el nombre del archivo</translation>
     </message>
     <message>
         <source>the network adapter &quot;%1&quot; has no IPv4 address</source>
@@ -8276,7 +8293,7 @@
     <message>
         <source>OctoMX was closed while its files were being moved, and the drive of %1 is not connected. Connect it and start OctoMX again: the move goes on then. Until then the files in %2 are not shared.</source>
         <extracomment>Transfers: why a download waits (a stop cut a Change Destination, and the drive of the folder it was moved from is not there now). %1 the folder it was moved from, %2 the folder it was moved to</extracomment>
-        <translation>OctoMX se cerró mientras sus archivos se movían, y la unidad de %1 no está conectada. Conéctela y vuelva a iniciar OctoMX: entonces el traslado continúa. Hasta entonces, los archivos de %2 no se comparten.</translation>
+        <translation>OctoMX se cerró mientras sus archivos se movían, y la unidad de %1 no está conectada. Conéctala y vuelve a iniciar OctoMX: entonces el traslado continúa. Hasta entonces, los archivos de %2 no se comparten.</translation>
     </message>
     <message>
         <source>&quot;%1&quot; was in the folder already: the download is saved as &quot;%2&quot; beside it, and the file there stays as it is.</source>
@@ -17609,6 +17626,11 @@ Es un programa o un script, o un archivo que puede ocultar uno. Estos archivos p
         <source>%1, here already</source>
         <translation>%1, ya aquí</translation>
     </message>
+    <message>
+        <source>This torrent is in the list already: your choice changes its download.</source>
+        <extracomment>Select Files, a line under the totals when the torrent opened is in the Transfers list already: the files ticked are those its download gets now; OK changes them, Cancel changes nothing</extracomment>
+        <translation>Este torrent ya está en la lista: lo que elijas cambia su descarga.</translation>
+    </message>
     <message numerus="yes">
         <source>%n file(s)</source>
         <translation>
@@ -20049,6 +20071,7 @@ respuesta automática</translation>
     </message>
     <message>
         <source>File %1</source>
+        <extracomment>Where Is This Shared? window, first line for a file: %1 the file&apos;s path</extracomment>
         <translation>Archivo %1</translation>
     </message>
     <message>
@@ -20273,6 +20296,7 @@ respuesta automática</translation>
     </message>
     <message>
         <source>seeding, announced to %1 of %2 trackers</source>
+        <extracomment>Published tool tip, BitTorrent: the user&apos;s own torrent seeds; %1 trackers of %2 answered its announce</extracomment>
         <translation>sembrando, anunciado a %1 de %2 trackers</translation>
     </message>
     <message numerus="yes">
@@ -20300,6 +20324,7 @@ respuesta automática</translation>
     </message>
     <message>
         <source>in the list sent to %1</source>
+        <extracomment>Published tool tip, eD2k: %1 is the server&apos;s name</extracomment>
         <translation>en la lista enviada a %1</translation>
     </message>
     <message>
@@ -20309,6 +20334,7 @@ respuesta automática</translation>
     </message>
     <message>
         <source>seeding, announced to the DHT</source>
+        <extracomment>Published tool tip, BitTorrent: the user&apos;s torrent seeds and is announced to the DHT (the replies are not counted)</extracomment>
         <translation>sembrando, anunciado a la DHT</translation>
     </message>
     <message>
@@ -20323,6 +20349,7 @@ respuesta automática</translation>
     </message>
     <message>
         <source>seeding, no announce answered yet</source>
+        <extracomment>Published tool tip, BitTorrent: the user&apos;s torrent seeds, no announce answered yet</extracomment>
         <translation>sembrando, aún sin respuesta a ningún anuncio</translation>
     </message>
     <message>
@@ -20402,6 +20429,7 @@ respuesta automática</translation>
     </message>
     <message>
         <source>waiting for its turn in the list sent to %1</source>
+        <extracomment>Published tool tip, eD2k: %1 is the server&apos;s name; the list goes in parts, one a minute</extracomment>
         <translation>esperando su turno en la lista enviada a %1</translation>
     </message>
     <message>
@@ -20731,7 +20759,7 @@ a folder&apos;s tool tip, one line per network: %1 the network (&quot;Kad&quot;)
     <message>
         <source>not seeding: its torrent also holds &quot;%1&quot;, which is no longer shared, and a torrent is seeded with all of its shared files or not at all. Share &quot;%1&quot; again and this file is seeded too.</source>
         <extracomment>Published tool tip, BitTorrent: this file is shared, but another file of the same torrent (%1, its name) left the shared files (unshared, a folder or type rule, or its folder is not there now), and a torrent is seeded with all of its shared files or not at all</extracomment>
-        <translation>sin sembrar: su torrent contiene también &quot;%1&quot;, que ya no está compartido, y un torrent se siembra con todos sus archivos compartidos o no se siembra. Vuelva a compartir &quot;%1&quot; y este archivo también se sembrará.</translation>
+        <translation>sin sembrar: su torrent contiene también &quot;%1&quot;, que ya no está compartido, y un torrent se siembra con todos sus archivos compartidos o no se siembra. Vuelve a compartir &quot;%1&quot; y este archivo también se sembrará.</translation>
     </message>
     <message>
         <source>not seeding: its torrent also holds &quot;%1&quot;, which is in a folder switched off for BitTorrent, and a torrent is seeded with all of its files or not at all.</source>
@@ -22248,6 +22276,7 @@ Archivos entrantes:  %6</translation>
     </message>
     <message>
         <source>%1 is on for &quot;%2&quot; again: its files are offered there.</source>
+        <extracomment>Shared Files, the status bar after a network was switched on again for a folder</extracomment>
         <translation>%1 vuelve a estar activado para &quot;%2&quot;: sus archivos se ofrecen allí.</translation>
     </message>
     <message numerus="yes">
@@ -22260,6 +22289,7 @@ Archivos entrantes:  %6</translation>
     </message>
     <message numerus="yes">
         <source>%1 is on for %n folder(s) again: their files are offered there.</source>
+        <extracomment>Shared Files, the status bar after a network was switched on again for several folders</extracomment>
         <translation>
             <numerusform>%1 vuelve a estar activado para %n carpeta: sus archivos se ofrecen allí.</numerusform>
             <numerusform>%1 vuelve a estar activado para %n carpetas: sus archivos se ofrecen allí.</numerusform>
@@ -22282,6 +22312,7 @@ Archivos entrantes:  %6</translation>
     </message>
     <message>
         <source>Not offered on %1 (set for %2).</source>
+        <extracomment>Shared Files, tool tip of a folder row (%1: the networks, %2: the folder above it whose choice it follows)</extracomment>
         <translation>No se ofrece en %1 (ajustado para %2).</translation>
     </message>
     <message>

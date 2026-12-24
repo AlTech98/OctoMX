@@ -167,7 +167,7 @@ src/ui/models/search_model.cpp|seeds
 src/ui/os_integration.h|assocName(a)
 src/ui/pages/networks_page.cpp|sum.searchesPerMinute
 src/ui/pages/search_page.cpp|shown
-src/ui/pages/shared_page.cpp|done
+src/ui/pages/shared_page.cpp|place
 src/ui/pages/shared_page.cpp|total
 src/ui/pages/transfers_page.cpp|QString::fromLatin1(t.hashes.ed2k.toHex())
 src/ui/script_driver.cpp|args.value(1)

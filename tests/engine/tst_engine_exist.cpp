@@ -44,6 +44,15 @@
 //   untickedWhileRunning    [mine-612] a file unticked while the download runs, part of it on the disk: libtorrent still
 //                           writes the pieces it shares with wanted files into it, so it stays held from the library
 //                           (never hashed, never offered) until the download has ended
+//   rev2UseMineWatch        [rev2, mine-614d] "Use my files" with the library on: the used file leaves the networks' list
+//                           before the session has the names, is never listed while written, and once the names are
+//                           decided never listed at another size or with other bytes than stay on the disk (firstLonger:
+//                           a longer file is cut on Linux and macOS, on Windows its tail stays, [mine-614f])
+//   rev2TickLongerLater     [mine-614g] "Use my files" while file 0, a longer file of the user's at its name, is not
+//                           wanted: is it cut when Select Files ticks it later (libtorrent on Linux cuts a file the first
+//                           time it opens it for writing)? No: a file the download does not want is not one of the user's
+//                           files it uses, the torrent's file 0 gets a free name beside it at once, and ticked later it
+//                           downloads there. The user's file stays as it was and in the list all along, on every system
 #include <QtCore/QCborValue>
 #include <QtCore/QElapsedTimer>
 #include <QtCore/QTimer>
@@ -297,6 +306,226 @@ private slots:
         for (const QString &k : di.paths) deleted = deleted || QDir::cleanPath(k) == p;
         QVERIFY2(kept && !deleted, qPrintable(di.kept.join(QLatin1String(", ")) + QStringLiteral(" | ") + di.paths.join(QLatin1String(", "))));
         QVERIFY(!di.keptWhy.isEmpty());
+    }
+
+    // [rev2 mine-614-share] "Use my files" with the library on: the user's files are used where they are; is the watched
+    // one ever written (content or time) while the library lists it? modes per file: 0 not there, 1 the torrent's bytes,
+    // 2 the torrent's bytes but the second half other, 3 the first half other
+    void rev2UseMineWatch_data()
+    {
+        QTest::addColumn<QList<int>>("modes");
+        QTest::addColumn<int>("watch");
+        QTest::newRow("middleGood") << QList<int>{0, 1, 0} << 1;
+        QTest::newRow("middleBad") << QList<int>{0, 2, 0} << 1;
+        QTest::newRow("lastGood") << QList<int>{0, 0, 1} << 2;
+        QTest::newRow("firstGoodNextBadTail") << QList<int>{1, 2, 0} << 0;
+        QTest::newRow("firstGoodNextBadHead") << QList<int>{1, 3, 0} << 0;
+        QTest::newRow("allButLastGood") << QList<int>{1, 1, 3} << 0;
+        QTest::newRow("firstLonger") << QList<int>{4, 1, 1} << 0;   // the torrent's bytes and 5000 more of the user's
+        // [mine-614f] (the wine gate) what happens to those 5000 bytes is libtorrent's, by system: its storage (pread_storage)
+        // opens a file for writing the first time with "truncate" (open_file: m_file_created), here when the decided
+        // names give the file a priority. On Linux and macOS that is ftruncate() to the torrent's size: the tail goes
+        // (file.cpp). On Windows the end of the file is set only with enable_set_file_valid_data, which OctoMX leaves off
+        // (and never for a sparse file, the default): the file keeps its tail, at a Verify and after a restart too (the
+        // resume data is refused only for a file shorter than the torrent's). Either way the library lists what is on
+        // the disk, and the torrent serves its own bytes, the head of the file
+    }
+    void rev2UseMineWatch()
+    {
+        QFETCH(QList<int>, modes);
+        QFETCH(int, watch);
+        Rig r(QStringLiteral("exist_rev2_usemine_") + QLatin1String(QTest::currentDataTag()), true, true);
+        r.env.settings.setValue(QString(keys::transfers::ShareCompleted), true);
+        QList<UserFile> ufs(modes.size());
+        QByteArray mine;
+        for (int i = 0; i < modes.size(); ++i) {
+            if (!modes.at(i)) continue;
+            QByteArray d = r.data.at(i);
+            const int h = int(d.size() / 2);
+            if (modes.at(i) == 2) d = d.left(h) + randomBytes(d.size() - h, 7104 + i);
+            if (modes.at(i) == 3) d = randomBytes(h, 7204 + i) + d.mid(h);
+            if (modes.at(i) == 4) d = d + randomBytes(5000, 7304 + i);
+            ufs[i].put(r.inTorrent(i), d);
+            if (i == watch) mine = d;
+        }
+        QVERIFY(r.up());
+        Library *lib = r.env.library.get();
+        const QString path = QFileInfo(r.inTorrent(watch)).absoluteFilePath();
+        qint64 listedSize = -1;   // [mine-614f] the size the library gives, at the last look
+        auto listed = [&] {
+            for (const SharedFile &sf : lib->sharedFiles())
+                if (QFileInfo(sf.path).absoluteFilePath() == path) {
+                    listedSize = sf.size;
+                    return true;
+                }
+            return false;
+        };
+#ifdef Q_OS_WIN
+        const QByteArray stays = modes.at(watch) == 4 ? mine : r.data.at(watch);   // [mine-614f] the tail is not cut
+#else
+        const QByteArray stays = r.data.at(watch);
+#endif
+        QVERIFY2(waitEvent(QStringLiteral("the user's file shared"), listed, 60000), "not shared at first");
+        const QString id = r.start(r.magnet(), true);
+        QVERIFY(r.peer(r.tid));
+        QVERIFY2(r.waitAsks(id), qPrintable(r.row(id)));
+        r.b.ctl->setRateLimits(16 * 1024, 0);
+        QDateTime lastM = QFileInfo(path).lastModified();
+        QByteArray lastC = readFile(path);
+        bool wasListed = listed();
+        // [mine-614d] the moment the file leaves the networks' list (the library tells it at once, on this thread):
+        // its time on the disk then. A write found at a look after which it is no longer listed was while it was listed
+        // only if the file had changed already when it left the list (the looks, 20 ms apart, cannot tell the order).
+        // And it leaves the list while the session still holds the names (they reach it at once in decideNames):
+        // before libtorrent can open it at all, by the order of the calls and not by who is faster
+        bool unlistSeen = false, namesHeldAtUnlist = false;
+        QDateTime mAtUnlist;
+        QObject unlistWatch;
+        QObject::connect(lib, &Library::sharedFilesUpdated, &unlistWatch, [&](const QList<SharedFile> &l) {
+            if (unlistSeen) return;
+            for (const SharedFile &sf : l)
+                if (QFileInfo(sf.path).absoluteFilePath() == path) return;
+            unlistSeen = true;
+            mAtUnlist = QFileInfo(path).lastModified();
+            namesHeldAtUnlist = r.b.be->namesWait(r.tid);
+        });
+        const QDateTime mBefore = lastM;
+        QStringList bad, log;
+        // [mine-614h] what the library gives of the file is true of the disk: in every list it pushes, and at the
+        // completion, when the download lets go of it (looked at right after, before a reading of it can come back)
+        auto untrueNow = [&](const QString &when) {
+            SharedFile sf;
+            if (lib->sharedFileAt(path, &sf) && sf.hashed && sf.size != QFileInfo(path).size())
+                bad << QStringLiteral("%1: listed with %2 bytes, %3 on the disk").arg(when).arg(sf.size).arg(QFileInfo(path).size());
+        };
+        QObject::connect(lib, &Library::sharedFilesUpdated, &unlistWatch, [&](const QList<SharedFile> &l) {
+            for (const SharedFile &sf : l)
+                if (QFileInfo(sf.path).absoluteFilePath() == path && sf.size != QFileInfo(path).size())
+                    bad << QStringLiteral("pushed with %1 bytes, %2 on the disk").arg(sf.size).arg(QFileInfo(path).size());
+        });
+        QObject::connect(r.env.engine.get(), &TransferService::downloadCompleted, &unlistWatch, [&](const TransferInfo &t) {
+            if (t.id != id) return;
+            untrueNow(QStringLiteral("at the completion"));
+            QTimer::singleShot(0, &unlistWatch, [&] { untrueNow(QStringLiteral("right after the completion")); });
+        });
+        r.env.engine->answerExisting(id, int(IfExists::UseMine));
+        QElapsedTimer c;
+        c.start();
+        bool done = false;
+        qint64 doneAt = -1;
+        int listedMs = 0;
+        while (c.elapsed() < 150000) {
+            const bool decided = r.env.engine->transfer(id).existWait == 0;   // the names are decided (after its look)
+            const bool l0 = listed();
+            const QDateTime m = QFileInfo(path).lastModified();
+            const QByteArray now = readFile(path);
+            const bool l1 = listed();
+            const bool l = l0 || l1;
+            if (m != lastM || now != lastC) {
+                const QString what = now == lastC ? QStringLiteral("time only") : now == r.data.at(watch) ? QStringLiteral("now the torrent's")
+                                     : now == mine ? QStringLiteral("now the user's") : QStringLiteral("now other");
+                const QString e = QStringLiteral("%1 ms: written, %2 [%6 -> %7, now %8] (listed before %3, at the look %4/%5)").arg(c.elapsed()).arg(what).arg(int(wasListed)).arg(int(l0)).arg(int(l1)).arg(lastM.toUTC().toString(Qt::ISODateWithMs), m.toUTC().toString(Qt::ISODateWithMs), QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs));
+                log << e;
+                const bool beforeUnlist = !unlistSeen || mAtUnlist != mBefore;   // it had changed when it left the list
+                if (l || (wasListed && beforeUnlist)) bad << e;
+            }
+            if (l1 != wasListed) log << QStringLiteral("%1 ms: listed %2").arg(c.elapsed()).arg(int(l1));
+            if (l && now != r.data.at(watch) && now != mine) bad << QStringLiteral("%1 ms: listed with mixed content").arg(c.elapsed());
+            // [mine-614d] once the names are decided a used file is listed only with the bytes that stay on the disk:
+            // the torrent's, or [mine-614f] on Windows the torrent's and the user's tail (firstLonger, see its row)
+            if (decided && l && now != stays)
+                bad << QStringLiteral("%1 ms: listed after the names were decided with %2 bytes, %3").arg(c.elapsed()).arg(now.size())
+                           .arg(now == r.data.at(watch) ? QStringLiteral("the torrent's") : now == mine ? QStringLiteral("the user's") : QStringLiteral("others"));
+            // [mine-614f] and at the size it has on the disk
+            if (decided && l1 && listedSize != now.size())
+                bad << QStringLiteral("%1 ms: listed with %2 bytes, %3 on the disk").arg(c.elapsed()).arg(listedSize).arg(now.size());
+            if (l) listedMs += 20;
+            lastM = m;
+            lastC = now;
+            wasListed = l1;
+            if (!done && r.env.engine->transfer(id).state == TransferState::Completed) { done = true; doneAt = c.elapsed(); }
+            if (done && c.elapsed() > doneAt + 8000) break;
+            QTest::qWait(20);
+        }
+        qInfo("rev2 %s: done %d at %lld ms, listed about %d ms in all; %s", QTest::currentDataTag(), int(done), doneAt, listedMs, qPrintable(log.join(QLatin1String("; "))));
+        QVERIFY(done);
+        QVERIFY2(bad.isEmpty(), qPrintable(bad.join(QLatin1String("; "))));
+        QVERIFY2(unlistSeen && namesHeldAtUnlist, unlistSeen ? "it left the list after the session had the names" : "it never left the list");
+        QCOMPARE(readFile(path), stays);
+    }
+
+    void rev2TickLongerLater()
+    {
+        Rig r(QStringLiteral("exist_rev2_tick_longer"), true, true);
+        r.env.settings.setValue(QString(keys::transfers::ShareCompleted), true);
+        const QByteArray mine = r.data.at(0) + randomBytes(5000, 7404);   // the torrent's bytes and 5000 more of the user's
+        UserFile u0, u1;
+        u0.put(r.inTorrent(0), mine);
+        u1.put(r.inTorrent(1), r.data.at(1));
+        QVERIFY(r.up());
+        Library *lib = r.env.library.get();
+        const QString path = QFileInfo(r.inTorrent(0)).absoluteFilePath();
+        qint64 listedSize = -1;
+        auto listedAt = [&](const QString &p) {
+            for (const SharedFile &sf : lib->sharedFiles())
+                if (QFileInfo(sf.path).absoluteFilePath() == p) {
+                    listedSize = sf.size;
+                    return true;
+                }
+            return false;
+        };
+        auto listed = [&] { return listedAt(path); };
+        QVERIFY2(waitEvent(QStringLiteral("the user's file shared"), listed, 60000), "not shared at first");
+        bool unlisted = false;   // the user's file left the list at some moment (the library tells it at once, on this thread)
+        QObject unlistWatch;
+        QObject::connect(lib, &Library::sharedFilesUpdated, &unlistWatch, [&](const QList<SharedFile> &l) {
+            for (const SharedFile &sf : l)
+                if (QFileInfo(sf.path).absoluteFilePath() == path) return;
+            unlisted = true;
+        });
+        const QString id = r.start(r.magnet({1, 2}), true);
+        QVERIFY(r.peer(r.tid));
+        QVERIFY2(r.waitAsks(id), qPrintable(r.row(id)));
+        r.env.engine->answerExisting(id, int(IfExists::UseMine));
+        QVERIFY2(r.waitDone(id), qPrintable(r.row(id)));
+        // the user's file 0 is not used: the torrent's file 0 has a free name beside it
+        const TorrentSnapshot sn = r.b.be->snapshot(r.tid);
+        const QString given = QFileInfo(QDir(sn.savePath).filePath(QDir::fromNativeSeparators(sn.files.value(0).path))).absoluteFilePath();
+        QVERIFY2(given != path, qPrintable(given));
+        // a second seed: B dials A again only after libtorrent's min_reconnect_time (60 s) once the download completed
+        BtNode a2(r.env.root + QStringLiteral("/nodeA2"));
+        QVERIFY(a2.start());
+        QString err;
+        QCOMPARE(a2.be->addTorrent(QString(), r.tor, r.env.root + QStringLiteral("/seed"), false, {}, &err), r.tid);
+        QVERIFY(QTest::qWaitFor([&] { return a2.be->snapshot(r.tid).finished; }, 60000));
+        QDateTime lastM = QFileInfo(path).lastModified();
+        QStringList bad;
+        r.env.engine->setWantedFiles(id, {0, 1, 2});   // Select Files ticks file 0
+        r.b.ctl->addPeer(r.tid, a2.endpoint());
+        QElapsedTimer c;
+        c.start();
+        bool done = false;
+        qint64 doneAt = -1;
+        while (c.elapsed() < 120000) {
+            const bool l = listed();
+            const QDateTime m = QFileInfo(path).lastModified();
+            const QByteArray now = readFile(path);
+            if (m != lastM || now != mine) bad << QStringLiteral("%1 ms: the user's file written, %2 bytes now (listed %3)").arg(c.elapsed()).arg(now.size()).arg(int(l));
+            if (!l) bad << QStringLiteral("%1 ms: the user's file not listed").arg(c.elapsed());
+            else if (listedSize != now.size()) bad << QStringLiteral("%1 ms: listed with %2 bytes, %3 on the disk").arg(c.elapsed()).arg(listedSize).arg(now.size());
+            lastM = m;
+            if (!done && r.env.engine->transfer(id).state == TransferState::Completed && c.elapsed() > 500) { done = true; doneAt = c.elapsed(); }
+            if (done && c.elapsed() > doneAt + 8000) break;
+            QTest::qWait(20);
+        }
+        bad.removeDuplicates();
+        qInfo("rev2 tick later: file 0 of the torrent at %s, done %d at %lld ms", qPrintable(QFileInfo(given).fileName()), int(done), doneAt);
+        QVERIFY(done);
+        QVERIFY2(bad.isEmpty(), qPrintable(bad.mid(0, 5).join(QLatin1String("; "))));
+        QVERIFY2(!unlisted, "the user's file left the list: it was held for a file it is not");
+        QCOMPARE(readFile(path), mine);
+        QCOMPARE(readFile(given), r.data.at(0));
+        QVERIFY2(QTest::qWaitFor([&] { return listedAt(given) && listedSize == r.data.at(0).size(); }, 15000), "the torrent's file 0 not shared");
     }
 
     void askCancel()

@@ -114,6 +114,7 @@ public:
     void stop() { m_timer.stop(); }
     void filesChanged();
     void addressChanged();
+    void slept(qint64 ms, qint64 nowMs);                       // [ed3k-614c] the computer slept `ms`: due sooner by that
     int published() const { return m_published; }               // files whose source record is out
     bool busyForTests() const { return m_running > 0; }        // [hot-603] a store is on its way
     // [small-611] <dataDir>/publish.dat: what the storing nodes hold of ours (when each source record was stored and
@@ -126,7 +127,10 @@ public:
     int sourceLookupsForTests() const { return m_sourceLookups; }   // of them for source records
     int runningForTests() const { return m_running; }
     int mostRunningForTests() const { return m_mostRunning; }
-    static constexpr int kMaxLookups = 3;                      // at a time; a new one at most every second (tick)
+    // at a time; a new one at most every second (tick). [ed3k-614c] issue 63: 8, was 3: with slow lookups (dead
+    // contacts, 5 s each) 3 at a time held the source records of 690 files at most (lookups of 60 s), 8 hold 1,840;
+    // the asks per lookup and the pace of one a second stay, so no node is asked more
+    static constexpr int kMaxLookups = 8;
     int keywordCount() const { return int(m_words.size()); }    // measurements: keyword records (parts of 256 files)
     int keywordsDue() const                                     // ... not stored yet, or due again within the hour
     {
@@ -155,16 +159,19 @@ private:
     struct Item { QByteArray target; QByteArray root; QString word; qint64 due = 0; int part = 0; bool out = false, spread = false;
                   bool failed = false;                          // [net-612] its last store failed (tried again at `due`)
                   qint64 storedAt = 0;                          // [pubview] Unix seconds of the last store taken
+                  qint64 storedAwake = 0;                       // [ed3k-614c] ... on Kad::awakeNow() (0: not this run)
                   QByteArray addr;                              // [small-611] a source: the address it named (addrKey)
                   qint64 expires = 0;                           // [small-611] a keyword part: the `expires` signed
                   int count = 0;                                // [small-611] a keyword part: files under the word then
                   bool running = false; };                      // [small-611] its lookup is on its way
     struct Saved { qint64 storedAt = 0, expires = 0; QByteArray addr; int count = 0; };   // [small-611] publish.dat
     QByteArray addrKey() const;                                 // [small-611] the address our source records name now
+    PeerAddr namedAddr() const;                                 // [ed3k-614c] ours, with the relays named while one holds
     void load();
     void tick();
     void storeSource(int i);
     void storeKeyword(int i);
+    qint64 dueOf(const Item &i) const;                         // [ed3k-614c] `due`, sooner while it names an old address
     QList<QByteArray> rootsFor(const QString &word, int part) const;      // the files of one Store, sorted
     SignedMsg recordFor(const QByteArray &root, const QByteArray &target) const;
     QList<SignedMsg> signedFor(const QString &word, const QByteArray &target, int part = 0) const;
@@ -202,8 +209,14 @@ private:
     bool m_dirty = false;
     qint64 m_lastSave = 0;
     QTimer m_timer;
-    qint64 m_lastRestore = 0, m_restoreWait = 0;
+    // [ed3k-614c] the source records that name another address than ours are due from m_restoreAt on (0: none);
+    // m_unsettledFrom: the first change since the last pass made; whether a pass was made in this run
+    qint64 m_restoreAt = 0, m_unsettledFrom = 0;
+    bool m_restoreMade = false;
+    QList<Contact> m_namedRelays;                              // [ed3k-614c] the relays our address key holds
     qint64 m_start = 0;
+    qint64 m_awakeGap = 0;                                     // [ed3k-614c] Kad::awakeNow() - Node::now(), the most seen
+    bool m_awakeGapKnown = false;
     int m_running = 0, m_lookups = 0, m_sourceLookups = 0, m_mostRunning = 0;   // [small-611] lookups on their way;
                                                                // begun in all; of them for sources; most at a time
     int m_published = 0;

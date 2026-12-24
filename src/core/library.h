@@ -33,6 +33,7 @@
 #include <atomic>
 #include <functional>
 #include <memory>
+#include <mutex>
 
 #include "mx/plugin.h"
 #include "mx/services.h"
@@ -98,6 +99,9 @@ public:
     bool offHereFor(const FileHashes &h, quint32 deny) const;
     // [net-611] the drive side of "deleted or away" (mx::fileFate), a seam for tests; default: the system's
     void setFateProbe(const mx::FateProbe &probe) { m_probe = probe; m_probeSet = true; }
+    // [mine-614i] tests: called on the look's thread before it looks at a file a download let go of (it may block there)
+    void setLookHookForTest(std::function<void(const QString &)> hook) { m_lookHook = std::move(hook); }
+    int looksRunningForTest() const { return m_looksRunning; }
     // [glue-3] Shared File Types filter (settings library/sharedTypes, otherExtensions,
     // shareUnlistedTypes), sub-folder exclusion, media folder suggestions
     QStringList sharedTypes() const override;
@@ -198,6 +202,7 @@ public:
     QStringList unknownFolders() const;
     bool pathlessMayGo() const;
     bool isBusy(const QString &path) const;
+    bool heldForDownload(const QString &path) const override;   // [mine-614b] busy (or just let go), shared by the rules, not for a delete
     // [hash-1] What the download engine is doing now: hashing the shares gives way to it
     void setEngineLoad(HashGate::Load load);
     std::shared_ptr<HashGate> hashGate() const override { return m_gate; }   // [lt-1]
@@ -254,6 +259,10 @@ private:
     void scheduleUpdate(bool soon = false);
     void pushRemovalNow();   // [net-3] a file left the shares: every network hears it at once
     void emitProgress(const QString &current);
+    void entriesChanged() { ++m_entriesGen; }   // [iss-64]
+    void countShown() const;                     // [iss-64]
+    int countedLocked(const QString &path) const;   // [iss-64] 0 not counted, 1 shared and not hashed, 2 shared and hashed
+    void shownProgress(int *done, int *total, bool keep) const;   // [iss-64] hashed (never back) and shared, while it reads
     void updateWatcher(const QStringList &dirs);
     QString findPathLocked(const FileHashes &h, quint32 deny = 0) const;
     bool partialFound(const FileHashes &h, SharedFile *out, quint32 deny) const;   // [net-611] a running download
@@ -288,7 +297,8 @@ private:
     void loadDriveNotes();
     void dropUnheldDriveNotes();
     bool busyLocked(const QString &path) const;
-    bool hiddenLocked(const Entry &e) const { return e.offline || busyLocked(e.file.path); }   // [iss-47]
+    // [iss-47] offline; busy; [mine-614h] let go of by a download and not compared with the disk yet
+    bool hiddenLocked(const Entry &e) const { return e.offline || busyLocked(e.file.path) || m_afterBusy.contains(e.file.path); }
     void setOfflineRoots(const QStringList &roots);   // [iss-47] B6
     void emitOfflineFiles();                          // [iss-47] B6 when they changed
     void lookForOfflineRoots();                       // [iss-47] B6
@@ -307,6 +317,47 @@ private:
     PartialLister m_partialLister;     // [share-ed2k] round 2
     QSet<QString> m_busy;              // [up-1] normalised paths written by running downloads
     QSet<QString> m_deleting;          // [del-611] those a delete is to take (setBusyPaths)
+    // [mine-614b] busy paths a download let go of (not for a delete), until a scan that started after that lists what is
+    // there again: a scan skipped them while they were busy, so they are in no list for a moment. Path -> when ([mine-614j]
+    // monoMs(), a clock that never steps back); m_scanStartMs: when the scan that runs now started
+    QHash<QString, qint64> m_released;
+    // [mine-614h] entries under paths a download let go of (or a delete that did not happen): hidden (no list, no lookup
+    // by hash, on any network) until their size and time are compared with the disk. The same: shown again as soon as
+    // the look has answered (lookAfterBusy, off the main thread). Not the same (written, cut, grown): hidden until read
+    // again (onHashed, with what is on the disk then, or a scan that finds them in the cache). Not there: hidden until
+    // the scan drops them. [mine-614i] held: a download let go of it (not a delete): heldForDownload says so for as long
+    // as the mark hides it, a torrent that shares it is not stopped for it
+    struct AfterBusy {
+        qint64 sinceMs = 0;
+        bool held = false;
+        // [mine-614k] readings refused since the release (a virus scanner, a backup, no read right for a moment): when
+        // the first was (monoMs) and how many; read again with growing pauses, held until refusedHoldMs()
+        qint64 refusedSinceMs = 0;
+        int refused = 0;
+    };
+    void refusedLater(const QString &path, const AfterBusy &mark);   // [mine-614k]
+    QHash<QString, AfterBusy> m_afterBusy;
+    // [mine-614i] the looks: marked entries not asked for yet (main thread); one look per entry and release, on a
+    // thread of its own (a drive that does not answer holds neither the window nor the quit: it is not waited for)
+    QSet<QString> m_toLook;
+    int m_looksRunning = 0;
+    qint64 m_lookStartedMs = 0;
+    bool m_lookRetry = false;
+    struct LookState {   // [mine-614j] shared with the looks' threads: stop() and a look's post under one lock
+        std::mutex mutex;
+        std::atomic<bool> stop{false};
+    };
+    std::shared_ptr<LookState> m_look = std::make_shared<LookState>();
+    std::function<void(const QString &)> m_lookHook;   // tests: called on the look's thread before a file is looked at
+    struct LookResult {
+        QString path;
+        qint64 sinceMs = 0, size = 0, mtimeMs = 0;   // the mark and the entry it looked for
+        int state = 0;                               // 0 the same, 1 changed, 2 not there
+    };
+    void lookAfterBusy();
+    void tookLooks(const QList<LookResult> &results);
+    QHash<QString, Entry>::iterator eraseEntryLocked(QHash<QString, Entry>::iterator it);   // [mine-614j] with its mark
+    qint64 m_scanStartMs = 0;
     QHash<qint64, QList<FileIdentity>> m_held;   // [del-611] withheld files by their size (setHeldFiles)
 
     QList<SharedFolder> m_folders;     // user folders (main thread)
@@ -334,8 +385,15 @@ private:
     QSet<QString> m_queued;
     QSet<QString> m_priority;          // requested via requestHash (always hashed)
     int m_inFlight = 0;
-    int m_hashTotal = 0;
+    int m_hashTotal = 0;               // this round of reading (logs); [iss-64] the status counts the whole library:
     int m_hashDone = 0;
+    // [iss-64] the shared files the first field counts ("N files shared", fileCount()) and how many of them are hashed,
+    // kept without a pass over the list at each update of the status: counted again after a change of the entries
+    // (entriesChanged()), and a finished reading (onHashed) counts its own file
+    std::atomic<quint64> m_entriesGen{1};
+    mutable quint64 m_countedGen = 0;
+    mutable int m_countShared = 0, m_countHashed = 0;
+    mutable int m_shownDone = 0, m_shownTotal = 0;   // what the status said last in this round of reading: never back
     QString m_current;
     std::atomic<bool> m_cancel{false};
     std::atomic<int> m_hashRuns{0};

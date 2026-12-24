@@ -221,6 +221,7 @@ public:
     std::function<void(const KadRequestMsg &, KadAnswerMsg *)> answerHookForTests;
     qint64 nextFirstContactInForTests() const { return m_nextSeeds - Node::now(); }
     void setPassiveForTests() { m_passive = true; }          // no lookups or dials of its own
+    std::function<void(const QByteArray &id)> dialHookForTests;   // [ed3k-614d] every node a first contact or redial dials
     int requestsAnswered() const { return m_answered; }
     // a clock that runs on while the computer sleeps, unlike Node::now() (10.2 "resume from sleep")
     static qint64 awakeNow();
@@ -347,6 +348,8 @@ private:
     bool m_everLinked = false, m_rejoining = false;
     int m_seedDials = 0;                                       // [ed3k-12] first-contact candidates dialled (Connection Test)
     qint64 m_rejoinWait = 0;
+    qint64 m_redialAt = 0, m_redialWait = 0;                  // [ed3k-614d] spec 11 "Redial" (0: none due; 30 s)
+    QSet<QByteArray> m_keptIndex;                              // [ed3k-614d] kept nodes seen as index nodes
     qint64 m_heard = 0, m_quietFrom = 0, m_lastTick = 0;      // m_lastTick on awakeNow()        // 10.2: last sign of a working network, silence counted from
     QSet<QByteArray> m_failedSites;                            // sites of failed attempts since then
     int m_selfLookups = 0, m_answered = 0, m_refreshes = 0;

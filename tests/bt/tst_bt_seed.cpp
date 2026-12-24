@@ -337,6 +337,8 @@ private slots:
     void privateTorrentThatLeftTheSession();          // its record known: still none; a changed file: may
     void noSecondTorrentBesideARow();                 // and one 6.10 made goes
     void rowlessTorrentSeedsItsOriginal();            // the owner's case: one file of several, the row removed
+    void rowWordHoldsAgainstAnOlderReport();          // [mine-614e] a report the worker made before the word
+    void rev2RowWordsInARow();                         // [rev2 mine-614e] several words quickly, a late settle of an old one
     void rowlessUnshareHoldsAndShareResumes();
     void rowlessFileGoneChangedOrOffline();
     void rowlessSeedLimitStopsButKeepsIt();
@@ -606,6 +608,119 @@ void TstBtSeed::rowlessTorrentSeedsItsOriginal()
     QVERIFY2(QTest::qWaitFor([&] { return b.snap(pack.id).finished; }, 60000), qPrintable(b.snap(pack.id).statusText));
     QCOMPARE(sha1File(root + QStringLiteral("/b-data/pack-three/b-part.bin")), sha1File(pack.files.at(1)));
     QVERIFY(a.snap(pack.id).files.value(0).priority == 0 && a.snap(pack.id).files.value(2).priority == 0);
+}
+
+// ---- [mine-614e] the row goes: the plugin says at once that the torrent goes on without it and tells the worker. A
+// report the worker made before it took that word (on its way to the plugin, or made while the worker was busy, a
+// synced write say) came after it and set the flag back, until the next report (300 ms after the word, later on a busy
+// disk): 2 of 4 runs of the whole set failed in rowlessTorrentSeedsItsOriginal there. While the flag was back, the row
+// of the same torrent added again was not taken back (Download: was.noRow && takeRowBack): the torrent then went on
+// without a row while a row had it. Here such a report is handed in after the word, as the worker's sink gets it
+// [rev2 mine-614e] the row goes, comes back, goes, comes back, goes, as fast as the engine can call: the plugin's words 1..5
+// (a fresh node numbers them from 1). A settle of word 2 and a report from before all of them are handed in after word
+// 5: the word stays. At the end the plugin's flag, the note on the disk and the worker's record (a restart) agree.
+// Then the same five words on a second torrent, ending with the row back.
+void TstBtSeed::rev2RowWordsInARow()
+{
+#ifndef MX_BT_ROWLESS
+    QSKIP("6.10");
+#else
+    const QString root = seedDir(QStringLiteral("seed-rev2-words"));
+    const QString save = root + QStringLiteral("/data");
+    const Made one = makeData(save, QStringLiteral("words-one.bin"), {{QString(), 140003}}, false, 81);
+    const Made two = makeData(save, QStringLiteral("words-two.bin"), {{QString(), 120011}}, false, 82);
+    QString profile = root + QStringLiteral("/a");
+    {
+        Node a(profile);
+        a.create();
+        QVERIFY(a.start());
+        QCOMPARE(addSeeding(a, one), one.id);
+        QCOMPARE(addSeeding(a, two), two.id);
+        a.plugin->setSharedFiles(sharedList(one.files + two.files));
+        QTest::qWait(1500);
+        auto *sink = dynamic_cast<mx::bt::WorkerSink *>(a.plugin.get());
+        QVERIFY(sink);
+        const mx::TorrentSnapshot old1 = a.snap(one.id), old2 = a.snap(two.id);
+        // one: goes, back, goes, back, goes (words 1..5)
+        QVERIFY(rowGoes(a, one.id));
+        QVERIFY(a.be->takeRowBack(one.id));
+        QVERIFY(rowGoes(a, one.id));
+        QVERIFY(a.be->takeRowBack(one.id));
+        QVERIFY(rowGoes(a, one.id));
+        sink->wNoRowSettled(one.id, 2);
+        sink->wSnapshots({old1});
+        QVERIFY2(isRowless(a, one.id), "a late settle of an old word, or an old report, undid word 5");
+        // two: goes, back, goes, back (words 6..9): ends with its row
+        QVERIFY(rowGoes(a, two.id));
+        QVERIFY(a.be->takeRowBack(two.id));
+        QVERIFY(rowGoes(a, two.id));
+        QVERIFY(a.be->takeRowBack(two.id));
+        sink->wNoRowSettled(two.id, 7);
+        sink->wSnapshots({old2});
+        QVERIFY(!isRowless(a, two.id));
+        QVERIFY(QTest::qWaitFor([&] { return notesIn(a.profile).contains(one.id); }, 15000));
+        QTest::qWait(3000);
+        qInfo("rev2: one rowless %d noted %d; two rowless %d noted %d", int(isRowless(a, one.id)), int(notesIn(a.profile).contains(one.id)),
+              int(isRowless(a, two.id)), int(notesIn(a.profile).contains(two.id)));
+        QVERIFY(isRowless(a, one.id));
+        QVERIFY(!isRowless(a, two.id));
+        QVERIFY(!notesIn(a.profile).contains(two.id));
+        QVERIFY(a.snap(one.id).finished && !a.snap(one.id).paused);
+        a.plugin->stop();
+    }
+    {
+        Node b(profile);
+        b.create();
+        QVERIFY(b.start());
+        QVERIFY(QTest::qWaitFor([&] { return b.be->torrents().contains(one.id) && b.be->torrents().contains(two.id); }, 20000));
+        b.plugin->setSharedFiles(sharedList(one.files + two.files));
+        QTest::qWait(2000);
+        qInfo("rev2: after a restart one rowless %d, two rowless %d", int(isRowless(b, one.id)), int(isRowless(b, two.id)));
+        QVERIFY(isRowless(b, one.id));
+        QVERIFY(!isRowless(b, two.id));
+        b.plugin->stop();
+    }
+#endif
+}
+
+void TstBtSeed::rowWordHoldsAgainstAnOlderReport()
+{
+#ifndef MX_BT_ROWLESS
+    QSKIP("6.10: a torrent leaves with its row");
+#else
+    const QString root = seedDir(QStringLiteral("seed-word"));
+    const QString save = root + QStringLiteral("/data");
+    const Made one = makeData(save, QStringLiteral("word-file.bin"), {{QString(), 130003}}, false, 71);
+    const Made two = makeData(save, QStringLiteral("word-other.bin"), {{QString(), 110009}}, false, 72);
+    Node a(root + QStringLiteral("/a"));
+    a.create();
+    QVERIFY(a.start());
+    QCOMPARE(addSeeding(a, one), one.id);
+    QCOMPARE(addSeeding(a, two), two.id);
+    a.plugin->setSharedFiles(sharedList(one.files + two.files));
+    QTest::qWait(1500);
+    auto *sink = dynamic_cast<mx::bt::WorkerSink *>(a.plugin.get());
+    QVERIFY(sink);
+    const mx::TorrentSnapshot before1 = a.snap(one.id), before2 = a.snap(two.id);   // reports made before the word
+    QVERIFY(!before1.noRow && !before2.noRow);
+    QVERIFY(rowGoes(a, one.id));
+    QVERIFY(rowGoes(a, two.id));
+    sink->wSnapshots({before1, before2});
+    QVERIFY2(isRowless(a, one.id), "a report made before the word undid it");
+    QVERIFY2(isRowless(a, two.id), "a report made before the word undid it");
+    QVERIFY2(a.be->takeRowBack(two.id), "the row of the torrent added again could not be taken back");
+    QVERIFY(!isRowless(a, two.id));
+    sink->wSnapshots({before2});   // older than that word too
+    QVERIFY(!isRowless(a, two.id));
+    // the worker's own reports: the first goes on without its row, the second has its row, also on the disk
+    QVERIFY(QTest::qWaitFor([&] { return notesIn(a.profile).contains(one.id); }, 10000));
+    QTest::qWait(2000);   // the reports after the note (refreshSoon: 300 and 1500 ms)
+    QVERIFY(isRowless(a, one.id) && a.snap(one.id).finished && !a.snap(one.id).paused);
+    QVERIFY(a.be->torrents().contains(two.id));
+    QVERIFY2(!isRowless(a, two.id), "the row taken back lost to the word before it");
+    QVERIFY(!notesIn(a.profile).contains(two.id));
+    a.plugin->stop();
+#endif
 }
 
 // ---- unshared: it stops (no peer gets anything), held out of the session from the next start; shared again: it seeds

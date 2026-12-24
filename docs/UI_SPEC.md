@@ -1441,6 +1441,11 @@ checked)`. A sixth button, `Pause Hashing` / `Resume Hashing`, is shown only the
 is paused: right of the 682-px band, in a narrow window the six buttons share the band. Settings ▸
 Library ▸ Hashing: `Hashing threads` (1), `Hashing speed limit` (MB/s, 0 = none), `Hash slower while
 downloads run or are checked` (on), `Pause hashing of shared files` (off).
+[iss-64] The count is of the whole library: 340 = the files shared (the number `340 files shared` in the
+first field), 12 = the place of the file being read among them (the files hashed before it, also in an
+earlier session, and one). After a restart with 110 of 1001 files hashed it says `Hashing 111 of 1001`;
+ten files added to 2,000 hashed ones: `Hashing 1991 of 2000` to `2000 of 2000`. It does not go back
+while no file leaves the shares, and a changed file is not hashed until it is read again.
 [iss-47] A shared folder that is not there (a disk or network drive that is not connected) is offline:
 its row reads `<path> (not available)` with the tooltip `Not available now: its files are not offered
 until the folder is back, and nothing of them is lost.` Its files are not offered on any network, but
@@ -1501,6 +1506,23 @@ torrents seeding at once, and the seeding limits apply to it. The Published tool
 the torrent it came from (its row was removed from Transfers), announced to %1 of %2 trackers` (`... announced to
 the DHT`, `... no announce answered yet`). One of its files unshared: the whole torrent stops, and its other files
 say `not seeding: its torrent also holds "%1", which is no longer shared ...` as above; shared again, it seeds again.
+[mine-614] **Unsharing stops the torrent at once** (6.14). The rule above holds for a torrent with its row too, at any
+moment and for every complete file the torrent serves, also one left unticked when the torrent was added again:
+a file taken out of Shared Files (the file, its folder, a type or pattern rule, the folder no longer shared, BitTorrent
+off for it) stops the torrent within about a second, also while it downloads more of its files. Its row says
+`Stopped: "%1" is no longer shared on BitTorrent`; Resume leaves it stopped while the file is unshared; shared
+again, the download goes on by itself (a row the user paused stays paused). A file that is only held back because
+its own torrent is writing next to it is not "unshared": the library tells the two apart. The Published column of a
+complete file left unticked says the state of its torrent (it is served by it). A file that a sharing rule shut out
+before its download finished was never shared and does not stop the torrent (a download seeds what it downloaded;
+BitTorrent off for the folder does stop it).
+[mine-614] **A file that a download lets go of** (6.14) is not offered again with what the library knew of it before:
+it is looked at first, off the main thread. With its size and time unchanged it is shown again at once, without being
+read; changed, it stays out of every network's list until it is hashed again; missing, until the scan drops it. Until
+then it counts as held for its download, so its torrent is not stopped as unshared; unsharing it still stops the
+torrent at once. A reading that is refused for a moment (another program has the file open) is tried again after
+1, 2, 4 ... seconds (at most 30 s apart); the hold ends when the file is gone or after five minutes of refusals.
+A file under a shared folder that is away is not looked at: the scan that takes the folder back compares it.
 A file of it deleted or changed: the torrent ends. A torrent with a file that was not shared at the removal ends
 with its row, and its files say `not seeding: its torrent ended when its row was removed from Transfers, because it
 also holds "%1", which is not shared. A torrent goes on without its row only while all of its files are shared.` (or
@@ -2090,7 +2112,10 @@ Fidelity checks must treat these as intentional (the classic forms stay reachabl
   has or will write one of its files. A name that is taken in the folder
   is never overwritten: a question offers the free name
   `<name> (2).<ext>` (`Use "..."`) or `Another Name...` (back to the window). What the disk refuses (the file open in
-  a player, a read-only folder or disk) is a message box; nothing is changed then. A torrent's rename ends a moment
+  a player, a read-only folder or disk) is a message box; nothing is changed then. [hash-614] While OctoMX itself is
+  hashing a file under the renamed name, the hashing lets go first (at most 10 s; a torrent's files at most 60 s more)
+  and goes on under the new name without reading the file twice; on Windows this was `access denied`. When another
+  program has it open the box ends `Close the program that has it open, or try again in a moment.` A torrent's rename ends a moment
   later (the status line says it; a failure is a message box). `Select Files...` gets a `Rename...` button
   (`bundleRename`, after `Select None`) for the selected file; its window has a `Rename:` box (`renameWhat`) with the
   file and each folder it is in. The magnet link copied from a renamed torrent keeps the torrent's own name.
@@ -2185,6 +2210,11 @@ Fidelity checks must treat these as intentional (the classic forms stay reachabl
   becomes the torrent's row, `Select Files...` then applies), a finished one goes back to downloading,
   the files it has stay and are not fetched again (libtorrent checks them by their pieces; they stay
   shared while the rest comes), the other networks' sources of the first file keep serving that file.
+  [mine-614] A .torrent (or its link) opened for a torrent that has a row: `Select Files` shows the row's present choice
+  (not every file ticked), marks the wanted files that are complete `here already`, and says under the totals
+  `This torrent is in the list already: your choice changes its download.` (`bundleInList`); OK without a change
+  changes nothing. A torrent that seeds without its row and is asked for again with its files kept wanted (the local
+  API, the file choice off, one file from a search) downloads the new files; since 6.11 it was paused for good.
   A request that asks for nothing new is `here already` (a finished row) or joins the running one. A row the
   user paused stays paused: the status bar says `"<file>" is now part of the download of "<torrent>", which
   is paused: resume it to download.` (the torrent itself asked for: `"<torrent>" is in the list already and

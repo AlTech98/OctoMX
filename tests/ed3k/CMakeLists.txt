@@ -57,9 +57,30 @@ if(TARGET mxcore)
     # [small-611] publish.dat: a start stores only what ended (SimpleSettings: mxcore)
     add_executable(tst_ed3k_publish tst_ed3k_publish.cpp ed3k_test_util.h)
     target_link_libraries(tst_ed3k_publish PRIVATE mxnet_ed3k mxcore Qt6::Test Qt6::Network)
-    add_test(NAME ed3k_publish COMMAND tst_ed3k_publish)
-    set_tests_properties(ed3k_publish PROPERTIES TIMEOUT 600
-        ENVIRONMENT "MX_PORT_MAPPING=0;QT_QPA_PLATFORM=offscreen;HOME=${CMAKE_BINARY_DIR}/test-home;XDG_CONFIG_HOME=${CMAKE_BINARY_DIR}/test-home/.config;XDG_DATA_HOME=${CMAKE_BINARY_DIR}/test-home/.local/share")
+    # [ed3k-614c-t] entries of the one program by function lists (as core_library_quit_*): ed3k_publish (publish.dat,
+    # the start, the pace), ed3k_publish_63 (issue 63: sleep, address, lookups side by side) and [ed3k-614d]
+    # ed3k_publish_links (relays, the kept index link), each under 300 s on Linux. ed3k_publish_parts fails when a
+    # function is in no list or in two
+    set(mx_ed3k_publish_a restartStoresOnlyWhatEnded otherAddressStoresSources spreadOverWaitsForTurn addressChangeDuringStore
+        unusableFileIsNotThere unsharedLosesItsEntry paceOfAStart spreadOfAFirstStart failedStoreSaysSo spreadEndsWithTheStart)
+    set(mx_ed3k_publish_63 sleepStoresWhatEnded wakeOnARunningClock addressSettlesThenRestores backToAddressStoresNothing
+        flappingStoresWithinTheHour rev2ManySmallSleeps rev2DayForwardPace rev2AddressFlaps rev2BriefFlap
+        slowLookupsSideBySide rev2FailedPass rev2GapJitter)
+    set(mx_ed3k_publish_links relayChangeIsNoOtherAddress keptIndexLinkHolds keptIndexLinkComesBack deadIndexNodeDials
+        rev2IdleLinkNewFile rev2BothRelaysGo rev2BatchOverAfterOwnStore)
+    set(mx_ed3k_publish_env "MX_PORT_MAPPING=0;QT_QPA_PLATFORM=offscreen;HOME=${CMAKE_BINARY_DIR}/test-home;XDG_CONFIG_HOME=${CMAKE_BINARY_DIR}/test-home/.config;XDG_DATA_HOME=${CMAKE_BINARY_DIR}/test-home/.local/share")
+    add_test(NAME ed3k_publish COMMAND tst_ed3k_publish ${mx_ed3k_publish_a})
+    set_tests_properties(ed3k_publish PROPERTIES TIMEOUT 500 ENVIRONMENT "${mx_ed3k_publish_env}")
+    add_test(NAME ed3k_publish_63 COMMAND tst_ed3k_publish ${mx_ed3k_publish_63})
+    set_tests_properties(ed3k_publish_63 PROPERTIES TIMEOUT 420 ENVIRONMENT "${mx_ed3k_publish_env}")
+    add_test(NAME ed3k_publish_links COMMAND tst_ed3k_publish ${mx_ed3k_publish_links})
+    set_tests_properties(ed3k_publish_links PROPERTIES TIMEOUT 320 ENVIRONMENT "${mx_ed3k_publish_env}")
+    string(REPLACE ";" "," mx_parts_a "${mx_ed3k_publish_a}")
+    string(REPLACE ";" "," mx_parts_63 "${mx_ed3k_publish_63}")
+    string(REPLACE ";" "," mx_parts_links "${mx_ed3k_publish_links}")
+    add_test(NAME ed3k_publish_parts COMMAND ${CMAKE_COMMAND} -DPROG=$<TARGET_FILE:tst_ed3k_publish>
+        "-DPARTS=${mx_parts_a}|${mx_parts_63}|${mx_parts_links}" -P ${CMAKE_CURRENT_SOURCE_DIR}/publish_parts.cmake)
+    set_tests_properties(ed3k_publish_parts PROPERTIES TIMEOUT 60 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     # [net-612] issue 61: 5,000 files on a fast clock, none left waiting, also through the troubles of a store
     add_executable(tst_ed3k_publish_many tst_ed3k_publish_many.cpp ed3k_test_util.h)
     target_link_libraries(tst_ed3k_publish_many PRIVATE mxnet_ed3k mxcore Qt6::Test Qt6::Network)

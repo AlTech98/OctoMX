@@ -78,6 +78,12 @@ public:
     // [net-611] G4 the networks switched off per folder (mx/folder_nets.h), for a network that judges paths the library
     // does not list (BitTorrent: every file of a torrent, shared or not). Empty: none, or not known
     virtual FolderNets folderNets() const { return {}; }
+    // [mine-614b] a file a running download of OctoMX holds from the networks while it may write into it (the library
+    // calls it busy, and a moment after it let go until the library lists it again; one a delete is to take is not
+    // held, it goes): out of the list for that reason, not unshared by the user. Only a file the user's rules share (its
+    // folder, the types, not unshared): one the user took out meanwhile is not held. A path as the download spells it;
+    // main thread
+    virtual bool heldForDownload(const QString &path) const { Q_UNUSED(path) return false; }
 };
 
 struct PluginContext {

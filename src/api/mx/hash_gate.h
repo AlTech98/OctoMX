@@ -63,6 +63,9 @@ public:
     // [hash-612] the job reads this file from now on: with the control on, the disk below it is looked up (once
     // per file system); off, only the path is kept
     void onFile(const Job &job, const QString &path);
+    // [hash-614] as onFile() for a job of one file, unless setPath() gave it a path already (its file was renamed
+    // before the job began): the path it reads
+    QString startFile(const Job &job, const QString &path);
     // a disk read in the last 3 s gives way now (others, memory, slow): the hashing note says so
     bool diskBusy() const;
     void setSystem(std::shared_ptr<DiskSystem> system);   // tests: a fake disk and clock (before any onFile)
@@ -79,6 +82,16 @@ public:
         int waits = 0;          // how often it waited on the condition variable
     };
     Waited lastWait() const;
+
+    // [hash-614] A rename on the disk (Rename... of a download): until release(), every job whose file (onFile) is at or
+    // under `path` stands still (mustWait, also prompt and asked jobs: on Windows a file that is read cannot be renamed),
+    // a job resting after a block goes on to close it at once, and no mx::background::Reader opens a file there. The
+    // caller waits for background::openUnder(path) to be 0. A file renamed meanwhile is read on under its new name
+    // when its owner says so with setPath() before the release (the library does: Library::renamePaths).
+    quint64 hold(const QString &path);
+    void release(quint64 token);
+    void setPath(const Job &job, const QString &path);
+    QString pathOf(const Job &job) const;        // the file of onFile() or setPath(); empty before onFile()
 
     // True while the job has to stand still: the caller closes the file and calls wait().
     bool mustWait(const Job &job) const;

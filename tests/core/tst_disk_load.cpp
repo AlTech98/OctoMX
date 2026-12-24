@@ -935,6 +935,49 @@ private slots:
         QVERIFY2(t.elapsed() < 1500, qPrintable(QString::number(t.elapsed())));
     }
 
+    void gateHoldStopsReadersNotTheirPace()
+    {
+        // [hash-614b] a rename's hold: a job that reads there stands still (it closes its file, pace lets it go at once
+        // to do so); Verify File's reads never stand still, and under a hold they keep the disk's pace (they went
+        // unthrottled before: pace returned at once for them too)
+        QTemporaryDir dir;
+        auto sys = std::make_shared<FakeSystem>();
+        sys->root = dir.path();
+        HashGate g;
+        g.setSystem(sys);
+        g.setByDisk(true);
+        HashGate::Job asked(false, true), bulk;
+        g.onFile(asked, dir.path() + QStringLiteral("/A/x"));
+        g.onFile(bulk, dir.path() + QStringLiteral("/A/y"));
+        QVERIFY(g.pace(asked, 1, 0, 0));
+        sys->advance(DiskLoad::StepMs);
+        sys->others(QStringLiteral("A"), 200 * MiB);
+        QVERIFY(g.pace(asked, 1, 0, 0));
+        QCOMPARE(g.diskState(asked), State::Others);
+        const qint64 rate = g.diskRate(asked);
+        QVERIFY(rate > 0);
+        const quint64 token = g.hold(dir.path() + QStringLiteral("/A"));
+        QVERIFY(g.mustWait(bulk));
+        QVERIFY(g.mustWait(asked));   // what the hold says; Verify File does not ask
+        QElapsedTimer t;
+        t.start();
+        QVERIFY(g.pace(bulk, rate / 5, 0, 0));   // to close its file: at once
+        QVERIFY2(t.elapsed() < 100, qPrintable(QString::number(t.elapsed())));
+        QThread::msleep(250);   // what the bulk block paid for the disk is over
+        t.restart();
+        QVERIFY(g.pace(asked, rate / 5, 0, 0));   // 200 ms at the disk's rate
+        const qint64 ms = t.elapsed();
+        qInfo("an asked block of 200 ms at the disk's rate under a hold: %lld ms", ms);
+        QVERIFY2(ms >= 150, qPrintable(QString::number(ms)));
+        g.release(token);
+        QVERIFY(!g.mustWait(bulk));
+        // a job's path follows its file: setPath (a rename moved it), startFile keeps a path given before it began
+        HashGate::Job fresh;
+        g.setPath(fresh, dir.path() + QStringLiteral("/B/new"));
+        QCOMPARE(g.startFile(fresh, dir.path() + QStringLiteral("/B/old")), dir.path() + QStringLiteral("/B/new"));
+        QCOMPARE(g.pathOf(fresh), dir.path() + QStringLiteral("/B/new"));
+    }
+
     void gateUserLimitWhileItRuns()
     {
         // the user's limit is the ceiling: below the disk's rate it decides; changed while it runs, at once

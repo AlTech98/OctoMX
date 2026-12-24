@@ -120,6 +120,9 @@ public:
     void setFilesHere(const QList<int> &indexes);
     // [ask-files] one free line under the totals for a control of the caller (a tick box): placed and shown there
     void addExtraLine(QWidget *w);
+    // [mine-614] the torrent has a row in the list already (opened again): the free line says that the choice
+    // changes that download (the ticks are its present choice)
+    void showInList();
 
 private:
     void updateTotal();
