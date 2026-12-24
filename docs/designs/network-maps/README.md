@@ -15,11 +15,13 @@ no nodes to show. See [tabs.md](tabs.md).
 
 ![Kad](mockups/kad.png)
 
-The pictures in [mockups](mockups) were drawn with the real window and widgets of OctoMX, each view in three themes:
-`kad.png` (classic), `kad-modern-dark.png` and `kad-classic-light.png`, and so on; BitTorrent is `dht`. **All data in them is
-invented.** They are older than the tabs: the two rows of buttons at the top are one row now, and the header with the controls
-is missing. The panes below are still right. Where a mockup shows something the program cannot know, the file of that network
-says so, and the file is right.
+The pictures in [mockups](mockups) are screenshots of the program with its demo core, taken on 25 December 2026, each tab in
+three themes: `kad.png` (classic), `kad-modern-dark.png` and `kad-classic-light.png`, and so on; BitTorrent is `dht`. **All
+data in them is invented.** Two kinds are drawings of something this branch does not have: `sources*`, the window of
+[http.md](http.md), and `i2p-tunnels-sketch.png`, step 2 of [i2p.md](i2p.md).
+
+To take one again: `octomx --profile <empty folder> --demo-frozen --theme classic --size 1104x700 --script <file>`, with the
+lines `page networks`, `subtab kad`, `wait 1500`, `shot <absolute path>.png` and `quit` in the file.
 
 **Not part of it:** a world map of addresses, a picture of the whole network (no node knows it), and changing anything on a
 network from the picture, apart from what the lists of the Networks page can do already.

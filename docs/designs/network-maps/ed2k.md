@@ -63,7 +63,7 @@ the tool tip of pane 2.
 ## Limits and honesty
 
 - **A server that answers is asked for its state once in a session and then every 4 hours** (`pumpUdpPings()`). The answer
-  time can be old. The list says when it was measured, and the mockup is too optimistic here with its few minutes.
+  time can be old. The list says when it was measured, and the demo in the picture is too optimistic here with its few minutes.
 - **A server that stays silent is asked again and again,** about every 16 seconds when it is the only one: `lastPingTime` is only
   set by an answer, so the 4 hours never begin. That is how the engine was before the map, and the map does not change it.
 - `No answer` means at least two questions of 15 seconds each without one. Until then the server is `not asked yet`.

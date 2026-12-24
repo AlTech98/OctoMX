@@ -5,7 +5,7 @@ Status: built. Overview: [README.md](README.md). What all maps share:
 
 ![Gnutella](mockups/gnutella.png)
 
-All data in the picture is invented. It was drawn before the map was built; where it differs, the text below is right.
+All data in the picture is invented.
 
 ## What it answers
 

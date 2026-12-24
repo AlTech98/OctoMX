@@ -5,7 +5,7 @@ Status: step 1 is built (the charts and the list), step 2 (single tunnels) is no
 
 ![I2P](mockups/i2p.png)
 
-All data in the picture is invented. The picture shows step 2 as well.
+All data in the picture is invented. It shows step 1, what is built.
 
 I2P is not a search network, but people ask about it more than about most networks: why is it slow, and does it work at all?
 
@@ -59,6 +59,10 @@ second, which `readRouter()` in [i2p_router.cpp](../../../src/api/i2p_router.cpp
 router program.
 
 I2P is no `Net`: `Net::Unknown` stands for it in `networkMap()` and the other map calls. A new value in `Net` would touch every list of networks in the program and in saved settings for one picture.
+
+![The tunnels, a sketch](mockups/i2p-tunnels-sketch.png)
+
+A sketch of step 2 from before the tabs: the pane of the tunnels is what counts in it, the rows of tabs at the top are gone.
 
 **Step 2, the tunnels.** The router program writes one more line per tunnel, only after it was asked to over its input:
 

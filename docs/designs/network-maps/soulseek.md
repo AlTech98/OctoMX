@@ -74,7 +74,7 @@ The map is made in [slsk_map.cpp](../../../src/net/soulseek/slsk_map.cpp). The m
   counted each time it comes.
 - **The name of a user who came to us is a claim** until the server's address for that name fits. The list says `name not
   checked`. Most who answer a search stay unchecked, because nothing is done for them.
-- File connections are never obfuscated: only messages are. The mockup shows it otherwise.
+- File connections are never obfuscated: only messages are.
 - `others can reach you` is said after a user connected to our port. When nobody did, nothing is said, because it is not known.
 - The words others search for are not in the map. The counter has no text.
 - **`Hide Addresses` hides the names of users, too,** also the own one: on Soulseek the name is the ID others reach a user by.

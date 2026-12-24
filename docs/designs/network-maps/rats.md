@@ -5,8 +5,7 @@ Status: built. Overview: [README.md](README.md). What all maps share:
 
 ![Rats](mockups/rats.png)
 
-All data in the picture is invented. It is older than the tab: the colours, the words of the legend and the columns are the ones
-described below.
+All data in the picture is invented.
 
 ## What it answers
 

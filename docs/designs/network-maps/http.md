@@ -15,7 +15,7 @@ With a source selected, its parts stand out:
 
 All data in the pictures is invented. Both are also there in the other themes: `sources-modern-dark.png`,
 `sources-classic-light.png` and the same with `sources-selected`. The title bar is only drawn, the real one comes from the
-system. The first idea, for the Networks page, is [http.png](mockups/http.png).
+system.
 
 ## What it answers
 
@@ -145,6 +145,8 @@ None of this needs the network maps, so it can be built before, after or beside 
 Built. HTTP has a tab like every network ([tabs.md](tabs.md)), without a map. Its list has one row per web server that
 downloads use now or used in this session. It answers one question the window does not: does a server limit me, or does my own
 setting (`http/maxConnectionsPerServer`)?
+
+![The HTTP tab](mockups/http.png)
 
 | Column | What it says |
 |---|---|

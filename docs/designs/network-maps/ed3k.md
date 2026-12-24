@@ -5,7 +5,7 @@ Status: built (24 December 2026). Overview: [README.md](README.md). What all map
 
 ![ed3k](mockups/ed3k.png)
 
-All data in the picture is invented. It is the mockup the map was built from; the words differ here and there.
+All data in the picture is invented.
 
 The network is experimental ([src/net/ed3k](../../../src/net/ed3k)), and this map also serves those who test it.
 

@@ -5,7 +5,7 @@ Status: built. Overview: [README.md](README.md). What all maps share:
 
 ![BitTorrent DHT](mockups/dht.png)
 
-All data in the picture is invented. It is the first draft: what was built differs where this page says so.
+All data in the picture is invented.
 
 ## What it answers
 

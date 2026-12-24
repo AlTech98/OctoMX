@@ -4,7 +4,7 @@ Status: built. Overview: [README.md](README.md). What all maps share: [shared-de
 
 ![Kad](mockups/kad.png)
 
-All data in the picture is invented. It is the first sketch: the panes are arranged differently now ([In the tab](#in-the-tab)).
+All data in the picture is invented. How the panes are arranged: [In the tab](#in-the-tab).
 
 ## What it answers
 
