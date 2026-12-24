@@ -203,7 +203,8 @@ private slots:
         const mx::NetworkMap closed = n.node->networkMap();
         QCOMPARE(closed.runs.size(), n.node->runningLookups());
         for (const mx::MapRun &r : closed.runs) QVERIFY(r.steps.isEmpty());
-        // the user's searches: the last five
+        // the user's searches: the last five. The contacts never answered and are gone by now
+        for (int i = 20; i < 26; ++i) QVERIFY(n.know(peer(i, KadId::random())));
         for (const char *w : {"alpha", "bravo", "charlie", "delta", "echo", "foxtrot", "golf"}) QVERIFY(n.node->search(query(w)));
         n.seconds(70);
         QStringList words;

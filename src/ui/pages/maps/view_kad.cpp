@@ -229,6 +229,7 @@ public:
 private:
     const MapRun *shownRun() const;
     void showRun();
+    void placePanes();
     void paintTable(QPainter &p, const QRect &r, QList<MapHit> &hits) const;
     void paintPath(QPainter &p, const QRect &r, QList<MapHit> &hits) const;
 
@@ -239,6 +240,8 @@ private:
     MapPane *m_tablePane = nullptr, *m_runsPane = nullptr, *m_pathPane = nullptr;
     MxListView *m_runs = nullptr;
     RunModel *m_runModel = nullptr;
+    QSplitter *m_across = nullptr, *m_left = nullptr;
+    bool m_placed = false;                     // the splitters have their sizes
     QString m_chosen;                          // the lookup the user clicked; empty: the newest one that says most
     QString m_message;                         // of the frame ("Kad is switched off.")
 
@@ -269,7 +272,7 @@ QList<RowColumn> KadView::columns() const
     });
     column(QObject::tr("Kind"), 100, [](const NetRow &r) {
         //: Networks page, Kad: the kind of a row, a node of the routing table
-        return r.hasServer && r.server.isStatic ? coreText(QStringLiteral("Bootstrap node")) : QObject::tr("Contact");
+        return r.hasServer && r.server.isStatic ? coreText(QStringLiteral("Bootstrap node")) : r.hasNode ? QObject::tr("Contact") : QString();
     });
     RowColumn &bits = column(QObject::tr("Bits"), 44, [](const NetRow &r) { return r.hasNode ? fmt::number(mapdraw::sharedBits(r.node.place)) : QString(); });
     bits.right = true;
@@ -315,7 +318,7 @@ QWidget *KadView::createPanes(QWidget *parent)
     m_runs->setSelectionMode(QAbstractItemView::SingleSelection);
     m_runModel = new RunModel(this);
     m_runs->setModel(m_runModel);
-    m_runs->setDefaultColumnWidths({84, 120, 44, 52, 50, 50});
+    m_runs->setDefaultColumnWidths({84, 116, 44, 58, 50, 50});
     m_runs->setFillColumns({RunModel::For});
     m_runs->setStateKey(core()->settings(), QStringLiteral("kadLookups"));
     m_runsPane = new MapPane(QString(), m_runs, left);
@@ -332,19 +335,32 @@ QWidget *KadView::createPanes(QWidget *parent)
 
     addCanvas(m_table);
     addCanvas(m_path);
-    left->setSizes({S(170), S(112)});
-    across->setSizes({S(500), S(520)});
+    m_across = across;
+    m_left = left;
     for (ProportionalSplitter *s : {across, left}) {
         const QString key = keys::ui::splitterKey(s->objectName());
-        s->restoreState(core()->settings()->value(key).toByteArray());
         connect(s, &QSplitter::splitterMoved, this, [this, s, key] { core()->settings()->setValue(key, s->saveState()); });
     }
     showMap({}, {});
     return across;
 }
 
+// sizes set before the panes are on the screen are lost in the first small ones they pass through
+void KadView::placePanes()
+{
+    if (m_placed || !m_across->isVisible()) return;
+    m_placed = true;
+    m_across->setSizes({S(500), S(520)});
+    m_left->setSizes({S(170), S(112)});
+    for (QSplitter *s : {m_across, m_left}) {
+        const QByteArray kept = core()->settings()->value(keys::ui::splitterKey(s->objectName())).toByteArray();
+        if (!kept.isEmpty()) s->restoreState(kept);
+    }
+}
+
 void KadView::showMap(const NetworkMap &map, const MapHistory &)
 {
+    placePanes();
     m_map = map;
     m_zones = km::zonesFromVariant(map.figures.value(km::kZones));
     m_inZone = QList<QList<int>>(m_zones.size());
@@ -404,8 +420,8 @@ QString KadView::headerWords(const NetworkMap &map) const
     const qint64 users = map.figures.value(km::kUsers).toLongLong(), stored = map.figures.value(km::kStored).toLongLong();
     //: Networks page, Kad: an estimate. %1: a number
     if (users > 0) l << QObject::tr("about %1 users").arg(fmt::number(users));
-    //: Networks page, Kad: what this computer keeps for the network. %1: a number
-    if (stored > 0) l << QObject::tr("%1 entries kept for others").arg(fmt::number(stored));
+    //: Networks page, Kad: what this computer keeps for the others of the network. %1: a number
+    if (stored > 0) l << QObject::tr("stores %1 entries").arg(fmt::number(stored));
     if (map.nodesLeftOut > 0)
         l << QObject::tr("%1 of %2 contacts listed").arg(fmt::number(map.nodes.size()), fmt::number(map.nodes.size() + map.nodesLeftOut));
     return l.join(QStringLiteral(", "));
@@ -459,6 +475,8 @@ void KadView::paintTable(QPainter &p, const QRect &r, QList<MapHit> &hits) const
     p.setPen(text);
     if (fm.horizontalAdvance(nearEnd) + S(20) + fm.horizontalAdvance(farEnd) <= under.width()) draw::text(&p, under, Qt::AlignRight, farEnd);
 
+    p.setPen(QPen(grid, line));                // a full zone reaches the upper line
+    for (const int have : {0, kRoom / 2, kRoom}) p.drawLine(left, bottom - have * pitch, r.right() - S(4), bottom - have * pitch);
     for (int i = 0; i < n; ++i) {
         const km::Zone &z = m_zones.at(i);
         const int x = columnX(i), have = z.count();
@@ -481,9 +499,6 @@ void KadView::paintTable(QPainter &p, const QRect &r, QList<MapHit> &hits) const
         else
             for (int state = 0; state < km::ContactStates; ++state)
                 for (int c = 0; c < z.contacts[state]; ++c) put(contactLook(state), nullptr);
-        if (qMin(cell, tall) < S(4)) continue;
-        p.setPen(QPen(grid, line));
-        for (; k < kRoom; ++k) p.drawRect(QRect(x, bottom - (k + 1) * pitch, cell - 1, tall - 1));
     }
 
     // the tree, when there is room for it
@@ -565,8 +580,23 @@ void KadView::paintPath(QPainter &p, const QRect &r, QList<MapHit> &hits) const
         p.drawLine(plot.left(), y, plot.right(), y);
         const QString words = publishes(run->kind) ? QObject::tr("above: close enough to store it")
                             : run->kind == km::FindBuddy ? QObject::tr("above: close enough to be asked") : QObject::tr("above: close enough to be asked for results");
+        // under the line, at the place with the fewest dots
+        const QString shown = fmt::elide(words, fm, plot.width());
+        const int w = qMin(plot.width(), fm.horizontalAdvance(shown) + S(2));
+        QRect best;
+        int fewest = -1;
+        for (int k = 4; k >= 0; --k) {
+            const QRect a(plot.left() + (plot.width() - w) * k / 4, y + S(1), w, fm.height());
+            const QRectF around = QRectF(a).adjusted(-S(4), -S(4), S(4), S(4));
+            const int dots = int(std::count_if(run->steps.cbegin(), run->steps.cend(),
+                                               [&](const MapStep &s) { return around.contains(QPointF(xOf(when(s)), yOf(heightOf(s.place)))); }));
+            if (fewest < 0 || dots < fewest) {
+                fewest = dots;
+                best = a;
+            }
+        }
         p.setPen(text);
-        draw::text(&p, QRect(plot.left(), y + S(1), plot.width(), fm.height()), Qt::AlignRight, fmt::elide(words, fm, plot.width()));
+        draw::text(&p, best, Qt::AlignRight, shown);
     }
 
     // the lines, then the dots: what says most on top

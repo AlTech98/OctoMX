@@ -16,25 +16,30 @@ All data in the picture is invented. It is the first sketch: the panes are arran
 
 1. **Contacts,** the list: ID, kind, bits shared with the own ID, address, version, known for how long, since when it is in
    the table, last answer.
-2. **Routing table.** One column for each zone, the closest to the own ID at the left, with up to 10 contacts in it, the
-   longest known at the bottom. The colour is the age class eMule uses: over 2 hours, over 1 hour, under 1 hour, not checked,
-   no answer. The last two have a shape of their own as well. Above the columns stands the tree of the zones, with the way to
-   the own ID marked. It is left out when the pane is too low for it.
+2. **Routing table.** One column for each zone, the closest to the own ID at the left, with up to 10 contacts in it, the longest
+   known at the bottom. The colour is the age class eMule uses: over 2 hours, over 1 hour, under 1 hour, not checked, no answer.
+   The last two have a shape of their own as well where the squares are at least 5 pixels large; in a small window only the
+   colour tells them. A free place stays empty, with lines at 5 and 10 contacts. Above the columns stands the tree of the zones,
+   with the way to the own ID marked. It is left out when the pane is too low for it.
 3. **Lookups,** the list: kind, what for, nodes asked, answers, results, running or ended. A click chooses the lookup of pane 4.
    Without a choice pane 4 shows the newest search of the user, else the newest lookup with a path.
 4. **The path of a lookup.** Across: time. Up: bits a node shares with the target. A line goes from the node that named
    another one to the node it named. A good lookup climbs steeply and ends in nodes that give results. A node stands where it
    answered, so slow ones are far to the right. A dashed line says from where on a node is close enough to be asked for results
-   or to store something.
+   or to store something. Its words stand where the fewest dots are.
 
 This is the view closest to eMule's, and the one that explains the network best.
 
 ## In the tab
 
-Pane 1 is the list of the tab, over the full width at the bottom. Above it are pane 2 with pane 3 under it at the left, and pane 4
-at the right over the full height. The bootstrap nodes stand in the list with the kind `Bootstrap node`, and only they can be
-edited and removed. `Connect` on a row asks that node, as before; it is offered for the bootstrap nodes and the 40 closest
-contacts, which are the rows of `servers()`. See [tabs.md](tabs.md).
+Pane 1 is the list of the tab, over the full width at the bottom. Above it are pane 2 with pane 3 under it at the left, and pane
+4 at the right over the full height. The bootstrap nodes stand in the list with the kind `Bootstrap node`, and only they can be
+edited and removed. The header adds the estimated users and the entries stored for others to the state of the network. `Connect`
+on a row asks that node, as before; it is offered for the bootstrap nodes and the 40 closest contacts, which are the rows of
+`servers()`. `Copy ID` copies the whole ID. With `Hide Addresses` on, the view hides the IDs as well as the addresses, in the
+list and in the tool tips, and `Copy ID` is off.
+
+The panes get their sizes at the first map after they are on the screen: sizes given before are lost. See [tabs.md](tabs.md).
 
 ## Where the data comes from
 
@@ -66,9 +71,10 @@ A lookup starts with up to 50 nodes of our own table and asks three of them. The
 Only the **first** node that names another counts as `from`. `processResponse()` ignores a node it knows already, so this
 follows by itself.
 
-A trace is made for the user's keyword searches always, for all other lookups only while the view is open. A lookup that
-ended stays for the limits given in the shared design. A search for two words is two lookups, and each counts. Lookups that were
-running before the view was opened are in the list without a path, and pane 4 says so.
+A trace is made for the user's keyword searches always, for all other lookups only while the view is open. A lookup that ended
+stays for the limits given in the shared design; the oldest one goes first, also when several end in the same second. A search
+for two words is two lookups, and each counts. Lookups that were running before the view was opened are in the list without a
+path, and pane 4 says so.
 
 States of a step: only named, asked, answered, gave results, silent. There is no message for "no answer", so a node is `silent`
 when it was asked over 10 seconds ago or the lookup ended.
@@ -94,11 +100,21 @@ Kad has no counters for the charts of the last hour: no pane shows any.
 
 ## Tests
 
-- `tests/ed2k/tst_kad_map.cpp`: a lookup over nodes that name each other gives exactly these links; an answer nobody asked for
-  adds none; what is recorded while nobody looks; the limits of steps, runs and contacts; zones after a split and a merge; no
-  packet while the map is read. It has one node with a virtual clock and writes the answers of the others itself, so it takes a
-  second. The network of `tst_kad.cpp` takes minutes.
-- `tests/ui/tst_map_kad.cpp`: the view with the demo core.
+- `tests/ed2k/tst_kad_map.cpp` (`kad_map`): a lookup over nodes that name each other gives exactly these links; an answer
+  nobody asked for adds none; what is recorded while nobody looks; the limits of steps, runs and contacts; a node that stored a
+  file is seen; zones after a split and a merge; the plugin before, during and after its run. **Reading the map sends no packet:**
+  20 reads of a node with some 3,000 contacts and a running search leave the number of datagrams, of packets and of lookups as
+  they were. One read took 6 ms. The test has one node with a virtual clock and writes the answers of the others itself, so it
+  takes less than a second. The network of `tst_kad.cpp` takes six minutes.
+- `tests/ui/tst_map_kad.cpp` (`ui_tst_map_kad`): the view with the demo core. The list and its columns; every contact and zone is
+  drawn; the path of each lookup; the chosen lookup stays chosen; hidden addresses; the network switched off, and pause; the
+  shares of the panes; legends that fit at 800, 1024 and 1600 pixels, at 100, 125, 150 and 200 %, in the classic and the light
+  theme; 151 zones and 500 steps drawn in under 200 ms each.
+
+`kad_map` and `kad_unit` load a guard that refuses packets to other computers. Build its target `mx_netguard` too when only
+single tests are built; without it they run unguarded and only a line of the log says so.
+
+Not tested: the tab with the real Kad network.
 
 ## Decided
 

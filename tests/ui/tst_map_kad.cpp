@@ -56,6 +56,10 @@ class TstMapKad : public QObject {
         m_runs = m_tab->findChild<MxListView *>(QStringLiteral("kadLookups"));
         QVERIFY(m_table && m_path && m_runs);
         QTest::qWait(50);
+        if (S(100) != 100) return;                                      // the window opens too small for the others
+        // the panes have the shares they were given, not those of a window that was still small
+        QVERIFY2(qAbs(paneOf(m_table)->width() - paneOf(m_path)->width()) < 60, qPrintable(QStringLiteral("%1, %2").arg(paneOf(m_table)->width()).arg(paneOf(m_path)->width())));
+        QVERIFY2(paneOf(m_table)->height() > paneOf(m_runs)->height(), qPrintable(QStringLiteral("%1, %2").arg(paneOf(m_table)->height()).arg(paneOf(m_runs)->height())));
     }
 
 private slots:
@@ -80,6 +84,10 @@ private slots:
         const QModelIndex boot = l->indexOf(QStringLiteral("203.0.113.250:4672"));
         QCOMPARE(boot.sibling(boot.row(), 1).data().toString(), QStringLiteral("Bootstrap node"));
         QVERIFY(m_tab->stateText().contains(QStringLiteral("about 418")));
+        for (int r = 0; r < l->rowCount(); ++r) {                       // a row that is neither says nothing
+            const NetRow row = l->rowAt(l->index(r, 0));
+            QCOMPARE(l->index(r, 1).data().toString() == QStringLiteral("Contact"), row.hasNode && !(row.hasServer && row.server.isStatic));
+        }
     }
 
     void theRoutingTableHasEveryContact()
@@ -118,6 +126,9 @@ private slots:
         QCOMPARE(search.kind, int(km::Search));
         QVERIFY(paneOf(m_path)->caption().contains(search.subject));
         QCOMPARE(m_path->hits().size(), search.steps.size());
+        QSet<int> states;                                               // the demo shows everything the legend names
+        for (const MapStep &s : search.steps) states << s.state;
+        QCOMPARE(states.size(), int(km::StepStates));
         const QRectF all(QPointF(0, 0), QSizeF(m_path->contentsRect().size()));
         for (const MapHit &h : m_path->hits()) QVERIFY(all.contains(h.area));
         // what a dot says
@@ -126,7 +137,7 @@ private slots:
             const auto h = std::find_if(m_path->hits().begin(), m_path->hits().end(), [&](const MapHit &x) { return x.id == s.node; });
             QVERIFY(h != m_path->hits().end());
             QVERIFY(h->tip.contains(s.node) && h->tip.contains(s.from));
-            QVERIFY2(h->tip.contains(QStringLiteral("%1 results").arg(s.results)), qPrintable(h->tip));
+            QVERIFY2(h->tip.contains(QStringLiteral("%1 result").arg(s.results)), qPrintable(h->tip));
             break;
         }
         // a click in the list of lookups

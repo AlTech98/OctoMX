@@ -97,6 +97,8 @@ QList<mx::MapStep> LookupTrace::steps(bool over) const
 }
 
 // ---------------------------------------------------------------- the lookups of the node
+static bool newest(const mx::MapRun &a, const mx::MapRun &b) { return a.id.toUInt() > b.id.toUInt(); }
+
 void KadNode::traceStart(Lookup *l)
 {
     // the lookup's own clock: whole seconds of the wall clock at its start, then the monotonic one
@@ -142,6 +144,7 @@ void KadNode::traceEnd(const Lookup &l)
     const bool user = l.type() == LookupType::Keyword;
     QList<mx::MapRun> &runs = user ? m_mapUserRuns : m_mapOwnRuns;
     runs.prepend(mapRun(l, qMax(l.startedMs + 1, m_host->kadNowSecs() * 1000)));
+    std::sort(runs.begin(), runs.end(), newest);   // several end in one tick, in no order: the oldest goes
     while (runs.size() > (user ? mx::kMapUserRuns : mx::kMapOwnRuns)) runs.removeLast();
 }
 
@@ -210,7 +213,6 @@ mx::NetworkMap KadNode::networkMap() const
     // the lookups: those that run, then those that ended
     QList<mx::MapRun> user, own;
     for (const Lookup *l : std::as_const(m_lookups)) (l->type() == LookupType::Keyword ? user : own).append(mapRun(*l, 0));
-    const auto newest = [](const mx::MapRun &a, const mx::MapRun &b) { return a.id.toUInt() > b.id.toUInt(); };
     const auto take = [&](QList<mx::MapRun> &running, const QList<mx::MapRun> &ended, int max) {
         std::sort(running.begin(), running.end(), newest);
         map.runs += (running + ended).mid(0, max);

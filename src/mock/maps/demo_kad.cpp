@@ -117,7 +117,7 @@ MapRun lookup(const Plan &w, int number, qint64 now)
         s.node = address(hosts.at(int(r.steps.size())));
         s.from = from;
         s.heardOf = at;
-        const int b = qMin(bits, 24);
+        const int b = qBound(0, bits, 16 + d.below(4));     // nobody is closer in a network of this size
         const quint32 high = (0x80000000u | quint32(d.gen() >> 1)) >> b, low = quint32(d.gen());
         s.place = place(high, low);
         s.extra.insert(km::kVersion, d.chance(70) ? 9 : 8);
@@ -125,7 +125,9 @@ MapRun lookup(const Plan &w, int number, qint64 now)
     };
     const auto bitsOf = [](const MapStep &s) { return int(qCountLeadingZeroBits(qFromBigEndian<quint32>(s.place.constData()))); };
     for (int i = 0; i < 3; ++i) add(QString(), 4 + d.below(3), r.started);
-    // always the closest one nobody asked, up to three at a time
+    // always the closest one nobody asked, spread over the time it takes
+    const qint64 until = w.took ? r.ended : now;
+    const int pause = int(qMin<qint64>((until - r.started) * 9 / 5 / w.asks, 3000));
     qint64 at = r.started;
     while (r.asked < w.asks) {
         int next = -1;
@@ -133,13 +135,17 @@ MapRun lookup(const Plan &w, int number, qint64 now)
             if (!r.steps.at(i).asked && (next < 0 || r.steps.at(i).place < r.steps.at(next).place)) next = i;
         if (next < 0) break;
         MapStep &s = r.steps[next];
-        s.asked = qMax(s.heardOf, r.asked < 3 ? at : at += 25 + d.below(130));
+        if (r.asked >= 3) at = qMax(s.heardOf, at + d.below(pause));
+        if (at >= until) break;
+        s.asked = at;
         ++r.asked;
+        s.state = w.took || now - s.asked > km::kSilentMs ? km::Silent : km::Asked;
         if (d.chance(17)) {
-            s.state = w.took || now - s.asked > km::kSilentMs ? km::Silent : km::Asked;
             continue;
         }
-        s.answered = s.asked + 60 + d.below(340);
+        const qint64 answered = s.asked + 60 + d.below(340);
+        if (answered >= until) continue;       // still waited for
+        s.answered = answered;
         s.state = km::Answered;
         ++r.answered;
         const int bits = bitsOf(s);
@@ -153,7 +159,7 @@ MapRun lookup(const Plan &w, int number, qint64 now)
         }
         const QString from = s.node;
         const qint64 when = s.answered;
-        for (int k = d.below(3); k > 0; --k) add(from, bits + d.below(bits < 12 ? 5 : 3) - (d.chance(30) ? 1 : 0), when);
+        for (int k = 1 + d.below(3); k > 0; --k) add(from, bits + d.below(4) - (d.chance(50) ? d.below(6) : 0), when);
         if (r.asked < 5) add(from, bits + 2 + d.below(3), when);
     }
     return r;
@@ -164,8 +170,8 @@ NetworkMap makeMap(qint64 now)
     NetworkMap m;
     addTable(m, now);
     const Plan plans[] = {
-        {km::Search, "sintel", 46, 47, 9 * 1000, 0},
-        {km::FindSources, "Elephants Dream.avi", 21, 2, 12 * 1000, 0},
+        {km::Search, "sintel", 46, 47, 16 * 1000, 0},
+        {km::FindSources, "Elephants Dream.avi", 21, 2, 19 * 1000, 0},
         {km::PublishFile, "Big Buck Bunny.mkv", 18, 1, 31 * 1000, 0},
         {km::PublishWord, "blender", 26, 1, 44 * 1000, 0},
         {km::LookAround, "", 1, 0, 58 * 1000, 45 * 1000},
