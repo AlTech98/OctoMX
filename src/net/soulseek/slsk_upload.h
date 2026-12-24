@@ -10,6 +10,7 @@
 
 #include <QtCore/QElapsedTimer>
 #include <QtCore/QPointer>
+#include <QtCore/QSet>
 #include <QtCore/QTimer>
 
 #include <memory>
@@ -53,6 +54,7 @@ public:
     int running() const;
     bool slotFree() const;
     QList<mx::TransferInfo> rows() const;
+    QList<mx::MapNode> mapNodes(QSet<QString> *users) const;   // [maps-1] slsk_map.cpp: the file connections; who has a file in the queue
 
 public slots:
     void promote();

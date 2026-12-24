@@ -67,7 +67,7 @@ void PeerLink::sendInitOnConnect(const QByteArray &initFrame, const QString &use
         emit traffic(true, b.size());
         // only 'P' connections stay obfuscated after the init message
         if (m_type != 'P') m_frames.setObfuscated(false);
-        m_ready = true;
+        nowReady();
         m_last.restart();
         emit ready();
     });
@@ -133,6 +133,7 @@ QTcpSocket *PeerLink::takeSocket(QByteArray *rest)
     QTcpSocket *s = m_sock;
     if (!s) return nullptr;
     if (rest) *rest = m_frames.takeRest();
+    noteForMap(s);   // [maps-1]
     s->disconnect(this);
     s->setParent(nullptr);
     m_sock = nullptr;
@@ -217,12 +218,13 @@ void PeerLink::parse()
             if (!rd.ok() || user.isEmpty() || type.size() != 1 || !QByteArrayView("PFD").contains(type.at(0)))
                 return fail(MX_TR("bad init message"));
             adopt(user, type.at(0));
-            m_ready = true;
+            nowReady();
             emit initReceived(m_user, m_type);
         } else if (code == 0) {
             const quint32 token = rd.u32();
             if (!rd.ok()) return fail(MX_TR("bad init message"));
-            m_ready = true;
+            m_byToken = true;
+            nowReady();
             emit pierceReceived(token);   // adopt() is called meanwhile, or the link is closed
         } else {
             return fail(MX_TR("bad init message"));

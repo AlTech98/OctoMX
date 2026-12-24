@@ -46,6 +46,11 @@ public:
     qint64 quietMs() const { return m_whole.elapsed(); }
     bool answered = false;           // the last thing it brought was its answer to a search: nothing else comes
     qint64 ageMs() const { return m_born.elapsed(); }
+    // [maps-1] for the map of the network (slsk_map.cpp)
+    quint64 number() const { return m_number; }          // its own while the program runs
+    qint64 openedAt() const { return m_openedAt; }       // ms since 1970, 0 = not usable yet
+    bool isObfuscated() const { return m_frames.obfuscated(); }
+    bool throughServer() const { return pierced || m_byToken; }   // the server passed the wish for it on
 
     void send(quint32 code, const QByteArray &body);   // 'P'
     void sendRaw(const QByteArray &bytes);
@@ -76,6 +81,8 @@ private:
     void fail(const QString &why);
 
     QTcpSocket *m_sock;
+    void nowReady();                     // [maps-1] slsk_map.cpp: m_ready, and since when
+    void noteForMap(QTcpSocket *s) const;   // [maps-1] slsk_map.cpp: a file connection goes on without its link
     bool m_out, m_ready = false, m_closed = false, m_waitInit = false;
     QByteArray m_init;
     QString m_user;
@@ -85,6 +92,10 @@ private:
     std::function<qint64(quint32)> m_limit;
     QElapsedTimer m_last, m_whole, m_born;
     QTimer m_initTimer;
+    static quint64 s_number;             // [maps-1]
+    quint64 m_number = ++s_number;
+    qint64 m_openedAt = 0;
+    bool m_byToken = false;              // it came with a token of ours
 };
 
 } // namespace mx::slsk

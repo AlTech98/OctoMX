@@ -32,6 +32,12 @@ if(TARGET gnutella_test_support)
     add_test(NAME soulseek_share COMMAND tst_soulseek_share)
     set_tests_properties(soulseek_share PROPERTIES TIMEOUT 300)
 
+    # [maps-1] the map of the network on the Networks page
+    add_executable(tst_soulseek_map tst_soulseek_map.cpp fake_server.h soulseek_node.h)
+    target_link_libraries(tst_soulseek_map PRIVATE mxnet_soulseek gnutella_test_support Qt6::Test Qt6::Network)
+    add_test(NAME soulseek_map COMMAND tst_soulseek_map)
+    set_tests_properties(soulseek_map PROPERTIES TIMEOUT 300)
+
     if(TARGET mxcore)
         # the download engine with this network: one user's copy only, files with hashes, queues
         add_executable(tst_soulseek_engine tst_soulseek_engine.cpp fake_server.h soulseek_node.h

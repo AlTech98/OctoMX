@@ -89,6 +89,11 @@ public:
     QList<mx::MemoryUse> memoryUse() const override;   // [iss-11]
     void recheckConnectivity() override;
     void portMappingChanged(const mx::PortMapping &m) override;
+    // [maps-1] slsk_map.cpp: the map of the network (mx/maps/soulseek_map.h)
+    bool hasMap() const override { return true; }
+    mx::NetworkMap networkMap() const override;
+    QList<mx::MapCounter> mapCounters() const override;
+    void forgetMapRuns() override;
 
     // ---- ChatBackend: private messages only
     void refreshRoomList() override {}
@@ -220,6 +225,7 @@ private:
     void onFileLink(PeerLink *l);
     qint64 messageLimit(PeerLink *l, quint32 code) const;
     // slsk_search.cpp
+    struct MapSearch { mx::MapRun run; int nothingFits = 0; };   // [maps-1]
     struct Search {
         mx::SearchQuery q;
         quint32 token = 0;
@@ -233,7 +239,14 @@ private:
         QSet<QString> seen;                        // who answered (user and address)
         QHash<quint32, int> perHost;               // results by address
         QList<mx::SearchHit> pending;
+        std::shared_ptr<MapSearch> map;            // [maps-1] the record of its answers; null: a search the program made by itself
     };
+    // [maps-1] slsk_map.cpp
+    void mapSearchSent(Search *s);
+    void mapAnswer(Search *s, const QString &user, const SearchResponse &a, int fits);
+    void mapSearchEnded(Search *s);
+    void mapSearchOfOther(const QString &user);
+    mx::MapNode mapNode(const PeerLink *l, const QSet<QString> &partners) const;
     void sendDueSearches();
     void onSearchResponse(PeerLink *l, const QByteArray &d);
     void flushHits();
@@ -335,6 +348,11 @@ private:
     struct Whois { mx::UserRef user; QVariantMap info; qint64 at; bool stats = false, details = false; };
     QHash<QString, Whois> m_whois;
     mx::ChatEvents m_chat;
+    // [maps-1] slsk_map.cpp
+    QList<std::shared_ptr<MapSearch>> m_mapSearches;   // the user's last ones, the newest first
+    qint64 m_mapLoginAt = 0;                       // ms since 1970
+    qint64 m_mapFromServerAt = -1;                 // the server itself sent a search of somebody (ms of m_clock)
+    qint64 m_mapPassed = 0;                        // searches of others that came in: counted, nothing else
     std::shared_ptr<bool> m_alive = std::make_shared<bool>(true);
 };
 

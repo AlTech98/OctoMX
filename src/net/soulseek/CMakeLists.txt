@@ -16,6 +16,7 @@ add_library(mxnet_soulseek STATIC
     slsk_server.cpp
     slsk_peers.cpp
     slsk_search.cpp
+    slsk_map.cpp
 )
 target_include_directories(mxnet_soulseek PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(mxnet_soulseek PUBLIC mxapi Qt6::Core Qt6::Network PRIVATE ZLIB::ZLIB)

@@ -316,6 +316,8 @@ void SoulseekPlugin::logout(LoginState next, const mx::TypedText &text, bool rec
     m_peers.clear();
     m_addr.clear();
     m_answering = 0;
+    for (const auto &s : std::as_const(m_searches)) mapSearchEnded(s.get());   // [maps-1]
+    m_mapFromServerAt = -1;
     m_searches.clear();
     const auto src = m_sources;
     for (SlskSource *s : src) s->wentOffline();

@@ -54,6 +54,7 @@ public:
     void cameOnline() {}
     void pluginGone();
     void tick();
+    bool mapNode(mx::MapNode *n) const;   // [maps-1] slsk_map.cpp: its file connection, if there is one
 
 private:
     struct Req { qint64 off, len, got; };

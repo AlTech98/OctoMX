@@ -65,6 +65,7 @@ void SoulseekPlugin::onLoginReply(const QByteArray &d)
     m_login = LoggedIn;
     m_stateText.clear();
     m_lastPing = m_loggedInAt = m_clock.elapsed();
+    m_mapLoginAt = QDateTime::currentMSecsSinceEpoch();   // [maps-1]
     log(QStringLiteral("logged in, listening on port %1").arg(m_port));
     if (!text.trimmed().isEmpty()) emit serverMessage(m_server, text.trimmed());
     sendPorts();
