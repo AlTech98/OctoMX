@@ -1,0 +1,24 @@
+OctoMX [i2p-616] (part of level 2, see -i2p-acceptor): with outgoing_interfaces set (OctoMX sets it when a network
+adapter is chosen in Settings), every incoming i2p peer of a session that also has peers of the normal network ("Also
+Over I2P") was refused. libtorrent checks that an incoming connection arrived on one of its listen sockets and from an
+allowed interface; for an i2p peer the socket is the connection to the SAM bridge (usually 127.0.0.1), which is neither.
+An i2p peer is no longer checked there (the session that has only i2p peers clears outgoing_interfaces and never had
+this). Outgoing i2p peers were not refused: their connection to the bridge is made from the adapter's address.
+Applied by tools/build-third-party.sh and tools/mac/deps.sh to the unpacked source (patch -p1).
+
+--- a/src/session_impl.cpp
++++ b/src/session_impl.cpp
+@@ -3250,8 +3250,11 @@
+ 		}
+ 
+ 		// if there are outgoing interfaces specified, verify this
+-		// peer is correctly bound to one of them
+-		if (!m_outgoing_interfaces.empty())
++		// peer is correctly bound to one of them. OctoMX [i2p-616]: not an
++		// i2p peer: its socket is the connection to the SAM bridge (often
++		// 127.0.0.1), which is no listen socket and no outgoing interface,
++		// and every incoming i2p peer was refused
++		if (!m_outgoing_interfaces.empty() && !is_i2p(s))
+ 		{
+ 			tcp::endpoint local = s.local_endpoint(ec);
+ 			if (ec)

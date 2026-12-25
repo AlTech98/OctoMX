@@ -185,6 +185,10 @@ private slots:
         QCOMPARE(cell(list, 0, 2), QStringLiteral("Working"));
         QCOMPARE(cell(list, 0, 3), QStringLiteral("192"));
         QVERIFY(cell(list, 3, 5).startsWith(QStringLiteral("Host not found")));
+        // [i2p-616] a tracker asked again after it failed: not "Asking..." with an error beside it
+        QCOMPARE(cell(list, 2, 2), QStringLiteral("Asking again..."));
+        QCOMPARE(cell(list, 2, 5), QStringLiteral("Last time: Connection timed out"));
+        QCOMPARE(list->model()->index(2, 5).data(Qt::ToolTipRole).toString(), QStringLiteral("Connection timed out"));
         QVERIFY(!part<QWidget>(d, "trackersPrivate")->isVisible());
         pick(list, 3);
         click(d, "trackerRemove");

@@ -230,7 +230,14 @@ mx::RangeSource *openEd2kSource(Ed2kCore *core, const QString &downloadId, const
     return new Ed2kRangeSource(core, downloadId, h, size, src, d);
 }
 
-void Ed2kPlugin::setSharedFiles(const QList<mx::SharedFile> &files) { m_core->setSharedFiles(files); }
+void Ed2kPlugin::setSharedFiles(const QList<mx::SharedFile> &files)
+{
+    // [i2p-616] the core keeps one file per eD2k hash; the Connection Test counts shared files, as the local API does
+    m_copies.clear();
+    for (const mx::SharedFile &f : files)
+        if (f.hashes.ed2k.size() == 16 && f.size > 0) ++m_copies[f.hashes.ed2k];
+    m_core->setSharedFiles(files);
+}
 
 bool Ed2kPlugin::startUploadNow(const QString &uploadId)
 {
@@ -295,10 +302,12 @@ mx::PluginDiagnostics Ed2kPlugin::diagnostics() const
                                            : mx::TypedText()};
         // [kad-4] whether the server has the shared files (a LowID user's are offered too), and with a LowID whether
         // anyone came through the server: the only way in for eD2k peers while Kad has no buddy
-        const int offerable = sm->offerableCount(), offered = sm->offeredCount();
-        // [share-ed2k] B5 the server's limit leaves files out: said, and the row is LIMITED
+        // [i2p-616] in shared files: a file shared under two paths counts twice, as in Shared Files and the local API
+        const int offerable = sm->offerableCount(m_copies), offered = sm->offeredCount(m_copies);
+        // [share-ed2k] B5 the server's limit leaves files out: said, and the row is LIMITED. The limit counts files at
+        // the server, one per eD2k hash
         const int cap = sm->fileCap();
-        const bool capped = cap > 0 && offerable > cap && offered >= cap;
+        const bool capped = cap > 0 && sm->offerableCount() > cap && sm->offeredCount() >= cap;
         QList<mx::TypedText> details;
         if (capped) details << /*: Connection Test, eD2k: the server's limit of files per user (its soft or hard limit) */
                                MX_TN("the server takes at most %n file of one user", "the server takes at most %n files of one user", cap);

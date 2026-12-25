@@ -2,6 +2,8 @@
 // OctoMX engine: internal bookkeeping types shared by Download, the stores and the scheduler.
 #pragma once
 
+#include <functional>
+
 #include <QtCore/QElapsedTimer>
 #include <QtCore/QHash>
 #include <QtCore/QList>
@@ -79,6 +81,13 @@ struct Tuning {
     // the networks to send block hashes that locate the damage
     int     verifyBlockPauseMs = 0;
     int     verifyHashSetWaitMs = 3 * 60 * 1000;
+    // [aich-616] AICH recovery of an eD2k part that failed its check: how long the asked source has for its answer, how
+    // long (while the download runs) the part waits for a source that can be asked before it is fetched whole again,
+    // and how many sources are asked for one part at most
+    int     aichAnswerMs = 40000;
+    int     aichWaitMs = 60000;          // [aich-616] r2 after a restart, for a source to connect and say the root
+    int     aichConnectWaitMs = 20000;   // [aich-616] r2 a source said the root and may connect: the wait for it
+    int     aichMaxAsks = 3;
     // [slsk-1] a file without any hash comes from one user only. When that user sends nothing for this
     // long, plus the time fetching the held part again takes at that speed, another user's copy is taken
     // from the start
@@ -103,6 +112,9 @@ struct Tuning {
     // [ed3k-1] a download that tries another size than its link's goes back to the link's size when no final
     // block proved the other size within this time (Download::noteSize; below deadEndMs)
     int     sizeTrialMs = 4 * 60 * 1000;
+    // [i2p-616] tests: a change to or from "only" (Download::setI2pMode) asks this between its two writes (the session's
+    // and the engine's); true: it stops there, as when the program is killed at that moment (what is on the disk stays)
+    std::function<bool(const QString &downloadId)> i2pStopBetweenWrites;
 };
 
 // [merge-1] eD2k and Kad serve the same copy (one hash family); every other network is its own

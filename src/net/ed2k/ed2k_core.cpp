@@ -147,6 +147,14 @@ int Ed2kCore::uploadSlots() const
     return qBound(1, own > 0 ? own : (global > 0 ? global : 3), 50);
 }
 
+bool Ed2kCore::rateAllowsSlot(int running) const
+{
+    const int limit = m_ctx.limiter ? m_ctx.limiter->limitBps(mx::RateLimiter::Up) : 0;
+    if (limit <= 0 || running < 2) return true;
+    const int others = m_ctx.limiter->wantingFlows(mx::RateLimiter::Up, mx::Net::ED2K);
+    return qint64(limit) >= qint64(running + others + 1) * minSlotBps(limit);
+}
+
 QNetworkAccessManager *Ed2kCore::nam()
 {
     if (!m_nam) m_nam = new QNetworkAccessManager(this);
@@ -497,6 +505,29 @@ PeerConnection *Ed2kCore::connectPeer(const PeerDescriptor &d, bool allowObf)
     return pc;
 }
 
+PeerConnection *Ed2kCore::connectedPeer(const QByteArray &userHash, quint32 ip, quint16 port) const
+{
+    if (!ip) return nullptr;
+    for (const auto &p : std::as_const(m_peers)) {
+        if (!p || !p->isOpen() || !p->handshakeDone() || p->ip() != ip) continue;
+        if (userHash.size() == 16 ? p->info().userHash == userHash : (!port || p->listenPort() == port)) return p;
+    }
+    return nullptr;
+}
+
+PeerConnection *Ed2kCore::connectingPeer(const QByteArray &userHash, quint32 ip, quint16 port) const
+{
+    if (!ip) return nullptr;
+    for (const auto &p : std::as_const(m_peers)) {
+        if (!p || !p->outgoing() || p->handshakeDone() || p->property("mxIp").toUInt() != ip) continue;
+        if (!p->isOpen() && !m_pendingConnects.contains(p)) continue;   // closed, or not started and not in the line
+        const QByteArray h = p->property("mxHash").toByteArray();
+        const quint16 to = quint16(p->property("mxPort").toUInt());
+        if (userHash.size() == 16 && h.size() == 16 ? h == userHash : (!port || to == port)) return p;
+    }
+    return nullptr;
+}
+
 Ed2kCore::TableCounts Ed2kCore::tableCounts() const
 {
     TableCounts t;
@@ -760,6 +791,20 @@ void Ed2kCore::onCallbackRequested(quint32 ip, quint16 port, quint8 crypt, const
 }
 
 void Ed2kCore::registerSource(Ed2kRangeSource *s) { m_sources.append(s); }
+Ed2kRangeSource *Ed2kCore::sourceWaitingFor(const PeerConnection *pc) const
+{
+    for (const auto &s : std::as_const(m_sources))
+        if (s && s->waitsFor(pc)) return s;
+    return nullptr;
+}
+QList<Ed2kRangeSource *> Ed2kCore::sourcesWaitingForClientOf(const Ed2kRangeSource *holder) const
+{
+    QList<Ed2kRangeSource *> l;
+    for (const auto &s : std::as_const(m_sources))
+        if (s && s != holder && s->waitsForClientOf(holder->peer())) l << s;
+    return l;
+}
+
 void Ed2kCore::unregisterSource(Ed2kRangeSource *s)
 {
     for (int i = int(m_sources.size()) - 1; i >= 0; --i)

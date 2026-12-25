@@ -48,6 +48,14 @@ public:
     void cancelRequests() override;
     void close() override;
     void setCloseReason(const QString &code, const QString &text) override;
+    bool canAskAichRecovery(const QByteArray &root) const override;   // [aich-616]
+    bool askAichRecovery(qint64 part, const QByteArray &root) override;
+    bool aichRootSaid(const QByteArray &root) const override;   // [aich-616] r2
+    // [aich-616] how long an asked client has for its OP_AICHANSWER (eMule waits until the client is gone)
+    static constexpr qint64 kAichAnswerMs = 30000;
+    static void setAichAnswerMsForTests(qint64 ms);
+    // [aich-616] r2 OP_AICHANSWERs nobody asked for on one connection before it is closed (eMule closes at the first)
+    static constexpr int kAichUnaskedClose = 5;
 
     // DownloadSink
     void peerReady(PeerConnection *pc) override;
@@ -58,6 +66,14 @@ public:
     bool matchesIncoming(const PeerInfo &info, quint32 ip) const;
     bool wantsConnection() const;
     void attach(PeerConnection *pc);
+    // [kad-616] r4 one connection per client, one file at a time on it: this source waits for that connection (another
+    // source of ours holds it), and a source that only waits in the client's queue gives it up
+    bool waitsFor(const PeerConnection *pc) const;
+    void yieldConnection();
+    // [kad-616] r6 this source waits for the one connection of the client `other` names (the same user hash, or without
+    // one the same address and port), and that client could not be reached: it ends as the source that dialled it
+    bool waitsForClientOf(const PeerDescriptor &other) const;
+    void clientUnreachable(const QString &reason);
     const PeerDescriptor &peer() const { return m_peer; }
     QByteArray fileHash() const { return m_hashes.ed2k; }
     qint64 fileSize() const { return m_size; }   // [share-ed2k] 1b
@@ -106,6 +122,10 @@ private:
     void handleFileStatus(Reader &r);
     void handleAnswerSources(const Packet &p);
     void releaseConnection(const QString &why);
+    void handleAichAnswer(const Packet &p);    // [aich-616]
+    void aichAskFailed(const QString &why);
+    void aichUnasked(const QByteArray &fileHash);   // [aich-616] r2
+    static void idleWithoutTransfer(PeerConnection *pc);
     bool udpReaskPossible() const;
     void sendUdpReask();
 
@@ -125,6 +145,8 @@ private:
     bool m_complete = false;
     bool m_gotName = false, m_gotStatus = false;
     bool m_triedPlain = false;
+    bool m_waitForConnection = false;   // [kad-616] r4 waits for the client's connection another source holds
+    bool m_adoptedBeforeHello = false;  // [kad-616] r6 m_pc was started by somebody else and taken in its hello (connectNow)
     bool m_everQueued = false;
     bool m_wasObfuscated = false;
     int m_rank = 0;
@@ -146,6 +168,19 @@ private:
     qint64 m_udpSentMs = 0;
     int m_udpFails = 0;
     int m_udpReasks = 0;
+    // [aich-616] the AICH root this client said for the file (OP_AICHFILEHASHANS), and our pending OP_AICHREQUEST
+    QByteArray m_remoteAich;
+    bool m_aichPending = false;
+    quint16 m_aichPart = 0;
+    QByteArray m_aichRoot;
+    qint64 m_aichAskedMs = 0;
+    // [aich-616] r2 answers nobody asked for: logged once per source, counted per connection
+    bool m_aichUnaskedLogged = false;
+    bool m_aichAsked = false;          // [aich-616] r3 asked at least once (a later answer to it is late, not unasked)
+    bool m_aichLateLogged = false;
+    bool m_aichInUseLogged = false;
+    int m_aichUnasked = 0;
+    const PeerConnection *m_aichUnaskedOn = nullptr;
     QTimer m_tick;
     QElapsedTimer m_clock;
 };

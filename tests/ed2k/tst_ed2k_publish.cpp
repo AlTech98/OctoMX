@@ -322,6 +322,7 @@ private slots:
     void callbackRoomPerKind();
     void partFilesOffered();               // [share-ed2k] 1a
     void serverFileLimits();               // [share-ed2k] B5
+    void copiesCountAsSharedFiles();       // [i2p-616] the Connection Test counts shared files, as the local API
     void connectionTestKeepsTheServer();   // [share-ed2k] point 6
     void serverStepsTraced();              // [share-ed2k] 4: callback request, connect result, OP_REJECT
     void publishInfoStates();              // [share-ed2k] round 2 item 1 (pubview)
@@ -1249,6 +1250,30 @@ void TstEd2kPublish::serverFileLimits()
     for (const mx::DiagItem &it : z.plugin->diagnostics().items) if (it.id == QLatin1String("ed2k.offer")) o2 = it;
     QVERIFY2(o2.result.contains(QStringLiteral("2 of 2")), qPrintable(o2.result));
     QCOMPARE(o2.level, mx::DiagLevel::Ok);
+}
+
+// [i2p-616] a file shared under two paths (a copy in another shared folder) is one file at the server, but two shared
+// files in Shared Files and in the local API, both offered ("sent"). The Connection Test counted it once: one shared
+// file fewer than the API. Now it counts shared files too
+void TstEd2kPublish::copiesCountAsSharedFiles()
+{
+    FakeServer a;
+    QVERIFY(a.listen());
+    ServerManager::s_offerEveryMs = 1000;
+    Instance x;
+    x.start({serverAt(a.port(), QStringLiteral("only"), 1000)});
+    QList<mx::SharedFile> files = makeFiles(3);
+    mx::SharedFile copy = files.at(1);
+    copy.name = QStringLiteral("generated sample copy.bin");
+    files << copy;
+    x.plugin->setSharedFiles(files);
+    QVERIFY(waitFor([&] { return a.offeredFiles() >= 3; }, 30000));
+    QTest::qWait(1500);
+    QCOMPARE(a.offeredFiles(), 3);   // the server gets each file once
+    mx::DiagItem offer;
+    for (const mx::DiagItem &it : x.plugin->diagnostics().items) if (it.id == QLatin1String("ed2k.offer")) offer = it;
+    QVERIFY2(offer.result.contains(QStringLiteral("4 of 4")), qPrintable(offer.result));
+    QCOMPARE(offer.level, mx::DiagLevel::Ok);
 }
 
 // [share-ed2k] point 6: the Connection Test ("Test Now") with a LowID. It logged in to the server again every time:

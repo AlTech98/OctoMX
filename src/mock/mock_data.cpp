@@ -851,7 +851,7 @@ QList<TransferInfo> downloads()
         t.networks = {Net::BitTorrent};
         t.sourcesTotal = 112;
         t.sourcesActive = 9;
-        t.i2pMode = 0;   // [i2p-1] it runs on the normal network: it cannot become "only"
+        t.i2pMode = 0;   // [i2p-1] it runs on the normal network: [i2p-616] "only" asks first
         t.i2pOnlyClosed = true;
         l << t;
     }

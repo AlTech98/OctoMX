@@ -60,6 +60,7 @@ private slots:
     void fuzzParsers();
     void loopbackTransfer_data();
     void loopbackTransfer();
+    void twoWayTransferOnOneConnection();   // [kad-616] r4
     void loopbackQueue();
     void cancelAndStartAgain_data();
     void cancelAndStartAgain();
@@ -859,6 +860,62 @@ void TstEd2k::loopbackTransfer()
     rs->close();
     delete rs;
     QTRY_VERIFY_WITH_TIMEOUT(!upDone.isEmpty(), 60000);
+}
+
+// [kad-616] r4 one connection carries a transfer each way: b downloads a's file and a downloads b's file over the
+// connection b opened (a's source takes it, Ed2kCore::connectedPeer). Both complete, and neither side counts a byte
+// twice: what each side sent is the file it uploaded, what came in is the file it downloaded (plus the protocol)
+void TstEd2k::twoWayTransferOnOneConnection()
+{
+    QHash<QString, qint64> sentBy;   // before the nodes (their stop still reports): "a" / "b", the most an upload row said it sent
+    Node a, b;
+    const QString fa = makeFile(a.dir.path(), QStringLiteral("Sample Show 21.mkv"), 3 * 1024 * 1024, false);
+    const QString fb = makeFile(b.dir.path(), QStringLiteral("Sample Show 22.mkv"), 5 * 1024 * 1024 / 2, false);
+    const mx::SharedFile sa = a.lib.addFile(fa), sb = b.lib.addFile(fb);
+    a.plugin->setSharedFiles(a.lib.sharedFiles());
+    b.plugin->setSharedFiles(b.lib.sharedFiles());
+    connect(a.plugin, &mx::NetworkPlugin::uploadChanged, this, [&](const mx::TransferInfo &t) { sentBy[QStringLiteral("a")] = qMax(sentBy.value(QStringLiteral("a")), t.done); });
+    connect(b.plugin, &mx::NetworkPlugin::uploadChanged, this, [&](const mx::TransferInfo &t) { sentBy[QStringLiteral("b")] = qMax(sentBy.value(QStringLiteral("b")), t.done); });
+    // b downloads a's file: b connects to a
+    mx::SearchSource toA;
+    toA.net = mx::Net::ED2K;
+    toA.uri = a.uri(true);
+    mx::RangeSource *rb = b.plugin->openSource(QStringLiteral("dl-b"), sa.hashes, sa.size, toA);
+    QVERIFY(rb);
+    mxtest::SimpleDownloader db(b.dir.path() + QStringLiteral("/from-a.bin"), sa.size, sa.hashes.ed2k);
+    connect(b.plugin, &mx::NetworkPlugin::hashSetLearned, &db, [&db](const QString &, const QString &, qint64, const QList<QByteArray> &h) { db.setPartHashes(h); });
+    db.addSource(rb);
+    Ed2kCore *ca = a.plugin->core(), *cb = b.plugin->core();
+    const quint32 lo = ipFromString(QStringLiteral("127.0.0.1"));
+    QTRY_VERIFY_WITH_TIMEOUT(ca->connectedPeer(cb->userHash(), lo, b.port()) != nullptr, 10000);
+    QPointer<PeerConnection> shared = ca->connectedPeer(cb->userHash(), lo, b.port());
+    // a downloads b's file from b: on that connection
+    mx::SearchSource toB;
+    toB.net = mx::Net::ED2K;
+    toB.uri = b.uri(true);
+    mx::RangeSource *ra = a.plugin->openSource(QStringLiteral("dl-a"), sb.hashes, sb.size, toB);
+    QVERIFY(ra);
+    mxtest::SimpleDownloader da(a.dir.path() + QStringLiteral("/from-b.bin"), sb.size, sb.hashes.ed2k);
+    connect(a.plugin, &mx::NetworkPlugin::hashSetLearned, &da, [&da](const QString &, const QString &, qint64, const QList<QByteArray> &h) { da.setPartHashes(h); });
+    da.addSource(ra);
+    QTRY_VERIFY_WITH_TIMEOUT(da.done() && db.done(), 60000);   // each verified against the file hash
+    QVERIFY(shared && shared->isOpen());
+    const qint64 in = shared->conn()->bytesIn(), out = shared->conn()->bytesOut();
+    QVERIFY(sameFiles(fa, b.dir.path() + QStringLiteral("/from-a.bin")));
+    QVERIFY(sameFiles(fb, a.dir.path() + QStringLiteral("/from-b.bin")));
+    QCOMPARE(da.receivedBytes(), sb.size);
+    QCOMPARE(db.receivedBytes(), sa.size);
+    QTRY_COMPARE_WITH_TIMEOUT(sentBy.value(QStringLiteral("a")), sa.size, 10000);
+    QTRY_COMPARE_WITH_TIMEOUT(sentBy.value(QStringLiteral("b")), sb.size, 10000);
+    qInfo("on the one connection at a: %lld bytes in (b's file %lld), %lld out (a's file %lld)", in, sb.size, out, sa.size);
+    QVERIFY2(in >= sb.size && in < sb.size + sb.size / 10, qPrintable(QString::number(in)));
+    QVERIFY2(out >= sa.size && out < sa.size + sa.size / 10, qPrintable(QString::number(out)));
+    QCOMPARE(ca->trace().handshakes, quint64(1));   // the one connection, from b
+    QCOMPARE(cb->trace().handshakes, quint64(0));   // none from a
+    ra->close();
+    rb->close();
+    delete ra;
+    delete rb;
 }
 
 void TstEd2k::cancelAndStartAgain_data()

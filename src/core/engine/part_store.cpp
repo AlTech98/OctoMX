@@ -357,6 +357,7 @@ RangeSet PartStore::fetchTarget() const
 {
     if (m_size < 0) return RangeSet(m_have.runEnd(0), kUnknownEnd);
     RangeSet t = m_have.complement(0, m_size);
+    t.remove(m_frozen);   // [aich-616]
     return t;
 }
 
@@ -384,6 +385,7 @@ RangeSet PartStore::deliver(qint64 off, const QByteArray &bytes)
     if (end <= off) return accepted;
     RangeSet need = m_have.complement(off, end);
     for (qint64 v : std::as_const(m_verifying)) need.remove(unitAt(v).first, unitAt(v).second);
+    need.remove(m_frozen);   // [aich-616] its bytes stay as the check read them
     if (need.isEmpty()) return accepted;
     auto sh = m_sh;
     for (const Range &r : need.ranges()) {
@@ -623,6 +625,32 @@ void PartStore::recheckResult(qint64 s, qint64 e, bool ok)
         m_verified.remove(s, e);
     }
     publishVerified();
+    emit changed();
+}
+
+void PartStore::freeze(qint64 s, qint64 e)
+{
+    if (e > s) m_frozen.add(s, e);
+}
+
+void PartStore::thaw(qint64 s, qint64 e)
+{
+    if (!m_frozen.intersects(s, e)) return;
+    m_frozen.remove(s, e);
+    emit changed();
+}
+
+void PartStore::reclaim(const RangeSet &proven)
+{
+    // only frozen bytes: nothing was written to them since they were read for the check (deliver drops their bytes, and
+    // the reads were queued behind every write accepted before the freeze)
+    const RangeSet r = proven.intersected(m_frozen);
+    if (r.isEmpty() || m_closed) return;
+    m_have.add(r);
+    m_durable.add(r);
+    m_unsynced.add(r);
+    m_unsyncedBytes += r.total();
+    if (!m_syncTimer.isActive()) m_syncTimer.start();
     emit changed();
 }
 

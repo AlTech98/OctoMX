@@ -57,6 +57,8 @@ mx_engine_test(tst_set1_engine)      # [set-1] the File Transfers settings, each
 set_tests_properties(engine_set1_engine PROPERTIES TIMEOUT 1800)   # [i2p-2] at least 3 times what it needs on a slow machine (measured here under a full ctest: 106 s)
 mx_engine_test(tst_engine_seedlinks)  # [iss-9] a library seeded as torrents is linked with one lookup per file
 mx_engine_test(tst_engine_verify)    # [ver-1] Verify File (damaged blocks only) and Restart Download
+mx_engine_test(tst_engine_aich)      # [aich-616] AICH recovery of a failed eD2k part: only the bad blocks again
+set_tests_properties(engine_engine_aich PROPERTIES TIMEOUT 1500)   # [aich-616] r4 about 210 s here; the MX_AICH_RED=1 run waits out its rows (500 s and more)
 mx_engine_test(tst_engine_i2p)       # [i2p-1] a torrent "only over I2P": no other network hears of it
 # [ver-1] a damaged finished file is not offered while it is repaired: the Library and a second
 # OctoMX network node (two overlay nodes on 127.0.0.1, no discovery)

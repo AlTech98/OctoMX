@@ -86,4 +86,11 @@ QList<Range> rangesFromParts(const QList<bool> &parts, qint64 size);
 
 QString formatBytes(qint64 b);
 
+#ifdef MX_TEST_HOOKS
+// [aich-616] fault injection for the aMule interop runs (dev builds only): when the environment variable `name`
+// (MX_TEST_ED2K_CORRUPT_UP: bytes we upload, MX_TEST_ED2K_CORRUPT_DOWN: bytes we download) holds "start-end", the
+// bytes of [start, end) in the first chunk at file offset `at` that overlaps it are flipped, once per process
+bool testCorruptOnce(const char *name, qint64 at, QByteArray &bytes);
+#endif
+
 } // namespace mx::ed2k

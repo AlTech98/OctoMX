@@ -97,6 +97,7 @@ public:
     // [glue-3] wire = peer traffic + DHT + tracker bytes since the last call; payload = file data
     virtual void wAccount(qint64 wireDown, qint64 wireUp, qint64 payloadDown, qint64 payloadUp) = 0;
     virtual void wWaiting(qint64 down, qint64 up) { Q_UNUSED(down) Q_UNUSED(up) }   // [bw-2] bytes queued for the rate limit
+    virtual void wFlows(int upPeers) { Q_UNUSED(upPeers) }   // [limit-616] peers that take data from us now
     virtual void wAccountDiscovery(qint64 down, qint64 up) { Q_UNUSED(down) Q_UNUSED(up) }   // [bw-2] DHT + trackers
     // [diag-1] connection test counters, once a second with the snapshots
     virtual void wDiag(const QHash<QString, TorrentDiag> &torrents, const PluginDiagnostics &session)
@@ -289,6 +290,7 @@ private:
             std::set<int> verified;                   // [after2] read pieces whose bytes match their v1 hash
             QList<TorrentFileContent> content;        // [after2] taken when the files are closed
             int flushAt = 0;                          // [flush-1] released when the flushes up to this one are done
+            bool late = false;                        // [drop-616] tests: this ask was held back already (MX_TEST_DROP_ASK_LATE_MS; a drop that starts sets it back)
         } drop;
         std::vector<lt::tcp::endpoint> pendingPeers;   // addPeer() before the torrent was in the session
         std::vector<std::function<void()>> pendingOps; // commands issued before add_torrent_alert
@@ -652,6 +654,10 @@ private:
     int m_i2pListenFails = 0;
     qint64 m_i2pListenLastFailMs = 0;
     bool m_i2pListenTold = false;
+    // [i2p-616] when the user last closed the SAM session there was (other tunnels, another bridge, I2P off): the
+    // acceptor of that session ends then, which is no failure in a row; and how many such failures are still not counted
+    qint64 m_i2pUserReopenMs = 0;
+    int m_i2pUserReopenSpare = 0;
     void writeResume(const lt::add_torrent_params &p);
     // [iss-12] bt_rename.cpp
     void applyNamesAt(Torrent &t, lt::add_torrent_params &atp);   // at every add: each file under the name it is found under
@@ -854,6 +860,7 @@ private:
     int m_idxDhtIn = -1, m_idxDhtOut = -1, m_idxTrackerIn = -1, m_idxTrackerOut = -1; // [glue-3]
     int m_idxLimDownBytes = -1, m_idxLimUpBytes = -1;   // [bw-2] bytes waiting for the rate limit
     int m_idxDownPeers = -1, m_idxUpPeers = -1;         // [bw-2] peers with requests outstanding
+    int m_idxUpUnchoked = -1;                           // [limit-616] r2 peers we unchoked (optimistic ones too)
     std::shared_ptr<PacingState> m_pacing = std::make_shared<PacingState>();
     std::shared_ptr<NamesWait> m_namesWait = std::make_shared<NamesWait>();   // [iss-12]
     int m_namesWaitSeq = 0;   // [frag-611] Torrent::namesWaitSeq
@@ -861,6 +868,13 @@ private:
     qint64 m_lastOtherRecv = 0, m_lastOtherSent = 0;   // [bw-2] DHT + tracker counters
     int m_appliedSendBuf = -1;
     void updatePacingPeers(int downPeers, int upPeers, qint64 recvBytes);
+public:
+    // [limit-616] r2 how many uploads libtorrent counts as in the shared upload limit: its peers with requests waiting,
+    // at most the peers it unchoked (num_peers_up_requests also counts choked peers whose allowed-fast requests wait:
+    // while many join it rose far above the unchoke slots, and those get a few blocks at most), at least one while one
+    // waits
+    static int uploadFlows(int withRequests, int unchoked) { return withRequests <= 0 ? 0 : qBound(1, unchoked, withRequests); }
+private:
     qint64 m_pacingSinceMs = -1, m_pacingRecv0 = 0;
     qint64 m_lastWireRecv = -1, m_lastWireSent = 0;
     int m_rateDown = 0, m_rateUp = 0;

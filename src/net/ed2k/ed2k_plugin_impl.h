@@ -77,6 +77,7 @@ private:
     bool reconnectIfPortOpen();             // [share-ed2k] point 6
     QTimer *m_recheckWatch = nullptr;
     QElapsedTimer m_recheckUntil;
+    QHash<QByteArray, int> m_copies;   // [i2p-616] the shared files of each eD2k hash (the Connection Test counts them)
 };
 
 } // namespace mx::ed2k

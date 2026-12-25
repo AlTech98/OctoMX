@@ -55,6 +55,7 @@ part	3	jobs=2 new
 part	4	jobs=2 run=offscreen,cocoa,live base=1235
 
 # ---- part 1: about 27 min
+uplimit	1	1099
 kad_unit	1	332
 ed3k_router	1	272	pin
 i2p_privacy	1	228
@@ -186,6 +187,7 @@ engine_crash_slowquit_torrent	2	10
 i2p_router	2	10
 ui_tst_uih	2	8
 core_library	2	320
+engine_engine_aich	2	274
 ui_tst_themes	2	6
 core_glue3	2	6
 ui_tst_update_install	2	6

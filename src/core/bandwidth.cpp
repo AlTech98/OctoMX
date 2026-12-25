@@ -2,9 +2,13 @@
 #include "core/bandwidth.h"
 #include "core/dao.h"
 #include "core/database.h"
+#include "core/log.h"
 #include "core/rate_limiter.h"
 
 #include <QtCore/QDateTime>
+#include <QtCore/QStringList>
+
+#include <tuple>
 
 namespace mx {
 
@@ -40,6 +44,13 @@ void CoreBandwidth::start()
         for (int i = 0; i < CoreRateLimiter::kNets; ++i)
             m_lastNet.append(m_limiter->total(d ? RateLimiter::Up : RateLimiter::Down, Net(i)));
     m_lastTickMs = QDateTime::currentMSecsSinceEpoch();
+    m_startedMs = m_lastTickMs;   // [iss-73]
+    m_startNet.clear();
+    for (int d = 0; d < 2; ++d)
+        for (int i = 0; i < CoreRateLimiter::kNets; ++i) {
+            const RateLimiter::Dir dir = d ? RateLimiter::Up : RateLimiter::Down;
+            m_startNet.append(qMakePair(m_limiter->total(dir, Net(i)), m_limiter->payloadTotal(dir, Net(i))));
+        }
     m_timer.start();
 }
 
@@ -47,6 +58,39 @@ void CoreBandwidth::shutdown()
 {
     m_timer.stop();
     persist();
+    if (m_startedMs) logTraffic();   // [iss-73]
+}
+
+// [iss-73] one line: what came in and went out since the start, the file data in it (the status bar's "Downloaded" and
+// "Uploaded") and each network's share of both; the Bandwidth page shows rates only. Every 10 minutes and at the quit
+void CoreBandwidth::logTraffic() const
+{
+    const int nets = CoreRateLimiter::kNets;
+    if (m_startNet.size() != 2 * nets) return;
+    auto part = [&](int d) {
+        const RateLimiter::Dir dir = d ? RateLimiter::Up : RateLimiter::Down;
+        qint64 all = 0, pay = 0;
+        QStringList allBy, payBy;
+        for (int i = 0; i < nets; ++i) {
+            const qint64 a = m_limiter->total(dir, Net(i)) - m_startNet.at(d * nets + i).first;
+            const qint64 p = m_limiter->payloadTotal(dir, Net(i)) - m_startNet.at(d * nets + i).second;
+            all += qMax<qint64>(a, 0);
+            pay += qMax<qint64>(p, 0);
+            if (a > 0) allBy << QStringLiteral("%1 %2").arg(netName(Net(i)), QString::number(a));
+            if (p > 0) payBy << QStringLiteral("%1 %2").arg(netName(Net(i)), QString::number(p));
+        }
+        return std::make_tuple(all, pay, allBy, payBy);
+    };
+    const auto [inAll, inPay, inAllBy, inPayBy] = part(0);
+    const auto [outAll, outPay, outAllBy, outPayBy] = part(1);
+    auto by = [](const QStringList &l) { return l.isEmpty() ? QString() : QStringLiteral(" (%1)").arg(l.join(QLatin1String(", "))); };
+    qCInfo(lcCore).noquote() << QStringLiteral("traffic since the start, %1 min: in %2 bytes, file data %3%4; out %5 bytes, file data %6%7; "
+                                               "all in: %8; all out: %9")
+                                    .arg(QString::number((QDateTime::currentMSecsSinceEpoch() - m_startedMs) / 60000),
+                                         QString::number(inAll), QString::number(inPay), by(inPayBy),
+                                         QString::number(outAll), QString::number(outPay), by(outPayBy))
+                                    .arg(inAllBy.isEmpty() ? QStringLiteral("none") : inAllBy.join(QLatin1String(", ")),
+                                         outAllBy.isEmpty() ? QStringLiteral("none") : outAllBy.join(QLatin1String(", ")));
 }
 
 void CoreBandwidth::persist()
@@ -91,6 +135,7 @@ void CoreBandwidth::tickNow()
     m_history.append(s);
     if (m_history.size() > kMaxHistory) m_history.remove(0, m_history.size() - kMaxHistory);
     if (++m_ticks % 60 == 0) persist();
+    if (m_ticks % 600 == 0) logTraffic();   // [iss-73]
     emit sample(s);
 }
 

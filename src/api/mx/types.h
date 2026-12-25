@@ -348,7 +348,7 @@ struct TransferInfo {
     bool      finishedBefore = false;
     // [i2p-1] torrents: int(mx::I2pMode), 0 = normal; -1 = not a torrent (it cannot use I2P)
     int       i2pMode = -1;
-    bool      i2pOnlyClosed = false;   // [i2p-1] it ran openly, or its files were on the disk before it: it cannot become "only"
+    bool      i2pOnlyClosed = false;   // [i2p-1] it ran openly, or its files were on the disk before it. [i2p-616] it may still become "only": the user is asked first
     // [ask-files] a torrent asked for with DownloadRequest::askFiles: 1 = its file list is being fetched (only the list,
     // no file data), 2 = the list is there and it waits for the user's choice (TransferService::setWantedFiles); it
     // downloads nothing, creates nothing on the disk and holds no place in the queue. 0 = none of this

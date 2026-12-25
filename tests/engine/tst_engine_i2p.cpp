@@ -23,7 +23,14 @@ struct I2pBackend : FakeTorrentBackend {
     QString addTorrent(const QString &uri, const QByteArray &file, const QString &dir, bool paused, const QList<int> &wanted, QString *error) override
     { return addTorrentI2p(uri, file, dir, paused, wanted, I2pMode::Off, error); }
     I2pMode torrentI2pMode(const QString &id) const override { return modes.value(id); }
-    bool setTorrentI2pMode(const QString &id, I2pMode m) override { modes.insert(id, m); ++switches; return true; }
+    bool setTorrentI2pMode(const QString &id, I2pMode m) override
+    {
+        if (refuse) return false;   // [i2p-616] the session says no (a rename, its record not written)
+        modes.insert(id, m);
+        ++switches;
+        return true;
+    }
+    bool refuse = false;
     int switches = 0;
     // [net-612] a move of its files: taken, its end told only by moveDone() (a move that runs, or that the session put off)
     QStringList moves;
@@ -55,6 +62,7 @@ private slots:
     void defaultModeAndNoOtherNetwork();
     void refusesTheWeb();
     void changingTheMode();
+    void refusedOnlySharesAgain();   // [i2p-616]
     void noSwitchWhileItsFilesMove();
     void moveAskedAgainAfterAStop();
 };
@@ -152,13 +160,56 @@ void TstEngineI2p::changingTheMode()
     QCOMPARE(ed2k->findCalls.size(), before);
     QVERIFY(env.engine->setI2pMode(id, int(I2pMode::Off)));
     QTRY_VERIFY(ed2k->findCalls.size() > before);
-    // third round, T1: once it ran openly it does not become "only" again, and the row says so
+    // third round, T1: once it ran openly the row says so. [i2p-616] issue #70: it becomes "only" all the same (the
+    // window asks first), its other networks stopped as for any other, and the row keeps saying that it ran openly
+    // only while it is not "only"
     QVERIFY(!env.info(id).i2pOnlyClosed);
     be.ran << tid;
+    QTRY_VERIFY(env.info(id).i2pOnlyClosed);
+    const int open = int(ed2k->findCalls.size());
+    QVERIFY(env.engine->setI2pMode(id, int(I2pMode::Only)));
+    QCOMPARE(be.modes.value(tid), I2pMode::Only);
+    QCOMPARE(env.info(id).i2pMode, int(I2pMode::Only));
+    QTRY_VERIFY(!env.info(id).i2pOnlyClosed);
+    env.engine->findMoreSources(id);
+    QTest::qWait(500);
+    QCOMPARE(int(ed2k->findCalls.size()), open);
+    QVERIFY(!env.engine->setI2pMode(QStringLiteral("nothing"), 1));
+}
+
+// [i2p-616] round 3: a change to "only" that the session refuses: the files it took out of the shared files are shared
+// again; an exclusion that was there before it stays
+void TstEngineI2p::refusedOnlySharesAgain()
+{
+    Env env(QStringLiteral("i2p-refused"), true);
+    const QByteArray data = randomBytes(300000, 14);
+    I2pBackend be;
+    const QString tid = be.makeTorrent(QStringLiteral("c.bin"), {{QStringLiteral("c.bin"), data}}, 32768);
+    env.library->addFolder(env.root + QStringLiteral("/incoming"));
+    env.engineUp(&be);
+    const QString id = env.engine->downloadUri(QStringLiteral("magnet:?xt=urn:btih:") + tid);
+    QTRY_VERIFY(be.active.value(tid).metadata);
+    be.active[tid].peerPiecesPerTick = 20;
+    QVERIFY(env.waitDone(id, 20000));
+    const QString file = QDir::cleanPath(env.root + QStringLiteral("/incoming/c.bin"));
+    env.library->rescan();
+    QTRY_COMPARE_WITH_TIMEOUT(env.library->sharedFiles().size(), 1, 20000);
+    be.refuse = true;
     QVERIFY(!env.engine->setI2pMode(id, int(I2pMode::Only)));
     QCOMPARE(be.modes.value(tid), I2pMode::Off);
-    QTRY_VERIFY(env.info(id).i2pOnlyClosed);
-    QVERIFY(!env.engine->setI2pMode(QStringLiteral("nothing"), 1));
+    QCOMPARE(env.library->excludedPaths(), QStringList());   // the exclusion it made is gone again
+    QTRY_COMPARE_WITH_TIMEOUT(env.library->sharedFiles().size(), 1, 20000);   // and the file is shared again
+    // unshared by the user before: it stays so
+    env.library->unshareFile(file);
+    QTRY_COMPARE(env.library->sharedFiles().size(), 0);
+    QVERIFY(!env.engine->setI2pMode(id, int(I2pMode::Only)));
+    QCOMPARE(env.library->excludedPaths(), QStringList{file});
+    // and when the session takes it: the files stay out
+    env.library->reshareFile(file);
+    QTRY_COMPARE_WITH_TIMEOUT(env.library->sharedFiles().size(), 1, 20000);
+    be.refuse = false;
+    QVERIFY(env.engine->setI2pMode(id, int(I2pMode::Only)));
+    QCOMPARE(env.library->excludedPaths(), QStringList{file});
 }
 
 // [net-612] a move of its files that runs, or that its session put off (a drop, its names, an add that waits): the torrent

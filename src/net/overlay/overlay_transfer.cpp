@@ -1005,7 +1005,7 @@ void OverlayPlugin::pumpUpload(UploadSession *s)
                 // [timers-615] while the limit holds it back only the retry asks: a writable link or a finished read asked
                 // at once, in the same order every time (the first upload of a link took what the second waited for)
                 if (s->throttled) return;
-                n = static_cast<int>(m_ctx.limiter->acquireFor(RateLimiter::Up, Net::Overlay, n));
+                n = static_cast<int>(m_ctx.limiter->acquireFlow(RateLimiter::Up, Net::Overlay, s, n));   // [limit-616] per upload
                 if (n <= 0) return throttleUpload(s);
             }
             const qint64 off = r.off + r.sent;

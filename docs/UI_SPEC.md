@@ -2059,7 +2059,8 @@ Fidelity checks must treat these as intentional (the classic forms stay reachabl
 * **Edit Trackers** [trk-1] (issues #12, #13): `Edit Trackers...` after `Restart Download...` in the download
   file-row menu, for every selected download that is a torrent or has one among its sources (greyed with the reason
   in the tool tip otherwise). One torrent: a list (`Address`, `Tier`, `State`, `Seeds`, `Peers`, `Message`, the
-  states go on while the window is open) with `Add...`, `Change...`, `Remove`, `Tier Up`, `Tier Down`, `Reset` (what
+  states go on while the window is open; [i2p-616] a tracker asked again after it failed says `Asking again...` and
+  `Last time: <what it or the system said>`, the whole text in the tool tip) with `Add...`, `Change...`, `Remove`, `Tier Up`, `Tier Down`, `Reset` (what
   the link or the .torrent came with). A step up or down leaves a shared tier for one of its own, the next one joins
   the neighbour. Several torrents: `Add`, `Remove` (select what to remove, with the number of torrents that have it),
   `Replace one address`, `Replace the whole list`; a line and a list say what changes for which torrent before `OK`.
@@ -2714,9 +2715,19 @@ Fidelity checks must treat these as intentional (the classic forms stay reachabl
     connections drop for a minute or two (the router and its transit settings stay, not said on the page). They reach libtorrent's SAM session
     (`i2p_inbound_length` ...) and the `SESSION CREATE` of the OctoMX network (`inbound.length=` ...).
   * Transfers, download menu of a torrent: `I2P >` with the same three; a change to or from "only" is quiet (no tracker
-    is told that it stopped), the torrent shows `Starts at HH:mm...` and runs 10 to 30 minutes later. `Only Over I2P` is
-    disabled, with a tip that says why (start it again as I2P only), for a torrent that ran on the normal network or found
-    its files on the disk. [i2p-2] What goes along to the other session: a pause (a paused torrent stays paused there
+    is told that it stopped), the torrent shows `Starts at HH:mm...` and runs 10 to 30 minutes later. [i2p-616] (#70) For a torrent that
+    ran on the normal network or found its files on the disk, `Only Over I2P` asks first (Warning, No is the default; one
+    question for all selected, `%n of the selected torrents already ran...`): what its trackers and the others in the
+    torrent saw there cannot be undone, and whoever saw both can tie the I2P address to that internet address and to the
+    other "only" torrents; no goodbye is sent, so its trackers and the DHT may go on listing that address for a while; its
+    files are taken out of the shared files on every network and changing it back does not share them again; a copy of
+    the same files shared from another folder stays shared (round 2). Its tip says that it asks. A crash in the middle of
+    a change leaves it "only": the engine writes "only" after the session and leaves it before it, so the open session
+    never finds at its start a torrent the engine holds as "only"; one that could not go back there at the start (its
+    files were moving, a shared file seeded as a torrent) says so in the status line (`... could not go back to "Only
+    Over I2P", so it is no longer limited to I2P...`). Yes: it leaves the normal network as any other (no "stopped", none
+    of its trackers there, no DHT, PEX, LSD, uTP or web seed), its files stay as they are (a finished one seeds at once,
+    an unfinished one is checked on the disk), and its files are taken out of the shared files as for any "only" torrent. [i2p-2] What goes along to the other session: a pause (a paused torrent stays paused there
     until the user resumes it, also when the change comes right after the pause), `Seeding Paused`, the priority, the
     files it fetches, the names of its files (a change is refused while a rename of its files runs: once it has ended)
     and the download order (in order, first and last pieces first); there are no limits per torrent (the limits are

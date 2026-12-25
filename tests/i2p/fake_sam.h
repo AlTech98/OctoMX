@@ -9,6 +9,7 @@
 
 #include <atomic>
 #include <functional>
+#include <utility>
 
 #include <QtCore/QCryptographicHash>
 #include <QtCore/QHash>
@@ -96,6 +97,18 @@ public:
     // that is gone at once, the ones between are refused
     bool refuseInvalidId = false, refuseSession = false, ghostThenRefuse = false;
     bool m_ghostNext = true;
+    // [i2p-616] STREAM CONNECT to a session is held (no answer) until releaseConnects(): two that wait then are paired
+    // at the same moment, as two peers that dial each other at once
+    bool holdConnects = false;
+    bool listSelf = false;   // [i2p-616] the tracker names the one who asks too (it dials itself)
+    QList<QPair<QPointer<QTcpSocket>, QByteArray>> heldConnects;
+    void releaseConnects()
+    {
+        holdConnects = false;
+        const auto held = std::exchange(heldConnects, {});
+        for (const auto &h : held)
+            if (h.first) command(h.first, h.second);
+    }
     // [i2p-615] the connections waiting in STREAM ACCEPT on a session
     int accepting(const QByteArray &session) const
     {
@@ -256,6 +269,7 @@ private:
         } else if (line.startsWith("STREAM CONNECT")) {
             const QByteArray dest = resolve(field(line, "DESTINATION")), own = m_sessions.value(field(line, "ID")).dest;
             if (own.isEmpty()) { s->write("STREAM STATUS RESULT=INVALID_ID\n"); return; }
+            if (holdConnects && dest != m_tracker) { heldConnects << qMakePair(QPointer<QTcpSocket>(s), line); return; }   // [i2p-616]
             connects << QString::fromLatin1(b32Of(dest));
             if (dest == m_tracker) {
                 s->write("STREAM STATUS RESULT=OK\n");
@@ -292,7 +306,8 @@ private:
         own.replace(".i2p", "");
         const QByteArray ownHash = hashOf(own);
         QByteArray peers;
-        for (const QByteArray &h : std::as_const(swarm[ih])) if (h != ownHash) peers += h;
+        if (listSelf && arg("event") != "stopped") swarm[ih].insert(ownHash);   // [i2p-616] in the first answer already
+        for (const QByteArray &h : std::as_const(swarm[ih])) if (h != ownHash || listSelf) peers += h;
         if (arg("event") == "stopped") swarm[ih].remove(ownHash);
         else swarm[ih].insert(ownHash);
         const QByteArray body = "d8:completei0e10:incompletei0e8:intervali" + QByteArray::number(interval) + "e5:peers" + QByteArray::number(peers.size()) + ":" + peers + "e";
@@ -362,6 +377,10 @@ public:
     void setRefuseInvalidId(bool on) { call([&] { m_core->refuseInvalidId = on; }); }          // [rev-i2p-615 r2]
     void setRefuseSession(bool on) { call([&] { m_core->refuseSession = on; }); }              // [rev-i2p-615 r2]
     void setGhostThenRefuse(bool on) { call([&] { m_core->ghostThenRefuse = on; }); }          // [rev-i2p-615 r2]
+    void holdConnects() { call([this] { m_core->holdConnects = true; }); }                       // [i2p-616]
+    void setListSelf(bool on) { call([&] { m_core->listSelf = on; }); }
+    int heldConnects() const { int v = 0; call([&] { v = int(m_core->heldConnects.size()); }); return v; }
+    void releaseConnects() { call([this] { m_core->releaseConnects(); }); }
     // a router that hangs: it takes connections (the system does) and answers nothing, until resume()
     void hang()
     {

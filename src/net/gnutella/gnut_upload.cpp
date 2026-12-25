@@ -28,16 +28,14 @@ UploadSession::UploadSession(ServeHost *host, QTcpSocket *sock, const QByteArray
     m_idle.setSingleShot(true);
     m_idle.setInterval(90000);
     connect(&m_idle, &QTimer::timeout, this, [this] { closeNow(); });
-    m_pumpTimer.setSingleShot(true);
-    connect(&m_pumpTimer, &QTimer::timeout, this, &UploadSession::pump);
     m_reportTimer.setInterval(1000);
     connect(&m_reportTimer, &QTimer::timeout, this, [this] { report(true); });
     connect(m_sock, &QTcpSocket::readyRead, this, &UploadSession::onReadyRead);
-    // [wine-1] while the pump timer waits for the limiter, the timer goes on, not every write's bytesWritten:
-    // that asked again at once, got the few bytes refilled meanwhile and wrote them (thousands of tiny
-    // writes a second; on Windows the socket messages held back every timer of the thread)
+    // [wine-1] while the limit holds it back, the retry goes on, not every write's bytesWritten: that asked again at
+    // once, got the few bytes refilled meanwhile and wrote them (thousands of tiny writes a second; on Windows the
+    // socket messages held back every timer of the thread)
     connect(m_sock, &QTcpSocket::bytesWritten, this, [this](qint64) {
-        if (m_remaining > 0) { if (!m_pumpTimer.isActive() && !m_held) pump(); }
+        if (m_remaining > 0) { if (!m_held) pump(); }
         else if (m_closeAfter && m_sock->bytesToWrite() == 0) closeNow();
     });
     connect(m_sock, &QTcpSocket::disconnected, this, [this] { closeNow(); });
@@ -77,7 +75,6 @@ void UploadSession::closeNow()
                   m_remaining > 0 ? MX_TT("Connection closed") : MX_TT("Finished"));
     if (m_haveSlot) { m_host->releaseSlot(this); m_haveSlot = false; }
     m_idle.stop();
-    m_pumpTimer.stop();
     m_reportTimer.stop();
     if (m_sock) {
         m_sock->disconnect(this);
@@ -426,8 +423,9 @@ void UploadSession::pump()
         // [slots-615] while the limit holds it back only the plugin's one retry asks again (a new request, the socket's
         // bytesWritten)
         if (m_held && m_host->limiter() && !exempt) return;
-        qint64 allowed = m_host->limiter() && !exempt ? m_host->limiter()->acquireFor(mx::RateLimiter::Up, mx::Net::Gnutella, want) : want;
-        if (allowed <= 0) return throttle(50);
+        // [limit-616] per upload: the limit is shared among the uploads, not the networks
+        qint64 allowed = m_host->limiter() && !exempt ? m_host->limiter()->acquireFlow(mx::RateLimiter::Up, mx::Net::Gnutella, this, want) : want;
+        if (allowed <= 0) return throttle();
         const QByteArray data = m_host->library()->read(m_file.hashes, m_offset, allowed);
         if (data.isEmpty()) {
             endUpload(mx::TransferState::Error, MX_TT("Read error"));
@@ -445,7 +443,7 @@ void UploadSession::pump()
         m_idle.start();
         // [bw-1] a partial grant: the shared bucket is empty now, continue from the timer (looping on
         // would write the few bytes that trickle in per pass and keep the event loop busy)
-        if (allowed < want && m_remaining > 0) return throttle(25);
+        if (allowed < want && m_remaining > 0) return throttle();
     }
     if (m_remaining == 0) {
         report(true);
@@ -458,14 +456,10 @@ void UploadSession::pump()
     }
 }
 
-void UploadSession::throttle(int ms)
+void UploadSession::throttle()
 {
-    if (UploadTurns *t = m_host->uploadTurns()) {
-        m_held = true;
-        t->hold(this);
-    } else {
-        m_pumpTimer.start(ms);
-    }
+    m_held = true;
+    m_host->uploadTurns()->hold(this);
 }
 
 void UploadSession::pumpHeld()

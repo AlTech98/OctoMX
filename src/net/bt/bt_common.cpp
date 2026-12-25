@@ -656,5 +656,10 @@ void stripWebSeeds(lt::add_torrent_params &atp, bool webSeedsOn)
         atp.url_seeds.clear();
 }
 
+bool hiddenRecordExists(const QString &openDataDir, const QString &id)   // [i2p-616] (Worker::torrentsDir of bt/i2p)
+{
+    return !id.isEmpty() && QFile::exists(openDataDir + QStringLiteral("/i2p/torrents/") + id + QStringLiteral(".json"));
+}
+
 } // namespace bt
 } // namespace mx

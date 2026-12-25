@@ -1326,7 +1326,7 @@ public:
             if (!t.isBundle) {
                 add("https://tracker.example.net/announce", 0, Tracker::Working, 188, 40, "");
                 n.original = n.list;
-                add("udp://open.example.com:6969/announce", 1, Tracker::Waiting, -1, -1, "");
+                add("udp://open.example.com:6969/announce", 1, Tracker::Waiting, -1, -1, "Connection timed out");   // [i2p-616] asked again
                 add("http://old.example.net:8080/announce", 2, Tracker::Failed, -1, -1, "Host not found (authoritative)");
             }
             m_trackers.insert(id, n);
@@ -1637,11 +1637,12 @@ public:
         }
     }
     // [dl-1] download order flags and preview (demo: the bytes received count as the file's head)
-    bool setI2pMode(const QString &id, int mode) override   // [i2p-1] as the engine: a torrent that ran openly is not made "only"
+    bool setI2pMode(const QString &id, int mode) override   // [i2p-616] as the engine: one that ran openly too (the page asks first)
     {
         TransferInfo *t = find(id);
-        if (!t || t->i2pMode < 0 || mode < 0 || mode > 2 || (mode == 2 && t->i2pMode != 2 && t->i2pOnlyClosed))
+        if (!t || t->i2pMode < 0 || mode < 0 || mode > 2)
             return false;
+        if (t->i2pMode == 2 && mode != 2) t->i2pOnlyClosed = true;   // it runs on the normal network from now on
         t->i2pMode = mode;
         emit transferChanged(*t);
         return true;

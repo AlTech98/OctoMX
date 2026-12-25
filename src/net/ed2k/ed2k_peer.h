@@ -86,6 +86,27 @@ public:
         if (ms >= kLongIdleMs) m_idleFloorMs = ms;
         if (m_conn) m_conn->setIdleTimeoutMs(ms > 0 ? qMax(ms, m_idleFloorMs) : ms);
     }
+    // [kad-616] the Kad buddy link (at both ends) is kept open on purpose: its idle timeout is the one given here and a
+    // transfer never lowers it, and the upload and download sides end their own work on it without closing it (an
+    // upload that ended on the link used to take the buddy down with it)
+    void keepOpen(qint64 idleMs)
+    {
+        m_keptOpen = true;
+        m_idleFloorMs = idleMs;
+        if (m_conn) m_conn->setIdleTimeoutMs(idleMs);
+    }
+    bool keptOpen() const { return m_keptOpen; }
+    // [kad-616] r4 the Kad side no longer needs the link but a transfer runs on it: an ordinary connection from now on,
+    // with the timeout of what runs there (2 minutes with an upload, else 45 s), ended by the usual rules
+    void releaseKeep()
+    {
+        m_keptOpen = false;
+        m_idleFloorMs = 0;
+        if (m_conn) m_conn->setIdleTimeoutMs(uploadRole ? 120000 : 45000);
+    }
+    // [kad-616] r4 an upload or a download of ours runs on it (the sides that close a connection for their own reasons
+    // leave such a one open)
+    bool inUse() const { return uploadRole || downloadSink(); }
 
     void setDownloadSink(DownloadSink *s, QObject *owner);
     DownloadSink *downloadSink() const { return m_sinkOwner ? m_sink : nullptr; }
@@ -110,6 +131,7 @@ private:
     Ed2kConnection *m_conn;
     bool m_outgoing;
     qint64 m_idleFloorMs = 0;   // [share-ed2k] B7
+    bool m_keptOpen = false;    // [kad-616]
     bool m_started = false;
     bool m_handshakeDone = false;
     bool m_helloSent = false;

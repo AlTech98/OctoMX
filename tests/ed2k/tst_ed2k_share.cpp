@@ -25,6 +25,7 @@
 #include "../hash/aich_recovery_check.h"
 #include "emule_aich_ref.h"   // [rev-aich-615]
 #include "mxhash/aich.h"
+#include "mxhash/ed2k.h"   // [aich-616]
 
 #include <QtCore/QDir>
 #include <QtCore/QElapsedTimer>
@@ -330,6 +331,8 @@ private slots:
     void revR2WaiterPile();             // [rev-aich-615] r2 reviewer
     void revR2FirstWaiterGone();        // [rev-aich-615] r2 reviewer
     void revR2QuitBlockedRead();        // [rev-aich-615] r2 reviewer
+    void aichRecoveryAskedOfOctoMx();   // [aich-616]
+    void aichRecoveryAnswersChecked();  // [aich-616]
 };
 
 // 1d: a file still downloading. Its OP_FILESTATUS has the ed2k part count and one bit per verified part; with no
@@ -833,6 +836,9 @@ void TstEd2kShare::silentSlotGivenBack()
 // r2 item 4: eMule and aMule answer a client's OP_REQUESTSOURCES(2) once in 40 minutes (a rare part file) or 160, per
 // CLIENT whatever the file (ListenSocket.cpp / ClientTCPSocket.cpp: SetLastSrcReqTime of the client); what comes
 // earlier is not answered. We download three files from one client: it is asked once, not once per file.
+// [kad-616] r5 on one connection, one file at a time as eMule (the three sources start together: one dials, the others
+// wait for that connection, Ed2kCore::connectingPeer); the client has none of the files, so each source's answer hands
+// the connection to the next one. Before, each source made a connection of its own.
 void TstEd2kShare::sourcesAskedPerClient()
 {
     QTcpServer up;
@@ -880,6 +886,7 @@ void TstEd2kShare::sourcesAskedPerClient()
                     if (p.proto == PROT_EMULE && (p.opcode == OP_MULTIPACKET || p.opcode == OP_MULTIPACKET_EXT)) {
                         ++fileRequests;
                         countAsks(p);
+                        RawPeer::sendOn(raw, PROT_EDONKEY, OP_FILEREQANSNOFIL, p.payload.left(16));   // r5 the next file's turn
                     }
                 }
             };
@@ -907,6 +914,7 @@ void TstEd2kShare::sourcesAskedPerClient()
              qPrintable(QStringLiteral("file requests %1, connections %2").arg(fileRequests).arg(connections)));
     QTest::qWait(500);
     QVERIFY2(unread.isEmpty(), qPrintable(unread));
+    QCOMPARE(connections, 1);   // r5
     QCOMPARE(sourceAsks, 1);
     sources.clear();
 }
@@ -1514,7 +1522,8 @@ void TstEd2kShare::aichTrustRule()
 }
 
 // [aich-615] a file whose root nobody sends and that came without one: nothing learnt, and our source asks an AICH
-// client for the root in its file request (as before); a download that came with a root does not ask
+// client for the root in its file request (as before); [aich-616] a download that came with a root asks too. [kad-616] r5 the
+// two sources share one connection (one file at a time): the client has neither file, which hands it to the other
 void TstEd2kShare::aichNobodyVotes()
 {
     QTcpServer up;
@@ -1547,6 +1556,7 @@ void TstEd2kShare::aichNobodyVotes()
                             else if (op == OP_AICHFILEHASHREQ) aich = true;
                         }
                         askedAich.insert(h, aich);
+                        RawPeer::sendOn(raw, PROT_EDONKEY, OP_FILEREQANSNOFIL, h);   // r5 the other file's turn
                     }
                 }
             };
@@ -1576,7 +1586,9 @@ void TstEd2kShare::aichNobodyVotes()
     }
     QVERIFY2(waitFor([&] { return askedAich.size() >= 2; }, 15000), qPrintable(b.logText()));
     QCOMPARE(askedAich.value(hashes[0]), true);
-    QCOMPARE(askedAich.value(hashes[1]), false);
+    // [aich-616] a download that trusts a root asks too (eMule DownloadClient.cpp:386-391 always does): only a source
+    // that said the same root is asked for recovery data
+    QCOMPARE(askedAich.value(hashes[1]), true);
     DownloadCtx *d = b.core()->download(QStringLiteral("nv0"));
     QVERIFY(d && !d->aichKnown && d->hashes.aich.isEmpty());
     b.core()->learnAich(hashes[0], QByteArray(20, '\x3e'), benchIp(0));
@@ -2197,6 +2209,309 @@ void TstEd2kShare::revR2QuitBlockedRead()
     t.start();
     a.reset();
     qInfo("rev r2: quit with one read call blocked for 4 s took %lld ms", t.elapsed());
+}
+
+// [aich-616] the downloader asks: two OctoMX nodes on loopback. b downloads a's file (AICH hashed); once b's source heard
+// a's root it can ask for the recovery data of a part, and what a answers is proven by the root and gives the part's
+// blocks as they are in the file
+void TstEd2kShare::aichRecoveryAskedOfOctoMx()
+{
+    Node a, b;
+    a.start();
+    b.start();
+    QVERIFY(waitFor([&] { return a.core()->tcpPort() != 0 && b.core()->tcpPort() != 0; }, 5000));
+    const qint64 size = 3 * kPart + 4321;
+    const QString path = makeFile(a.dir.filePath(QStringLiteral("Sample Show - Episode 11.bin")), size, 616);
+    const mx::SharedFile f = a.lib.addFile(path, true);
+    QCOMPARE(f.hashes.aich.size(), 20);
+    a.plugin.setSharedFiles(a.lib.sharedFiles());
+    mx::SearchSource src;
+    src.net = mx::Net::ED2K;
+    src.user.address = QStringLiteral("127.0.0.1:%1").arg(a.core()->tcpPort());
+    b.core()->ensureDownload(QStringLiteral("dl"), f.hashes, size, QStringLiteral("Sample Show - Episode 11.bin"));
+    std::unique_ptr<mx::RangeSource> rs(b.plugin.openSource(QStringLiteral("dl"), f.hashes, size, src));
+    QVERIFY(rs);
+    QSignalSpy got(rs.get(), &mx::RangeSource::hashSetReceived);
+    rs->open();
+    QVERIFY2(waitFor([&] { return rs->canAskAichRecovery(f.hashes.aich); }, 15000), qPrintable(b.logText()));
+    QVERIFY(!rs->canAskAichRecovery(QByteArray(20, '\x01')));   // only under the root it said
+    QVERIFY(rs->askAichRecovery(1, f.hashes.aich));
+    QVERIFY(!rs->canAskAichRecovery(f.hashes.aich));   // one at a time
+    QVERIFY(!rs->askAichRecovery(2, f.hashes.aich));
+    QVERIFY2(waitFor([&] { return got.count() > 0; }, 15000), qPrintable(a.logText() + QLatin1Char('\n') + b.logText()));
+    QCOMPARE(got.first().at(0).toString(), mx::RangeSource::aichRecoveryKind());
+    QCOMPARE(got.first().at(1).toLongLong(), qint64(1));
+    const QList<QByteArray> entries = got.first().at(2).value<QList<QByteArray>>();
+    QList<mx::hash::AichHasher::RecoveryHash> data;
+    for (const QByteArray &e : entries) {
+        QCOMPARE(e.size(), 24);
+        data.append({qFromBigEndian<quint32>(e.constData()), e.mid(4)});
+    }
+    QList<QByteArray> blocks;
+    QVERIFY(mx::hash::AichHasher::blocksFromRecoveryData(size, 1, data, f.hashes.aich, &blocks));
+    QCOMPARE(blocks, fileBlocks(path, 1));
+    QVERIFY(rs->canAskAichRecovery(f.hashes.aich));
+    rs->close();
+}
+
+namespace {
+// [aich-616] an eMule-like uploader on loopback that answers OP_AICHREQUEST as the row wants: it takes every file
+// request (name, complete, its AICH root, the part hashes), queues the client, and answers the recovery request with
+// answer(request) (empty: no answer at all)
+struct AichUploader {
+    QTcpServer server;
+    RawPeer self{'\x6a'};
+    QByteArray root;
+    QList<QByteArray> partHashes;
+    std::function<QByteArray(const QByteArray &)> answer;
+    std::function<QByteArray(const QByteArray &)> before;   // [aich-616] r2 sent ahead of the answer (empty: nothing)
+    QList<QByteArray> requests;
+    int accepted = 0;   // [aich-616] r3 OP_ACCEPTUPLOADREQ from the node: we got an upload slot of it
+    std::vector<std::unique_ptr<QTcpSocket>> conns;
+    std::vector<std::unique_ptr<RawPeer>> readers;
+    AichUploader()
+    {
+        self.aichVersion = 1;
+        server.listen(QHostAddress::LocalHost, 0);
+        self.listenPort = server.serverPort();
+        QObject::connect(&server, &QTcpServer::newConnection, &server, [this] {
+            while (QTcpSocket *raw = server.nextPendingConnection()) {
+                conns.emplace_back(raw);
+                readers.push_back(std::make_unique<RawPeer>('\x6a'));
+                RawPeer *rp = readers.back().get();
+                auto read = [this, raw, rp] {
+                    rp->take(raw);
+                    while (!rp->got.isEmpty()) handle(raw, rp->got.takeFirst());
+                };
+                QObject::connect(raw, &QTcpSocket::readyRead, rp, read);
+                read();
+            }
+        });
+    }
+    void handle(QTcpSocket *raw, const Pkt &p)
+    {
+        Reader r(p.payload);
+        if (p.proto == PROT_EDONKEY && p.opcode == OP_HELLO) {
+            RawPeer::sendOn(raw, PROT_EDONKEY, OP_HELLOANSWER, self.helloBody(false));
+        } else if (p.proto == PROT_EMULE && (p.opcode == OP_MULTIPACKET || p.opcode == OP_MULTIPACKET_EXT)) {
+            const QByteArray h = r.hash16();
+            Writer w;
+            w.hash16(h).u8(OP_REQFILENAMEANSWER).str16(QStringLiteral("Sample Show - Episode 12.bin")).u8(OP_FILESTATUS).u16(0);
+            w.u8(OP_AICHFILEHASHANS).bytes(root);
+            RawPeer::sendOn(raw, PROT_EMULE, OP_MULTIPACKETANSWER, w.take());
+        } else if (p.proto == PROT_EDONKEY && p.opcode == OP_HASHSETREQUEST) {
+            Writer w;
+            w.hash16(r.hash16()).u16(quint16(partHashes.size()));
+            for (const QByteArray &h : partHashes) w.bytes(h);
+            RawPeer::sendOn(raw, PROT_EDONKEY, OP_HASHSETANSWER, w.take());
+        } else if (p.proto == PROT_EDONKEY && p.opcode == OP_STARTUPLOADREQ) {
+            Writer w;
+            w.u16(5).bytes(QByteArray(10, '\0'));
+            RawPeer::sendOn(raw, PROT_EMULE, OP_QUEUERANKING, w.take());
+        } else if (p.proto == PROT_EDONKEY && p.opcode == OP_ACCEPTUPLOADREQ) {
+            ++accepted;
+        } else if (p.proto == PROT_EMULE && p.opcode == OP_AICHREQUEST) {
+            requests << p.payload;
+            const QByteArray first = before ? before(p.payload) : QByteArray();
+            if (!first.isEmpty()) RawPeer::sendOn(raw, PROT_EMULE, OP_AICHANSWER, first);
+            const QByteArray a = answer ? answer(p.payload) : QByteArray();
+            if (!a.isEmpty()) RawPeer::sendOn(raw, PROT_EMULE, OP_AICHANSWER, a);
+        }
+    }
+    void sendToAll(quint8 proto, quint8 opcode, const QByteArray &payload)
+    {
+        for (const auto &c : conns) if (c->state() == QAbstractSocket::ConnectedState) RawPeer::sendOn(c.get(), proto, opcode, payload);
+    }
+    void dropAll() { for (const auto &c : conns) c->abort(); }
+};
+
+// eMule's OP_AICHANSWER of part `part`: 16-bit identifiers (a file of at most 4 GiB) or 32-bit ones
+QByteArray aichAnswerOf(const QByteArray &hash, int part, const QByteArray &root, const QList<mx::hash::AichHasher::RecoveryHash> &data, bool wide)
+{
+    Writer w;
+    w.hash16(hash).u16(quint16(part)).bytes(root);
+    if (wide) w.u16(0);
+    w.u16(quint16(data.size()));
+    for (const auto &h : data) {
+        if (wide) w.u32(h.ident); else w.u16(quint16(h.ident));
+        w.bytes(h.hash);
+    }
+    if (!wide) w.u16(0);
+    return w.take();
+}
+} // namespace
+
+// [aich-616] what a remote answers is untrusted: only an answer that names our file, the part and the root we asked
+// with, with at most kMaxRecoveryHashes entries that are all there, is handed on (the engine then checks it against the
+// root). "Not available", another part, file or root, too many entries, a truncated answer, no answer in time, a
+// connection that closes: an empty answer (ask another). An answer nobody asked for: ignored. A file above 4 GiB: the
+// 32-bit form, read and proven by the root
+void TstEd2kShare::aichRecoveryAnswersChecked()
+{
+    Ed2kRangeSource::setAichAnswerMsForTests(1500);
+    const auto restore = qScopeGuard([] { Ed2kRangeSource::setAichAnswerMsForTests(Ed2kRangeSource::kAichAnswerMs); });
+    using RH = mx::hash::AichHasher::RecoveryHash;
+    for (const bool large : {false, true}) {
+        // a file of invented block hashes (no data is moved): 4 parts, or 447 parts above 4 GiB
+        const qint64 size = large ? 446 * kPart + 777 : 3 * kPart + 4321;
+        QList<QList<QByteArray>> blocks;
+        for (qint64 at = 0; at < size; at += kPart) {
+            QList<QByteArray> l;
+            for (qint64 b = at; b < qMin(size, at + kPart); b += EMBLOCKSIZE)
+                l << QCryptographicHash::hash(QByteArray::number(b) + "Sample Show - Episode 12.bin", QCryptographicHash::Sha1);
+            blocks << l;
+        }
+        QList<QByteArray> aichParts, md4s;
+        const QByteArray root = mx::hash::AichHasher::rootFromBlocks(blocks, size, &aichParts);
+        for (qint64 p = 0; p < mx::hash::Ed2kHasher::partCount(size); ++p)
+            md4s << QCryptographicHash::hash(QByteArray::number(p) + "md4", QCryptographicHash::Md4);
+        mx::FileHashes h;
+        h.ed2k = mx::hash::Ed2kHasher::fileHashFromParts(md4s);
+        h.aich = root;
+        const qint64 part = large ? 445 : 1;
+        const QList<RH> good = mx::hash::AichHasher::partRecoveryData(size, part, aichParts, blocks.at(part), nullptr);
+        QVERIFY(!good.isEmpty());
+        const QByteArray goodAnswer = aichAnswerOf(h.ed2k, int(part), root, good, large);
+
+        AichUploader up;
+        up.root = root;
+        up.partHashes = md4s;
+        Node b;
+        b.start();
+        QVERIFY(waitFor([&] { return b.core()->tcpPort() != 0; }, 5000));
+        mx::SearchSource src;
+        src.net = mx::Net::ED2K;
+        src.user.address = QStringLiteral("127.0.0.1:%1").arg(up.server.serverPort());
+        b.core()->ensureDownload(QStringLiteral("dl"), h, size, QStringLiteral("Sample Show - Episode 12.bin"));
+        std::unique_ptr<mx::RangeSource> rs(b.plugin.openSource(QStringLiteral("dl"), h, size, src));
+        QVERIFY(rs);
+        QSignalSpy got(rs.get(), &mx::RangeSource::hashSetReceived);
+        rs->open();
+        QVERIFY2(waitFor([&] { return rs->canAskAichRecovery(root); }, 15000), qPrintable(b.logText()));
+        struct Case {
+            const char *name;
+            std::function<QByteArray(const QByteArray &)> answer;
+            bool handedOn;
+            std::function<QByteArray(const QByteArray &)> before = nullptr;
+        };
+        const QByteArray otherFile = aichAnswerOf(QByteArray(16, '\x33'), int(part), root, good, large);
+        Writer bad600;
+        bad600.hash16(h.ed2k).u16(quint16(part)).bytes(root).u16(600);
+        for (int k = 0; k < 600; ++k) bad600.u16(quint16(2 + k)).bytes(QByteArray(20, 'z'));
+        bad600.u16(0);
+        const QByteArray tooMany = bad600.take();
+        const QByteArray truncated = goodAnswer.left(16 + 2 + 20 + 2 + 3 * (large ? 24 : 22));
+        const QList<Case> cases = {
+            {"not available", [&](const QByteArray &) { return h.ed2k; }, false},
+            {"another part", [&](const QByteArray &) { return aichAnswerOf(h.ed2k, int(part) - 1, root, good, large); }, false},
+            // [aich-616] r2 an answer for another file is not ours (a late one for another download's source on the same
+            // connection): ignored, our ask still waits; alone it ends by the time limit, followed by ours it is ours
+            {"another file", [&](const QByteArray &) { return otherFile; }, false},
+            {"another file, then ours", [&](const QByteArray &) { return goodAnswer; }, true, [&](const QByteArray &) { return otherFile; }},
+            {"another root", [&](const QByteArray &) { return aichAnswerOf(h.ed2k, int(part), QByteArray(20, '\x44'), good, large); }, false},
+            {"600 entries", [&](const QByteArray &) { return tooMany; }, false},
+            {"truncated", [&](const QByteArray &) { return truncated; }, false},
+            {"no answer", nullptr, false},
+            {"good", [&](const QByteArray &) { return goodAnswer; }, true},
+        };
+        for (const Case &c : cases) {
+            got.clear();
+            up.answer = c.answer;
+            up.before = c.before;
+            QVERIFY2(waitFor([&] { return rs->canAskAichRecovery(root); }, 5000), c.name);
+            QVERIFY(rs->askAichRecovery(part, root));
+            QVERIFY2(waitFor([&] { return got.count() > 0; }, 8000), c.name);
+            const QList<QByteArray> entries = got.first().at(2).value<QList<QByteArray>>();
+            QCOMPARE(got.first().at(1).toLongLong(), part);
+            QVERIFY2(entries.isEmpty() != c.handedOn, c.name);
+            if (c.handedOn) {
+                QList<RH> data;
+                for (const QByteArray &e : entries) data.append({qFromBigEndian<quint32>(e.constData()), e.mid(4)});
+                QList<QByteArray> proven;
+                QVERIFY(mx::hash::AichHasher::blocksFromRecoveryData(size, part, data, root, &proven));
+                QCOMPARE(proven, blocks.at(part));
+            }
+        }
+        QCOMPARE(up.requests.size(), cases.size());
+        QCOMPARE(up.requests.last(), aichRequest(h.ed2k, int(part), root));
+        up.before = nullptr;
+        auto connected = [&] {
+            for (const auto &c : up.conns) if (c->state() == QAbstractSocket::ConnectedState) return true;
+            return false;
+        };
+        // [aich-616] r3 our file, the part and root we asked last, after that ask: a late answer, ignored and not counted
+        // (six of them, the connection stays). The two answers of another file above were unasked: one log line
+        got.clear();
+        for (int k = 0; k < 6; ++k) up.sendToAll(PROT_EMULE, OP_AICHANSWER, goodAnswer);
+        QTest::qWait(500);
+        QCOMPARE(got.count(), 0);
+        QVERIFY(connected());
+        QVERIFY2(b.logText().count(QStringLiteral("a late AICH answer for part")) == 1, qPrintable(b.logText()));
+        const QString nobody = QStringLiteral("an AICH answer nobody asked for ignored");
+        QVERIFY2(b.logText().count(nobody) == 1, qPrintable(b.logText()));
+        if (!large) {
+            // [aich-616] r3 three unasked answers, then an ask of ours answered: the count starts again, four more are not
+            // five. The fifth after the answer, while an ask waits: the connection is closed, as eMule does at the first,
+            // and the waiting ask fails (an empty answer)
+            for (int k = 0; k < 3; ++k) up.sendToAll(PROT_EMULE, OP_AICHANSWER, otherFile);
+            QTest::qWait(300);
+            QVERIFY(connected());
+            got.clear();
+            up.answer = [&](const QByteArray &) { return goodAnswer; };
+            QVERIFY(rs->askAichRecovery(part, root));
+            QVERIFY(waitFor([&] { return got.count() > 0; }, 8000));
+            QVERIFY(!got.first().at(2).value<QList<QByteArray>>().isEmpty());
+            for (int k = 0; k < 4; ++k) up.sendToAll(PROT_EMULE, OP_AICHANSWER, otherFile);
+            QTest::qWait(300);
+            QVERIFY2(connected(), qPrintable(b.logText()));
+            got.clear();
+            up.answer = nullptr;
+            QVERIFY(rs->askAichRecovery(part, root));
+            up.sendToAll(PROT_EMULE, OP_AICHANSWER, otherFile);
+            QVERIFY2(waitFor([&] { return !connected(); }, 5000), qPrintable(b.logText()));
+            QVERIFY2(b.logText().contains(QStringLiteral("5 AICH answers nobody asked for: the connection is closed")), qPrintable(b.logText()));
+            QCOMPARE(b.logText().count(nobody), 1);
+        } else {
+            got.clear();
+            up.answer = nullptr;
+            QVERIFY(rs->askAichRecovery(part, root));
+            up.dropAll();   // the connection closes while an ask is pending: an empty answer
+        }
+        QVERIFY(waitFor([&] { return got.count() > 0; }, 8000));
+        QVERIFY(got.first().at(2).value<QList<QByteArray>>().isEmpty());
+        rs->close();
+        if (large) continue;
+        // [aich-616] r3 a connection an upload runs on is not closed for unasked answers (a fresh node and peer): the peer
+        // gets an upload slot of a file the node shares, on the connection of our source, then sends six of them; one log line
+        AichUploader up2;
+        up2.root = root;
+        up2.partHashes = md4s;
+        Node c;
+        c.start();
+        QVERIFY(waitFor([&] { return c.core()->tcpPort() != 0; }, 5000));
+        const mx::SharedFile shared = c.lib.addFile(makeFile(c.dir.filePath(QStringLiteral("Sample Show - Episode 13.bin")), 300000, 23));
+        c.plugin.setSharedFiles(c.lib.sharedFiles());
+        mx::SearchSource src2 = src;
+        src2.user.address = QStringLiteral("127.0.0.1:%1").arg(up2.server.serverPort());
+        c.core()->ensureDownload(QStringLiteral("dl"), h, size, QStringLiteral("Sample Show - Episode 12.bin"));
+        std::unique_ptr<mx::RangeSource> rs2(c.plugin.openSource(QStringLiteral("dl"), h, size, src2));
+        QVERIFY(rs2);
+        rs2->open();
+        QVERIFY2(waitFor([&] { return rs2->canAskAichRecovery(root); }, 15000), qPrintable(c.logText()));
+        QVERIFY(!up2.conns.empty());
+        QTcpSocket *conn2 = up2.conns.back().get();
+        Writer q;
+        q.hash16(shared.hashes.ed2k);
+        RawPeer::sendOn(conn2, PROT_EDONKEY, OP_SETREQFILEID, q.data());
+        RawPeer::sendOn(conn2, PROT_EDONKEY, OP_STARTUPLOADREQ, q.data());
+        QVERIFY2(waitFor([&] { return up2.accepted > 0; }, 5000), qPrintable(c.logText()));
+        for (int k = 0; k < 6; ++k) RawPeer::sendOn(conn2, PROT_EMULE, OP_AICHANSWER, otherFile);
+        QTest::qWait(500);
+        QVERIFY2(conn2->state() == QAbstractSocket::ConnectedState, qPrintable(c.logText()));
+        QVERIFY2(c.logText().count(QStringLiteral("AICH answers nobody asked for are ignored, the connection is kept open or in use")) == 1,
+                 qPrintable(c.logText()));
+        rs2->close();
+    }
 }
 
 QTEST_GUILESS_MAIN(TstEd2kShare)

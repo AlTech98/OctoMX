@@ -64,6 +64,25 @@ struct SourceConfig {
     // RangeSource::rangeNotAvailableError() and available() shrinks (a partial source's map catching up)
     QList<QPair<qint64, qint64>> missing;
     bool missingStays = false;               // [ed3k2-604] and its map stays as it was: it says it again and again
+    // [aich-616] the corrupt ranges only the first time each is sent (a transfer error, not a bad copy)
+    bool   corruptOnce = false;
+    // [aich-616] a file too large to hold: its bytes from this (offset, length) and its size (data stays empty)
+    std::function<QByteArray(qint64, qint64)> gen;
+    qint64 genSize = 0;
+    // [aich-616] AICH recovery: the root it says for the file (empty: it does not support AICH), the answer it gives
+    // (24-byte entries, see RangeSource::askAichRecovery; empty list: "none"), after aichDelayMs; aichSilent: never
+    QByteArray aichRoot;
+    std::function<QList<QByteArray>(qint64 part)> aichAnswer;
+    int    aichDelayMs = 0;
+    bool   aichSilent = false;
+    int    aichAfterMs = 0;    // [aich-616] r2 it says the root at once but can be asked only this long after it opened
+    // [rev-aich-616] r2 reviewer: once it has served pauseAt bytes it sends nothing for pauseMs, then goes on; with
+    // ignoreCancel a cancel does not drop what was asked (its bytes still come, late)
+    qint64 pauseAt = -1;
+    int    availAllAfterMs = 0;   // [aich-616] r3 avail holds until this long after it opened, then it has everything
+    int    pauseMs = 0;
+    bool   ignoreCancel = false;
+    qint64 size() const { return gen ? genSize : qint64(data.size()); }
 };
 
 struct SourceStats {                         // outlives the source (the engine deletes closed ones)
@@ -75,6 +94,7 @@ struct SourceStats {                         // outlives the source (the engine 
     QString closeCode, closeText;            // [up-1] RangeSource::setCloseReason before close()
     int notAvailable = 0;                    // [up-1] requests answered "Range not available"
     QList<qint64> notAvailableAt;            // [ed3k2-604] when (missingStays)
+    QList<qint64> aichAsked;                 // [aich-616] the parts it was asked recovery data for
 };
 
 class TestSource : public RangeSource {
@@ -119,14 +139,17 @@ public:
     QList<QPair<qint64, qint64>> available() const override
     {
         if (cfg.unknownLength) return {};
-        if (!cfg.avail.isEmpty()) return cfg.avail;
-        return {{0, cfg.data.size()}};
+        if (!cfg.avail.isEmpty() && !(cfg.availAllAfterMs > 0 && m_openedAt.isValid() && m_openedAt.elapsed() >= cfg.availAllAfterMs))
+            return cfg.avail;
+        return {{0, cfg.size()}};
     }
     qint64 preferredRequestSize() const override { return cfg.pref; }
     int maxPendingRequests() const override { return cfg.maxPending; }
     void open() override
     {
         alive.insert(this);
+        m_openedAt.start();   // [aich-616] r2
+        if (cfg.availAllAfterMs > 0) QTimer::singleShot(cfg.availAllAfterMs, this, [this] { emit availabilityChanged(); });   // [aich-616] r3
         setState(Connecting);
         QTimer::singleShot(cfg.openDelayMs, this, [this] {
             if (m_state != Connecting) return;
@@ -164,7 +187,7 @@ public:
                 if (x.first > at) av << qMakePair(at, x.first);
                 at = qMax(at, x.second);
             }
-            if (at < cfg.data.size()) av << qMakePair(at, qint64(cfg.data.size()));
+            if (at < cfg.size()) av << qMakePair(at, cfg.size());
             cfg.avail = av;
             QTimer::singleShot(0, this, [this, offset, length] {
                 emit availabilityChanged();
@@ -172,7 +195,7 @@ public:
             });
             return;
         }
-        if (offset < 0 || offset >= cfg.data.size()) {
+        if (offset < 0 || offset >= cfg.size()) {
             QTimer::singleShot(0, this, [this, offset, length] { emit requestFinished(offset, length, false, QStringLiteral("range not available")); });
             return;
         }
@@ -188,6 +211,7 @@ public:
     void cancelRequests() override
     {
         ++stats->cancelCount;
+        if (cfg.ignoreCancel) return;   // [rev-aich-616] r2
         m_jobs.clear();
         if (m_state == Busy) setState(Ready);
     }
@@ -201,6 +225,25 @@ public:
     {
         stats->closeCode = code;
         stats->closeText = text;
+    }
+    // [aich-616]
+    bool canAskAichRecovery(const QByteArray &root) const override
+    {
+        return !cfg.aichRoot.isEmpty() && cfg.aichRoot == root && !m_aichPending
+               && (m_state == Ready || m_state == Busy || m_state == Queued) && m_openedAt.isValid() && m_openedAt.elapsed() >= cfg.aichAfterMs;
+    }
+    bool aichRootSaid(const QByteArray &root) const override { return !cfg.aichRoot.isEmpty() && cfg.aichRoot == root; }   // [aich-616] r2
+    bool askAichRecovery(qint64 part, const QByteArray &root) override
+    {
+        if (!canAskAichRecovery(root)) return false;
+        stats->aichAsked << part;
+        m_aichPending = true;
+        if (cfg.aichSilent) return true;
+        QTimer::singleShot(cfg.aichDelayMs, this, [this, part] {
+            m_aichPending = false;
+            emit hashSetReceived(aichRecoveryKind(), part, cfg.aichAnswer ? cfg.aichAnswer(part) : QList<QByteArray>());
+        });
+        return true;
     }
 
 private:
@@ -221,19 +264,28 @@ private:
         }
         while (budget > 0 && !m_jobs.isEmpty()) {
             Job &j = m_jobs.first();
-            const qint64 fileEnd = cfg.data.size();
+            const qint64 fileEnd = cfg.size();
             const qint64 jobEnd = qMin(j.off + j.len, fileEnd);
             const qint64 limitEnd = cfg.shortRequests ? qMin(jobEnd, j.off + qMax<qint64>(1, j.len / 2)) : jobEnd;
             if (cfg.stallAfterBytes && stats->served >= cfg.stallAt) return;
+            if (cfg.pauseAt >= 0 && !m_pauseDone && stats->served >= cfg.pauseAt) {   // [rev-aich-616] r2
+                if (!m_pauseClock.isValid()) m_pauseClock.start();
+                if (m_pauseClock.elapsed() < cfg.pauseMs) return;
+                m_pauseDone = true;
+            }
             if (j.pos >= limitEnd) {
                 const Job done = m_jobs.takeFirst();
                 emit requestFinished(done.off, done.len, true, QString());
                 continue;
             }
             const qint64 n = qMin<qint64>(qMin<qint64>(cfg.chunk, budget), limitEnd - j.pos);
-            QByteArray part = cfg.data.mid(int(j.pos), int(n));
-            for (const auto &c : std::as_const(cfg.corrupt))
+            QByteArray part = cfg.gen ? cfg.gen(j.pos, n) : cfg.data.mid(int(j.pos), int(n));
+            for (int ci = 0; ci < cfg.corrupt.size(); ++ci) {
+                const auto &c = cfg.corrupt.at(ci);
+                if (cfg.corruptOnce && m_corruptSpent.contains(ci)) continue;
                 for (qint64 k = qMax(c.first, j.pos); k < qMin(c.second, j.pos + n); ++k) part[int(k - j.pos)] = char(part.at(int(k - j.pos)) ^ 0x5a);
+                if (cfg.corruptOnce && j.pos + n >= c.second && j.pos < c.second) m_corruptSpent.insert(ci);   // [aich-616] its last byte went
+            }
             if (cfg.corruptAll && !part.isEmpty()) part[0] = char(part.at(0) ^ 0x33);
             if (cfg.misbehave && !j.misbehaved) {
                 j.misbehaved = true;
@@ -261,6 +313,11 @@ private:
         }
     }
     bool m_sentSet = false;
+    bool m_aichPending = false;   // [aich-616]
+    QElapsedTimer m_openedAt;     // [aich-616] r2
+    QSet<int> m_corruptSpent;     // [aich-616] corruptOnce: the ranges sent once
+    QElapsedTimer m_pauseClock;   // [rev-aich-616] r2
+    bool m_pauseDone = false;
     SearchSource m_desc;
     State m_state = Idle;
     QList<Job> m_jobs;

@@ -132,7 +132,11 @@ QColor stateColor(const Tracker &t)
 QString stateText(const Tracker &t)
 {
     switch (t.state) {
-    case Tracker::Waiting: return QObject::tr("Asking...");
+    case Tracker::Waiting:
+        if (t.message.isEmpty()) return QObject::tr("Asking...");
+        // [i2p-616] a tracker asked again after it failed: the Message column says what happened the last time
+        //: Edit Trackers, the State column: the tracker is asked again after it failed
+        return QObject::tr("Asking again...");
     case Tracker::Working: return QObject::tr("Working");
     case Tracker::Failed: return QObject::tr("Not working");
     case Tracker::Unknown: break;
@@ -339,7 +343,13 @@ void EditTrackersDialog::fill()
         put(m_model, i, 2, stateText(t), stateColor(t));
         put(m_model, i, 3, number(t.seeds), text, QString(), true);
         put(m_model, i, 4, number(t.peers), text, QString(), true);
-        put(m_model, i, 5, t.message.simplified(), text, t.message);
+        // [i2p-616] while it is asked again, the message is the last time's
+        put(m_model, i, 5,
+            t.state == Tracker::Waiting && !t.message.isEmpty()
+                //: Edit Trackers, the Message column while the tracker is asked again: %1 what the tracker or the system said the last time
+                ? QObject::tr("Last time: %1").arg(t.message.simplified())
+                : t.message.simplified(),
+            text, t.message);
     }
     updateButtons();
 }

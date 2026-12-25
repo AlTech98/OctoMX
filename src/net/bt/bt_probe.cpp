@@ -198,7 +198,9 @@ void BtPlugin::requestTorrentFiles(const TorrentFilesAsk &ask)
         return;
     }
     BtPlugin *side = this;
-    if (newTorrentsI2pOnly()) {   // in the session a new torrent would be in: nothing of it is asked openly
+    // in the session a new torrent would be in: nothing of it is asked openly. [i2p-616] Nor for a torrent whose record
+    // "only over I2P" is there but was not read at this start
+    if (newTorrentsI2pOnly() || hiddenRecordUnread(id)) {
         makeHiddenSide();
         side = m_hidden;
         if (!side) {

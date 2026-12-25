@@ -293,7 +293,7 @@ void UploadQueue::pump(const UpPtr &u)
         qint64 want = qMin<qint64>(64 * 1024, u->file.size - u->pos);
         const qint64 asked = want;
         if (lim && !exempt && u->throttled) return;   // [slots-615] only the one retry asks while the limit holds it back
-        if (lim && !exempt) want = lim->acquireFor(mx::RateLimiter::Up, mx::Net::Soulseek, want);
+        if (lim && !exempt) want = lim->acquireFlow(mx::RateLimiter::Up, mx::Net::Soulseek, u.get(), want);   // [limit-616] per upload
         if (want <= 0) return throttle(u);
         const QByteArray d = m_p->ctx().library ? m_p->ctx().library->read(u->file.hashes, u->pos, want) : QByteArray();
         if (d.isEmpty()) {

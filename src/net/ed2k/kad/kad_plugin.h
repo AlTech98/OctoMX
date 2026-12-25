@@ -71,6 +71,9 @@ public:
     // download a nodes.dat now (setting kad/nodesDatUrl, else the built-in list)
     void fetchNodesDat();
     int nodesDatFetches() const { return m_nodesFetches; }
+    // [kad-616] tests: the buddy link's times (the ping, the silence after which our side lets it go, the shortest gap
+    // between two answers to a served node's pings); production: 10 minutes, 30 minutes, 3 minutes
+    static void setBuddyTimesForTests(qint64 pingMs, qint64 silenceMs, qint64 pongGapMs);
 
     // KadHost
     qint64 kadNowMs() const override { return m_clock.elapsed(); }
@@ -121,6 +124,12 @@ private:
     qint64 m_buddyPingAtMs = 0;
     quint16 m_buddyUdpPort = 0;
     bool m_buddyConnecting = false;
+    // [kad-616] r6 counts the runs (start): a buddy connect or a UDP firewall check of an earlier run, still in its
+    // hello when Kad stopped, is not taken by this one
+    quint64 m_run = 0;
+    // [kad-616] r6 the library's copies (paths) of each shared file, by ed2k hash: the Connection Test counts copies, as
+    // the eD2k row, the status line and the local API do (Kad publishes each hash once)
+    QHash<QByteArray, int> m_copies;
     QPointer<PeerConnection> m_servedBuddyPc;     // we are the buddy of a firewalled node
     QByteArray m_expectBuddyHash;
     quint32 m_expectBuddyIp = 0;

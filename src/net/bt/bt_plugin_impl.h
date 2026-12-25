@@ -219,6 +219,8 @@ public:
     void wAnnounced(const QString &id, const AnnounceResult &r) override;   // [iss-51]
     void wAccount(qint64 wireDown, qint64 wireUp, qint64 payloadDown, qint64 payloadUp) override;
     void wWaiting(qint64 down, qint64 up) override;   // [bw-2]
+    void wFlows(int upPeers) override;                // [limit-616]
+    int m_upFlows = 0;                                // [limit-616] its peers that take data (last report)
     void wAccountDiscovery(qint64 down, qint64 up) override;   // [bw-2]
     void wDiag(const QHash<QString, TorrentDiag> &torrents, const PluginDiagnostics &session) override;
     void wProbeDone(const QString &id, const std::shared_ptr<const lt::torrent_info> &ti, const QString &failure) override;   // [parent-files]
@@ -286,6 +288,10 @@ private:
     int m_switchMinMs = 10 * 60000, m_switchMaxMs = 30 * 60000;   // [i2p-1] a torrent moved to or from "only" starts this much later
     int m_sessionEndMs = Worker::kSessionEndMs;   // [i2p-3]
     QSet<QString> m_also, m_moving;
+    // [i2p-616] the open side: torrents that left the hidden session in this run (removed, or moved here): their hidden
+    // record may still be on the disk a moment (its worker deletes it), they are no unread record
+    QSet<QString> m_hiddenLeft;
+    bool hiddenRecordUnread(const QString &id) const;
 
     PluginContext m_ctx;
     QString m_dataDir;

@@ -124,6 +124,15 @@ public:
     // the outcome of reading a unit again: ok = verified; else its bytes are no longer held (they are
     // fetched again) and it is not verified; nobody is blamed (no unitFailed)
     void recheckResult(qint64 s, qint64 e, bool ok);
+    // [aich-616] a unit that failed its check while its blocks are looked at (AICH recovery): frozen bytes are neither
+    // fetched (fetchTarget) nor written (deliver drops what comes for them), so what is on the disk stays as the check
+    // read it. thaw: the range is plain missing bytes again. reclaim: blocks of a frozen unit the trusted AICH root
+    // proved are held again as they are on the disk (written; synced at the next sync, then the record claims them);
+    // the unit is checked by its part hash once the rest comes, as any unit
+    void freeze(qint64 s, qint64 e);
+    void thaw(qint64 s, qint64 e);
+    void reclaim(const RangeSet &proven);
+    RangeSet frozen() const { return m_frozen; }
     // completion of a file repaired in place: close it where it is (pending writes first)
     void finishInPlace(std::function<void(bool, const QString &, const QString &)> done);
 
@@ -174,6 +183,7 @@ private:
     int m_syncsInFlight = 0, m_syncs = 0;
     QTimer m_syncTimer;
     QSet<qint64> m_verifying;                 // unit starts being checked
+    RangeSet m_frozen;                        // [aich-616] failed units whose blocks are being looked at
     Scheme m_scheme = NoUnits;
     qint64 m_unit = Ed2kPart;
     QList<QByteArray> m_hashes;

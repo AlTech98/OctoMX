@@ -9,6 +9,7 @@
 #include "mx/simple_settings.h"
 
 #include <QtCore/QElapsedTimer>
+#include <QtCore/QScopeGuard>
 #include <QtCore/QTemporaryDir>
 #include <QtNetwork/QHostAddress>
 
@@ -616,6 +617,38 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(l.limitBps(RateLimiter::Down), 11 * 1024, 62000);
         const qint64 late = QDateTime(now.date(), start).msecsTo(QDateTime::currentDateTime());
         QVERIFY2(late < 1500, qPrintable(QString::number(late)));   // within a second of the time
+    }
+
+
+    // [iss-73] a report of downloads "without a row" could not tell file data from the networks' own traffic: the log
+    // says, every 10 minutes and at the quit, what came in and went out since the start, the file data in it (what the
+    // status bar's "Downloaded" counts) and each network's share. No names, only numbers
+    void bandwidthTrafficLine()
+    {
+        QTemporaryDir dir;
+        Database db;
+        QVERIFY(db.open(dir.filePath(QStringLiteral("octomx.db"))));
+        CoreRateLimiter l(nullptr);
+        static QStringList lines;
+        lines.clear();
+        const QtMessageHandler old = qInstallMessageHandler([](QtMsgType, const QMessageLogContext &c, const QString &m) {
+            if (c.category && QByteArray(c.category) == "mx.core" && m.startsWith(QLatin1String("traffic since the start"))) lines << m;
+        });
+        auto restore = qScopeGuard([old] { qInstallMessageHandler(old); });
+        CoreBandwidth bw(&l, &db);
+        bw.start();
+        l.accountTraffic(RateLimiter::Down, Net::BitTorrent, 5000, 4000);
+        l.accountExempt(RateLimiter::Down, Net::Soulseek, 3000, 0);   // a server, searches: no file data
+        l.accountTraffic(RateLimiter::Up, Net::ED2K, 700, 600);
+        for (int i = 0; i < 599; ++i) bw.tickNow();
+        QCOMPARE(lines.size(), 0);
+        bw.tickNow();   // the 600th second: one line
+        QCOMPARE(lines.size(), 1);
+        QVERIFY2(lines.at(0).contains(QLatin1String("in 8000 bytes, file data 4000 (BitTorrent 4000)")), qPrintable(lines.at(0)));
+        QVERIFY2(lines.at(0).contains(QLatin1String("out 700 bytes, file data 600 (eD2k 600)")), qPrintable(lines.at(0)));
+        QVERIFY2(lines.at(0).contains(QLatin1String("all in: BitTorrent 5000, Soulseek 3000")), qPrintable(lines.at(0)));
+        bw.shutdown();   // and at the quit
+        QCOMPARE(lines.size(), 2);
     }
 
     void bandwidthService()

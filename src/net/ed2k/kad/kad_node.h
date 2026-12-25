@@ -38,6 +38,7 @@ struct KadConfig {
     bool buddies = true;
     bool publish = true;
     bool fastStart = true;           // self lookup 5 s after start (eMule: 3 min)
+    bool fastPublishPace = true;     // [kad-616] r5 source stores at 1 a second (40 at once) while many are due (tests: off)
     int maxPacketsPerSec = 80;       // outgoing Kad datagrams (token bucket, burst 2 s)
     int maxSearchResults = 2000;
     KadIndexLimits index;
@@ -77,6 +78,8 @@ struct KadCounters {
     quint64 storesDone = 0, storesUnanswered = 0, storeNodes = 0, keywordFilesDeferred = 0, publishRefused = 0;
     quint64 droppedFloodPublish = 0;   // [share-kad] of droppedFlood: PUBLISH_KEY_REQ / PUBLISH_SOURCE_REQ over the limit
     quint64 storeStartsHeld = 0;       // [share-kad] store lookup turns that waited: their first nodes were at their KADEMLIA2_REQ limit
+    quint64 fastPaceRuns = 0;          // [kad-616] r5 times the faster source pace began (publishTick)
+    quint64 storeRequestsHeld = 0;     // [kad-616] r5 KADEMLIA2_REQ of store lookups not sent: the node was at its limit
 };
 
 // [share-kad] where one shared file stands on Kad, as far as this node knows: the source entry (how to reach us, kept
@@ -225,16 +228,19 @@ public:
     QString lookupSummary() const;
     int sharedFileCount() const { return int(m_shared.size()); }
     bool publishWaitsForBuddy() const { return firewalled() && !hasBuddy() && !directCallbackPossible(); }
+    bool buddyWasLost() const { return m_buddyWasLost; }   // [kad-616] the last buddy went (none since; reset at stop)
     // [iss-11] L-c what is known: the firewall check has a verdict; a buddy search ended without a buddy
     bool firewallKnown() const;
     bool buddySearchFailed() const { return m_buddySearchFailed; }
     QList<mx::MemoryUse> memoryUse() const;   // [iss-11]
-    // [share-kad] per file: published where, or why not (kad_node.h KadPublishState)
-    KadPublishState publishState(const mx::SharedFile &f) const;
+    // [share-kad] per file: published where, or why not (kad_node.h KadPublishState). [kad-616] keywords false: the
+    // source entry only (no hash of each word: "Where Is This Shared?" counts a folder's files every 5 s while open)
+    KadPublishState publishState(const mx::SharedFile &f, bool keywords = true) const;
     bool savePublishState();                  // kadpublish.dat in the data dir (also every 10 min and at stop)
     int buddyOffersWaiting() const { return int(m_buddyOffers.size()); }
     KadId lastBuddySearchTarget() const { return m_lastBuddyTarget; }
     int runningStoreLookups(bool keywords) const;   // not counting those that stopped and only wait to be removed
+    bool fastPublishPace() const { return m_fastPace; }   // [kad-616] r5
 
     // ---- TCP-side events (via the host)
     // [kad-2] theirConnection: the ACK came on a connection the tester opened to us (only that one proves our port)
@@ -489,6 +495,7 @@ private:
     qint64 m_nextPubSave = 0;
     bool m_lastGateOpen = true;                     // [share-kad] for the "publishing held / resumed" lines
     bool m_sourceFirst = false;                     // [share-kad] publishTick: the kind of store lookup that did not start last
+    bool m_fastPace = false;                        // [kad-616] r5 publishTick: source stores at the faster pace
     qint64 m_nextSummary = 0;
     KadCounters m_summaryMark;                      // the counters at the last summary line
     // [share-kad] buddy search: the series since the last buddy (the first search at ~ID as eMule, then other

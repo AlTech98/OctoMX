@@ -4,8 +4,11 @@
 #include "ed2k_io.h"
 #include "ed2k_opcodes.h"
 #include "ed2k_server.h"
+#include "ed2k_trace.h"   // [aich-616] shortHash
+#include "ed2k_upload.h"   // [kad-616] r4 UploadManager::queuedOn
 #include "mx/log_text.h"
 #include "mx/ui_text.h"
+#include "mxhash/aich.h"   // [aich-616] kMaxRecoveryHashes
 
 #include <QtCore/QtEndian>
 #include <zlib.h>
@@ -16,6 +19,9 @@ static constexpr qint64 kDownloadTimeoutMs = 100000;   // eMule DOWNLOADTIMEOUT
 static constexpr qint64 kReadyIdleMs = 60000;          // give the slot back if the engine sends nothing
 static constexpr qint64 kCallbackTimeoutMs = 45000;
 static constexpr qint64 kPhaseTimeoutMs = 60000;
+static qint64 s_aichAnswerMs = Ed2kRangeSource::kAichAnswerMs;   // [aich-616] tests shorten it
+
+void Ed2kRangeSource::setAichAnswerMsForTests(qint64 ms) { s_aichAnswerMs = ms; }
 
 Ed2kRangeSource::Ed2kRangeSource(Ed2kCore *core, const QString &downloadId, const mx::FileHashes &h, qint64 size,
                                  const mx::SearchSource &src, const PeerDescriptor &peer, QObject *parent)
@@ -66,7 +72,13 @@ mx::TypedText Ed2kRangeSource::stateTyped() const
 {
     switch (m_phase) {
     case PIdle: return MX_TT("Idle");
-    case PConnecting: return MX_TT("Connecting...");
+    case PConnecting:
+        // [kad-616] r6 waiting for the client's one connection, which another source of ours holds (eMule: A4AF)
+        if (m_waitForConnection && !m_pc)
+            //: eD2k source state: this client is busy with another file of ours on its one connection; this file's
+            //: turn comes after that one (eMule calls it "Asked for another file")
+            return MX_TT("Asked for another file");
+        return MX_TT("Connecting...");
     case PWaitCallback: return MX_TT("Waiting for callback...");
     case PFileRequest: return MX_TT("Requesting file...");
     case PHashset: return MX_TT("Requesting hashset...");
@@ -149,9 +161,45 @@ void Ed2kRangeSource::connectNow(bool allowObf)
         return;
     }
     if (!m_core->acceptableSourceIp(m_peer.ip)) { fail(MX_TT("address not allowed")); return; }
+    // [kad-616] connected with it already (our Kad buddy, a client downloading from us): asked on that connection, as
+    // eMule does (UpDownClient tryToConnect uses the socket it has). A second one would replace the first on its side
+    // and end what ran there, the buddy link with it. Any connection, not only the buddy's: the rule is eMule's for
+    // every client, and a source on a connection it shares with an upload is what an incoming connection gives already.
+    PeerConnection *open = m_core->connectedPeer(m_peer.userHash, m_peer.ip, m_peer.port);
+    // [kad-616] r5 or one of ours that is still being made (another source started it a moment ago, an upload slot's
+    // call, a Kad check): that one, or a turn on it. Two sources that start together dialled both before
+    if (!open) open = m_core->connectingPeer(m_peer.userHash, m_peer.ip, m_peer.port);
+    if (open) {
+        // [kad-616] r4 another source of ours (another file of that client) asks on it: eMule asks a client for one file
+        // at a time on its one socket. That one gives the connection up while it only waits in the client's queue
+        // (yieldConnection); else this one waits its turn (tick asks again every 2 s, releaseConnection hands the
+        // connection over when that source is done, paused or removed). Never a connection of its own while that
+        // one is open: it would replace the other on the client's side
+        if (open->downloadSink() && open->handshakeDone())
+            if (auto *other = dynamic_cast<Ed2kRangeSource *>(open->downloadSink())) other->yieldConnection();
+        if (!open->downloadSink()) {
+            m_waitForConnection = false;
+            setPhase(PConnecting);
+            if (open->handshakeDone()) {
+                attach(open);   // the hello is done: the file request follows at once
+            } else {
+                m_pc = open;    // told at the end of its hello (PeerConnection::finishHandshake), as a connection of its own
+                open->setDownloadSink(this, this);
+                m_adoptedBeforeHello = true;   // r6 not ours to close (releaseConnection)
+            }
+            return;
+        }
+        if (!m_waitForConnection || m_phase != PConnecting) {
+            m_waitForConnection = true;
+            setPhase(PConnecting);
+        }
+        return;
+    }
+    m_waitForConnection = false;
     PeerConnection *pc = m_core->connectPeer(m_peer, allowObf);
     if (!pc) { fail(MX_TT("connection limit")); return; }
     m_pc = pc;
+    m_adoptedBeforeHello = false;
     pc->setDownloadSink(this, this);
     setPhase(PConnecting);
 }
@@ -170,9 +218,41 @@ bool Ed2kRangeSource::wantsConnection() const
            m_phase == PConnecting || m_phase == PIdle;
 }
 
+bool Ed2kRangeSource::waitsFor(const PeerConnection *pc) const
+{
+    return m_waitForConnection && m_phase == PConnecting && !m_pc && pc && matchesIncoming(pc->info(), pc->ip());
+}
+
+bool Ed2kRangeSource::waitsForClientOf(const PeerDescriptor &other) const
+{
+    if (!m_waitForConnection || m_phase != PConnecting || m_pc) return false;
+    if (m_peer.userHash.size() == 16 && other.userHash.size() == 16) return m_peer.userHash == other.userHash;
+    return m_peer.ip && m_peer.ip == other.ip && m_peer.port == other.port;
+}
+
+void Ed2kRangeSource::clientUnreachable(const QString &reason)
+{
+    m_waitForConnection = false;
+    ++m_failedConnects;
+    if (m_everQueued && m_failedConnects < 3) { scheduleReask(); setPhase(PQueuedOffline); return; }
+    fail(MX_TT("connect failed: %1").maybe(reason));
+}
+
+void Ed2kRangeSource::yieldConnection()
+{
+    // only while nothing runs on the connection for it: queued by the client, or the client has nothing it needs. It
+    // asks again at its re-ask time like a queued source whose connection closed (tick: connectNow)
+    if (!m_pc || m_reqActive || m_aichPending || (m_phase != PQueued && m_phase != PNoParts)) return;   // [aich-616] its answer comes here
+    m_pc->setDownloadSink(nullptr, nullptr);
+    m_pc = nullptr;
+    if (m_phase == PQueued) setPhase(PQueuedOffline);
+}
+
 void Ed2kRangeSource::attach(PeerConnection *pc)
 {
     if (m_pc && m_pc != pc && m_pc->isOpen()) return;
+    m_waitForConnection = false;   // [kad-616] r4
+    m_adoptedBeforeHello = false;  // r6 through its hello: the usual rules (releaseConnection)
     m_pc = pc;
     pc->setDownloadSink(this, this);
     if (m_phase == PIdle) m_tick.start();
@@ -196,7 +276,7 @@ void Ed2kRangeSource::peerReady(PeerConnection *pc)
     if (i.requiresCrypt) co |= 0x04;
     m_peer.cryptOptions = co;
     if (m_size > OLD_MAX_FILE_SIZE && !i.largeFiles) { fail(MX_TT("peer does not support large files")); return; }
-    pc->setIdleTimeoutMs(45000);
+    idleWithoutTransfer(pc);
     switch (m_phase) {
     case PQueued:
     case PQueuedOffline:
@@ -221,7 +301,9 @@ void Ed2kRangeSource::sendFileRequest()
     m_gotName = m_gotStatus = false;
     setPhase(PFileRequest);
     DownloadCtx *d = m_core->download(m_downloadId);
-    const bool wantAich = i.aichVersion > 0 && d && !d->aichKnown;
+    // [aich-616] every client that supports AICH is asked for its root, also when ours is trusted: only a client that
+    // said the trusted root is asked for recovery data (eMule DownloadClient.cpp:386-391 and :471-478 ask always)
+    const bool wantAich = i.aichVersion > 0 && d;
     const QString key = m_pc->peerKey();
     const bool wantSources = (i.sourceExchange2 || i.sourceExchange1Version > 1) &&
                              m_core->sourceExchangeAllowed(key, m_hashes.ed2k, m_complete);   // [share-ed2k] round 2 per client
@@ -429,7 +511,7 @@ void Ed2kRangeSource::peerPacket(PeerConnection *pc, const Packet &p)
             m_everQueued = true;
             scheduleReask();
             setPhase(PQueued);
-            pc->setIdleTimeoutMs(45000);
+            idleWithoutTransfer(pc);
             return;
         }
         case OP_SENDINGPART: {
@@ -475,9 +557,15 @@ void Ed2kRangeSource::peerPacket(PeerConnection *pc, const Packet &p)
     case OP_AICHFILEHASHANS: {
         const QByteArray h = r.hash16();
         const QByteArray aich = r.bytes(20);
-        if (r.ok() && h == m_hashes.ed2k) m_core->learnAich(h, aich, pc->ip());
+        if (r.ok() && h == m_hashes.ed2k) {
+            m_remoteAich = aich;   // [aich-616]
+            m_core->learnAich(h, aich, pc->ip());
+        }
         return;
     }
+    case OP_AICHANSWER:
+        handleAichAnswer(p);
+        return;
     case OP_MULTIPACKETANSWER: {
         const QByteArray h = r.hash16();
         if (!r.ok() || h != m_hashes.ed2k) return;
@@ -491,7 +579,10 @@ void Ed2kRangeSource::peerPacket(PeerConnection *pc, const Packet &p)
                 handleFileStatus(r);
             } else if (sub == OP_AICHFILEHASHANS) {
                 const QByteArray aich = r.bytes(20);
-                if (r.ok()) m_core->learnAich(h, aich, pc->ip());
+                if (r.ok()) {
+                    m_remoteAich = aich;   // [aich-616]
+                    m_core->learnAich(h, aich, pc->ip());
+                }
             } else break;
             if (!r.ok()) break;
         }
@@ -507,6 +598,8 @@ void Ed2kRangeSource::peerClosed(PeerConnection *pc, const QString &reason)
 {
     if (pc != m_pc) return;
     m_pc = nullptr;
+    m_adoptedBeforeHello = false;
+    if (m_aichPending) aichAskFailed(QStringLiteral("the connection closed"));   // [aich-616] eMule BaseClient.cpp:1232
     const bool handshook = pc->handshakeDone();
     if (m_reqActive) finishRequest(false, MX_TR("connection lost: %1").arg(maybeProgramText(reason)));
     switch (m_phase) {
@@ -516,11 +609,25 @@ void Ed2kRangeSource::peerClosed(PeerConnection *pc, const QString &reason)
             if (pc->triedObfuscation() && !m_triedPlain && !(m_peer.cryptOptions & 0x04) && !m_core->cryptRequired()) {
                 // obfuscated connect failed: eMule peers that cannot decrypt just drop us, retry plain once
                 m_triedPlain = true;
+                // [kad-616] meanwhile connected with it otherwise: that connection, or its turn on it (see connectNow)
+                if (m_core->connectedPeer(m_peer.userHash, m_peer.ip, m_peer.port)
+                    || m_core->connectingPeer(m_peer.userHash, m_peer.ip, m_peer.port)) {   // [kad-616] r5
+                    connectNow(false);
+                    return;
+                }
                 PeerConnection *np = m_core->connectPeer(m_peer, false);
                 if (np) { m_pc = np; np->setDownloadSink(this, this); setPhase(PConnecting); return; }
             }
-            if (m_everQueued && m_failedConnects < 3) { scheduleReask(); setPhase(PQueuedOffline); return; }
-            fail(MX_TT("connect failed: %1").maybe(reason));
+            // [kad-616] r6 the client could not be reached (refused, timed out, hung up before the hello): its other files'
+            // sources, waiting for this connection, end with it, as eMule's one client object for all its files does.
+            // Before, each dialled in turn when the one before had failed: 5 files from a stale address took about 4
+            // minutes. Not when this source was closed by us (paused, removed): releaseConnection, not here, and then one
+            // of them dials (tick). The plain retry above is made once, by this source, for the client
+            QList<QPointer<Ed2kRangeSource>> waiting;   // a failed source may be removed before the next is told
+            for (Ed2kRangeSource *w : m_core->sourcesWaitingForClientOf(this)) waiting << w;
+            if (m_everQueued && m_failedConnects < 3) { scheduleReask(); setPhase(PQueuedOffline); }
+            else fail(MX_TT("connect failed: %1").maybe(reason));
+            for (const QPointer<Ed2kRangeSource> &w : std::as_const(waiting)) if (w) w->clientUnreachable(reason);
             return;
         }
         Q_FALLTHROUGH();
@@ -684,7 +791,12 @@ void Ed2kRangeSource::flushEmits()
     QPointer<Ed2kRangeSource> self(this);
     for (Block &b : m_blocks) {
         if (!b.buf.isEmpty()) {
+#ifdef MX_TEST_HOOKS
+            QByteArray chunk = b.buf;
+            testCorruptOnce("MX_TEST_ED2K_CORRUPT_DOWN", b.start + b.emitted, chunk);   // [aich-616]
+#else
             const QByteArray chunk = b.buf;
+#endif
             const qint64 at = b.start + b.emitted;
             b.emitted += chunk.size();
             b.buf.clear();
@@ -728,10 +840,33 @@ void Ed2kRangeSource::cancelRequests()
 void Ed2kRangeSource::releaseConnection(const QString &why)
 {
     if (!m_pc) return;
+    if (m_aichPending) aichAskFailed(QStringLiteral("the source let its connection go"));   // [aich-616]
     PeerConnection *pc = m_pc;
     m_pc = nullptr;
     pc->setDownloadSink(nullptr, nullptr);
-    if (!pc->uploadRole) pc->close(why);
+    // [kad-616] r6 a connection somebody else started (our Kad buddy connect, a Kad firewall check, the call to a queued
+    // client whose slot came) and that this source took while it was still in its hello: left as it was found. Its
+    // starter still waits for its hello (each keeps its own handlers on it); one nobody wants after the hello ends by
+    // the idle timeout of a new connection (45 s, PeerConnection), or by its hello timeout before that. Before, it was
+    // closed here (no upload, no keep, no queued client yet before the hello): the buddy connect and the firewall check
+    // were lost, and the upload side forgot the queued client (UploadManager::peerClosed). A connection the source
+    // dialled itself is closed as before, and one through its hello follows the rules below
+    const bool adopted = m_adoptedBeforeHello;
+    m_adoptedBeforeHello = false;
+    if (adopted && !pc->handshakeDone()) return;
+    // [kad-616] r4 another source of ours waits for this connection (another file of that client): its turn now
+    if (pc->isOpen() && pc->handshakeDone())
+        if (Ed2kRangeSource *next = m_core->sourceWaitingFor(pc)) { next->attach(pc); return; }
+    // [kad-616] the Kad buddy link stays. r4: so does a connection a client waits on in our upload queue (the way to its
+    // slot; a LowID client has no other): it ends by the idle timeout like any connection without a transfer
+    if (!pc->uploadRole && !pc->keptOpen() && !m_core->uploads()->queuedOn(pc)) pc->close(why);
+}
+
+void Ed2kRangeSource::idleWithoutTransfer(PeerConnection *pc)
+{
+    // [kad-616] r4 45 s, not while an upload runs on the connection (it has 2 minutes): a source on a connection it
+    // shares with an upload must not shorten the upload's timeout
+    if (!pc->uploadRole) pc->setIdleTimeoutMs(45000);
 }
 
 void Ed2kRangeSource::setCloseReason(const QString &code, const QString &text)
@@ -817,6 +952,7 @@ void Ed2kRangeSource::fail(const mx::TypedText &whyTyped)
 void Ed2kRangeSource::tick()
 {
     const qint64 now = m_clock.elapsed();
+    if (m_aichPending && now - m_aichAskedMs > s_aichAnswerMs) aichAskFailed(QStringLiteral("no answer in time"));   // [aich-616]
     switch (m_phase) {
     case PWaitCallback:
         if (now - m_phaseSinceMs > kCallbackTimeoutMs) fail(MX_TT("no callback from LowID peer"));
@@ -828,6 +964,11 @@ void Ed2kRangeSource::tick()
             if (m_phase == PHashset) { sendStartUpload(); break; }   // continue without hashset
             fail(MX_TT("peer does not answer"));
         }
+        break;
+    case PConnecting:
+        // [kad-616] r4 waiting for the connection another source of ours holds (connectNow): asked again; it takes the
+        // connection when it is free, or connects as usual when no connection with that client is open any more
+        if (m_waitForConnection && !m_pc) connectNow(!m_triedPlain);
         break;
     case PQueued:
     case PQueuedOffline:
@@ -859,12 +1000,147 @@ void Ed2kRangeSource::tick()
             m_everQueued = true;
             scheduleReask();
             setPhase(PQueued);
-            if (m_pc) m_pc->setIdleTimeoutMs(45000);
+            if (m_pc) idleWithoutTransfer(m_pc);
         }
         break;
     default:
         break;
     }
+}
+
+// [aich-616] eMule PartFile.cpp:6113 (RequestAICHRecovery) asks only a client that supports AICH, said the trusted root
+// for the file (GetReqFileAICHHash) and has no AICH request pending. eMule connects to it if needed
+// (SafeConnectAndSendPacket); here only a client we are connected with now is asked
+bool Ed2kRangeSource::canAskAichRecovery(const QByteArray &root) const
+{
+    return m_pc && m_pc->isOpen() && m_pc->handshakeDone() && m_pc->info().aichVersion > 0 && root.size() == 20
+           && m_remoteAich == root && !m_aichPending && m_phase != PClosed && m_phase != PFailed && m_size > EMBLOCKSIZE;
+}
+
+// [aich-616] r2 the root it said for the file (OP_AICHFILEHASHANS), kept after a disconnect
+bool Ed2kRangeSource::aichRootSaid(const QByteArray &root) const
+{
+    return root.size() == 20 && m_remoteAich == root;
+}
+
+// [aich-616] OP_AICHREQUEST as eMule sends it (DownloadClient.cpp:2312 SendAICHRequest): <file hash 16><part u16><root 20>
+bool Ed2kRangeSource::askAichRecovery(qint64 part, const QByteArray &root)
+{
+    if (!canAskAichRecovery(root) || part < 0 || part > 0xFFFF || part * PARTSIZE >= m_size) return false;
+    Writer w;
+    w.hash16(m_hashes.ed2k).u16(quint16(part)).bytes(root);
+    m_pc->send(PROT_EMULE, OP_AICHREQUEST, w.data());
+    m_aichPending = true;
+    m_aichAsked = true;   // [aich-616] r3
+    m_aichPart = quint16(part);
+    m_aichRoot = root;
+    m_aichAskedMs = m_clock.elapsed();
+    if (!m_tick.isActive()) m_tick.start();
+    m_core->log(QStringLiteral("file %1: AICH recovery data of part %2 asked of %3")
+                    .arg(shortHash(m_hashes.ed2k), QString::number(part), userText(m_pc->describe())));
+    return true;
+}
+
+void Ed2kRangeSource::aichAskFailed(const QString &why)
+{
+    if (!m_aichPending) return;
+    m_aichPending = false;
+    m_core->log(QStringLiteral("file %1: no AICH recovery data of part %2: %3").arg(shortHash(m_hashes.ed2k), QString::number(m_aichPart), why));
+    const qint64 part = m_aichPart;
+    QMetaObject::invokeMethod(this, [this, part] { emit hashSetReceived(aichRecoveryKind(), part, {}); }, Qt::QueuedConnection);
+}
+
+// [aich-616] eMule DownloadClient.cpp:2331 ProcessAICHAnswer, SHAHashSet.cpp:669 ReadRecoveryData. "Not available" is the
+// file hash alone (16 bytes or less). Else <file hash 16><part u16><root 20>, then <count u16>(<ident u16><hash 20>)*,
+// and when that count is 0 <count u16>(<ident u32><hash 20>)*. The answer must name the file, the part and the root we
+// asked with; at most AichHasher::kMaxRecoveryHashes entries, and the bytes must be there before anything is kept.
+// The entries go to the engine unchecked otherwise: it checks them against the root it trusts. eMule drops the
+// connection on an answer it did not ask for; here it is ignored
+// [aich-616] r2 an OP_AICHANSWER we did not ask for (none pending, or it names another file: a late answer for another
+// download's source on the same connection must not fail our ask): ignored, logged once per source; at
+// kAichUnaskedClose on one connection the connection is closed, as eMule does at the first (DownloadClient.cpp:2335).
+// [aich-616] r3 not a connection kept open on purpose (a Kad buddy link) or one an upload or a transfer of ours runs on:
+// there the answers are only ignored. The count starts again when an ask of ours is answered
+void Ed2kRangeSource::aichUnasked(const QByteArray &fileHash)
+{
+    if (m_aichUnaskedOn != m_pc.data()) {
+        m_aichUnaskedOn = m_pc.data();
+        m_aichUnasked = 0;
+    }
+    ++m_aichUnasked;
+    if (!m_aichUnaskedLogged) {
+        m_aichUnaskedLogged = true;
+        m_core->log(QStringLiteral("file %1: an AICH answer nobody asked for ignored (for file %2; more are counted, not logged)")
+                        .arg(shortHash(m_hashes.ed2k), shortHash(fileHash)));
+    }
+    if (m_aichUnasked >= kAichUnaskedClose && m_pc && (m_pc->keptOpen() || m_pc->uploadRole || m_phase == PDownloading)) {
+        if (!m_aichInUseLogged) {
+            m_aichInUseLogged = true;
+            m_core->log(QStringLiteral("file %1: AICH answers nobody asked for are ignored, the connection is kept open or in use")
+                            .arg(shortHash(m_hashes.ed2k)));
+        }
+        return;
+    }
+    if (m_aichUnasked >= kAichUnaskedClose && m_pc) {
+        m_core->log(QStringLiteral("file %1: %2 AICH answers nobody asked for: the connection is closed")
+                        .arg(shortHash(m_hashes.ed2k), QString::number(m_aichUnasked)));
+        m_pc->close(QStringLiteral("AICH answers nobody asked for"));
+    }
+}
+
+void Ed2kRangeSource::handleAichAnswer(const Packet &p)
+{
+    Reader r(p.payload);
+    const QByteArray h = r.hash16();
+    if (!r.ok() || h != m_hashes.ed2k) {
+        aichUnasked(h);
+        return;
+    }
+    const quint16 part = p.payload.size() > 16 ? r.u16() : 0;
+    const QByteArray root = p.payload.size() > 16 ? r.bytes(20) : QByteArray();
+    if (!m_aichPending) {
+        // [aich-616] r3 our file, and the part and root we asked last (or "none" after an ask): a late answer to an ask that
+        // ran out of time, not an unasked one. Ignored (the engine has asked another meanwhile), not counted
+        if (m_aichAsked && (p.payload.size() <= 16 || (r.ok() && part == m_aichPart && root == m_aichRoot))) {
+            if (!m_aichLateLogged) {
+                m_aichLateLogged = true;
+                m_core->log(QStringLiteral("file %1: a late AICH answer for part %2 ignored").arg(shortHash(m_hashes.ed2k), QString::number(m_aichPart)));
+            }
+            return;
+        }
+        aichUnasked(h);
+        return;
+    }
+    m_aichUnasked = 0;   // [aich-616] r3 an ask of ours is answered
+    if (p.payload.size() <= 16) { aichAskFailed(QStringLiteral("it has none")); return; }
+    if (!r.ok() || part != m_aichPart || root != m_aichRoot) {
+        aichAskFailed(QStringLiteral("the answer is for another part or root"));
+        return;
+    }
+    const int maxN = mx::hash::AichHasher::kMaxRecoveryHashes;
+    QList<QByteArray> entries;
+    int n = r.u16();
+    int width = 2;
+    if (r.ok() && n == 0 && r.remaining() >= 2) {
+        n = r.u16();
+        width = 4;
+    }
+    if (!r.ok() || n == 0 || n > maxN || r.remaining() < qsizetype(n) * (width + 20)) {
+        aichAskFailed(QStringLiteral("the answer is malformed (%1 entries, %2 bytes)").arg(n).arg(p.payload.size()));
+        return;
+    }
+    entries.reserve(n);
+    for (int k = 0; k < n; ++k) {
+        const quint32 ident = width == 2 ? r.u16() : r.u32();
+        QByteArray e(4, '\0');
+        qToBigEndian<quint32>(ident, e.data());
+        e += r.bytes(20);
+        entries << e;
+    }
+    if (!r.ok()) { aichAskFailed(QStringLiteral("the answer is malformed")); return; }
+    m_aichPending = false;
+    m_core->log(QStringLiteral("file %1: AICH recovery data of part %2 came (%3 hashes)").arg(shortHash(m_hashes.ed2k), QString::number(part), QString::number(n)));
+    QMetaObject::invokeMethod(this, [this, part, entries] { emit hashSetReceived(aichRecoveryKind(), part, entries); }, Qt::QueuedConnection);
 }
 
 } // namespace mx::ed2k

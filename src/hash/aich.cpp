@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "mxhash/aich.h"
 
+#include <QtCore/QHash>
+#include <QtCore/QSet>
+
 namespace mx::hash {
 
 void AichHasher::reset()
@@ -209,6 +212,79 @@ QList<AichHasher::RecoveryHash> AichHasher::partRecoveryData(qint64 fileSize, qi
     if (!b.ok) return {};
     if (rootOut) *rootOut = root;
     return out;
+}
+
+namespace {
+// [aich-616] the tree of a recovery answer: the asked part from its block hashes, every other subtree on the way to the
+// root from the one hash the answer gives for it. Each identifier is looked up once; an absent one fails the check
+struct RecoveryChecker {
+    qint64 partStart;
+    qint64 partSize;
+    const QHash<quint32, QByteArray> &byIdent;
+    QSet<quint32> used;
+    QList<QByteArray> blocks;
+    bool ok = true;
+
+    QByteArray take(quint32 ident)
+    {
+        const auto it = byIdent.constFind(ident);
+        if (it == byIdent.cend() || used.contains(ident)) { ok = false; return QByteArray(20, '\0'); }
+        used.insert(ident);
+        return *it;
+    }
+    static QByteArray pair(const QByteArray &l, const QByteArray &r)
+    {
+        QCryptographicHash sha(QCryptographicHash::Sha1);
+        sha.addData(l);
+        sha.addData(r);
+        return sha.result();
+    }
+    QByteArray part(qint64 size, bool isLeft, quint32 ident)
+    {
+        if (size <= AichHasher::BlockSize) {
+            const QByteArray h = take(ident);
+            blocks.append(h);
+            return h;
+        }
+        if (ident > 0x7FFFFFFFu) { ok = false; return QByteArray(20, '\0'); }
+        const qint64 left = RecoveryBuilder::leftOf(size, isLeft);
+        const QByteArray l = part(left, true, (ident << 1) | 1);
+        return pair(l, part(size - left, false, ident << 1));
+    }
+    QByteArray walk(qint64 offset, qint64 size, bool isLeft, quint32 ident)
+    {
+        if (offset == partStart && size == partSize) return part(size, isLeft, ident);
+        if (size <= RecoveryBuilder::baseOf(size) || ident > 0x7FFFFFFFu) { ok = false; return QByteArray(20, '\0'); }
+        const qint64 left = RecoveryBuilder::leftOf(size, isLeft);
+        if (partStart < offset + left) {
+            const QByteArray l = walk(offset, left, true, (ident << 1) | 1);
+            return pair(l, take(ident << 1));
+        }
+        const QByteArray l = take((ident << 1) | 1);
+        return pair(l, walk(offset + left, size - left, false, ident << 1));
+    }
+};
+} // namespace
+
+bool AichHasher::blocksFromRecoveryData(qint64 fileSize, qint64 part, const QList<RecoveryHash> &data, const QByteArray &root,
+                                        QList<QByteArray> *blocksOut)
+{
+    if (blocksOut) blocksOut->clear();
+    const qint64 partCount = (fileSize + PartSize - 1) / PartSize;
+    if (fileSize <= BlockSize || part < 0 || part >= partCount || fileSize - part * PartSize <= BlockSize) return false;
+    if (root.size() != 20 || data.isEmpty() || data.size() > kMaxRecoveryHashes) return false;
+    QHash<quint32, QByteArray> byIdent;
+    for (const RecoveryHash &h : data) {
+        // the root itself is never taken from a remote (eMule: "never allow masterhash to be overwritten")
+        if (h.ident <= 1 || h.hash.size() != 20 || byIdent.contains(h.ident)) return false;
+        byIdent.insert(h.ident, h.hash);
+    }
+    RecoveryChecker c{part * PartSize, qMin(PartSize, fileSize - part * PartSize), byIdent, {}, {}};
+    const QByteArray got = c.walk(0, fileSize, true, 1);
+    if (!c.ok || c.used.size() != byIdent.size() || got != root) return false;
+    if (c.blocks.size() != (c.partSize + BlockSize - 1) / BlockSize) return false;
+    if (blocksOut) *blocksOut = c.blocks;
+    return true;
 }
 
 } // namespace mx::hash

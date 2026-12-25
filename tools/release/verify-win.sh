@@ -61,6 +61,9 @@ info "plugins: $(cd "$P" && find . -mindepth 2 -iname '*.dll' | sed 's|^\./||' |
 # ---- 2. no test hooks -----------------------------------------------------------------------------
 if grep -qa 'TEST HOOK: corrupting served bytes' "$EXE"; then bad "octomx.exe contains the overlay/testCorruptUploads hook"
 else ok "octomx.exe has no fault-injection hook (MX_TEST_HOOKS=OFF)"; fi
+# [aich-616] r2 the eD2k corrupt-once hooks of the aMule interop runs (src/net/ed2k/ed2k_util.h)
+if grep -qaE 'MX_TEST_ED2K_CORRUPT|TEST HOOK: %s flipped' "$EXE"; then bad "octomx.exe contains the eD2k corrupt-once hook"
+else ok "octomx.exe has no eD2k corrupt-once hook"; fi
 
 # ---- 3./4. wine ---------------------------------------------------------------------------------
 STARTED_X=0

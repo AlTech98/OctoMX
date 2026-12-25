@@ -146,7 +146,7 @@ public:
     I2pMode i2pMode() const;
     bool hidden() const;              // a torrent "only over I2P"
     bool canSetI2pMode() const;       // a torrent, also one that finished in an earlier session
-    bool onlyAllowed() const;         // it may become "only" (it never ran openly)
+    bool onlyAllowed() const;         // it never ran openly ([i2p-616] else "only" asks first: TransferInfo::i2pOnlyClosed)
     bool setI2pMode(I2pMode mode);    // false: not a torrent
     // a new download, before it is stored: the mode asked for, and whether it is a torrent (only a torrent is hidden)
     void initI2pMode(I2pMode mode, bool torrent);
@@ -448,6 +448,7 @@ public:
     // (the last write of a torrent's file precedes its completion: measured in tst_engine_bt; the slack covers FAT's 2 s
     // steps and the clock of a network drive)
     static constexpr int kCompletedSlackSec = 60;
+    static constexpr int kFailsNoVerdict = 3;   // [aich-616] r4 failures of a unit without a strike, at most
 
     // ---- reporting
     TransferInfo info() const;
@@ -573,7 +574,7 @@ private:
     QString m_cutWaitTo;   // [net-611] where the move that waits went (kept as "movingTo" for the next start)
     bool m_testMoveReported = false;   // [net-611] the seam MX_ENGINE_TEST_CUT_TAKE_AFTER_REPORT
     std::shared_ptr<std::atomic_bool> m_cutProofStop = std::make_shared<std::atomic_bool>(false);
-    void unshareHidden();             // [i2p-1]
+    QStringList unshareHidden();      // [i2p-1] ([i2p-616] the exclusions it made)
     // [str-1]
     RangeSet streamTarget(const RangeSet &target) const;
     DownloadsDao *recordDao() const;      // the database, or none for a stream (never stored)
@@ -627,6 +628,7 @@ private:
     void onSourceData(SourceSlot *s, qint64 off, const QByteArray &bytes);
     void onSourceFinished(SourceSlot *s, qint64 off, qint64 len, bool ok, const QString &err);
     void strike(SourceSlot *s, const TypedText &why);
+    bool blackBoxRecords(qint64 s, qint64 e, const QList<SourceSlot *> &contributors) const;
     void ban(SourceSlot *s, const TypedText &why);
     void cancelSlotRequests(SourceSlot *s, const QString &why);
     void mapSourcesToFiles();
@@ -652,6 +654,23 @@ private:
     bool adoptEd2kSet(const QList<QByteArray> &data, const QString &providerKey, bool trusted);
     void dropProvisionalSet(const QString &why);
     void banKey(const QString &key, const QString &why);
+    // [aich-616] AICH recovery of failed eD2k parts (download.cpp, startAichRecovery)
+    bool aichRecoverable(qint64 s, qint64 e) const;
+    void startAichRecovery(qint64 s, qint64 e);
+    void askAichRecovery(qint64 s);
+    void onAichRecoveryData(SourceSlot *src, qint64 part, const QList<QByteArray> &entries);
+    void checkAichBlocks(qint64 s);
+    void finishAichCheck(qint64 s, qint64 e, const RangeSet &good, const QList<Range> &badList, int blocks);
+    void endAichRecovery(qint64 s, const QString &why);
+    void aichTick(qint64 now);
+    void resumeAichRecoveries();
+    void refineBlackBox(qint64 s, qint64 e);
+    void syncAichRoot();                       // [aich-616] r2
+    void switchAichOff(const QString &why);
+    // [aich-616] r3 a unit that failed again after kept blocks: what the senders of the two attempts tell
+    enum class AichAfterKept { Off, Again, OneSender };
+    AichAfterKept judgeAichRefetch(qint64 s, qint64 e, const RangeSet &kept, const QHash<QString, RangeSet> &wrote, QString *sender) const;
+    void forgetAichUnit(qint64 s);   // [aich-616] the black box of a part judged block by block
     void recordBlackBox(qint64 s, qint64 e, const QList<SourceSlot *> &contributors);
     void checkBlackBox(qint64 s, const QSet<QString> &struck);
     // discovery
@@ -748,8 +767,36 @@ private:
     QSet<QString> m_badSetFrom;                // [up-1] source keys whose hash sets proved wrong (persisted with the slots' strikes)
     void rejectHashSetOf(const QString &key, const QString &why);
     QString m_ed2kSetProvider;                 // source key that sent m_ed2kParts ("" = plugin-level / restored)
-    struct BlackBoxEntry { QString key; QList<Range> ranges; QList<QByteArray> sha1; };
+    struct BlackBoxEntry { QString key; QList<Range> ranges; QList<QByteArray> sha1; bool perBlock = false; };   // [aich-616] perBlock
     QHash<qint64, QList<BlackBoxEntry>> m_blackBox;   // failed unit start → what each contributor had sent
+    // [aich-616] AICH recovery: per failed part (unit start) while it runs, its unit frozen in the store
+    struct AichRecovery {
+        PartStore *store = nullptr;   // the store the unit is frozen in
+        QByteArray root;              // the trusted root it runs under
+        QString askedKey;             // the source asked now ("" none)
+        qint64 askedAtMs = 0;
+        qint64 waitSinceMs = 0;       // since then no source could be asked (0: not waiting)
+        QSet<QString> asked;          // sources asked for this part
+        bool hashing = false;         // its blocks are being read
+        bool resumed = false;         // [aich-616] r2 restored after a restart (no source has said anything yet)
+    };
+    QHash<qint64, AichRecovery> m_aichRec;
+    QHash<qint64, QList<QByteArray>> m_aichProven;   // unit start → its block hashes the trusted root proved
+    QByteArray m_aichProvenRoot;                     // the root they were proven under
+    QHash<qint64, RangeSet> m_aichReclaimed;         // [aich-616] r2 units holding bytes kept on the root's word (r3: those bytes)
+    QList<QPair<qint64, RangeSet>> m_aichKeptRestore; // [aich-616] r3 restored marks, kept once the store shows it holds them
+    QHash<qint64, QHash<QString, RangeSet>> m_aichWrote;   // [aich-616] r3 unit → who wrote the bytes its last recovery looked at
+    QHash<qint64, QList<Range>> m_aichBadBlocks;     // [aich-616] r3 unit → the blocks its last recovery found bad
+    QHash<qint64, QSet<QString>> m_aichAvoid;        // [aich-616] r3 unit → sources it is fetched from only when no other can
+    QHash<qint64, int> m_aichAgain;                  // [aich-616] r3 unit → recoveries again without a verdict (at most one)
+    QSet<QString> m_aichSaidBy;                      // [aich-616] r2 sources that said the trusted root (this session)
+    QByteArray m_aichStateRoot;                      // [aich-616] r2 the root m_aichBadFrom, m_aichOff and m_aichSaidBy hold for
+    QSet<QString> m_aichBadFrom;                     // sources whose recovery data the root did not prove (persisted)
+    QList<qint64> m_aichResume;                      // restored: parts that waited for recovery data at the last stop
+    bool m_aichOff = false;                          // the root and the part hashes disagreed: no recovery any more
+    int m_aichRecoveries = 0;                        // this session (debugInfo)
+    qint64 m_aichKeptBytes = 0, m_aichRefetchBytes = 0;
+    QHash<QString, qint64> m_aichCorruptBytes;   // [aich-616] per source: bad bytes proven block by block (eMule's count)
     QString m_movingTo;                        // [engine-3] torrent move_storage in progress
     QString m_cutMoveTo;                       // [del-611] one that a stop cut (startTorrent() takes up how it ended)
     QString m_moveError;                       // last failed move (debugInfo / status)
@@ -921,6 +968,7 @@ private:
     // backend (TorrentSnapshot::dropSerial) is handled once
     qint64 m_dropRunAt = 0, m_dropRunLast = 0;
     qint64 m_dropSerialSeen = 0;
+    void dropAsked(TorrentBackend *be, const QList<int> &files);   // [drop-616] the ask, noted before it goes
     QList<int> runningDropFiles(const TorrentSnapshot &sn);
     QStringList m_disposing;           // given to the disposer: busy for the library until it is done
     mutable QStringList m_incomplete;
@@ -970,7 +1018,9 @@ private:
     // second failure names the culprit; innocent contributors get their strike back on success
     QSet<qint64> m_isolated;                   // unit starts
     QHash<qint64, SourceSlot *> m_unitOwner;   // isolated unit → the source allowed to fill it
-    QHash<qint64, QSet<QString>> m_failedBy;   // unit start → keys struck for it
+    QHash<qint64, QSet<QString>> m_failedBy;   // unit start → keys that wrote a failed copy of it (who re-fetches it)
+    QHash<qint64, QSet<QString>> m_struck;     // [aich-616] r4 unit start → keys struck for it (forgiven if innocent)
+    QHash<qint64, int> m_failsNoVerdict;       // [aich-616] r4 unit start → failures since it last verified
     QHash<QString, int> m_srcPriority;         // [glue-2] persisted per source key
     QSet<QString> m_userRemoved;               // [glue-2] persisted: cancelSource()
     // [engine-4]

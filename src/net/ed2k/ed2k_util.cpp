@@ -5,6 +5,8 @@
 #include "mx/ui_text.h"
 
 #include <QtCore/QCryptographicHash>
+#include <QtCore/QMutex>
+#include <QtCore/QSet>
 #include <QtCore/QRandomGenerator>
 #include <QtCore/QUrl>
 #include <QtCore/QUrlQuery>
@@ -168,5 +170,24 @@ QString formatBytes(qint64 b)
     if (b < 1024LL * 1024 * 1024) return MX_TR("%1 MiB").arg(b / 1048576.0, 0, 'f', 1);
     return MX_TR("%1 GiB").arg(b / 1073741824.0, 0, 'f', 2);
 }
+
+#ifdef MX_TEST_HOOKS
+bool testCorruptOnce(const char *name, qint64 at, QByteArray &bytes)
+{
+    static QBasicMutex mutex;
+    static QSet<QByteArray> spent;
+    const QList<QByteArray> r = qgetenv(name).split('-');
+    if (r.size() != 2) return false;
+    const qint64 s = r[0].toLongLong(), e = r[1].toLongLong();
+    const qint64 a = qMax(s, at), z = qMin(e, at + qint64(bytes.size()));
+    if (s < 0 || e <= s || z <= a) return false;
+    QMutexLocker l(&mutex);
+    if (spent.contains(name)) return false;
+    spent.insert(name);
+    for (qint64 i = a; i < z; ++i) bytes[qsizetype(i - at)] = char(bytes.at(qsizetype(i - at)) ^ 0x5a);
+    qWarning("TEST HOOK: %s flipped %lld bytes at %lld", name, z - a, a);
+    return true;
+}
+#endif
 
 } // namespace mx::ed2k

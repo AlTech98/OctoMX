@@ -50,7 +50,7 @@ responsibility; the authors are not responsible for the content exchanged with i
 start the program asks you to accept these terms before it connects to any network. See
 [Legal](#legal).
 
-Version 6.15 for Windows 10/11 (64-bit), Linux (x86_64) and macOS 14.4 or newer. Website:
+Version 6.16 for Windows 10/11 (64-bit), Linux (x86_64) and macOS 14.4 or newer. Website:
 https://octomx.com (downloads, also as torrent, magnet and eD2k links). Project page:
 https://github.com/robtacconelli/OctoMX
 
@@ -215,9 +215,9 @@ built-in demo data:
 
 | | |
 |---|---|
-| **Windows** | Unzip `OctoMX-6.15-win64.zip` anywhere and double-click `octomx.exe`. Nothing is installed. Windows Firewall may ask whether OctoMX may accept connections. |
-| **Linux** | `tar xf OctoMX-6.15-linux-x86_64.tar.xz` and run `OctoMX-6.15-linux-x86_64/octomx`. Qt does not need to be installed. Run `./install-desktop-entry.sh` once for a menu entry and icon. |
-| **macOS** | Unzip `OctoMX-6.15-macos-universal.zip` (one app for Apple Silicon and Intel Macs, macOS 14.4 or newer) and drag `OctoMX.app` into Applications. The first time, right-click `OctoMX.app` and choose **Open**, then **Open** again (on macOS 15: System Settings > Privacy & Security > **Open Anyway**): the app has no Apple Developer ID signature. `README-mac.txt` in the archive has the details. |
+| **Windows** | Unzip `OctoMX-6.16-win64.zip` anywhere and double-click `octomx.exe`. Nothing is installed. Windows Firewall may ask whether OctoMX may accept connections. |
+| **Linux** | `tar xf OctoMX-6.16-linux-x86_64.tar.xz` and run `OctoMX-6.16-linux-x86_64/octomx`. Qt does not need to be installed. Run `./install-desktop-entry.sh` once for a menu entry and icon. |
+| **macOS** | Unzip `OctoMX-6.16-macos-universal.zip` (one app for Apple Silicon and Intel Macs, macOS 14.4 or newer) and drag `OctoMX.app` into Applications. The first time, right-click `OctoMX.app` and choose **Open**, then **Open** again (on macOS 15: System Settings > Privacy & Security > **Open Anyway**): the app has no Apple Developer ID signature. `README-mac.txt` in the archive has the details. |
 
 `SHA256SUMS` next to the archives has their checksums.
 
@@ -234,7 +234,7 @@ libraries are too old, and changes nothing.
 1. Download the `.deb` of the release and, in its folder:
 
    ```sh
-   sudo apt install ./octomx_6.15_amd64.deb
+   sudo apt install ./octomx_6.16_amd64.deb
    ```
 
    The package also adds the OctoMX APT repository (`/etc/apt/sources.list.d/octomx.sources`,
@@ -733,10 +733,11 @@ Plainly, from the status reports of the people who built it:
 * **Serving files to real remote peers:** development happened behind NAT, so uploads on eD2k,
   Kad and Gnutella were tested between our own programs and against test servers; no upload to a
   real remote eD2k client and no remote Gnutella download from us were observed.
-* **eD2k / Kad:** no secure identification / credits, AICH recovery only for others (eMule
-  clients get the recovery data of a part of a file OctoMX shares; a bad part of an OctoMX
-  download still costs one 9.28 MB re-download), no server UDP obfuscation, no Kad notes; partial
-  files are not published to Kad.
+* **eD2k / Kad:** no secure identification / credits, no server UDP obfuscation, no Kad notes;
+  partial files are not published to Kad. AICH recovery works both ways: eMule clients get the
+  recovery data of a part of a file OctoMX shares, and a bad part of an OctoMX download with a
+  trusted AICH root costs only its bad 180 KB blocks (without a trusted root, or when no eD2k
+  source gives recovery data the root proves, the whole 9.28 MB part again, as before).
 * **Gnutella:** no out-of-band results / GUESS, no IPv6, no Mojito DHT.
 * **Soulseek:** no chat rooms, no wish list of your own, no children in the distributed search (OctoMX
   is a leaf there); only tested between our own programs and a server of our own.

@@ -68,6 +68,10 @@ public:
     static constexpr qint64 kAichKeepMs = 10LL * 60 * 1000, kAichRefusalKeepMs = 60LL * 1000;
     // [aich-615] r2 tests: other numbers for kAichPerIp and kAichPerMinute (one address on loopback asks for many parts)
     static void setAichLimitsForTests(int perIp, int perMinute);
+    static void setMaxQueueForTests(int n);   // [kad-616] the queue's length (1000)
+    // [kad-616] r4 a client waits in our upload queue with this connection as its way to a slot (a LowID one has no
+    // other: a source that ends must not close it under the client)
+    bool queuedOn(const PeerConnection *pc) const;
     int plainBlocks() const { return m_plainBlocks; }
 
 private:
@@ -97,6 +101,7 @@ private:
         QList<Block> sentBlocks;      // recently sent (dedupe of re-requested blocks)
         QList<Block> askedRanges;     // [share-ed2k] r2 the last ranges asked, as asked (log of a slot that stops asking)
         qint64 holdUntilMs = 0;       // [share-ed2k] r2 its slot asked for nothing: no slot offered before this
+        bool askAgain = false;        // [kad-616] its slot on the kept buddy link asked for nothing: none until it asks
         qint64 queuedBytes = 0;       // payload handed to the socket this session
         bool sessionOver = false;
         qint64 sessionBytes = 0;
@@ -114,7 +119,12 @@ private:
         bool forced = false;          // [glue-3] "Start Transfer": slot regardless of the slot count
         int reportedRank = -1;        // [glue-3] last rank reported to the core
         mx::TypedText endText;              // [net-3] why the session ended (the row's last word), empty = finished
+        qint64 logBytes = 0;                // [limit-616] sessionBytes and the waits of its connection at the last log line
+        qint64 logLimitMs = 0, logSocketMs = 0, logDataMs = 0;
+        qint64 readMs = 0, readSinceMs = 0, logReadMs = 0;   // [limit-616] r2 time with a read of ours on its way
+        int requests = 0, logRequests = 0;                  // [limit-616] r2 block requests received
     };
+    void logUploads();                      // [limit-616] the upload log line, every 10 s under a shared limit
     struct ReadJob { QString key; int counter = 0; Block block; };
     void startRead(Client &c, const Block &b);
     void onReadDone(const ReadJob &job, const QList<QPair<QByteArray, qint64>> &packets, bool ok, bool packed);
@@ -151,6 +161,7 @@ private:
     void process();
     bool slotFree();          // [net-3] the shared pool, or eD2k's own slot count
     void reportWaiting();     // [net-3] how many queued clients could start now (the pool's fairness)
+    int startableWaiting() const;   // [limit-616] r2b queued clients that could start now (connected, or HighID)
     void startSession(Client &c);
     void countSentOn(Client &c);   // [up-1] the session's byte counter follows its connection
     void endSession(Client &c, const QString &why, bool requeue);
@@ -171,9 +182,13 @@ private:
     QHash<QString, Client> m_clients;    // uploading + waiting, by key
     QList<QString> m_waiting;            // FIFO order of waiting keys
     QTimer m_tick;
+    int m_logTicks = 0;   // [limit-616]
     QElapsedTimer m_clock;
     qint64 m_totalUploaded = 0;
     int m_counter = 0;
+    QList<qint64> m_slotsFigures;   // [limit-616] the figures of the slots line of the log as last written, and when
+    QString m_slotsPool;
+    qint64 m_slotsLineMs = 0;
     int m_packedBlocks = 0, m_plainBlocks = 0;
     int m_udpReasks = 0;
     QThreadPool m_pool;               // disk reads + compression of upload blocks

@@ -7,9 +7,10 @@ its growing delay (update_i2p_bridge set it back to 1 s at every try, so a bridg
 one a second); after a session opened, the i2p trackers are told the new destination (all trackers of an i2p torrent,
 the .i2p ones of a torrent also on the clear net), at once after the first open and the first reopen, then at most
 every five minutes; an i2p_stream whose SAM host cannot be resolved is closed before its handler runs (which may
-destroy it). OCTOMX_LT_PATCH_LEVEL and lt::octomx_lt_patch_level() (version.hpp) say 1 and the function behind them
-carries the level in its name: OctoMX asks for its level, so it does not compile or link against a library without
-this patch or with another level of it.
+destroy it). OCTOMX_LT_PATCH_LEVEL and lt::octomx_lt_patch_level() (version.hpp) say the level of the whole set of
+patches in tools/patches, and the function behind them carries the level in its name: OctoMX asks for its level, so it
+does not compile or link against a library without these patches or with another level of them. Level 1 (6.15) was this
+patch alone; [i2p-616] level 2 (6.16) adds -i2p-duplicates, -i2p-interfaces and -i2p-pex (each says why).
 Applied by tools/build-third-party.sh and tools/mac/deps.sh to the unpacked source (patch -p1).
 
 --- a/include/libtorrent/aux_/session_impl.hpp
@@ -73,9 +74,9 @@ Applied by tools/build-third-party.sh and tools/mac/deps.sh to the unpacked sour
 +	// number and calls the function at start, so a build against a library
 +	// without the changes, or with those of another level, does not compile
 +	// or does not link (the level is part of the function's name)
-+#define OCTOMX_LT_PATCH_LEVEL 1
-+	TORRENT_EXPORT int octomx_lt_patch_level_1();
-+	inline int octomx_lt_patch_level() { return octomx_lt_patch_level_1(); }
++#define OCTOMX_LT_PATCH_LEVEL 2
++	TORRENT_EXPORT int octomx_lt_patch_level_2();
++	inline int octomx_lt_patch_level() { return octomx_lt_patch_level_2(); }
 +
  }
  
@@ -237,12 +238,14 @@ Applied by tools/build-third-party.sh and tools/mac/deps.sh to the unpacked sour
  		int const tick_interval_ms = aux::numeric_cast<int>(total_milliseconds(now - m_last_second_tick));
 --- a/src/version.cpp
 +++ b/src/version.cpp
-@@ -16,4 +16,10 @@
+@@ -16,4 +16,12 @@
  	return version_str;
  }
  
-+// OctoMX [i2p-615]: 1, the i2p acceptor and announce changes
-+int octomx_lt_patch_level_1()
++// OctoMX [i2p-615]: 1, the i2p acceptor and announce changes. [i2p-616]: 2, two
++// i2p connections to one peer, incoming i2p peers with outgoing_interfaces, and
++// the peers taken from one i2p_pex message
++int octomx_lt_patch_level_2()
 +{
 +	return OCTOMX_LT_PATCH_LEVEL;
 +}

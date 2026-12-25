@@ -16,6 +16,7 @@
 #include "mx/log_text.h"
 #include "mx/file_names.h"   // [iss-12]
 #include "mx/ui_text.h"
+#include "mxhash/aich.h"   // [aich-616]
 #include "mxhash/ed2k.h"
 #include "mxhash/encoding.h"
 #include "mxhash/links.h"
@@ -39,6 +40,7 @@
 #include "mx/background.h"
 #include <QtCore/QTimer>
 #include <QtCore/QUrl>
+#include <QtCore/QtEndian>   // [aich-616]
 
 #include <algorithm>
 #include <limits>
@@ -239,6 +241,24 @@ void Download::restoreState(const QByteArray &blob)
     for (auto it = strikes.constBegin(); it != strikes.constEnd(); ++it) m_strikes.insert(it.key(), it.value().toInt());
     for (const QVariant &v : m.value(QStringLiteral("banned")).toList()) m_banned.insert(v.toString());
     for (const QVariant &v : m.value(QStringLiteral("badSets")).toList()) m_badSetFrom.insert(v.toString());   // [up-1]
+    // [aich-616] parts that waited for AICH recovery data, and the sources whose data the root did not prove
+    for (const QVariant &v : m.value(QStringLiteral("aichWait")).toList()) {
+        const qint64 s = v.toLongLong();
+        if (s >= 0 && s % PartStore::Ed2kPart == 0 && (m_rec.size <= 0 || s < m_rec.size) && m_aichResume.size() < 4096) m_aichResume << s;
+    }
+    for (const QVariant &v : m.value(QStringLiteral("aichBad")).toList()) m_aichBadFrom.insert(v.toString());
+    m_aichOff = m.value(QStringLiteral("aichOff")).toBool();   // [aich-616] r2 both hold for the root stored with them
+    // units holding bytes kept on the root's word, with those bytes: [aich-616] r3 taken only once the store shows it holds
+    // them (resumeAichRecoveries), a state saved before the kept bytes were synced does not
+    for (const QVariant &v : m.value(QStringLiteral("aichKept")).toList()) {
+        const QVariantMap k = v.toMap();
+        const qint64 s = k.value(QStringLiteral("u"), -1).toLongLong();
+        const RangeSet kept = RangeSet::fromVariant(k.value(QStringLiteral("r")).toList());
+        if (s >= 0 && s % PartStore::Ed2kPart == 0 && !kept.isEmpty() && kept.first() >= s && kept.last() <= s + PartStore::Ed2kPart
+            && m_aichKeptRestore.size() < 4096)
+            m_aichKeptRestore << qMakePair(s, kept);
+    }
+    m_aichStateRoot = QByteArray::fromHex(m.value(QStringLiteral("aichRoot")).toString().toLatin1());
     m_cutWaiting = m.value(QStringLiteral("cutWaiting")).toBool();   // [net-611]
     m_cutWaitUserPaused = m.value(QStringLiteral("cutWaitUserPaused")).toBool();
     m_cutWaitPausedFor = m_cutWaiting ? ShownText::untyped(m.value(QStringLiteral("cutWaitPausedFor")).toString()) : ShownText();   // [net-612]
@@ -417,6 +437,20 @@ QByteArray Download::saveState() const
     QVariantList badSets;   // [up-1]
     for (const QString &k : m_badSetFrom) badSets << k;
     if (!badSets.isEmpty()) m.insert(QStringLiteral("badSets"), badSets);
+    QVariantList aichWait, aichBad;   // [aich-616]
+    for (auto it = m_aichRec.cbegin(); it != m_aichRec.cend(); ++it)
+        if (m_part && it->store == m_part.get()) aichWait << it.key();
+    if (!m_part) for (qint64 s : m_aichResume) aichWait << s;
+    for (const QString &k : m_aichBadFrom) aichBad << k;
+    if (!aichWait.isEmpty()) m.insert(QStringLiteral("aichWait"), aichWait);
+    if (!aichBad.isEmpty()) m.insert(QStringLiteral("aichBad"), aichBad);
+    if (m_aichOff) m.insert(QStringLiteral("aichOff"), true);   // [aich-616] r2
+    QVariantList aichKept;
+    for (auto it = m_aichReclaimed.constBegin(); it != m_aichReclaimed.constEnd(); ++it)   // [aich-616] r3 with its bytes
+        aichKept << QVariantMap{{QStringLiteral("u"), it.key()}, {QStringLiteral("r"), it.value().toVariant()}};
+    if (!aichKept.isEmpty()) m.insert(QStringLiteral("aichKept"), aichKept);
+    if ((m_aichOff || !aichBad.isEmpty()) && !m_aichStateRoot.isEmpty())
+        m.insert(QStringLiteral("aichRoot"), QString::fromLatin1(m_aichStateRoot.toHex()));
     if (m_cutWaiting) m.insert(QStringLiteral("cutWaiting"), true);   // [net-611] paused for it: resumed when it is settled
     if (m_cutWaiting && m_cutWaitUserPaused) m.insert(QStringLiteral("cutWaitUserPaused"), true);   // unless the user paused it
     if (m_cutWaiting && !m_cutWaitPausedFor.isEmpty()) m.insert(QStringLiteral("cutWaitPausedFor"), QString(m_cutWaitPausedFor));   // [net-612]
@@ -677,6 +711,7 @@ void Download::createPartStore()
     attachStore(m_part.get());
     applyHashSets();
     mapSourcesToFiles();
+    resumeAichRecoveries();   // [aich-616]
 }
 
 bool Download::startTorrent(QString *error)
@@ -2016,15 +2051,24 @@ void Download::dropProvisionalSet(const QString &why)
     m_ed2kSetProvider.clear();
     if (m_part) m_part->clearUnits();
     m_blackBox.clear();
+    m_aichCorruptBytes.clear();   // [aich-616]
+    m_aichReclaimed.clear();
+    m_aichWrote.clear();   // [aich-616] r3
+    m_aichBadBlocks.clear();
+    m_aichAvoid.clear();
+    m_aichAgain.clear();
     m_isolated.clear();
     m_unitOwner.clear();
     m_failedBy.clear();
+    m_struck.clear();   // [aich-616] r4
+    m_failsNoVerdict.clear();
     applyHashSets();
     markDirty(true);
 }
 
 void Download::onSourceHashSet(SourceSlot *s, const QString &kind, qint64 unit, const QList<QByteArray> &hashes)
 {
+    if (kind == RangeSource::aichRecoveryKind()) { onAichRecoveryData(s, unit, hashes); return; }   // [aich-616] empty: none
     if (isFinished() || hashes.isEmpty() || hashes.size() > 2000000) return;
     if (kind == QLatin1String("tth-leaves")) {   // only against the trusted TTH root
         learnHashSet(kind, unit, hashes);
@@ -2116,13 +2160,37 @@ void Download::checkBlackBox(qint64 s, const QSet<QString> &struck)
     m_part->sha1Ranges(all, [self, entries, struck, s](const QList<QByteArray> &good) {
         if (!self) return;
         int i = 0;
-        QSet<QString> done;
+        QSet<QString> done, proven;
         for (const BlackBoxEntry &be : entries) {
-            qint64 badBytes = 0;
-            for (int k = 0; k < be.ranges.size(); ++k, ++i)
-                if (be.sha1.value(k).isEmpty() || good.value(i).isEmpty() || be.sha1.value(k) != good.value(i))
-                    badBytes += be.ranges[k].second - be.ranges[k].first;
+            qint64 badBytes = 0, goodBytes = 0;
+            for (int k = 0; k < be.ranges.size(); ++k, ++i) {
+                const qint64 len = be.ranges[k].second - be.ranges[k].first;
+                if (be.sha1.value(k).isEmpty() || good.value(i).isEmpty() || be.sha1.value(k) != good.value(i)) badBytes += len;
+                else goodBytes += len;
+            }
             SourceSlot *src = self->slotFor(be.key);
+            if (be.perBlock && badBytes > 0) {
+                // [aich-616] judged block by block (refineBlackBox): eMule's rule (CorruptionBlackBox.cpp:33, :351, :365):
+                // banned when its bad bytes, each bad range counted as at least one 184 320-byte block, are more than
+                // 32% of its bad and right bytes in the file. Its strike for the part stays
+                qint64 counted = 0;
+                for (int k = 0; k < be.ranges.size(); ++k) {
+                    const int at = i - int(be.ranges.size()) + k;
+                    if (be.sha1.value(k).isEmpty() || good.value(at).isEmpty() || be.sha1.value(k) != good.value(at))
+                        counted += qMax<qint64>(be.ranges[k].second - be.ranges[k].first, hash::AichHasher::BlockSize);
+                }
+                const qint64 corrupt = (self->m_aichCorruptBytes[be.key] += counted);
+                const qint64 right = goodBytes + (src ? src->verifiedBytes : 0);
+                done.insert(be.key);
+                qCInfo(lcEngine) << self->m_rec.id << "black box: unit" << s << ":" << userText(be.key) << "had sent" << badBytes
+                                 << "bad bytes of" << badBytes + goodBytes << "(counted" << corrupt << "bad of" << corrupt + right << "in the file)";
+                if (corrupt * 100 > 32 * (corrupt + right))
+                    self->banKey(be.key, MX_TR("File Mismatch: proven to have sent corrupt data"));
+                else if (src && !struck.contains(be.key) && !proven.contains(be.key))
+                    self->strike(src, MX_TT("File Mismatch (002/004)"));   // [aich-616] r4 the strike on proof (none at the failure)
+                proven.insert(be.key);
+                continue;
+            }
             if (done.contains(be.key) && badBytes == 0) continue;   // judged (and forgiven) already
             done.insert(be.key);
             if (badBytes > 0) {
@@ -2136,6 +2204,402 @@ void Download::checkBlackBox(qint64 s, const QSet<QString> &struck)
         }
         self->m_dirtyBlob = true;
     });
+}
+
+// ============================================================================ [aich-616] AICH recovery
+// A 9 728 000-byte eD2k part failed its MD4 check (onUnitFailed: the bytes are dropped, the senders struck as before).
+// With an AICH root the download trusts (m_rec.hashes.aich: a link's h=, or the eD2k plugin's 6.15 trust rule) the
+// part's unit is frozen in the store (not fetched, not written), an eD2k source that said that root is asked for the
+// part's recovery data (OP_AICHREQUEST), the data is checked against the trusted root (AichHasher::
+// blocksFromRecoveryData), every 184 320-byte block of the part is read from the disk and compared with its proven
+// hash, and the blocks that match are held again (PartStore::reclaim) while the others are fetched again from any
+// network. The part is then checked by its MD4 part hash as any part: AICH never marks anything verified, it only
+// spares fetching proven blocks again. Without a trusted root, a source to ask, or data the root proves: the part is
+// fetched whole again, as before. The rules taken from eMule 0.50a (PartFile.cpp:6086 RequestAICHRecovery, :6160
+// AICHRecoveryDataAvailable, DownloadClient.cpp:2331 ProcessAICHAnswer, SHAHashSet.cpp:1073 ClientAICHRequestFailed):
+// only with a trusted root; not for a file or part of at most one block; one ask per part at a time, to a random source
+// that supports AICH and said that root; a failed ask (none, not proven, gone) is asked of another; a source whose data
+// is not proven is not asked again; proven block hashes are used again for the same part; all blocks proven but the
+// MD4 still bad: the root and the part hashes disagree, no recovery any more; no source that said the root: given up
+// at once (PartFile.cpp:6126). Bounded here: at most aichMaxAsks asks and aichAnswerMs for an answer per part; while
+// the download runs, aichConnectWaitMs for a source that said the root to connect (aichWaitMs after a restart, when
+// the sources have not said anything yet). [aich-616] r2: a part whose MD4 check fails again after a recovery kept
+// blocks was kept on the root's word wrongly, or got a bad block again: the root is not used for the download any more
+// (the next attempt is the whole part, no kept bytes), and the senders of that attempt are not blamed for it (the kept
+// bytes had no sender; the black box judges them once the part verifies).
+bool Download::aichRecoverable(qint64 s, qint64 e) const
+{
+    if (!m_part || m_torrent || m_aichOff || m_ed2kProvisional || m_part->scheme() != PartStore::Ed2kParts
+        || m_part->unitSize() != PartStore::Ed2kPart)
+        return false;
+    if (m_rec.hashes.aich.size() != 20 || m_rec.size <= hash::AichHasher::BlockSize || s % PartStore::Ed2kPart != 0
+        || e - s <= hash::AichHasher::BlockSize || e > m_rec.size)
+        return false;
+    return !m_aichRec.contains(s);
+}
+
+// [aich-616] r2 what the download learnt about AICH holds for one root: a new trusted root (or none) starts afresh: the
+// sources whose data did not prove the old root, the switch-off, the proven hashes and who said the old root
+void Download::syncAichRoot()
+{
+    if (m_aichStateRoot == m_rec.hashes.aich) return;
+    m_aichStateRoot = m_rec.hashes.aich;
+    if (!m_aichBadFrom.isEmpty() || m_aichOff) m_dirtyBlob = true;
+    m_aichBadFrom.clear();
+    m_aichOff = false;
+    m_aichProven.clear();
+    m_aichSaidBy.clear();
+}
+
+// [aich-616] r2 the root is not trusted to keep blocks any more: every running recovery ends (its part whole again)
+void Download::switchAichOff(const QString &why)
+{
+    m_aichOff = true;
+    m_aichProven.clear();
+    m_aichWrote.clear();   // [aich-616] r3 no recovery any more: nothing to judge by them
+    m_aichBadBlocks.clear();
+    m_aichAvoid.clear();
+    m_aichAgain.clear();
+    m_dirtyBlob = true;
+    qCWarning(lcEngine).noquote() << m_rec.id << "AICH recovery is not used for this download any more:" << why;
+    const QList<qint64> running = m_aichRec.keys();
+    for (qint64 u : running) endAichRecovery(u, QStringLiteral("AICH recovery is off for the download"));
+}
+
+void Download::forgetAichUnit(qint64 s)   // [aich-616] r3 the unit verified
+{
+    m_aichReclaimed.remove(s);
+    m_aichWrote.remove(s);
+    m_aichBadBlocks.remove(s);
+    m_aichAvoid.remove(s);
+    m_aichAgain.remove(s);
+}
+
+// [aich-616] r3 a unit that held kept blocks failed again. The part hash is the judge: a wrong byte is in the unit, in
+// a kept block (the root proved it wrongly: a wrong root) or in a block fetched again (its sender sent it wrong again).
+// Who wrote what tells the cases apart only so far:
+//  * every byte of the unit, kept and fetched again, came from one source: that source sent a wrong byte, whatever the
+//    root (OneSender: it is blamed);
+//  * a bad block came again from a source that had not sent that block the first time (an honest source fetched it
+//    again and the part still fails: the root is in question), or who wrote what is not fully known: Off (round 2);
+//  * else every bad block came again from a source that had sent it the first time, and the kept bytes came from others
+//    as well: the root may be right (that source sends its block wrong every time) or wrong (an honest source sends
+//    a block the same way twice where a wrong root is wrong, and the wrong byte is in another source's kept block).
+//    Nobody can be blamed: Again, once per unit, then Off.
+// Blaming a source that sent a bad block twice (the simpler rule) would ban that honest source in the second case
+Download::AichAfterKept Download::judgeAichRefetch(qint64 s, qint64 e, const RangeSet &kept, const QHash<QString, RangeSet> &wrote,
+                                                   QString *sender) const
+{
+    const QHash<QString, RangeSet> before = m_aichWrote.value(s);
+    const QList<Range> bad = m_aichBadBlocks.value(s);
+    if (before.isEmpty() || bad.isEmpty() || wrote.isEmpty()) return AichAfterKept::Off;
+    RangeSet badSet, beforeAll, wroteAll;
+    for (const Range &b : bad) badSet.add(b.first, b.second);
+    for (const RangeSet &r : before) beforeAll.add(r);
+    for (const RangeSet &r : wrote) wroteAll.add(r);
+    RangeSet unit = kept;
+    unit.add(badSet);
+    // the unit is the kept bytes and the bad blocks, the writers of all of it are known for the first attempt and the
+    // writers of every bad block for this one, and nothing was written over a kept byte
+    if (!unit.contains(s, e) || !beforeAll.contains(s, e) || wroteAll.intersected(badSet) != badSet || !wroteAll.intersected(kept).isEmpty())
+        return AichAfterKept::Off;
+    for (const Range &b : bad) {
+        QSet<QString> first;
+        for (auto it = before.constBegin(); it != before.constEnd(); ++it)
+            if (it.value().intersects(b.first, b.second)) first.insert(it.key());
+        for (auto it = wrote.constBegin(); it != wrote.constEnd(); ++it)
+            if (it.value().intersects(b.first, b.second) && !first.contains(it.key())) return AichAfterKept::Off;
+    }
+    QSet<QString> all;
+    for (auto it = before.constBegin(); it != before.constEnd(); ++it)
+        if (!it.value().intersected(kept).isEmpty()) all.insert(it.key());
+    for (auto it = wrote.constBegin(); it != wrote.constEnd(); ++it)
+        if (!it.value().isEmpty()) all.insert(it.key());
+    if (all.size() == 1) {
+        *sender = *all.constBegin();
+        return AichAfterKept::OneSender;
+    }
+    return m_aichAgain.value(s) < 1 ? AichAfterKept::Again : AichAfterKept::Off;
+}
+
+void Download::startAichRecovery(qint64 s, qint64 e)
+{
+    syncAichRoot();
+    if (!aichRecoverable(s, e)) return;
+    m_part->freeze(s, e);
+    AichRecovery r;
+    r.store = m_part.get();
+    r.root = m_rec.hashes.aich;
+    m_aichRec.insert(s, r);
+    qCInfo(lcEngine) << m_rec.id << "AICH recovery of part" << s / PartStore::Ed2kPart << "starts";
+    if (m_aichProvenRoot == r.root && m_aichProven.contains(s)) {   // eMule PartFile.cpp:6100 IsPartDataAvailable
+        checkAichBlocks(s);
+        return;
+    }
+    askAichRecovery(s);
+}
+
+void Download::askAichRecovery(qint64 s)
+{
+    for (;;) {
+        auto it = m_aichRec.find(s);
+        if (it == m_aichRec.end() || it->hashing || !it->askedKey.isEmpty()) return;
+        if (it->asked.size() >= m_host->tuning().aichMaxAsks) {
+            endAichRecovery(s, QStringLiteral("no source gave recovery data the root proves"));
+            return;
+        }
+        QList<SourceSlot *> can;
+        bool said = false;   // [aich-616] r2 a source that may still be asked said this root (connected now or not)
+        for (auto &sp : m_slots) {
+            SourceSlot *x = sp.get();
+            if (x->banned || it->asked.contains(x->key) || m_aichBadFrom.contains(x->key)) continue;
+            if (x->rs && x->rs->aichRootSaid(it->root)) m_aichSaidBy.insert(x->key);
+            if (m_aichSaidBy.contains(x->key)) said = true;
+            if (x->rs && x->rs->canAskAichRecovery(it->root)) can << x;
+        }
+        if (can.isEmpty()) {
+            // eMule PartFile.cpp:6126: nobody to ask, given up at once. Waited for only when it can help: a source that said
+            // the root may connect (aichConnectWaitMs), or the program just started and no source has said anything yet
+            // (aichWaitMs); aichTick asks again meanwhile. A pause (its sources closed) waits too
+            if (!said && !it->resumed && m_active) {
+                endAichRecovery(s, QStringLiteral("no source of the download said this AICH root"));
+                return;
+            }
+            if (!it->waitSinceMs) it->waitSinceMs = nowMs();
+            return;
+        }
+        SourceSlot *pick = can.at(int(QRandomGenerator::global()->bounded(quint32(can.size()))));
+        it->asked.insert(pick->key);
+        if (!pick->rs->askAichRecovery(s / PartStore::Ed2kPart, it->root)) continue;
+        it->askedKey = pick->key;
+        it->askedAtMs = nowMs();
+        it->waitSinceMs = 0;
+        qCInfo(lcEngine) << m_rec.id << "AICH recovery of part" << s / PartStore::Ed2kPart << ": recovery data asked of" << userText(pick->key);
+        return;
+    }
+}
+
+void Download::onAichRecoveryData(SourceSlot *src, qint64 part, const QList<QByteArray> &entries)
+{
+    const qint64 s = part * PartStore::Ed2kPart;
+    auto it = m_aichRec.find(s);
+    if (part < 0 || it == m_aichRec.end() || it->askedKey != src->key) {
+        qCDebug(lcEngine) << m_rec.id << "AICH recovery data nobody asked for ignored, from" << userText(src->key);
+        return;
+    }
+    it->askedKey.clear();
+    if (entries.isEmpty()) {
+        qCInfo(lcEngine) << m_rec.id << "AICH recovery of part" << part << ":" << userText(src->key) << "gave none";
+        askAichRecovery(s);
+        return;
+    }
+    if (m_rec.hashes.aich != it->root) {
+        endAichRecovery(s, QStringLiteral("the trusted AICH root changed"));
+        return;
+    }
+    bool wellFormed = entries.size() <= hash::AichHasher::kMaxRecoveryHashes;
+    QList<hash::AichHasher::RecoveryHash> data;
+    for (const QByteArray &e : entries) {
+        if (!wellFormed) break;
+        if (e.size() != 24) { wellFormed = false; break; }
+        data.append({qFromBigEndian<quint32>(e.constData()), e.mid(4)});
+    }
+    QList<QByteArray> blocks;
+    if (!wellFormed || !hash::AichHasher::blocksFromRecoveryData(m_rec.size, part, data, it->root, &blocks)) {
+        m_aichBadFrom.insert(src->key);
+        m_dirtyBlob = true;
+        qCInfo(lcEngine) << m_rec.id << "AICH recovery of part" << part << ": the recovery data of" << userText(src->key)
+                         << "is not proven by the trusted root: it is not asked again (not banned for it)";
+        askAichRecovery(s);
+        return;
+    }
+    m_aichProven.insert(s, blocks);
+    m_aichProvenRoot = it->root;
+    checkAichBlocks(s);
+}
+
+void Download::checkAichBlocks(qint64 s)
+{
+    auto it = m_aichRec.find(s);
+    if (it == m_aichRec.end() || !m_part || it->store != m_part.get()) return;
+    const qint64 e = qMin(s + PartStore::Ed2kPart, m_rec.size);
+    QList<Range> blocks;
+    for (qint64 pos = s; pos < e; pos += hash::AichHasher::BlockSize) blocks << Range(pos, qMin(pos + hash::AichHasher::BlockSize, e));
+    const QList<QByteArray> proven = m_aichProven.value(s);
+    if (proven.size() != blocks.size()) {
+        endAichRecovery(s, QStringLiteral("the proven block hashes do not fit the part"));
+        return;
+    }
+    it->hashing = true;
+    QPointer<Download> self(this);
+    PartStore *store = m_part.get();
+    // on the store's I/O thread, behind every write accepted before the freeze (none is accepted after it)
+    m_part->sha1Ranges(blocks, [self, s, e, store, blocks, proven](const QList<QByteArray> &onDisk) {
+        if (!self || self->m_part.get() != store || !self->m_aichRec.contains(s)) return;
+        if (self->m_aichRec.value(s).root != self->m_rec.hashes.aich) {   // the root lost its trust meanwhile: keep nothing
+            self->m_aichRec[s].hashing = false;
+            self->endAichRecovery(s, QStringLiteral("the trusted AICH root changed"));
+            return;
+        }
+        RangeSet good;
+        QList<Range> badList;
+        for (int k = 0; k < blocks.size(); ++k) {
+            if (onDisk.value(k).size() == 20 && onDisk.value(k) == proven.at(k)) good.add(blocks.at(k).first, blocks.at(k).second);
+            else badList << blocks.at(k);
+        }
+        self->finishAichCheck(s, e, good, badList, int(blocks.size()));
+    });
+}
+
+void Download::finishAichCheck(qint64 s, qint64 e, const RangeSet &good, const QList<Range> &badList, int blocks)
+{
+    m_aichRec.remove(s);
+    const qint64 part = s / PartStore::Ed2kPart;
+    const int badBlocks = int(badList.size());
+    qint64 badBytes = 0;
+    for (const Range &b : badList) badBytes += b.second - b.first;
+    if (badBlocks == 0) {
+        // eMule PartFile.cpp:6229: every block is right by the root, the part is wrong by its MD4 hash: one of the two is
+        // wrong. Nothing is kept on the root's word: the part is fetched whole again, and the root is not used again
+        m_part->thaw(s, e);
+        switchAichOff(QStringLiteral("every block of part %1 matches the AICH root but the part hash says the part is bad").arg(part));
+        emit needsSchedule();
+        return;
+    }
+    refineBlackBox(s, e);   // queued before the thaw: it reads what the senders had sent
+    m_part->reclaim(good);
+    if (!good.isEmpty()) m_aichReclaimed.insert(s, good);   // [aich-616] r2 bytes held on the root's word, no sender
+    m_aichBadBlocks.insert(s, badList);   // [aich-616] r3 judgeAichRefetch: who fetches these again
+    m_part->thaw(s, e);
+    ++m_aichRecoveries;
+    m_aichKeptBytes += good.total();
+    m_aichRefetchBytes += badBytes;
+    qCInfo(lcEngine) << m_rec.id << "AICH recovery of part" << part << ":" << blocks - badBlocks << "of" << blocks
+                     << "blocks are right and kept," << badBlocks << "(" << badBytes << "bytes) are fetched again";
+    m_dirtyBlob = true;
+    markDirty();
+    emit needsSchedule();
+}
+
+void Download::endAichRecovery(qint64 s, const QString &why)
+{
+    auto it = m_aichRec.find(s);
+    if (it == m_aichRec.end()) return;
+    PartStore *store = it->store;
+    m_aichRec.erase(it);
+    if (m_part && store == m_part.get()) m_part->thaw(s, qMin(s + PartStore::Ed2kPart, m_rec.size));
+    qCInfo(lcEngine).noquote() << m_rec.id << "AICH recovery of part" << s / PartStore::Ed2kPart << "given up:" << why
+                               << "- the whole part is fetched again";
+    m_dirtyBlob = true;
+    markDirty();
+    emit needsSchedule();
+}
+
+void Download::aichTick(qint64 now)
+{
+    syncAichRoot();
+    const Tuning &t = m_host->tuning();
+    const QList<qint64> units = m_aichRec.keys();
+    for (qint64 s : units) {
+        auto it = m_aichRec.find(s);
+        if (it == m_aichRec.end()) continue;
+        if (!m_part || it->store != m_part.get()) {   // the store went, its frozen range with it
+            m_aichRec.erase(it);
+            continue;
+        }
+        if (it->hashing) continue;
+        if (it->root != m_rec.hashes.aich || m_aichOff) {   // the root lost its trust (or was replaced) while the recovery ran
+            endAichRecovery(s, QStringLiteral("the trusted AICH root changed"));
+            continue;
+        }
+        if (!it->askedKey.isEmpty()) {
+            SourceSlot *src = slotFor(it->askedKey);
+            const bool gone = !src || !src->rs;
+            if (!gone && now - it->askedAtMs <= t.aichAnswerMs) continue;
+            qCInfo(lcEngine) << m_rec.id << "AICH recovery of part" << s / PartStore::Ed2kPart << ":" << userText(it->askedKey)
+                             << (gone ? "is gone" : "did not answer in time");
+            if (gone && !m_active) it->asked.remove(it->askedKey);   // closed by a pause: it may be asked again
+            it->askedKey.clear();
+        }
+        if (!m_active) {   // paused: the wait for a source counts only while the download runs
+            it->waitSinceMs = 0;
+            continue;
+        }
+        askAichRecovery(s);
+        it = m_aichRec.find(s);
+        if (it != m_aichRec.end() && it->askedKey.isEmpty() && !it->hashing && it->waitSinceMs
+            && now - it->waitSinceMs > (it->resumed ? t.aichWaitMs : t.aichConnectWaitMs))
+            endAichRecovery(s, QStringLiteral("no source can give recovery data"));
+    }
+}
+
+// The black box of the part (recordBlackBox: one SHA-1 per range each sender had sent, often the whole part) is cut at
+// the 184 320-byte blocks while the unit is still frozen, so that checkBlackBox, once the part verifies, knows which of
+// a sender's blocks were bad and which right, and judges it by eMule's share rule instead of "any bad byte". An entry
+// is cut only when its ranges on the disk are still exactly what it recorded (else it stays as it was)
+void Download::refineBlackBox(qint64 s, qint64 e)
+{
+    const auto bit = m_blackBox.constFind(s);
+    if (bit == m_blackBox.constEnd() || !m_part) return;
+    const qint64 B = hash::AichHasher::BlockSize;
+    const QList<BlackBoxEntry> entries = *bit;
+    QList<BlackBoxEntry> fine;
+    QList<Range> all;
+    for (const BlackBoxEntry &be : entries) {
+        BlackBoxEntry f;
+        f.key = be.key;
+        f.perBlock = true;
+        for (const Range &r : be.ranges) {
+            const qint64 a = qMax(r.first, s), z = qMin(r.second, e);
+            for (qint64 b = s + ((a - s) / B) * B; b < z; b += B) f.ranges << Range(qMax(a, b), qMin(z, b + B));
+        }
+        if (f.ranges.size() > 4096) f.ranges.clear();
+        all << be.ranges << f.ranges;
+        fine << f;
+    }
+    QPointer<Download> self(this);
+    m_part->sha1Ranges(all, [self, s, entries, fine](const QList<QByteArray> &hashes) mutable {
+        if (!self || self->m_blackBox.value(s).size() != entries.size()) return;
+        QList<BlackBoxEntry> out;
+        int i = 0;
+        for (int k = 0; k < entries.size(); ++k) {
+            bool same = !fine[k].ranges.isEmpty();
+            for (int j = 0; j < entries[k].ranges.size(); ++j, ++i)
+                if (hashes.value(i).isEmpty() || hashes.value(i) != entries[k].sha1.value(j)) same = false;
+            for (int j = 0; j < fine[k].ranges.size(); ++j, ++i) fine[k].sha1 << hashes.value(i);
+            out << (same ? fine[k] : entries[k]);
+        }
+        self->m_blackBox[s] = out;
+    });
+}
+
+void Download::resumeAichRecoveries()
+{
+    const QList<qint64> units = m_aichResume;
+    m_aichResume.clear();
+    const QList<QPair<qint64, RangeSet>> kept = m_aichKeptRestore;
+    m_aichKeptRestore.clear();
+    if (!m_part) return;
+    for (const auto &k : kept) {   // [aich-616] r3 a mark only where the store holds the kept bytes (and has not verified them)
+        const qint64 e = qMin(k.first + PartStore::Ed2kPart, m_rec.size);
+        if (m_part->held().intersected(k.first, e).intersected(k.second) == k.second && !m_part->verified().intersects(k.first, e))
+            m_aichReclaimed.insert(k.first, k.second);
+        else
+            qCInfo(lcEngine) << m_rec.id << "unit" << k.first << ": the bytes AICH had kept were not stored; it is fetched as any unit";
+    }
+    syncAichRoot();
+    for (qint64 s : units) {
+        const qint64 e = qMin(s + PartStore::Ed2kPart, m_rec.size);
+        // stored together with the held ranges: a part that waited is not held; a record that says otherwise is not used
+        if (m_part->held().intersects(s, e) || m_part->verified().intersects(s, e) || !aichRecoverable(s, e)) continue;
+        m_part->freeze(s, e);
+        AichRecovery r;
+        r.store = m_part.get();
+        r.root = m_rec.hashes.aich;
+        r.resumed = true;
+        m_aichRec.insert(s, r);
+        qCInfo(lcEngine) << m_rec.id << "AICH recovery of part" << s / PartStore::Ed2kPart << "goes on after the restart";
+    }
 }
 
 bool Download::matchesLink(const FileHashes &known, qint64 size) const
@@ -2690,11 +3154,24 @@ void Download::cancelSlotRequests(SourceSlot *s, const QString &why)
 
 void Download::strike(SourceSlot *s, const TypedText &why)
 {
+    if (s->banned) return;   // [aich-616] r4
     ++s->strikes;
     m_strikes.insert(s->key, s->strikes);
     qCInfo(lcEngine) << m_rec.id << "strike" << s->strikes << "for" << userText(s->key) << ":" << why.logged();
     if (s->strikes >= m_host->tuning().strikesToBan) ban(s, why);
     m_dirtyBlob = true;
+}
+
+// [aich-616] r4 the black box records every sender of the failed unit (recordBlackBox: a part store, trusted senders,
+// each with 1 to 4096 ranges) and judges them all once the unit verifies
+bool Download::blackBoxRecords(qint64 s, qint64 e, const QList<SourceSlot *> &contributors) const
+{
+    if (!m_part || m_torrent || contributors.isEmpty()) return false;
+    for (const SourceSlot *c : contributors) {
+        const qsizetype n = c->contributed.intersected(s, e).ranges().size();
+        if (!c->trusted || n == 0 || n > 4096) return false;
+    }
+    return true;
 }
 
 void Download::ban(SourceSlot *s, const TypedText &why)
@@ -2915,13 +3392,32 @@ bool Download::pickChunk(SourceSlot *s, const RangeSet &freeSet, const RangeSet 
         if (it.value() != s) foreignOwned.add(st->unitAt(it.key()).first, st->unitAt(it.key()).second);
     cand.remove(foreignOwned);
     // [engine-3] a failed unit is re-fetched from a DIFFERENT source when one is ready
+    // [aich-616] r3 so is one whose recovery is tried again, from another than the sources of its bad blocks (m_aichAvoid)
     for (qint64 u : std::as_const(m_isolated)) {
-        if (m_unitOwner.contains(u) || !m_failedBy.value(u).contains(s->key)) continue;
+        // [aich-616] r4 a source without the whole unit stays out of an isolated unit while one with the whole unit is
+        // ready: the unit is to come from one source (r3 let only a source with the whole unit own it, but shared it)
+        if (!m_unitOwner.contains(u) && !avail.contains(st->unitAt(u).first, st->unitAt(u).second)) {
+            bool whole = false;
+            for (const auto &o : m_slots)
+                if (o.get() != s && !o->banned && o->trusted && slotReady(o.get())
+                    && slotAvailability(o.get()).contains(st->unitAt(u).first, st->unitAt(u).second)) {
+                    whole = true;
+                    break;
+                }
+            if (whole) {
+                cand.remove(st->unitAt(u).first, st->unitAt(u).second);
+                continue;
+            }
+        }
+        const bool avoided = m_aichAvoid.value(u).contains(s->key);
+        if (m_unitOwner.contains(u) || (!m_failedBy.value(u).contains(s->key) && !avoided)) continue;
         // ... or, when every ready source contributed, from the one with the better track record
         bool other = false;
         for (const auto &o : m_slots) {
             if (o.get() == s || o->banned || !o->trusted || !slotReady(o.get())
                 || !slotAvailability(o.get()).contains(st->unitAt(u).first, st->unitAt(u).second)) continue;
+            if (m_aichAvoid.value(u).contains(o->key)) continue;   // an avoided source is no better one for anybody
+            if (avoided) { other = true; break; }
             const bool contributed = m_failedBy.value(u).contains(o->key);
             if (!contributed || o->strikes < s->strikes || (o->strikes == s->strikes && o->verifiedBytes > s->verifiedBytes + PartStore::Ed2kPart)) {
                 other = true;
@@ -3320,7 +3816,10 @@ void Download::issue(SourceSlot *s, const Request &rIn)
     r.startMs = r.lastDataMs = nowMs();
     if (Store *st = store()) {
         const qint64 u = st->unitAt(r.off).first;
-        if (m_isolated.contains(u) && !m_unitOwner.contains(u)) m_unitOwner.insert(u, s);
+        // [aich-616] r3 only a source that has the whole unit owns it: one that has a few of its blocks (an AICH re-fetch
+        // of scattered blocks) held the rest away from every other source for ever
+        if (m_isolated.contains(u) && !m_unitOwner.contains(u) && slotAvailability(s).contains(u, st->unitAt(r.off).second))
+            m_unitOwner.insert(u, s);
     }
     s->reqs << r;
     if (s->slowSinceMs == 0) s->slowSinceMs = r.startMs;
@@ -3336,6 +3835,10 @@ void Download::checkTimeouts(qint64 now)
         for (const Request &r : std::as_const(s->reqs)) {
             if (now - r.lastDataMs > m_host->tuning().requestTimeoutMs) {
                 ++s->failures;
+                // [aich-616] r2 an isolated unit's owner that stopped sending gives the unit up: another ready source may
+                // fetch it (pickChunk prefers one that did not send the failed copy). Kept, a stalled owner that stays
+                // connected held the unit for ever (its failure count starts again at each state change)
+                for (auto it = m_unitOwner.begin(); it != m_unitOwner.end();) it = (it.value() == s) ? m_unitOwner.erase(it) : std::next(it);
                 cancelSlotRequests(s, QStringLiteral("request timed out"));
                 if (s->failures >= 3) closeSlot(s, true, MX_TT("Timed Out"));
                 break;
@@ -3399,9 +3902,13 @@ void Download::onUnitVerified(qint64 s, qint64 e)
         m_suspect.remove(s, e);
         m_dirtyBlob = true;
     }
-    const QSet<QString> struck = m_failedBy.take(s);
+    const QSet<QString> struck = m_struck.take(s);   // [aich-616] r4 only those struck are forgiven
+    m_failedBy.remove(s);
+    m_failsNoVerdict.remove(s);
     m_isolated.remove(s);
     m_unitOwner.remove(s);
+    m_aichProven.remove(s);   // [aich-616]
+    forgetAichUnit(s);
     // [up-1] judged by a provisional set: data of sources other than the set's sender that matches it
     // corroborates the set; data of its sender alone proves nothing about the others
     bool providerOnly = m_ed2kProvisional && m_part && m_part->scheme() == PartStore::Ed2kParts;
@@ -3451,8 +3958,30 @@ void Download::onUnitFailed(qint64 s, qint64 e)
         contributors << sp.get();
         if (!sp->trusted) untrusted << sp.get();
     }
+    const RangeSet kept = m_aichReclaimed.take(s);   // [aich-616] r2 the failure drops the kept bytes too
+    const bool aichKept = !kept.isEmpty();
+    // [aich-616] r3 who wrote what of the unit in this attempt (forgotten below), what that says after kept blocks, and
+    // who wrote the bytes the next recovery looks at: the kept bytes' writers and this attempt's
+    QHash<QString, RangeSet> wrote;
+    for (SourceSlot *c : std::as_const(contributors)) wrote.insert(c->key, c->contributed.intersected(s, e));
+    QString oneSender;
+    const AichAfterKept after = aichKept ? judgeAichRefetch(s, e, kept, wrote, &oneSender) : AichAfterKept::Off;
+    if (m_part && !m_torrent) {
+        QHash<QString, RangeSet> next;
+        if (aichKept)
+            for (auto it = m_aichWrote.value(s).constBegin(); it != m_aichWrote.value(s).constEnd(); ++it)
+                if (const RangeSet k = it.value().intersected(kept); !k.isEmpty()) next.insert(it.key(), k);
+        for (auto it = wrote.constBegin(); it != wrote.constEnd(); ++it)
+            if (!it.value().isEmpty()) next[it.key()].add(it.value());
+        m_aichWrote.insert(s, next);
+    }
     ++m_unitFailures;
     m_failedUnitBytes += e - s;
+    // [aich-616] r4 decided before the senders' ranges are forgotten: a strike only on proof, for the units AICH works on
+    // (an eD2k part with a trusted root) and an isolated unit that failed with several senders, both with a black box
+    const bool boxed = blackBoxRecords(s, e, contributors);
+    const bool proofOnly = boxed && !m_ed2kProvisional && m_part->scheme() == PartStore::Ed2kParts && m_rec.hashes.aich.size() == 20;
+    const int failsNoVerdict = ++m_failsNoVerdict[s];
     if (m_part && !m_torrent && !contributors.isEmpty() && untrusted.isEmpty()) recordBlackBox(s, e, contributors);
     for (SourceSlot *c : std::as_const(contributors)) c->contributed.remove(s, e);
     qCInfo(lcEngine) << m_rec.id << "unit" << s << "-" << e << "failed verification;" << contributors.size() << "contributors";
@@ -3488,19 +4017,71 @@ void Download::onUnitFailed(qint64 s, qint64 e)
         emit needsSchedule();
         return;
     }
-    if (!untrusted.isEmpty()) {
+    // [aich-616] r4 the AICH branches come first: with kept bytes a candidate's copy is judged as any source's (M2: an
+    // honest candidate that fetched again a block a wrong root rejected was banned for the root's kept block)
+    if (aichKept && after == AichAfterKept::OneSender) {
+        // [aich-616] r3 every byte of the unit came from one source, the kept ones in the first attempt and the blocks
+        // fetched again in this one: the part hash says that source sent a wrong byte, whatever the root says. It is
+        // banned as an isolated re-fetch that failed again; AICH stays on and the part is recovered again (the proven
+        // hashes keep the blocks that match them again), its bad blocks now from another source
+        SourceSlot *x = slotFor(oneSender);
+        qCInfo(lcEngine) << m_rec.id << "unit" << s << "failed again after an AICH recovery kept blocks; every byte of it came from"
+                         << userText(oneSender);
+        if (x && !x->trusted) candidateFailed(x, MX_TT("Did not match: a block failed the check"));
+        else if (x) ban(x, MX_TT("File Mismatch (002/004): isolated re-fetch failed again"));
+        m_isolated.insert(s);
+    } else if (aichKept && after == AichAfterKept::Again) {
+        // [aich-616] r3 each bad block came again from a source that had sent it the first time, and the kept bytes came
+        // from others too: whether those sources or the root are wrong is not known (an honest source that sent a block
+        // where a wrong root is wrong sends it the same way twice). Nobody is blamed, AICH stays on, and the part is
+        // recovered again once (m_aichAgain) with its bad blocks fetched from the sources that sent them only when no
+        // other source can (m_aichAvoid); failing again after that it goes as below
+        qCInfo(lcEngine) << m_rec.id << "unit" << s << "failed again after an AICH recovery kept blocks, its bad blocks sent again by"
+                         << "their first senders: nobody is blamed, the part is recovered again";
+        ++m_aichAgain[s];
+        for (auto it = wrote.constBegin(); it != wrote.constEnd(); ++it) m_aichAvoid[s].insert(it.key());
+        m_isolated.insert(s);
+    } else if (aichKept) {
+        // [aich-616] r2 the unit held bytes an AICH recovery kept on the root's word, and (r3) a block found bad came again
+        // from a source that had not sent it before, or who sent what is not known (after a restart): a wrong root (a
+        // link's wrong h=) keeps wrong bytes that way. Who sent the rest is not blamed for this failure (no strike, no
+        // isolation ban; the black box recorded them and judges them once the part verifies), the root is not used for
+        // the download any more, and the unit stays isolated: the next attempt is the whole part, no kept byte, from
+        // one source when one with the whole part is ready ([aich-616] r4 pickChunk keeps partial sources out then),
+        // which is blamed by the rules below if it fails
+        qCInfo(lcEngine) << m_rec.id << "unit" << s << "failed again after an AICH recovery kept blocks: its senders are not blamed";
+        m_unitOwner.remove(s);
+        switchAichOff(QStringLiteral("part %1 failed its hash check again after AICH recovery kept blocks").arg(s / PartStore::Ed2kPart));
+        m_dirtyBlob = true;
+        markDirty();
+        emit needsSchedule();
+        return;
+    } else if (!untrusted.isEmpty()) {
         // [merge-1] the judge said no: that source is banned; its network is dropped after a few
         for (SourceSlot *c : untrusted) candidateFailed(c, MX_TT("Did not match: a block failed the check"));
     } else if (contributors.size() == 1 && m_isolated.contains(s)) {
         ban(contributors.first(), MX_TT("File Mismatch (002/004): isolated re-fetch failed again"));
+    } else if (failsNoVerdict <= kFailsNoVerdict && (proofOnly || (boxed && m_isolated.contains(s)))) {
+        // [aich-616] r4 no strike at the failure: a strike only on proof. For an eD2k part with a trusted root the black
+        // box recorded every sender's ranges and judges them once the part verifies (checkBlackBox strikes or bans
+        // whoever sent a wrong byte, nobody else); before, every sender was struck at once, and an honest source that
+        // shared parts with a liar was banned when three of them failed before the first verdict. An isolated unit that
+        // failed with several senders (isolation was not achieved: no source with the whole unit was ready) strikes
+        // nobody either, on any network with a black box. Without one: strikes as before. Bound: after
+        // kFailsNoVerdict failures of the unit without a verdict its failures strike as before
+        qCInfo(lcEngine) << m_rec.id << "unit" << s << "failed: no strike, the black box judges its senders once it verifies";
+        for (SourceSlot *c : contributors) m_failedBy[s].insert(c->key);   // the re-fetch goes to another source first
+        m_isolated.insert(s);
     } else {
         for (SourceSlot *c : contributors) {
             strike(c, MX_TT("File Mismatch (002/004)"));
             m_failedBy[s].insert(c->key);
+            m_struck[s].insert(c->key);
         }
         m_isolated.insert(s);
     }
     m_unitOwner.remove(s);
+    startAichRecovery(s, e);   // [aich-616] the blame above stays as it was; only what is fetched again can shrink
     m_dirtyBlob = true;
     markDirty();
     emit needsSchedule();
@@ -4058,8 +4639,9 @@ bool Download::canSetI2pMode() const
     return !sn.id.isEmpty() && sn.seededPath.isEmpty();   // (not a shared file that is seeded as a torrent)
 }
 
-// [i2p-1] Only a torrent that never ran openly can become "only": what it showed there (its pieces, what it had
-// left) could tie it to the I2P address, and through that to every other torrent that is only there over I2P
+// [i2p-1] Whether the torrent never ran openly: what it showed there (its pieces, what it had left) could tie it to the
+// I2P address, and through that to every other torrent that is only there over I2P. [i2p-616] issue #70: no longer a
+// refusal; the user is asked first (TransferInfo::i2pOnlyClosed)
 bool Download::onlyAllowed() const
 {
     if (hidden()) return true;
@@ -4086,13 +4668,18 @@ void Download::followSession()
     const bool only = be->torrentI2pMode(m_torrentId) == I2pMode::Only;
     if (only == hidden()) return;
     if (!only && !be->setTorrentI2pMode(m_torrentId, I2pMode::Only)) {
-        // the session refuses: the torrent ran on the normal network there. The download follows it (as "only" it
-        // could not reach that torrent, and would show "only" for one that runs openly)
-        qCWarning(lcEngine) << m_rec.id << "its torrent ran on the normal network: not only over I2P";
+        // the session refuses (its files move, it is a shared file seeded as a torrent, its record cannot be written;
+        // [i2p-616] having run on the normal network is no reason any more). The download follows it (as "only" it could
+        // not reach that torrent, and would show "only" for one that runs openly). [i2p-616] Since 6.16 the engine writes
+        // "only" after the session and leaves it before it (setI2pMode()): this state comes from an older version
+        qCWarning(lcEngine) << m_rec.id << "its torrent session keeps it on the normal network: not only over I2P";   // [i2p-616]
         initI2pMode(be->torrentI2pMode(m_torrentId), true);
         QTimer::singleShot(0, this, [this] {   // not while the rest of the state is read
             persist(true);
-            m_host->notice(this, MX_TR("\"%1\" ran on the normal network, so it is no longer limited to I2P.").arg(outsideText(m_rec.name)));
+            //: [i2p-616] Transfers status line, at the start: a torrent that was "Only Over I2P" could not be moved back there
+            //: (its files were being moved or renamed, it is a shared file seeded as a torrent, or its record could not be
+            //: written). %1 the torrent's name
+            m_host->notice(this, MX_TR("\"%1\" could not go back to \"Only Over I2P\", so it is no longer limited to I2P. You can choose Only Over I2P for it again.").arg(outsideText(m_rec.name)));
         });
         return;
     }
@@ -4102,37 +4689,65 @@ void Download::followSession()
 
 // The files of a torrent that is only there over I2P are taken out of the shared files, as with "Unshare"
 // on the Shared Files page: offered openly, they would show who has them.
-void Download::unshareHidden()
+QStringList Download::unshareHidden()
 {
     Library *lib = m_view->real()->library();
     TorrentBackend *be = m_view->realBackend();
-    if (!lib || !be || m_torrentId.isEmpty()) return;
+    if (!lib || !be || m_torrentId.isEmpty()) return {};
     const TorrentSnapshot sn = be->snapshot(m_torrentId);
     QSet<QString> tops;   // the torrent's folder, or its file: where it is and where it is moved to
     for (const QString &dir : {sn.savePath, m_movingTo})
         for (const TorrentFile &f : sn.files)
             if (!dir.isEmpty()) tops.insert(QDir::cleanPath(QDir(dir).filePath(QDir::fromNativeSeparators(f.path).section(QLatin1Char('/'), 0, 0))));
+    QStringList made;   // [i2p-616] the exclusions made now (one that was there before is not touched again)
     for (const QString &t : std::as_const(tops))
-        if (!lib->excludedPaths().contains(QDir::cleanPath(t))) lib->unshareFile(t);
+        if (!lib->excludedPaths().contains(QDir::cleanPath(t))) {
+            lib->unshareFile(t);
+            made << t;
+        }
+    return made;
 }
 
 bool Download::setI2pMode(I2pMode mode)
 {
     if (mode == i2pMode()) return true;
     TorrentBackend *be = m_view->realBackend();
-    if (!canSetI2pMode() || !be || (mode == I2pMode::Only && !onlyAllowed())) return false;
+    if (!canSetI2pMode() || !be) return false;   // [i2p-616] issue #70: one that ran openly too (asked first)
     const I2pMode before = m_view->mode;
-    if (mode == I2pMode::Only) {   // first what leaves the open side, then the session
+    // [i2p-616] what is written first is the stricter side ("only"), so that a crash between the two writes leaves the
+    // engine open and the session "only", never the other way round: at the next start the open session would run the
+    // torrent (announce it, with the open peer id) before followSession() moved it. To "only": what leaves the open side,
+    // then the session (its hidden record is on the disk before it returns), the engine last. Leaving "only": the engine
+    // first, then the session
+    QStringList unshared;   // [i2p-616] what this change took out of the shared files
+    if (mode == I2pMode::Only) {   // first what leaves the open side
         closeAllSources();
         stopFindSources();
-        unshareHidden();
+        unshared = unshareHidden();
+    } else if (before == I2pMode::Only) {
         initI2pMode(mode, true);
         persist(true);
+        if (const auto &stop = m_host->tuning().i2pStopBetweenWrites; stop && stop(m_rec.id)) return false;   // [i2p-616] tests
     }
     if (be->torrents().contains(m_torrentId) && !be->setTorrentI2pMode(m_torrentId, mode)) {
-        initI2pMode(before, true);
-        persist(true);
+        if (m_view->mode != before) {
+            initI2pMode(before, true);
+            persist(true);
+        }
+        if (mode == I2pMode::Only && m_active) {   // [i2p-616] it stays open: its sources again
+            m_lastFindMs = 0;
+            findSources(true);
+            openMoreSources();
+        }
+        if (Library *lib = m_view->real()->library(); lib && !unshared.isEmpty()) {   // [i2p-616] and its files shared as before
+            qCInfo(lcEngine) << m_rec.id << "stays open: its files are shared again";
+            for (const QString &p : std::as_const(unshared)) lib->reshareFile(p);
+        }
         return false;
+    }
+    if (mode == I2pMode::Only) {
+        if (const auto &stop = m_host->tuning().i2pStopBetweenWrites; stop && stop(m_rec.id)) return false;   // [i2p-616] tests
+        initI2pMode(mode, true);   // [i2p-616] after the session: see above
     }
     applyTorrentOrder();   // [i2p-2] the order (first and last pieces first, a stream's pieces): the backend keeps none, the other session has it now
     if (mode != I2pMode::Only) {
@@ -4962,6 +5577,12 @@ void Download::onUrlTorrentFailed(const QString &url, const QString &error)
 
 void Download::tick(qint64 now)
 {
+    if (m_part && !m_torrent && m_rec.hashes.aich.size() == 20) {   // [aich-616] r2 who said the trusted root, connected or not later
+        syncAichRoot();
+        for (auto &sp : m_slots)
+            if (sp->rs && !m_aichSaidBy.contains(sp->key) && sp->rs->aichRootSaid(m_rec.hashes.aich)) m_aichSaidBy.insert(sp->key);
+    }
+    if (!m_aichRec.isEmpty()) aichTick(now);   // [aich-616]
     if (m_existStage > 0) existTick(now);   // [ask-612]
     // [after-files] a finished row of an earlier session (6.02 left the fragments): once its torrent's state is known
     if (m_disposing.isEmpty() && !m_torrentId.isEmpty() && (m_dropAskedMs > 0 || m_torrent)) {   // [after-files] the backend closed the files of the drop?
@@ -4972,7 +5593,10 @@ void Download::tick(qint64 now)
         if (fresh) m_dropSerialSeen = sn.dropSerial;
         if (!sn.dropReleased.isEmpty() && (fresh || m_dropAskedMs > 0)) dropReleased(sn);
         else if (m_dropAskedMs > 0 && fresh && sn.dropReleased.isEmpty() && !sn.dropRunning) m_dropAskedMs = 0;   // nothing now
-        else if (m_dropAskedMs > 0 && now - m_dropAskedMs > 10 * 60 * 1000) m_dropAskedMs = 0;   // the backend refused it (not finished)
+        else if (m_dropAskedMs > 0 && now - m_dropAskedMs > 10 * 60 * 1000) {   // the backend refused it (not finished)
+            m_dropAskedMs = 0;
+            qCInfo(lcEngine) << m_rec.id << "the BitTorrent side did not answer in 10 minutes on the unwanted files of its torrent: the engine no longer waits for it";   // [drop-616]
+        }
         // [frag-611] unticked while it downloads: they go now
         if (m_dropRunAt > 0 && now >= m_dropRunAt && m_dropAskedMs == 0 && !sn.dropRunning) {
             m_dropRunAt = 0;
@@ -4980,9 +5604,8 @@ void Download::tick(qint64 now)
             if (!files.isEmpty()) {
                 m_dropRunLast = now;
                 m_dropWithComplete = false;
-                m_dropAskedMs = qMax<qint64>(1, nowMs());
                 qCInfo(lcEngine) << m_rec.id << "unwanted files of its torrent go from the disk while it downloads:" << files.size();
-                be->dropFiles(m_torrentId, files);
+                dropAsked(be, files);
             }
         }
     }
@@ -5780,6 +6403,13 @@ QVariantMap Download::debugInfo() const
     if (!m_moveError.isEmpty()) m.insert(QStringLiteral("moveError"), m_moveError);
     m.insert(QStringLiteral("saveDir"), m_rec.saveDir);
     m.insert(QStringLiteral("failedUnitBytes"), m_failedUnitBytes);
+    m.insert(QStringLiteral("aichRecoveries"), m_aichRecoveries);   // [aich-616]
+    m.insert(QStringLiteral("aichKeptBytes"), m_aichKeptBytes);
+    m.insert(QStringLiteral("aichRefetchBytes"), m_aichRefetchBytes);
+    m.insert(QStringLiteral("aichRecovering"), int(m_aichRec.size()));
+    m.insert(QStringLiteral("aichOff"), m_aichOff);
+    m.insert(QStringLiteral("aichBadFrom"), int(m_aichBadFrom.size()));
+    if (m_part) m.insert(QStringLiteral("frozenRanges"), m_part->frozen().toVariant());
     m.insert(QStringLiteral("hinted"), m_hinted.toVariant());
     // [merge-1] the judge and the networks matched only by name and size
     m.insert(QStringLiteral("judge"), judgeText());
@@ -8094,9 +8724,22 @@ bool Download::dropUnwantedFiles(bool complete)
     if (files.isEmpty()) return false;
     qCInfo(lcEngine) << m_rec.id << "unwanted files of its torrent go from the disk:" << files.size() << (complete ? "(complete ones too)" : "");
     m_dropWithComplete = complete;
-    m_dropAskedMs = qMax<qint64>(1, nowMs());
-    m_host->backend()->dropFiles(m_torrentId, files);
+    dropAsked(m_host->backend(), files);
     return true;
+}
+
+// [drop-616] The answer to this ask is a snapshot with a newer dropSerial than any the backend has shown before it (a new
+// serial is made only for an answer). The serial of before is noted now: a row without a store (finished in an earlier
+// session) looks at the snapshots only while it waits for an answer, and the backend's snapshot of an idle seed is renewed
+// only when something changes. Before, the first look after the ask could find that snapshot of before, the answer of an
+// older drop with nothing running, and take it for "nothing now": the release that followed was never looked at, the
+// files stayed without a word and the drop stayed open in the backend until a restart
+void Download::dropAsked(TorrentBackend *be, const QList<int> &files)
+{
+    m_dropSerialSeen = qMax(m_dropSerialSeen, be->snapshot(m_torrentId).dropSerial);
+    if (m_torrent) m_dropSerialSeen = qMax(m_dropSerialSeen, m_torrent->snap().dropSerial);
+    m_dropAskedMs = qMax<qint64>(1, nowMs());
+    be->dropFiles(m_torrentId, files);
 }
 
 // [after-files] libtorrent has closed the files: each is looked at again by the rules, the ones that may go are recorded
@@ -8822,7 +9465,15 @@ void Download::enterRepair(const RangeSet &bad, const RangeSet &good, bool pause
     m_isolated.clear();
     m_unitOwner.clear();
     m_failedBy.clear();
+    m_struck.clear();   // [aich-616] r4
+    m_failsNoVerdict.clear();
     m_blackBox.clear();
+    m_aichCorruptBytes.clear();   // [aich-616]
+    m_aichReclaimed.clear();
+    m_aichWrote.clear();   // [aich-616] r3
+    m_aichBadBlocks.clear();
+    m_aichAvoid.clear();
+    m_aichAgain.clear();
     m_deadEnd = m_deadEndBanned = false;
     m_wholeFileFailures = 0;
     m_awaitHashSetUntil = 0;

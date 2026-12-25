@@ -9,10 +9,14 @@
 #include "bt_plugin_impl.h"
 #include "mx/folder_nets.h"
 #include "mx/i2p.h"
+#include "mx/net_policy.h"
 
 #include <QtCore/QElapsedTimer>
+#include <QtCore/QRandomGenerator>
+#include <QtCore/QtEndian>
 #include <QtCore/QUrlQuery>
 #include <QtTest/QSignalSpy>
+#include <QtNetwork/QUdpSocket>
 
 #include <libtorrent/bencode.hpp>
 #include <libtorrent/create_torrent.hpp>
@@ -32,6 +36,33 @@ struct Canary {
         server.listen(QHostAddress::LocalHost);
         QObject::connect(&server, &QTcpServer::newConnection, &server, [this] {
             while (QTcpSocket *s = server.nextPendingConnection()) { ++hits; s->close(); s->deleteLater(); }
+        });
+    }
+    int port() const { return server.serverPort(); }
+    QString url(const QString &path) const { return QStringLiteral("http://127.0.0.1:%1/%2").arg(port()).arg(path); }
+};
+
+// [i2p-616] a tracker of the normal network that keeps what it was asked (and answers 404)
+struct ClearTracker {
+    QTcpServer server;
+    int hits = 0;
+    QStringList asked;
+    ClearTracker()
+    {
+        server.listen(QHostAddress::LocalHost);
+        QObject::connect(&server, &QTcpServer::newConnection, &server, [this] {
+            while (QTcpSocket *s = server.nextPendingConnection()) {
+                ++hits;
+                QObject::connect(s, &QTcpSocket::readyRead, s, [this, s] {
+                    const QByteArray q = s->property("q").toByteArray() + s->readAll();
+                    s->setProperty("q", q);
+                    if (!q.contains("\r\n\r\n")) return;
+                    asked << QString::fromLatin1(q.split(' ').value(1));
+                    s->write("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                    s->disconnectFromHost();
+                });
+                QObject::connect(s, &QTcpSocket::disconnected, s, &QObject::deleteLater);
+            }
         });
     }
     int port() const { return server.serverPort(); }
@@ -122,6 +153,63 @@ struct RevSeed {
         node.up({sam.tracker()});
         node.be->addTorrentI2p(QString(), torrent, dir + QStringLiteral("/seed"), false, {}, mx::I2pMode::Only, &err);
     }
+};
+// [rev-i2pmode-616] a server of the normal network that holds every connection open (a web seed or a peer that
+// answers nothing): what came, what it asked first, and how many of its connections are still open
+struct HoldServer {
+    QTcpServer server;
+    int hits = 0;
+    QStringList firstLines;
+    QList<QPointer<QTcpSocket>> held;
+    HoldServer()
+    {
+        server.listen(QHostAddress::LocalHost);
+        QObject::connect(&server, &QTcpServer::newConnection, &server, [this] {
+            while (QTcpSocket *s = server.nextPendingConnection()) {
+                ++hits;
+                held << s;
+                QObject::connect(s, &QTcpSocket::readyRead, s, [this, s] {
+                    const QByteArray q = s->property("q").toByteArray() + s->readAll();
+                    s->setProperty("q", q);
+                    if (!s->property("told").toBool() && q.contains("\r\n")) {
+                        s->setProperty("told", true);
+                        firstLines << QString::fromLatin1(q.left(q.indexOf("\r\n")));
+                    }
+                });
+            }
+        });
+    }
+    int open() const
+    {
+        int n = 0;
+        for (const QPointer<QTcpSocket> &s : held) n += s && s->state() == QAbstractSocket::ConnectedState;
+        return n;
+    }
+    int port() const { return server.serverPort(); }
+};
+
+// [rev-i2pmode-616] a DHT node of the normal network that answers nothing: the datagrams that name an info-hash
+struct DhtCanary {
+    QUdpSocket sock;
+    QList<QByteArray> got;
+    DhtCanary()
+    {
+        sock.bind(QHostAddress::LocalHost, 0);
+        QObject::connect(&sock, &QUdpSocket::readyRead, &sock, [this] {
+            while (sock.hasPendingDatagrams()) {
+                QByteArray d(int(sock.pendingDatagramSize()), Qt::Uninitialized);
+                sock.readDatagram(d.data(), d.size());
+                got << d;
+            }
+        });
+    }
+    int naming(const QByteArray &rawHash) const
+    {
+        int n = 0;
+        for (const QByteArray &d : got) n += d.contains(rawHash);
+        return n;
+    }
+    int port() const { return sock.localPort(); }
 };
 } // namespace
 
@@ -453,6 +541,34 @@ private slots:
         QTest::qWait(170000);
         qInfo("sessions refused: %d; \"works again\" said %d times, SAM sessions open %d", int(sam.creates().size()), said("works again"), sam.sessionCount());
         QCOMPARE(said("works again"), 0);
+    }
+
+    // [i2p-616] three changes of the tunnels within 150 s: each opens the SAM session again, and the acceptor of the
+    // session that closed ends. The user made them: no "again and again" in the user's log
+    void userReopensAreNoFailures()
+    {
+        FakeSam sam;
+        sam.setInterval(3600);
+        RevSeed s(sam, freshDir(QStringLiteral("i2p-user-reopen")), 86);
+        QSignalSpy log(s.node.plugin.get(), &mx::NetworkPlugin::logMessage);
+        auto said = [&log](const char *what) {
+            int n = 0;
+            for (const QList<QVariant> &l : std::as_const(log)) n += l.at(0).toString().contains(QLatin1String(what));
+            return n;
+        };
+        QTRY_VERIFY_WITH_TIMEOUT(sam.sessions().size() == 1 && sam.accepting(sam.sessions().first()) == 1, 30000);
+        QElapsedTimer t;
+        t.start();
+        for (int quantity : {4, 5, 6}) {
+            const QByteArray before = sam.sessions().first();
+            s.node.settings.setValue(QString(mx::keys::i2p::InboundQuantity), quantity);
+            QTRY_VERIFY_WITH_TIMEOUT(sam.sessions().size() == 1 && sam.sessions().first() != before
+                                         && sam.accepting(sam.sessions().first()) == 1, 30000);
+        }
+        QTest::qWait(3000);
+        qInfo("three tunnel changes in %lld ms; \"again and again\" said %d times", qint64(t.elapsed()), said("again and again"));
+        QVERIFY(t.elapsed() < 150000);
+        QCOMPARE(said("again and again"), 0);
     }
 
     // [rev-i2p-615 r2] a bridge that refuses every SESSION CREATE: how many libtorrent sends in 30 s (its reconnect
@@ -980,10 +1096,15 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(get.snap(id).finished, 60000);
         QVERIFY(tracker.hits > 0);
 
-        // it ran openly: it does not become "only" (that is for torrents that never ran openly, tst_i2p_privacy)
-        QVERIFY(!get.be->setTorrentI2pMode(id, mx::I2pMode::Only));
-        QCOMPARE(get.be->torrentI2pMode(id), mx::I2pMode::Also);
+        // [i2p-616] issue #70: it ran openly and becomes "only" all the same (the window asks first); its tracker on the
+        // normal network is not asked again, not even to be told that it stopped (ranOpenlyBecomesOnly)
+        const int hits = tracker.hits;
+        QVERIFY(get.be->setTorrentI2pMode(id, mx::I2pMode::Only));
+        QCOMPARE(get.be->torrentI2pMode(id), mx::I2pMode::Only);
         QCOMPARE(get.removed.count(id), 0);
+        QTRY_VERIFY_WITH_TIMEOUT(get.snap(id).finished, 20000);
+        QTest::qWait(2000);
+        QCOMPARE(tracker.hits, hits);
         QVERIFY(get.be->setTorrentI2pMode(id, mx::I2pMode::Off));
         QTRY_VERIFY_WITH_TIMEOUT(get.snap(id).finished, 20000);
         QCOMPARE(get.be->torrentI2pMode(id), mx::I2pMode::Off);
@@ -991,6 +1112,177 @@ private slots:
         QVERIFY(QFileInfo::exists(dir + QStringLiteral("/got/g.bin")));
         get.be->removeTorrent(id, false);
         QTRY_COMPARE(get.removed.count(id), 1);
+    }
+
+    // [i2p-616] issue #70: a seed that ran on the normal network (its tracker there and a peer there saw it) becomes
+    // "only". From the change on, nothing reaches that tracker or that peer, nor any address but the bridge's, while
+    // another user gets the whole file from it over I2P, the seed's data used as it is (no download again)
+    void ranOpenlyBecomesOnly()
+    {
+        FakeSam sam;
+        ClearTracker tracker;
+        Canary peer;
+        const QString dir = freshDir(QStringLiteral("i2p-ran-only"));
+        const QString file = dir + QStringLiteral("/seed/Sample Show - Episode 7.bin");
+        makeFile(file, 600000, 17);
+        lt::create_torrent ct(mxtest::torrentFiles(QDir::toNativeSeparators(file).toStdString()), 32768, lt::create_torrent::v1_only);
+        ct.add_tracker(tracker.url(QStringLiteral("announce")).toStdString());
+        lt::set_piece_hashes(ct, QDir::toNativeSeparators(QFileInfo(file).absolutePath()).toStdString());
+        std::vector<char> buf;
+        lt::bencode(std::back_inserter(buf), ct.generate());
+        const QByteArray torrent(buf.data(), int(buf.size()));
+        const QString id = infoHashOf(torrent);
+        QString err;
+        I2pNode seed(dir + QStringLiteral("/a"), sam.address()), get(dir + QStringLiteral("/b"), sam.address());
+        seed.up({sam.tracker()});
+        QCOMPARE(seed.be->addTorrent(QString(), torrent, dir + QStringLiteral("/seed"), false, {}, &err), id);
+        QTRY_VERIFY_WITH_TIMEOUT(seed.snap(id).finished, 20000);
+        seed.ctl->addPeer(id, QStringLiteral("127.0.0.1:%1").arg(peer.port()));
+        // the control: the record and the two see the normal network's traffic. [i2p-616] round 4: the record of addresses
+        // exists only where the C library's functions can be replaced (net_record.h, Linux with glibc); elsewhere (Windows,
+        // macOS) the tracker's and the peer's own counts are the control, as in onlyTouchesNothingElse
+        QTRY_VERIFY_WITH_TIMEOUT(tracker.hits > 0 && peer.hits > 0, 60000);
+        QVERIFY(seed.snap(id).ranOpenly);
+#ifdef MX_NET_RECORD
+        QTRY_VERIFY(netrecord::all().contains(QStringLiteral("127.0.0.1:%1").arg(tracker.port())));
+#endif
+
+        QVERIFY(seed.be->setTorrentI2pMode(id, mx::I2pMode::Only));
+        QCOMPARE(seed.be->torrentI2pMode(id), mx::I2pMode::Only);
+        QCOMPARE(seed.snap(id).i2pMode, 2);
+        // it left without a word: no "stopped" (what the moment it left would tell). Then what was under way is over
+        QTest::qWait(1500);
+        QVERIFY2(tracker.asked.filter(QStringLiteral("event=stopped")).isEmpty(), qPrintable(tracker.asked.join(QLatin1Char(' '))));
+        netrecord::clear();
+        tracker.hits = peer.hits = 0;
+        get.up({sam.tracker()});
+        QCOMPARE(get.be->addTorrentI2p(QStringLiteral("magnet:?xt=urn:btih:") + id, QByteArray(), dir + QStringLiteral("/got"), false, {},
+                                       mx::I2pMode::Only, &err),
+                 id);
+        QTRY_VERIFY_WITH_TIMEOUT(get.snap(id).finished, 90000);
+        QCOMPARE(sha1File(dir + QStringLiteral("/got/Sample Show - Episode 7.bin")), sha1File(file));
+        QVERIFY(seed.snap(id).finished);   // its data as it was: seeded from the first moment
+        QTest::qWait(3000);
+        qInfo("after the change: tracker %d, peer %d; addresses: %s", tracker.hits, peer.hits, qPrintable(netrecord::all().join(QLatin1Char(' '))));
+        QCOMPARE(tracker.hits + peer.hits, 0);
+#ifdef MX_NET_RECORD
+        const QStringList away = netrecord::except({sam.port()});
+        QVERIFY2(away.isEmpty(), qPrintable(away.join(QLatin1Char(' '))));
+#endif
+    }
+
+    // [rev-i2pmode-616] review 1 (a, c, e, h): a torrent that downloads on the normal network, with a web seed, a peer, a
+    // tracker and a DHT node of the normal network (all on this computer), becomes "only over I2P". Its connections to the
+    // web seed and the peer are closed at once, nothing of the normal network hears of it again (no web seed request, no
+    // DHT datagram naming it, no tracker request), and the hidden session announces with another peer id and key
+    void revOnlyCutsWebSeedPeerAndDht()
+    {
+        FakeSam sam;
+        HoldServer seedServer, peer;
+        ClearTracker tracker;
+        DhtCanary dht;
+        const QString dir = freshDir(QStringLiteral("i2p-rev616-cut"));
+        const QString file = dir + QStringLiteral("/src/Sample Show - Episode 9.bin");
+        makeFile(file, 600000, 19);
+        lt::create_torrent ct(mxtest::torrentFiles(QDir::toNativeSeparators(file).toStdString()), 32768, lt::create_torrent::v1_only);
+        ct.add_tracker(tracker.url(QStringLiteral("announce")).toStdString());
+        ct.add_url_seed(QStringLiteral("http://127.0.0.1:%1/files/").arg(seedServer.port()).toStdString());
+        lt::set_piece_hashes(ct, QDir::toNativeSeparators(QFileInfo(file).absolutePath()).toStdString());
+        std::vector<char> buf;
+        lt::bencode(std::back_inserter(buf), ct.generate());
+        const QByteArray torrent(buf.data(), int(buf.size()));
+        const QString id = infoHashOf(torrent);
+        const QByteArray raw = QByteArray::fromHex(id.toLatin1());
+        QString err;
+        I2pNode n(dir + QStringLiteral("/a"), sam.address());
+        n.up({sam.tracker()});
+        n.settings.setValue(QString(mx::keys::bt::DhtBootstrapNodes), QStringList{QStringLiteral("127.0.0.1:%1").arg(dht.port())});
+        n.settings.setValue(QString(mx::keys::bt::Dht), true);
+        QTest::qWait(1500);
+        QCOMPARE(n.be->addTorrent(QString(), torrent, dir + QStringLiteral("/dl"), false, {}, &err), id);
+        n.ctl->addPeer(id, QStringLiteral("127.0.0.1:%1").arg(peer.port()));
+        // the control: the normal network hears of it
+        QTRY_VERIFY_WITH_TIMEOUT(seedServer.hits > 0 && peer.hits > 0 && tracker.hits > 0, 60000);
+        QTest::qWait(3000);
+        const int dhtBefore = dht.naming(raw);
+        qInfo("before: web seed %d (%s), peer %d, tracker %d, DHT datagrams naming it %d (of %d)", seedServer.hits,
+              qPrintable(seedServer.firstLines.value(0)), peer.hits, tracker.hits, dhtBefore, int(dht.got.size()));
+        const QString openAsk = tracker.asked.value(0);
+        QVERIFY(n.snap(id).ranOpenly);
+
+        QVERIFY(n.be->setTorrentI2pMode(id, mx::I2pMode::Only));
+        const int seedHits = seedServer.hits, peerHits = peer.hits, trackerHits = tracker.hits;
+        QTRY_VERIFY_WITH_TIMEOUT(seedServer.open() == 0 && peer.open() == 0, 5000);   // closed by us, at once
+        QTest::qWait(3000);
+        const int dhtAt = dht.naming(raw);
+        QTest::qWait(20000);
+        qInfo("after: web seed %d, peer %d, tracker %d, DHT naming it %d then %d", seedServer.hits - seedHits, peer.hits - peerHits,
+              tracker.hits - trackerHits, dhtAt - dhtBefore, dht.naming(raw) - dhtAt);
+        QCOMPARE(seedServer.hits, seedHits);
+        QCOMPARE(peer.hits, peerHits);
+        QCOMPARE(tracker.hits, trackerHits);
+        QCOMPARE(dht.naming(raw), dhtAt);
+        // (h) the hidden session announces with a peer id and key of its own
+        QTRY_VERIFY_WITH_TIMEOUT(!sam.announces().isEmpty(), 30000);
+        const QUrlQuery hidden(sam.announces().last());
+        const QUrlQuery open(QUrl(QStringLiteral("http://x") + openAsk));
+        qInfo("peer id: open %s, hidden %s; key: open %s, hidden %s", qPrintable(open.queryItemValue(QStringLiteral("peer_id"))),
+              qPrintable(hidden.queryItemValue(QStringLiteral("peer_id"))), qPrintable(open.queryItemValue(QStringLiteral("key"))),
+              qPrintable(hidden.queryItemValue(QStringLiteral("key"))));
+        QVERIFY(!open.queryItemValue(QStringLiteral("peer_id")).isEmpty());
+        QVERIFY(open.queryItemValue(QStringLiteral("peer_id"), QUrl::FullyEncoded) != hidden.queryItemValue(QStringLiteral("peer_id"), QUrl::FullyEncoded));
+        QVERIFY(open.queryItemValue(QStringLiteral("key")).isEmpty() || open.queryItemValue(QStringLiteral("key")) != hidden.queryItemValue(QStringLiteral("key")));
+    }
+
+    // [rev-i2pmode-616] review 1 (i, j): a seed that ran openly (a tracker and a peer of the normal network know it, its
+    // resume data has that peer) becomes "only" with the delay of 10 to 30 minutes (here 60 s), and the program is
+    // started again within the delay. It must not come back to the open session, the open tracker and peer must not hear
+    // of it, and the hidden session must not dial the peer it knew openly; it waits for the rest of its delay
+    void revOnlyDelayAcrossRestart()
+    {
+        FakeSam sam;
+        ClearTracker tracker;
+        Canary peer;
+        const QString dir = freshDir(QStringLiteral("i2p-rev616-delay"));
+        const QString file = dir + QStringLiteral("/seed/Sample Show - Episode 10.bin");
+        makeFile(file, 300000, 20);
+        lt::create_torrent ct(mxtest::torrentFiles(QDir::toNativeSeparators(file).toStdString()), 32768, lt::create_torrent::v1_only);
+        ct.add_tracker(tracker.url(QStringLiteral("announce")).toStdString());
+        lt::set_piece_hashes(ct, QDir::toNativeSeparators(QFileInfo(file).absolutePath()).toStdString());
+        std::vector<char> buf;
+        lt::bencode(std::back_inserter(buf), ct.generate());
+        const QByteArray torrent(buf.data(), int(buf.size()));
+        const QString id = infoHashOf(torrent);
+        QString err;
+        auto n = std::make_unique<I2pNode>(dir + QStringLiteral("/a"), sam.address());
+        n->up({sam.tracker()});
+        QCOMPARE(n->be->addTorrent(QString(), torrent, dir + QStringLiteral("/seed"), false, {}, &err), id);
+        QTRY_VERIFY_WITH_TIMEOUT(n->snap(id).finished, 20000);
+        n->ctl->addPeer(id, QStringLiteral("127.0.0.1:%1").arg(peer.port()));
+        QTRY_VERIFY_WITH_TIMEOUT(tracker.hits > 0 && peer.hits > 0, 60000);
+        QTest::qWait(2000);   // the peer goes into its resume data
+        static_cast<mx::bt::BtPlugin *>(n->plugin.get())->setI2pSwitchDelay(60000, 60001);
+        QVERIFY(n->be->setTorrentI2pMode(id, mx::I2pMode::Only));
+        QTest::qWait(2000);
+        const int trackerHits = tracker.hits, peerHits = peer.hits;
+        qInfo("during the delay: %s", qPrintable(n->snap(id).statusText));
+        n.reset();   // the program ends within the delay
+        QTest::qWait(1000);
+        n = std::make_unique<I2pNode>(dir + QStringLiteral("/a"), sam.address());
+        n->up({sam.tracker()});
+        QTRY_VERIFY_WITH_TIMEOUT(n->be->torrents().contains(id), 20000);
+        QCOMPARE(n->be->torrentI2pMode(id), mx::I2pMode::Only);
+        QTest::qWait(10000);
+        qInfo("after the restart: %s; open tracker %d, open peer %d, I2P announces %d", qPrintable(n->snap(id).statusText),
+              tracker.hits - trackerHits, peer.hits - peerHits, int(sam.announces().size()));
+        QCOMPARE(tracker.hits, trackerHits);
+        QCOMPARE(peer.hits, peerHits);
+        QCOMPARE(int(sam.announces().size()), 0);   // still within its delay
+        // after the delay it runs over I2P, and still never dials the peer it knew openly
+        QTRY_VERIFY_WITH_TIMEOUT(!sam.announces().isEmpty(), 90000);
+        QTest::qWait(5000);
+        QCOMPARE(peer.hits, peerHits);
+        QCOMPARE(tracker.hits, trackerHits);
     }
 
     // [iss-4] bt/autoTrackers: never for a torrent only over I2P (they would be asked over I2P, and must never be asked
@@ -1159,6 +1451,184 @@ private slots:
         QVERIFY2(a.seeded.isEmpty() && a.be->torrents().isEmpty(), qPrintable(a.be->torrents().join(QLatin1Char(','))));
     }
 
+    // [i2p-616] two peers that dial each other at the same moment (the bridge pairs both connections at once): one of
+    // the two connections stays. libtorrent 2.1.3 kept the newer one on each end, so each end dropped the one the other
+    // kept, and the two had none for about a minute (libtorrent patch -i2p-duplicates, level 2)
+    void dialledAtOnceKeepsOne()
+    {
+        FakeSam sam;
+        sam.setInterval(3600);
+        const QString dir = freshDir(QStringLiteral("i2p-at-once"));
+        const QString file = dir + QStringLiteral("/seed/Sample Show - Episode 9.bin");
+        makeFile(file, 400000, 19);
+        const QByteArray torrent = makeTorrent(file, 32768);
+        const QString id = infoHashOf(torrent);
+        QString err;
+        I2pNode seed(dir + QStringLiteral("/a"), sam.address()), get(dir + QStringLiteral("/b"), sam.address());
+        seed.up({sam.tracker()});
+        QVERIFY(!seed.be->addTorrentI2p(QString(), torrent, dir + QStringLiteral("/seed"), false, {}, mx::I2pMode::Only, &err).isEmpty());
+        QTRY_VERIFY_WITH_TIMEOUT(seed.snap(id).finished && !sam.announces().isEmpty(), 30000);
+        sam.holdConnects();
+        get.up({sam.tracker()});
+        QCOMPARE(get.be->addTorrentI2p(QStringLiteral("magnet:?xt=urn:btih:") + id, QByteArray(), dir + QStringLiteral("/got"), false, {},
+                                       mx::I2pMode::Only, &err),
+                 id);
+        QTRY_VERIFY_WITH_TIMEOUT(sam.heldConnects() >= 1, 30000);   // the downloader dials the seed
+        seed.be->reannounce(id);                                     // the seed learns of it and dials it too
+        QTRY_VERIFY_WITH_TIMEOUT(sam.heldConnects() >= 2, 30000);
+        QElapsedTimer t;
+        t.start();
+        sam.releaseConnects();
+        QTRY_VERIFY_WITH_TIMEOUT(get.snap(id).finished, 20000);
+        qInfo("the whole file %lld ms after both connections were made", qint64(t.elapsed()));
+        QCOMPARE(sha1File(dir + QStringLiteral("/got/Sample Show - Episode 9.bin")), sha1File(file));
+    }
+
+    // [i2p-616] round 2: a connection to ourselves (the tracker names us too) is dropped, both of its ends. The libtorrent
+    // patch -i2p-duplicates takes our own destination from the outgoing one of the two connections (libtorrent's PR 9376)
+    void connectionToItselfIsDropped()
+    {
+        FakeSam sam;
+        sam.setInterval(3600);
+        sam.setListSelf(true);
+        const QString dir = freshDir(QStringLiteral("i2p-itself"));
+        const QString file = dir + QStringLiteral("/seed/Sample Show - Episode 12.bin");
+        makeFile(file, 200000, 29);
+        const QByteArray torrent = makeTorrent(file, 32768);
+        const QString id = infoHashOf(torrent);
+        QString err;
+        I2pNode seed(dir + QStringLiteral("/a"), sam.address());
+        seed.up({sam.tracker()});
+        QVERIFY(!seed.be->addTorrentI2p(QString(), torrent, dir + QStringLiteral("/seed"), false, {}, mx::I2pMode::Only, &err).isEmpty());
+        QTRY_VERIFY_WITH_TIMEOUT(seed.snap(id).finished && !sam.announces().isEmpty(), 30000);   // the answer names it
+        const QString own = QString::fromLatin1(i2ptest::b32Of(sam.destinationOf(sam.sessions().first())));
+        QTRY_VERIFY_WITH_TIMEOUT(sam.connects().contains(own), 30000);   // it dialled itself
+        int most = 0;
+        for (int i = 0; i < 40; ++i) {   // 8 s: no connection stays
+            QTest::qWait(200);
+            most = qMax(most, seed.snap(id).peers + seed.snap(id).seeds);
+        }
+        qInfo("dialled itself %lld times, connected peers at most %d", qint64(sam.connects().count(own)), most);
+        QCOMPARE(seed.snap(id).peers + seed.snap(id).seeds, 0);
+    }
+
+    // [i2p-616] a session that has peers of the normal network too ("Also Over I2P") and a chosen network adapter
+    // (outgoing_interfaces): an I2P peer that connects to it is taken. libtorrent 2.1.3 checked its connection to the
+    // bridge (127.0.0.1) against the listen sockets and the adapter, and refused every one (libtorrent patch
+    // -i2p-interfaces, level 2)
+    void alsoTakesI2pPeersWithAnAdapter()
+    {
+        namespace np = mx::netpolicy;
+        np::setAdapterResolver([](const QString &wanted) {
+            np::Adapter a;
+            a.name = wanted;
+            a.addresses << QHostAddress(wanted == QLatin1String("test-adapter") ? QStringLiteral("127.0.0.2") : wanted);
+            return a;
+        });
+        FakeSam sam;
+        sam.setInterval(3600);   // the seed never learns of the other: only the other connects
+        const QString dir = freshDir(QStringLiteral("i2p-also-adapter"));
+        const QString file = dir + QStringLiteral("/seed/Sample Show - Episode 11.bin");
+        makeFile(file, 300000, 23);
+        const QByteArray torrent = makeTorrent(file, 32768);
+        const QString id = infoHashOf(torrent);
+        QString err;
+        I2pNode seed(dir + QStringLiteral("/a"), sam.address()), get(dir + QStringLiteral("/b"), sam.address());
+        seed.up({sam.tracker()});
+        seed.settings.setValue(QString(mx::keys::connection::BindInterface), QStringLiteral("test-adapter"));
+        const auto bound = [&seed] {   // the session listens on the adapter's address (and not on 127.0.0.1)
+            QTcpSocket t;
+            t.connectToHost(QHostAddress(QStringLiteral("127.0.0.2")), quint16(seed.plugin->status().listenPort));
+            return t.waitForConnected(500);
+        };
+        QTRY_VERIFY_WITH_TIMEOUT(bound(), 20000);
+        QCOMPARE(seed.be->addTorrentI2p(QString(), torrent, dir + QStringLiteral("/seed"), false, {}, mx::I2pMode::Also, &err), id);
+        QTRY_VERIFY_WITH_TIMEOUT(seed.snap(id).finished && !sam.announces().isEmpty(), 30000);
+        get.up({sam.tracker()});
+        QCOMPARE(get.be->addTorrentI2p(QStringLiteral("magnet:?xt=urn:btih:") + id, QByteArray(), dir + QStringLiteral("/got"), false, {},
+                                       mx::I2pMode::Only, &err),
+                 id);
+        const bool done = QTest::qWaitFor([&] { return get.snap(id).finished; }, 60000);
+        np::setAdapterResolver({});
+        QVERIFY2(done, qPrintable(QStringLiteral("connections to the seed: %1").arg(sam.connects().size())));
+        QCOMPARE(sha1File(dir + QStringLiteral("/got/Sample Show - Episode 11.bin")), sha1File(file));
+    }
+
+    // [i2p-616] one i2p_pex message that names 200 peers: at most 50 are taken (each one would be a name lookup on the
+    // bridge, one at a time). The test is the peer that sends it, through the fake bridge (libtorrent patch -i2p-pex)
+    void pexTakesAtMostFifty()
+    {
+        FakeSam sam;
+        sam.setInterval(3600);
+        RevSeed s(sam, freshDir(QStringLiteral("i2p-pex-cap")), 87);
+        QTRY_VERIFY_WITH_TIMEOUT(sam.sessions().size() == 1 && sam.accepting(sam.sessions().first()) == 1, 30000);
+        const QByteArray seedDest = sam.destinationOf(sam.sessions().first());
+        const auto line = [](QTcpSocket &t) {
+            while (!t.canReadLine())
+                if (!t.waitForReadyRead(10000)) return QByteArray();
+            return t.readLine().trimmed();
+        };
+        QTcpSocket control, stream;
+        control.connectToHost(QHostAddress::LocalHost, sam.port());
+        QVERIFY(control.waitForConnected(5000));
+        control.write("HELLO VERSION MIN=3.1 MAX=3.1\n");
+        QVERIFY(line(control).contains("RESULT=OK"));
+        control.write("SESSION CREATE STYLE=STREAM ID=pexcap DESTINATION=TRANSIENT\n");
+        QVERIFY(line(control).contains("RESULT=OK"));
+        stream.connectToHost(QHostAddress::LocalHost, sam.port());
+        QVERIFY(stream.waitForConnected(5000));
+        stream.write("HELLO VERSION MIN=3.1 MAX=3.1\n");
+        QVERIFY(line(stream).contains("RESULT=OK"));
+        stream.write("STREAM CONNECT ID=pexcap DESTINATION=" + seedDest + "\n");
+        QVERIFY(line(stream).contains("RESULT=OK"));
+        // the BitTorrent handshake (with the extension bit), then the extension handshake that names i2p_pex
+        QByteArray hs("\x13" "BitTorrent protocol", 20);
+        QByteArray reserved(8, '\0');
+        reserved[5] = 0x10;
+        stream.write(hs + reserved + QByteArray::fromHex(s.id.toLatin1()) + QByteArray("-XX0000-pexcaptest00", 20));
+        const auto message = [&stream](const QByteArray &body) {
+            QByteArray len(4, '\0');
+            qToBigEndian<quint32>(quint32(body.size()), len.data());
+            stream.write(len + body);
+        };
+        message(QByteArray("\x14\x00", 2) + "d1:md7:i2p_pexi9eee");
+        QVERIFY(stream.waitForBytesWritten(5000));
+        QTRY_VERIFY_WITH_TIMEOUT(stream.bytesAvailable() >= 68, 20000);   // the seed's handshake: it took the connection
+        QTest::qWait(500);
+        QByteArray added;
+        QStringList names;
+        static const char abc[] = "abcdefghijklmnopqrstuvwxyz234567";
+        for (int i = 0; i < 200; ++i) {
+            QByteArray h(32, '\0');
+            for (char &c : h) c = char(QRandomGenerator::global()->generate());
+            added += h;
+            QByteArray b32;
+            quint32 acc = 0;
+            int bits = 0;
+            for (const char c : h) {
+                acc = (acc << 8) | quint8(c);
+                for (bits += 8; bits >= 5; bits -= 5) b32 += abc[(acc >> (bits - 5)) & 31];
+            }
+            if (bits) b32 += abc[(acc << (5 - bits)) & 31];
+            names << QString::fromLatin1(b32);
+        }
+        message(QByteArray("\x14\x09", 2) + "d5:added" + QByteArray::number(added.size()) + ':' + added + 'e');
+        QVERIFY(stream.waitForBytesWritten(5000));
+        // the seed looks them up as it tries them: wait until it stops
+        int looked = -1;
+        for (int quiet = 0; quiet < 10;) {
+            QTest::qWait(1000);
+            int n = 0;
+            for (const QString &l : sam.lookups())
+                for (const QString &name : std::as_const(names)) n += l.startsWith(name);
+            quiet = n == looked ? quiet + 1 : 0;
+            looked = n;
+        }
+        qInfo("of 200 peers named in one i2p_pex message, %d looked up", looked);
+        QVERIFY2(looked > 0, "none looked up: the test does not see what it measures");
+        QVERIFY2(looked <= 50, qPrintable(QString::number(looked)));
+    }
+
     void i2pPexRuns()
     {
         FakeSam sam;
@@ -1188,6 +1658,10 @@ private slots:
             return QStringLiteral("extension handshakes %1, offering i2p_pex %2, i2p_pex messages %3, with peers %4, sessions %5")
                 .arg(sam.extHandshakes()).arg(sam.pexOffers()).arg(sam.pexMessages()).arg(sam.pexAdded()).arg(sam.sessionCount());
         };
+        // [i2p-616] the two that download dial each other at once after the forced announce. libtorrent 2.1.3 dropped both
+        // connections then (dialledAtOnceKeepsOne): each had one peer only, its lists named nobody, and the next try came
+        // a minute later (on Linux; on the arm64 macOS runner the two dialled at once again, 170 s with no list that named
+        // anyone). Since the libtorrent patch -i2p-duplicates one connection stays and this takes seconds.
         // the first full list goes out at the first tick with two peers, often while the links are still in their
         // handshakes (then it names nobody); the lists after it every 60 s. A list names only peers this user
         // connected to (over I2P nobody sends a listen port), so each one tells of those it dialled.

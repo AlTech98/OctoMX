@@ -73,6 +73,9 @@ QString qs(const std::string &s) { return QString::fromStdString(s); }
 // every file is synced once at the next save, as before 6.01
 constexpr char kSyncedKey[] = "octomx-synced";
 
+// [i2p-616] how long after a reopen the user made a failing i2p acceptor or SAM session is that reopen's doing
+constexpr qint64 kI2pUserReopenGraceMs = 20000;
+
 bool resumeSyncedMark(const QByteArray &resume)
 {
     lt::error_code ec;
@@ -291,8 +294,8 @@ void Worker::init(const Config &cfg, const QStringList &userNodes, const QString
     sp.flags = lt::session::paused;
     m_ses = std::make_unique<lt::session>(std::move(sp));
     // [i2p-615] the library with OctoMX's changes (tools/patches): without them this does not link
-    // [i2p-615] the level of tools/patches this source needs: another library does not compile or link
-    static_assert(OCTOMX_LT_PATCH_LEVEL == 1, "libtorrent must be built with OctoMX's patches of level 1 (tools/build-third-party.sh)");
+    // [i2p-615] the level of tools/patches this source needs: another library does not compile or link. [i2p-616] 2
+    static_assert(OCTOMX_LT_PATCH_LEVEL == 2, "libtorrent must be built with OctoMX's patches of level 2 (tools/build-third-party.sh)");
     qCInfo(lcBt).noquote() << "libtorrent" << QString::fromLatin1(lt::version()) << "with OctoMX's changes, level" << lt::octomx_lt_patch_level();
     m_streamPeersKept = false;   // [str-1] a new session starts with the defaults
     m_heldDialsOff = false;      // [frag-611]
@@ -312,6 +315,7 @@ void Worker::init(const Config &cfg, const QStringList &userNodes, const QString
     m_idxLimDownBytes = lt::find_metric_idx("net.limiter_down_bytes");   // [bw-2]
     m_idxDownPeers = lt::find_metric_idx("peer.num_peers_down_requests");
     m_idxUpPeers = lt::find_metric_idx("peer.num_peers_up_requests");
+    m_idxUpUnchoked = lt::find_metric_idx("peer.num_peers_up_unchoked_all");   // [limit-616] r2
     m_idxLimUpBytes = lt::find_metric_idx("net.limiter_up_bytes");
     m_idxIncoming = lt::find_metric_idx("net.has_incoming_connections");
     m_idxDhtMsgIn = lt::find_metric_idx("dht.dht_messages_in");   // [diag-1]
@@ -408,7 +412,8 @@ void Worker::loadPersisted()
         }
         readRowless(rec);   // [seed-611]
         // [i2p-1] a change to "only over I2P" that a crash or a locked file left half done: the hidden side has it
-        if (!m_cfg.i2pOnly && QFile::exists(recordFile(m_dataDir + QStringLiteral("/i2p"), rec.id))) {
+        // [i2p-616] by the file's existence: also when that record cannot be read now (it stays as it is, [seed-611])
+        if (!m_cfg.i2pOnly && hiddenRecordExists(m_dataDir, rec.id)) {
             qCInfo(lcBt) << "torrent" << rec.id.left(8) << "is only used over I2P: its open record is removed";
             deletePersisted(rec.id);
             continue;
@@ -1381,6 +1386,13 @@ void Worker::applyConfig(const Config &cfg)
     // [iss-10] issue #38: libtorrent reads the tunnel settings only when it opens its SAM session, which it does when
     // the bridge's address changes: no address for a moment, then the same one, and the session opens with the new
     // tunnels (the I2P peers of this session are dropped and found again)
+    // [i2p-616] the user closes the SAM session there was (other tunnels, another bridge, I2P off): the two failures that
+    // come of it, its acceptor's and its own, are not counted (i2pListenFailed)
+    if (!old.i2pHost.isEmpty() && (old.i2pHost != cfg.i2pHost || old.i2pPort != cfg.i2pPort || old.i2pTunnels != cfg.i2pTunnels)) {
+        m_i2pUserReopenMs = m_clock.elapsed();
+        m_i2pUserReopenSpare = 2;
+        m_i2pListenFails = 0;
+    }
     if (m_ses && !old.i2pHost.isEmpty() && old.i2pHost == cfg.i2pHost && old.i2pPort == cfg.i2pPort && old.i2pTunnels != cfg.i2pTunnels) {
         qCInfo(lcBt).noquote() << "I2P tunnels changed, the SAM session opens again:" << QString::fromLatin1(cfg.i2pTunnels.samOptions());
         lt::settings_pack none;
@@ -2981,6 +2993,12 @@ void Worker::dropFiles(const QString &id, const QList<int> &files)
     if (t->drop.step != Torrent::Drop::None || t->swap.step != Torrent::Swap::None) {   // [frag-611] or a drop while it runs
         qCInfo(lcBt).noquote() << "torrent" << id.left(8) << "drops files already: asked again later";
         QTimer::singleShot(5000, this, [this, id, files] { dropFiles(id, files); });
+        return;
+    }
+    // [drop-616] test seam: the worker takes the ask up this much later (busy), and no snapshot shows it until then
+    if (const int late = qEnvironmentVariableIntValue("MX_TEST_DROP_ASK_LATE_MS"); Q_UNLIKELY(late > 0) && !std::exchange(t->drop.late, true)) {
+        qCWarning(lcBt).noquote() << "MX_TEST_DROP_ASK_LATE_MS: torrent" << id.left(8) << "takes the drop up" << late << "ms later";
+        QTimer::singleShot(late, this, [this, id, files] { dropFiles(id, files); });
         return;
     }
     const lt::file_storage &fs = t->ti->layout();
@@ -5171,8 +5189,12 @@ void Worker::handleAlert(lt::alert *a)
         }
         m_lastOtherRecv = otherRecv;
         m_lastOtherSent = otherSent;
-        if (m_idxDownPeers >= 0 && m_idxUpPeers >= 0)   // [bw-2]
+        if (m_idxDownPeers >= 0 && m_idxUpPeers >= 0) {   // [bw-2]
             updatePacingPeers(int(metric(m_idxDownPeers)), int(metric(m_idxUpPeers)), recv);
+            // [limit-616] each peer that takes data counts as one upload in the shared upload limit
+            const int up = m_idxUpUnchoked >= 0 ? uploadFlows(int(metric(m_idxUpPeers)), int(metric(m_idxUpUnchoked))) : int(metric(m_idxUpPeers));
+            post([sink = m_sink, up] { sink->wFlows(up); });
+        }
         {   // [bw-2] held back by the limit: the shared budget gives libtorrent an equal share
             const qint64 qd = metric(m_idxLimDownBytes), qu = metric(m_idxLimUpBytes);
             if (qd > 0 || qu > 0)
@@ -5405,6 +5427,11 @@ void Worker::checkListening(qint64 nowMs)
 void Worker::i2pListenFailed(const QString &msg, qint64 nowMs)
 {
     qCInfo(lcBt).noquote() << msg;
+    // [i2p-616] the old session's acceptor and the old session itself end within moments of a reopen the user made
+    if (m_i2pUserReopenSpare > 0 && nowMs - m_i2pUserReopenMs < kI2pUserReopenGraceMs) {
+        --m_i2pUserReopenSpare;
+        return;
+    }
     m_i2pListenLastFailMs = nowMs;
     if (++m_i2pListenFails < 3 || m_i2pListenTold)
         return;

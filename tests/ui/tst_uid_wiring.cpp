@@ -8,6 +8,7 @@
 // networks), Whois (request ids), the settings migration and the session-only warning switch.
 #include <QtCore/QJsonDocument>
 #include <QtCore/QJsonObject>
+#include <QtCore/QTimer>
 #include <QtWidgets/QCheckBox>
 #include <QtWidgets/QLabel>
 #include <QtWidgets/QLineEdit>
@@ -452,42 +453,117 @@ private slots:
         QCOMPARE(download(QStringLiteral("d7")).state, TransferState::RemotelyQueued);
     }
 
-    // [i2p-1] the I2P menu of a torrent: "Only Over I2P" is disabled, with a tip that says why, for one that ran openly;
-    // leaving "only" asks first, and No changes nothing
+    // [i2p-1] the I2P menu of a torrent: leaving "only" asks first, and No changes nothing. [i2p-616] issue #70: "Only
+    // Over I2P" for one that ran openly asks first what that cannot undo (one question for all that are selected, which
+    // says how many), with No as the default; before, the entry was disabled
     void i2pMenuOfATorrent()
     {
         m_app.mw->showPage(QStringLiteral("transfers"));
         TransfersPage *p = transfers();
         MxListView *l = p->downloadList();
         st()->setValue(QString(keys::i2p::Enabled), true);
-        const auto i2pMenu = [&](const QString &id) {
-            const QModelIndex vi = viewRowOf(l, p->downloadModel()->index(downloadRowOf(id), 0));
-            l->selectionModel()->select(vi, QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
+        const auto i2pMenu = [&](const QStringList &ids) {
+            QItemSelection s;
+            for (const QString &id : ids) {
+                const QModelIndex vi = viewRowOf(l, p->downloadModel()->index(downloadRowOf(id), 0));
+                s.select(vi, vi);
+            }
+            l->selectionModel()->select(s, QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
             uib::armMenu();   // [win-604] waited for, not a fixed time
-            p->showDownloadMenu(vi, QPoint(5, 5));
+            p->showDownloadMenu(viewRowOf(l, p->downloadModel()->index(downloadRowOf(ids.first()), 0)), QPoint(5, 5));
             QMenu *m = uib::waitMenu("i2pMenuOfATorrent");
             return m ? m->findChild<QMenu *>(QStringLiteral("i2pMenu")) : nullptr;
         };
-        QMenu *m = i2pMenu(QStringLiteral("d11"));
+        QVERIFY(download(QStringLiteral("d11")).i2pOnlyClosed);
+        QMenu *m = i2pMenu({QStringLiteral("d11")});
         QVERIFY(m);
         QAction *only = uib::menuAction(m, QStringLiteral("Only Over I2P"));
-        QVERIFY(only && !only->isEnabled());
+        QVERIFY(only && only->isEnabled());
         const QString tip = only->toolTip().simplified();   // tips are wrapped
-        QVERIFY2(tip.contains(QStringLiteral("already ran on the normal network")) && tip.contains(QStringLiteral("remove it, keeping nothing")), qPrintable(tip));
+        QVERIFY2(tip.contains(QStringLiteral("10 to 30 minutes")) && tip.contains(QStringLiteral("Asks first for one that already ran on the normal network"))
+                     && !tip.contains(QStringLiteral("remove it, keeping nothing")),
+                 qPrintable(tip));
         QVERIFY(m->toolTipsVisible());
         uib::closeMenus();
-        // one that never ran becomes "only"; back to normal it asks
-        m = i2pMenu(QStringLiteral("d8"));
+        // No: nothing changes; Yes: it becomes "only"
+        for (const int answer : {int(QMessageBox::No), int(QMessageBox::Yes)}) {
+            m = i2pMenu({QStringLiteral("d11")});
+            QVERIFY(m);
+            m_asked.clear();
+            m_answer = answer;
+            uib::menuAction(m, QStringLiteral("Only Over I2P"))->trigger();
+            uib::closeMenus();
+            QCOMPARE(m_asked.size(), 1);
+            const QString q = m_asked.first().simplified();
+            // [i2p-616] round 2: it also says that no goodbye is sent, that its files leave the shared files, and that a copy
+            // elsewhere stays shared
+            QVERIFY2(q.startsWith(QStringLiteral("Only Over I2P|This torrent already ran on the normal network")) && q.contains(QStringLiteral("cannot be undone"))
+                         && q.contains(QStringLiteral("no goodbye is sent, so its trackers and the DHT may go on listing that address"))
+                         && q.contains(QStringLiteral("Its files are taken out of your shared files on every network, and changing it back does not share them again"))
+                         && q.contains(QStringLiteral("A copy of the same files shared from another folder stays shared"))
+                         && q.endsWith(QStringLiteral("Change it all the same?")),
+                     qPrintable(q));
+            QCOMPARE(download(QStringLiteral("d11")).i2pMode, answer == QMessageBox::Yes ? 2 : 0);
+        }
+        // back to normal (asked), then with another one: one question that counts those that ran openly
+        m_answer = QMessageBox::Yes;
+        m = i2pMenu({QStringLiteral("d11")});
+        QVERIFY(m);
+        uib::menuAction(m, QStringLiteral("Normal (no I2P)"))->trigger();
+        uib::closeMenus();
+        QCOMPARE(download(QStringLiteral("d11")).i2pMode, 0);
+        QVERIFY(download(QStringLiteral("d11")).i2pOnlyClosed);
+        QVERIFY(!download(QStringLiteral("d8")).i2pOnlyClosed && download(QStringLiteral("d8")).i2pMode == 0);
+        m = i2pMenu({QStringLiteral("d8"), QStringLiteral("d11")});
+        QVERIFY(m);
+        m_asked.clear();
+        m_answer = QMessageBox::No;
+        uib::menuAction(m, QStringLiteral("Only Over I2P"))->trigger();
+        uib::closeMenus();
+        QCOMPARE(m_asked.size(), 1);
+        QVERIFY2(m_asked.first().simplified().startsWith(QStringLiteral("Only Over I2P|1 of the selected torrents already ran on the normal network, or its files"))
+                     && m_asked.first().contains(QStringLiteral("From now on all run only over I2P. Their files are taken out of your shared files on "
+                                                                "every network, and changing them back does not share them again")),   // [i2p-616] the singular form: every selected one
+                 qPrintable(m_asked.first()));
+        QCOMPARE(download(QStringLiteral("d8")).i2pMode, 0);   // No: none of them changes
+        QCOMPARE(download(QStringLiteral("d11")).i2pMode, 0);
+        // the window itself: No is the default (Enter changes nothing)
+        {
+            const auto hook = TransfersPage::s_askHook;
+            TransfersPage::s_askHook = nullptr;
+            bool defaultNo = false, seen = false;
+            QTimer poll;
+            poll.setInterval(20);
+            connect(&poll, &QTimer::timeout, this, [&] {
+                auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+                if (!box || box->objectName() != QLatin1String("transfersQuestion")) return;
+                seen = true;
+                defaultNo = box->defaultButton() == box->button(QMessageBox::No);
+                QTest::keyClick(box, Qt::Key_Return);
+            });
+            poll.start();
+            m = i2pMenu({QStringLiteral("d11")});
+            QVERIFY(m);
+            uib::menuAction(m, QStringLiteral("Only Over I2P"))->trigger();
+            uib::closeMenus();
+            poll.stop();
+            TransfersPage::s_askHook = hook;
+            QVERIFY(seen);
+            QVERIFY(defaultNo);
+            QCOMPARE(download(QStringLiteral("d11")).i2pMode, 0);
+        }
+        // one that never ran becomes "only" without a question; back to normal it asks
+        m = i2pMenu({QStringLiteral("d8")});
         QVERIFY(m);
         only = uib::menuAction(m, QStringLiteral("Only Over I2P"));
-        QVERIFY(only && only->isEnabled() && !only->toolTip().isEmpty());
+        QVERIFY(only && only->isEnabled() && !only->toolTip().isEmpty() && !only->toolTip().contains(QStringLiteral("Asks first")));
         m_asked.clear();
         only->trigger();
         uib::closeMenus();
         QVERIFY(m_asked.isEmpty());
         QCOMPARE(download(QStringLiteral("d8")).i2pMode, 2);
         for (const int answer : {int(QMessageBox::No), int(QMessageBox::Yes)}) {
-            m = i2pMenu(QStringLiteral("d8"));
+            m = i2pMenu({QStringLiteral("d8")});
             QVERIFY(m);
             QAction *normal = uib::menuAction(m, QStringLiteral("Normal (no I2P)"));
             QVERIFY(normal && normal->toolTip().simplified().contains(QStringLiteral("internet address")));

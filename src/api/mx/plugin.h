@@ -213,6 +213,22 @@ public:
     // now; when that is more than it gets in a moment, it counts as wanting more (as a refused
     // acquireFor() does), so it gets an equal share
     virtual void reportWaiting(Dir d, Net net, qint64 bytes) { Q_UNUSED(d) Q_UNUSED(net) Q_UNUSED(bytes) }
+    // [limit-616] acquireFor() for one upload (or download) of a network: `flow` names it (any pointer that stays the
+    // same while it runs, e.g. its connection). The core shares the limit among the flows that want more than they get,
+    // whatever their network (each gets an equal part; one whose client cannot take its part keeps what it uses and
+    // the rest goes to the others), not among the networks
+    virtual qint64 acquireFlow(Dir d, Net net, const void *flow, qint64 bytes) { Q_UNUSED(flow) return acquireFor(d, net, bytes); }
+    // [limit-616] a network that limits itself (libtorrent) tells how many of its peers take data now: each counts as
+    // one flow of acquireFlow() while it wants more. A report holds 2 s
+    virtual void reportFlows(Dir d, Net net, int flows) { Q_UNUSED(d) Q_UNUSED(net) Q_UNUSED(flows) }
+    // [limit-616] r2 the flows of every network but `except` that want more than they get now (last share computation;
+    // 0: no limit). eD2k counts them before it opens a slot (a minimum rate per upload, whatever its network)
+    virtual int wantingFlows(Dir d, Net except) const { Q_UNUSED(d) Q_UNUSED(except) return 0; }
+    // [limit-616] r2 a flow's part of the limit now (bytes/s; 0: none, or no limit), for the log lines
+    virtual int flowShareBps(Dir d, Net net, const void *flow) const { Q_UNUSED(d) Q_UNUSED(net) Q_UNUSED(flow) return 0; }
+    // [limit-616] how many networks moved upload data through the upload limit in the last 10 s (0: no limit, or not
+    // known): a plugin writes its upload log line only while two or more share the limit
+    virtual int uploadNetworks() const { return 0; }
 };
 
 // ---------------------------------------------------------------- a source of byte ranges
@@ -264,6 +280,18 @@ public:
     // again only after Auto Find Sources minutes; text as shown), "dropped" (any other: slow, failing,
     // not needed now). A network whose uploaders know no "queue" tells them "dropped".
     virtual void setCloseReason(const QString &code, const QString &text) { Q_UNUSED(code) Q_UNUSED(text) }
+    // [aich-616] eD2k AICH recovery of a 9 728 000-byte part that failed its check. canAskAichRecovery: this source can
+    // be asked now for the recovery data of a part under that AICH root (the remote supports AICH, said that root for
+    // the file, is connected, and no such ask of ours is pending). askAichRecovery: ask it (false: not sent). The
+    // answer comes as hashSetReceived(aichRecoveryKind(), part, entries), each entry 24 bytes: the identifier
+    // (4 bytes, big-endian) and the 20-byte SHA-1, as the remote sent them (not checked here: the engine checks them
+    // against the root it trusts); an empty list: the remote has none, refused, the answer did not fit the ask, or no
+    // answer came in time. Other networks: never asked.
+    virtual bool canAskAichRecovery(const QByteArray &root) const { Q_UNUSED(root) return false; }
+    virtual bool askAichRecovery(qint64 part, const QByteArray &root) { Q_UNUSED(part) Q_UNUSED(root) return false; }
+    // [aich-616] r2 this source said `root` for the file, connected now or not (so it may be asked once it is)
+    virtual bool aichRootSaid(const QByteArray &root) const { Q_UNUSED(root) return false; }
+    static QString aichRecoveryKind() { return QStringLiteral("aich-recovery"); }
     // [ed3k-1] the codes a plugin acts on, shared with the engine
     static QString closeBanned() { return QStringLiteral("banned"); }
     static QString closePaused() { return QStringLiteral("paused"); }
@@ -526,7 +554,7 @@ struct TorrentSnapshot {
     bool      finished = false;
     QDateTime added;
     int       i2pMode = 0;                   // [i2p-1] int(mx::I2pMode)
-    bool      ranOpenly = true;              // [i2p-1] it ran in the normal session once: it cannot become "only"
+    bool      ranOpenly = true;              // [i2p-1] it ran in the normal session once ([i2p-616] "only" asks first)
     // [ver-1] the checks TorrentBackend::recheck() asked for that have ended in this session (not the
     // check when the torrent was added), and the progress of the check running now (state Verifying),
     // 0 ... 1000000 (-1 = not reported)

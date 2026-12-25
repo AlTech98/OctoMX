@@ -19,6 +19,8 @@ static const char *const kCoreTexts[] = {
     QT_TRANSLATE_NOOP("CoreText", " The rule \"%1\" is for winmx.exe, an older program file in this folder: Windows does not apply it to octomx.exe."),
     QT_TRANSLATE_NOOP("CoreText", "\"%1\" %2"),
     QT_TRANSLATE_NOOP("CoreText", "\"%1\" %2, tried again in %3 min"),
+    //: [i2p-616] Transfers status line, at the start: a torrent that was "Only Over I2P" could not be moved back there (its files were being moved or renamed, it is a shared file seeded as a torrent, or its record could not be written). %1 the torrent's name
+    QT_TRANSLATE_NOOP("CoreText", "\"%1\" could not go back to \"Only Over I2P\", so it is no longer limited to I2P. You can choose Only Over I2P for it again."),
     QT_TRANSLATE_NOOP("CoreText", "\"%1\" is here already and is not limited to I2P."),
     QT_TRANSLATE_NOOP("CoreText", "\"%1\" is here already: %2"),
     QT_TRANSLATE_NOOP("CoreText", "\"%1\" is in the list already and keeps its folder."),
@@ -26,7 +28,6 @@ static const char *const kCoreTexts[] = {
     QT_TRANSLATE_NOOP("CoreText", "\"%1\" is missing"),
     QT_TRANSLATE_NOOP("CoreText", "\"%1\" is now part of the download of \"%2\", which is paused: resume it to download."),
     QT_TRANSLATE_NOOP("CoreText", "\"%1\" is there already (it is never overwritten)"),
-    QT_TRANSLATE_NOOP("CoreText", "\"%1\" ran on the normal network, so it is no longer limited to I2P."),
     QT_TRANSLATE_NOOP("CoreText", "\"%1\" was already here and seeding, so the download goes on in its folder, %2, not in %3."),
     QT_TRANSLATE_NOOP("CoreText", "\"%1\" was in the folder already: the download is saved as \"%2\" beside it, and the file there stays as it is."),
     QT_TRANSLATE_NOOP("CoreText", "\"Block all incoming connections\" is on for the %1 profile: nobody can connect to OctoMX. Turn it off in Windows Security ▸ Firewall & network protection."),
@@ -237,6 +238,8 @@ static const char *const kCoreTexts[] = {
     QT_TRANSLATE_NOOP("CoreText", "Asked %1 for peers now"),
     QT_TRANSLATE_NOOP("CoreText", "Asked %1 s ago, waiting for answers"),
     QT_TRANSLATE_NOOP("CoreText", "Asked by macOS"),
+    //: eD2k source state: this client is busy with another file of ours on its one connection; this file's turn comes after that one (eMule calls it "Asked for another file")
+    QT_TRANSLATE_NOOP("CoreText", "Asked for another file"),
     QT_TRANSLATE_NOOP("CoreText", "Asked the DHT for peers now"),
     QT_TRANSLATE_NOOP("CoreText", "Asked, nobody has this file yet"),
     QT_TRANSLATE_NOOP("CoreText", "Asked, nobody has this file yet (%1)"),
@@ -1093,6 +1096,8 @@ static const char *const kCoreTexts[] = {
     QT_TRANSLATE_NOOP("CoreText", "This torrent is another transfer already; it is not joined"),
     QT_TRANSLATE_NOOP("CoreText", "This torrent is in the list already, not limited to I2P"),
     QT_TRANSLATE_NOOP("CoreText", "This torrent is in the list already, only over I2P"),
+    //: [i2p-616] the error of a torrent that is "Only Over I2P" but whose record could not be read at this start (a lock or a virus scanner on the file): it is not added to the normal network. Shown in the Transfers row (Error) or where the torrent was added
+    QT_TRANSLATE_NOOP("CoreText", "This torrent is only over I2P, and its record cannot be read now. It is tried again at the next start."),
     QT_TRANSLATE_NOOP("CoreText", "This tracker did not answer, the others did: it is probably down."),
     QT_TRANSLATE_NOOP("CoreText", "This user is busy sending hash values, asks again in %1"),
     QT_TRANSLATE_NOOP("CoreText", "Through %1"),

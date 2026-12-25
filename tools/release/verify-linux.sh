@@ -70,6 +70,9 @@ done
 # ---- 2. no test hooks --------------------------------------------------------------------------
 if grep -qa 'TEST HOOK: corrupting served bytes' "$P/bin/octomx"; then bad "bin/octomx contains the overlay/testCorruptUploads hook"
 else ok "bin/octomx has no fault-injection hook (MX_TEST_HOOKS=OFF; 'TEST HOOK unavailable' guard present: $(grep -ca 'TEST HOOK unavailable' "$P/bin/octomx"))"; fi
+# [aich-616] r2 the eD2k corrupt-once hooks of the aMule interop runs (src/net/ed2k/ed2k_util.h)
+if grep -qaE 'MX_TEST_ED2K_CORRUPT|TEST HOOK: %s flipped' "$P/bin/octomx"; then bad "bin/octomx contains the eD2k corrupt-once hook"
+else ok "bin/octomx has no eD2k corrupt-once hook"; fi
 readelf -d "$P/bin/octomx" | grep -q 'R.*PATH.*\[\$ORIGIN/../lib\]' && ok "bin/octomx RUNPATH is \$ORIGIN/../lib" || bad "bin/octomx RUNPATH: $(readelf -d "$P/bin/octomx" | grep PATH)"
 readelf -S "$P/bin/octomx" | grep -q '\.debug_info' && bad "bin/octomx still has debug info" || ok "bin/octomx is stripped (debuglink $(readelf -p .gnu_debuglink "$P/bin/octomx" 2>/dev/null | sed -n 's/.*\] *\(octomx.debug\).*/\1/p'))"
 

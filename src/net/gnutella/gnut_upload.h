@@ -41,7 +41,7 @@ public:
     virtual ~ServeHost() = default;
     virtual mx::LibraryAccess *library() = 0;
     virtual mx::RateLimiter *limiter() = 0;
-    virtual UploadTurns *uploadTurns() { return nullptr; }   // [slots-615] none: a pump timer of each upload
+    virtual UploadTurns *uploadTurns() = 0;   // [slots-615] the plugin's one retry ([limit-616] no timer per upload)
     virtual QString userAgent() const = 0;
     virtual bool sharedBySha1(const QByteArray &sha1, mx::SharedFile *out) = 0;
     virtual bool sharedByTth(const QByteArray &tth, mx::SharedFile *out) = 0;
@@ -99,7 +99,7 @@ private:
     void sendSimple(int code, const QString &reason, const QList<QPair<QString, QString>> &extra = {},
                     const QByteArray &body = QByteArray(), bool close = false);
     void pump();
-    void throttle(int ms);   // [slots-615] held back by the limit: the plugin's one retry, else the pump timer
+    void throttle();   // [slots-615] held back by the limit: the plugin's one retry
     void endUpload(mx::TransferState st, const mx::TypedText &text);
     void report(bool force);
     void closeNow();
@@ -109,7 +109,7 @@ private:
     HostPort m_peer;
     bool m_pushed;
     HeaderReader m_hdr;
-    QTimer m_idle, m_pumpTimer, m_reportTimer;
+    QTimer m_idle, m_reportTimer;
     bool m_closeAfter = false;
     bool m_haveSlot = false;
     bool m_queued = false;

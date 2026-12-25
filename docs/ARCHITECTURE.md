@@ -142,9 +142,19 @@ Two stores behind one internal interface:
   is blamed precisely), and injects them. Reservations time out and are returned.
 * **PartFileStore**: no torrent known. A sparse file `<incomplete>/<id>.part` with a persisted
   range map. Verification units, in order of preference: eD2k part hashes (9 728 000-byte parts,
-  via `hashSetLearned("ed2k-parts")`), TTH leaves (AICH is not used), else whole-file hash on completion
+  via `hashSetLearned("ed2k-parts")`), TTH leaves, else whole-file hash on completion
   (SHA-1/ed2k recomputed incrementally). A failed unit is re-downloaded and the contributing
   sources are penalised (3 strikes → banned for this download).
+  [aich-616] A failed eD2k part of a download with a trusted AICH root is not dropped whole: its unit
+  is frozen in the store (`PartStore::freeze`: not fetched, not written), an eD2k source that said that
+  root is asked for the part's recovery data (`RangeSource::askAichRecovery`, OP_AICHREQUEST), the data
+  is checked against the root (`AichHasher::blocksFromRecoveryData`), the 184 320-byte blocks on disk
+  that match their proven hash are held again (`PartStore::reclaim`), the others are fetched again from
+  any network, and the part is then checked by its MD4 part hash as before (AICH never marks a part
+  verified). Without a trusted root, a source to ask, or data the root proves: the whole part again.
+  A part that fails MD4 again after kept blocks (a wrong root keeps wrong blocks) blames none of its
+  senders and switches AICH recovery off for the download (`aichOff` in the saved state, with the root
+  it holds for); the next attempt is the whole part, judged by MD4 alone.
   If a torrent identity is learned later (hash link), the part file is handed to libtorrent
   (move into place, `addTorrent`, `recheck`) and the download continues as a TorrentStore.
 
@@ -161,7 +171,7 @@ networks. Candidate (size+name) links are tried too: the first verified unit con
 
 **Copies matched only by name and size** [merge-1]: one identity is the *judge*, the one that
 verifies the smallest units and is known completely: BitTorrent piece hashes once the torrent's
-metadata is there, else eD2k part hashes (AICH is not used for verification), else the TTH tree, else
+metadata is there, else eD2k part hashes (AICH is not used for verification, only to keep the right blocks of a failed part), else the TTH tree, else
 the whole-file hash of the identity the download started with. Blocks from a candidate source are
 accepted only where the judge can verify their unit (never mixed in unverified); the first verified
 unit confirms that network for this download (the source row says `(confirmed)`, its hash becomes part

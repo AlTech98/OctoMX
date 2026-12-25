@@ -267,7 +267,7 @@ void keep(QtMsgType type, const QMessageLogContext &ctx, const QString &msg)
         || msg.contains(QLatin1String("unwanted files removed for good"))
         || msg.contains(QLatin1String("out of the torrent while it runs")) || msg.contains(QLatin1String("drop of unwanted files done"))
         || msg.contains(QLatin1String("not dropped while it runs")) || msg.contains(QLatin1String("files not dropped now"))
-        || msg.contains(QLatin1String("promoted to torrent"))) {   // [frag-611]
+        || msg.contains(QLatin1String("promoted to torrent")) || msg.contains(QLatin1String("takes the drop up"))) {   // [frag-611] [drop-616]
         QMutexLocker lock(&mutex());
         lines() << msg;
         times() << logClock().elapsed();
@@ -1734,11 +1734,14 @@ void TstEngineWiden::moreFilesAfterCompletion()
 //   zeroNeverWanted the same with an empty file of the user's
 //   unfinished      a recorded fragment with data in a piece the torrent does not have (a piece written in part): stays
 //   byteChanged     a recorded fragment with one byte changed inside a piece the torrent has: it stays
+//   unfinishedLate  [drop-616] unfinished, the BitTorrent side taking the ask up 2.5 s late (a busy machine): the engine
+//                   took the backend's snapshot of before its ask (an older drop's answer, nothing running) for "nothing
+//                   now" and never decided (no line; the drop stayed open on the BitTorrent side until a restart)
 void TstEngineWiden::leftoversByContent_data()
 {
     QTest::addColumn<QString>("mode");
     for (const char *m : {"copySame", "copySmaller", "openElsewhere", "changedWhile", "zeroEdgeHad", "tickAfter", "widenAfter",
-                          "zeroNeverWanted", "unfinished", "byteChanged"})
+                          "zeroNeverWanted", "unfinished", "byteChanged", "unfinishedLate"})
         QTest::newRow(m) << QString::fromLatin1(m);
 }
 
@@ -1748,7 +1751,8 @@ void TstEngineWiden::leftoversByContent()
     auto is = [&](const char *m) { return mode == QLatin1String(m); };
     Rig r(QStringLiteral("by-content-") + mode, true, true);
     r.env.settings.setValue(QString(keys::transfers::ShareCompleted), false);
-    const bool held = is("unfinished") || is("byteChanged");
+    const bool unfinished = is("unfinished") || is("unfinishedLate");
+    const bool held = unfinished || is("byteChanged");
     const bool never = is("widenAfter") || is("zeroNeverWanted");
     r.env.tuning.dropHold = held;
     // [drop3-612] held: a recorded fragment with pieces the torrent has (the delete at the completion). The drop while it
@@ -1770,10 +1774,13 @@ void TstEngineWiden::leftoversByContent()
     // [after2] the engine decided (a line saying what stayed or what went), counted from `base`
     auto decided = [] { return logwait::count(QStringLiteral("unwanted files stay")) + logwait::count(QStringLiteral("removed for good")); };
     int base = decided();
+    // [drop-616 review] the late row: the seam held the ask (once), and the file stayed by its content, not by a lost answer
+    const QString lateLine = QStringLiteral("takes the drop up"), noneLine = QStringLiteral("stay (content): 1 ( \"data where the torrent has none");
+    int late0 = logwait::count(lateLine), none0 = logwait::count(noneLine);
     QByteArray user;   // what the user's file holds (empty: the row has no user's file)
     QFile other(frag);
     bool hookCalled = false, hookOpened = false;
-    struct HookReset { ~HookReset() { engine::g_contentReadHook = nullptr; } } hookReset;
+    struct HookReset { ~HookReset() { engine::g_contentReadHook = nullptr; qunsetenv("MX_TEST_DROP_ASK_LATE_MS"); } } hookReset;
     if (never) {
         r.b.ctl->setRateLimits(0, 0);
         QVERIFY2(r.env.waitDone(id, 120000), qPrintable(describe(r.env, r.f)));
@@ -1865,7 +1872,7 @@ void TstEngineWiden::leftoversByContent()
         {
             QFile w(frag);
             QVERIFY(w.open(QIODevice::ReadWrite));
-            if (is("unfinished")) {   // blocks of a piece the torrent does not have
+            if (unfinished) {   // blocks of a piece the torrent does not have
                 w.seek(qint64(holePiece) * kPiece);
                 w.write(QByteArray(4096, char(0x55)));
             } else {
@@ -1882,6 +1889,9 @@ void TstEngineWiden::leftoversByContent()
         r.env.tuning.dropHold = false;
         r.env.library->setBusyPaths({});
         base = decided();
+        late0 = logwait::count(lateLine);
+        none0 = logwait::count(noneLine);
+        if (is("unfinishedLate")) qputenv("MX_TEST_DROP_ASK_LATE_MS", "2500");   // [drop-616] read by the worker at the ask
         r.env.engineUp(r.b.be, r.b.plugin.get());
     }
     if (never)   // a file never wanted is not asked for at all (no line): as long as a delete takes (with the rule off: 4 s)
@@ -1890,6 +1900,8 @@ void TstEngineWiden::leftoversByContent()
         QVERIFY2(waitEvent(QStringLiteral("the engine decided"), [&] { return decided() > base; }, 30000), "no line on what stays");
     QTest::qWait(1000);
     qInfo("%s: disk %s", qPrintable(mode), qPrintable(filesUnder(folder).join(QStringLiteral(", "))));
+    if (is("unfinishedLate")) QCOMPARE(logwait::count(lateLine) - late0, 1);   // [drop-616 review] the ask was held back
+    if (unfinished) QVERIFY2(logwait::count(noneLine) > none0, "the file did not stay by its content (the release was not decided)");
 #ifdef Q_OS_WIN
     if (is("changedWhile")) {   // [win-604] removeIfProven reads with share mode 0: the write cannot happen, the fragment goes rightly
         QVERIFY2(hookCalled, "the read did not start");

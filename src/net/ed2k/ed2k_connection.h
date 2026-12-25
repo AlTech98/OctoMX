@@ -87,6 +87,16 @@ public:
     qint64 bytesOut() const { return m_bytesOut; }
     qint64 msSinceActivity() const { return m_activity.isValid() ? m_activity.elapsed() : 0; }
     void touch() { m_activity.restart(); }
+    // [kad-616] r4 since bytes last came from the other side (what we send does not count): whether it still talks
+    qint64 msSinceReceived() const { return m_received.isValid() ? m_received.elapsed() : 0; }
+
+    // [limit-616] what the queued file data waited for, for the upload log line: since the connection opened, in ms
+    // (the limit, a full socket, nothing queued: a request of the client or a read of ours)
+    struct UpWaits {
+        qint64 limitMs = 0, socketMs = 0, dataMs = 0;
+    };
+    UpWaits upWaits() const;
+    qint64 socketBacklog() const { return m_sock ? m_sock->bytesToWrite() : 0; }   // [limit-616] r2 written, not yet sent
 
     // pump throttled data (also called by a shared timer)
     void pump();
@@ -125,10 +135,16 @@ private:
     QQueue<QPair<QByteArray, qint64>> m_dataQ;
     qint64 m_dataQueued = 0;
     qint64 m_upCredit = 0;
+    enum class UpWait { None, Limit, Socket, Data };   // [limit-616] what the queued data waits for now
+    void upWait(UpWait w);
+    UpWait m_upWait = UpWait::None;
+    QElapsedTimer m_upWaitSince;
+    UpWaits m_upWaits;
     qint64 m_bytesIn = 0, m_bytesOut = 0;
     qint64 m_idleTimeoutMs = 60000;
     qint64 m_connectTimeoutMs = 30000;
     QElapsedTimer m_activity, m_connectClock;
+    QElapsedTimer m_received;   // [kad-616] r4
     QTimer m_tick;
     QTimer m_readRetry;
     QTimer m_pumpRetry;

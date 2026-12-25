@@ -1300,6 +1300,21 @@ int ServerManager::offerableCount() const
     return int(offerCandidates(current()).size());
 }
 
+int ServerManager::offeredCount(const QHash<QByteArray, int> &copies) const
+{
+    if (!current()) return 0;
+    int n = 0;
+    for (auto it = m_offered.cbegin(); it != m_offered.cend(); ++it) n += qMax(1, copies.value(it.key()));
+    return n;
+}
+
+int ServerManager::offerableCount(const QHash<QByteArray, int> &copies) const
+{
+    int n = 0;
+    for (const OfferCandidate &o : offerCandidates(current())) n += o.complete ? qMax(1, copies.value(o.file.hashes.ed2k)) : 1;
+    return n;
+}
+
 void ServerManager::pumpOffers()
 {
     ServerConnection *c = current();

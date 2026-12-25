@@ -51,6 +51,14 @@ public:
     struct RecoveryHash { quint32 ident = 0; QByteArray hash; };
     static QList<RecoveryHash> partRecoveryData(qint64 fileSize, qint64 part, const QList<QByteArray> &partHashes,
                                                 const QList<QByteArray> &blocks, QByteArray *rootOut);
+    // [aich-616] the other way: recovery data a remote client sent for part `part` (untrusted), checked against the
+    // root we trust. True only when the identifiers are exactly the ones eMule writes for that part (each once, no
+    // other: the siblings on the way down and every block of the part), every hash is 20 bytes, and together they give
+    // `root`; then *blocksOut holds the part's block hashes left to right (the last block of a part may be shorter).
+    // False for a part eMule has no recovery data for (see partRecoveryData) and for more than kMaxRecoveryHashes.
+    static constexpr int kMaxRecoveryHashes = 512;
+    static bool blocksFromRecoveryData(qint64 fileSize, qint64 part, const QList<RecoveryHash> &data, const QByteArray &root,
+                                       QList<QByteArray> *blocksOut);
 private:
     void closeBlock();
     QCryptographicHash m_sha;

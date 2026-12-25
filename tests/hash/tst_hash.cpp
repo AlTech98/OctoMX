@@ -11,6 +11,7 @@
 #include "aich_recovery_check.h"
 
 #include <QtCore/QFile>
+#include <QtCore/QRandomGenerator>
 #include <QtCore/QTemporaryDir>
 #include <QtTest/QtTest>
 
@@ -79,6 +80,8 @@ private slots:
     void aichStructure();
     void aichParts();
     void aichRecoveryData();
+    void aichRecoveryChecked();   // [aich-616]
+    void revAichRecoveryFuzz();   // [rev-aich-616] reviewer
     void btPieces();
     void multiHasherFile();
     void base32Rfc4648_data();
@@ -387,6 +390,96 @@ void TestHash::aichParts()
         QCOMPARE(feedChunked(a, d, 3 << 20), expect);
         QCOMPARE(a.partHashes(), p);
     }
+}
+
+// [aich-616] the downloader's side: recovery data from a remote (untrusted) checked against the root we trust
+// (AichHasher::blocksFromRecoveryData). What an honest client writes is taken and gives the part's blocks, in any order;
+// anything else is refused: one hash changed, one entry missing, one more, one twice, the root's own identifier, an
+// identifier from another part, another part asked, another root, a wrong hash size, more than kMaxRecoveryHashes,
+// a part eMule has no recovery data for. Files over 4 GiB and of 5000 parts from invented block hashes
+void TestHash::aichRecoveryChecked()
+{
+    const qint64 P = AichHasher::PartSize, B = AichHasher::BlockSize;
+    using RH = AichHasher::RecoveryHash;
+    auto check = [](qint64 size, qint64 part, const QList<RH> &data, const QByteArray &root, QList<QByteArray> *out = nullptr) {
+        QList<QByteArray> tmp;
+        return AichHasher::blocksFromRecoveryData(size, part, data, root, out ? out : &tmp);
+    };
+    struct File { qint64 size; QList<QList<QByteArray>> blocks; QList<QByteArray> parts; QByteArray root; };
+    QList<File> files;
+    for (const qint64 size : {3 * B + 5, P, 2 * P + 3 * B + 5, 5 * P + 777777}) {
+        const QByteArray d = pattern(size);
+        AichHasher a;
+        a.update(d);
+        File f{size, {}, {}, a.finish()};
+        f.parts = a.partHashes();
+        for (qint64 at = 0; at < size; at += P) f.blocks << blocksOf(d.mid(at, P));
+        files << f;
+    }
+    for (const qint64 size : {441 * P + P / 2 + 7, 4999 * P + 2 * B}) {
+        File f{size, {}, {}, {}};
+        for (qint64 at = 0; at < size; at += P) {
+            QList<QByteArray> l;
+            for (qint64 b = at; b < qMin(size, at + P); b += B) l << sha1(QByteArray::number(b) + "Sample Show - Episode 05.bin");
+            f.blocks << l;
+        }
+        f.root = AichHasher::rootFromBlocks(f.blocks, size, &f.parts);
+        files << f;
+    }
+    int checked = 0;
+    for (const File &f : files) {
+        const qint64 n = f.parts.size();
+        for (const qint64 part : {qint64(0), n / 2, n - 1}) {
+            QByteArray root;
+            const QList<RH> data = AichHasher::partRecoveryData(f.size, part, f.parts, f.blocks.at(part), &root);
+            if (data.isEmpty()) continue;   // a last part of one block: nothing to check
+            QCOMPARE(root, f.root);
+            QList<QByteArray> got;
+            QVERIFY2(check(f.size, part, data, f.root, &got), qPrintable(QStringLiteral("size %1 part %2").arg(f.size).arg(part)));
+            QCOMPARE(got, f.blocks.at(part));
+            QList<RH> rev(data.crbegin(), data.crend());
+            QVERIFY(check(f.size, part, rev, f.root, &got));
+            QCOMPARE(got, f.blocks.at(part));
+            ++checked;
+            for (int k = 0; k < data.size(); ++k) {
+                QList<RH> bad = data;
+                bad[k].hash[3] = char(bad[k].hash.at(3) ^ 0x10);
+                QVERIFY(!check(f.size, part, bad, f.root));
+                bad = data;
+                bad.removeAt(k);
+                QVERIFY(!check(f.size, part, bad, f.root));
+            }
+            // one entry more, under an identifier the tree does not use (eMule's reader allows up to 0x400000)
+            QSet<quint32> idents;
+            for (const RH &h : data) idents.insert(h.ident);
+            quint32 spare = 0x3FFFFF;
+            while (idents.contains(spare)) --spare;
+            QList<RH> more = data;
+            more << RH{spare, QByteArray(20, 'x')};
+            QVERIFY(!check(f.size, part, more, f.root));
+            QList<RH> twice = data;
+            twice << data.first();
+            QVERIFY(!check(f.size, part, twice, f.root));
+            QList<RH> master = data;
+            master << RH{1, f.root};
+            QVERIFY(!check(f.size, part, master, f.root));
+            QList<RH> shortHash = data;
+            shortHash[0].hash.chop(1);
+            QVERIFY(!check(f.size, part, shortHash, f.root));
+            QVERIFY(!check(f.size, part, data, sha1(f.root, f.root)));   // another root
+            if (n > 1) {
+                const qint64 other = (part + 1) % n;
+                QVERIFY(!check(f.size, other, data, f.root));   // asked for another part
+            }
+        }
+        // a part eMule has no data for, a part past the end
+        QVERIFY(!check(f.size, n, {RH{2, QByteArray(20, 'a')}}, f.root));
+    }
+    QVERIFY(checked >= 12);
+    QVERIFY(!check(B, 0, {RH{2, QByteArray(20, 'a')}}, sha1(QByteArray("x"), QByteArray("y"))));   // one block: nothing
+    QList<RH> many;
+    for (int k = 0; k < AichHasher::kMaxRecoveryHashes + 1; ++k) many << RH{quint32(2 + k), QByteArray(20, 'b')};
+    QVERIFY(!check(5 * P, 2, many, files.first().root));
 }
 
 // [aich-615] the recovery data of one part (OP_AICHANSWER), checked as a downloader reads it (aich_recovery_check.h):
@@ -744,6 +837,56 @@ void TestHash::ed2kLinkFormat()
     h2.ed2k = fromHex(QStringLiteral("31d6cfe0d16ae931b73c59d7e0c089c0"));
     QCOMPARE(formatEd2kLink(QStringLiteral("empty.txt"), 0, h2),
              QStringLiteral("ed2k://|file|empty.txt|0|31D6CFE0D16AE931B73C59D7E0C089C0|/"));
+}
+
+// [rev-aich-616] reviewer: identifier games against blocksFromRecoveryData. For files of exactly n parts, one block more
+// than a part, one block and one byte more, 441 parts (16-bit limit) and 442 parts, every answerable part: honest data
+// mutated at random (two hashes swapped, one identifier moved to another, the data of a neighbouring part offered,
+// identifiers shifted by one level). Whatever is accepted must give exactly the part's true block hashes.
+void TestHash::revAichRecoveryFuzz()
+{
+    const qint64 P = AichHasher::PartSize, B = AichHasher::BlockSize;
+    using RH = AichHasher::RecoveryHash;
+    QRandomGenerator g(616);
+    int accepted = 0, refused = 0, wrongAccepted = 0;
+    for (const qint64 size : {3 * P, P + B, P + B + 1, 2 * P + B + 1, 7 * P + 5, 441 * P, 442 * P - 3}) {
+        QList<QList<QByteArray>> blocks;
+        for (qint64 at = 0; at < size; at += P) {
+            QList<QByteArray> l;
+            for (qint64 b = at; b < qMin(size, at + P); b += B) l << sha1(QByteArray::number(b) + QByteArray::number(size));
+            blocks << l;
+        }
+        QList<QByteArray> parts;
+        const QByteArray root = AichHasher::rootFromBlocks(blocks, size, &parts);
+        const qint64 n = parts.size();
+        QList<qint64> which = {0, 1, n / 2, n - 2, n - 1};
+        for (const qint64 part : which) {
+            if (part < 0 || part >= n) continue;
+            QByteArray r;
+            const QList<RH> data = AichHasher::partRecoveryData(size, part, parts, blocks.at(part), &r);
+            if (data.isEmpty()) continue;
+            for (int trial = 0; trial < 200; ++trial) {
+                QList<RH> m = data;
+                const int k = int(g.bounded(quint32(m.size()))), j = int(g.bounded(quint32(m.size())));
+                switch (trial % 5) {
+                case 0: std::swap(m[k].hash, m[j].hash); break;
+                case 1: m[k].ident = m[j].ident ^ 1; break;
+                case 2: { const qint64 q = (part + 1) % n; QByteArray rr; m = AichHasher::partRecoveryData(size, q, parts, blocks.at(q), &rr); break; }
+                case 3: for (RH &h : m) h.ident = (h.ident << 1) | (trial & 1); break;
+                case 4: std::swap(m[k].ident, m[j].ident); break;
+                }
+                QList<QByteArray> got;
+                if (AichHasher::blocksFromRecoveryData(size, part, m, root, &got)) {
+                    ++accepted;
+                    if (got != blocks.at(part)) ++wrongAccepted;
+                } else {
+                    ++refused;
+                }
+            }
+        }
+    }
+    qInfo("rev: fuzz: %d accepted (all honest-equivalent unless counted), %d refused, %d accepted with wrong blocks", accepted, refused, wrongAccepted);
+    QCOMPARE(wrongAccepted, 0);
 }
 
 QTEST_GUILESS_MAIN(TestHash)

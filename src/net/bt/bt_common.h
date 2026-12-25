@@ -179,6 +179,9 @@ QString hexId(const lt::info_hash_t &ih);
 // [net-3] bt/webSeeds off: a torrent is added without its web seeds (url-list / httpseeds), so
 // libtorrent never asks them (removing them after the torrent was added came too late)
 void stripWebSeeds(lt::add_torrent_params &atp, bool webSeedsOn);          // v1 hex, else truncated v2 hex
+// [i2p-616] the record of a torrent "only over I2P" is on the disk (read or not: a lock, a virus scanner, rights keep it
+// as it is, [seed-611]): the open session never takes that torrent. openDataDir: the open session's folder (bt)
+bool hiddenRecordExists(const QString &openDataDir, const QString &id);
 QString toHex(const lt::sha1_hash &h);
 // [trk-1] (bt_trackers.cpp) the trackers of a torrent that is being added
 QList<Tracker> trackersOf(const lt::add_torrent_params &atp);

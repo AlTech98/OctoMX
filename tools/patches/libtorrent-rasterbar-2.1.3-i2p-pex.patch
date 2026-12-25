@@ -1,0 +1,32 @@
+OctoMX [i2p-616] (part of level 2, see -i2p-acceptor): an i2p_pex message may be up to 500 kB, and libtorrent 2.1.3
+took every peer it named (32 bytes each: about 16,000), and up to 6 such messages in any minute from each connected
+peer (m_last_pex: a seventh within 60 s closes the connection). Each one goes into the peer list and needs a name
+lookup on the SAM bridge's control socket, which does one at a time, before any connection to it; trackers and other
+peers then wait behind them. Now at most 50 peers are taken from one message, as many as one of ours names
+(max_peer_entries): at most 300 lookups a minute from one connection. Peers already in the peer list are still looked
+up again (the list keeps their whole destination, not its hash): left as it is.
+Applied by tools/build-third-party.sh and tools/mac/deps.sh to the unpacked source (patch -p1).
+
+--- a/src/i2p_pex.cpp
++++ b/src/i2p_pex.cpp
+@@ -27,6 +27,8 @@
+ #include "libtorrent/extensions/i2p_pex.hpp"
+ #include "libtorrent/aux_/time.hpp"
+ 
++#include <algorithm> // for std::min (OctoMX [i2p-616])
++
+ namespace libtorrent { namespace {
+ 
+ 	const char extension_name[] = "i2p_pex";
+@@ -243,7 +245,10 @@
+ #endif
+ 			if (p)
+ 			{
+-				int const num_peers = p.string_length() / 32;
++				// OctoMX [i2p-616]: at most as many as a list of ours holds (one
++				// message of 500 kB could name 16,000, each one a name lookup on
++				// the SAM bridge's one control socket)
++				int const num_peers = std::min(p.string_length() / 32, int(max_peer_entries));
+ 				char const* in = p.string_ptr();
+ 
+ #ifndef TORRENT_DISABLE_LOGGING

@@ -50,6 +50,23 @@ static constexpr int kStoreReqPerNode = 2;          // KADEMLIA2_REQ one lookup 
 static constexpr int kStoreReqHeadroom = 3;         // of the receiver's 10 a minute, kept for the other lookups
 static constexpr int kPublishPaceSecs = 2;          // eMule KADEMLIAPUBLISHTIME
 static constexpr int kStoreSrcAtOnce = 20;          // eMule 3
+// [kad-616] r5 (the owner's decision of 25 Dec): while at least a quarter of the files have no entry that leads to us
+// (a buddy came or changed: every entry names the old way; a start with a large library; a changed address), source
+// store lookups start each second with up to 40 at once; back to one each 2 s and 20 at once when less than a tenth is
+// due (the gap keeps it from flapping around 25 %; a tenth, not a fifth, so that the end of the round does not crawl at
+// the old pace: 23 minutes for 1,200 files instead of 26).
+// Also while kFastPaceDue or more are due, whatever the share: a round at the faster pace comes due again five hours
+// later at the rate it was stored (about 57 a minute), more than the old pace clears (30), and an entry due 10 min before
+// it ends (kRepublishLead) expired when more than 300 waited before it: without this rule 4,377 of 5,000 files were left
+// at the sixth hour (largeLibraryKeptAlive). 150 is what the old pace clears in half that lead; it ends below kFastPaceEndDue.
+// Every per-node limit stays as it is: a lookup starts only when its first nodes can take it (storeStartFits), each of
+// its requests is sent only while the node can take it (lookupSendRequest), PUBLISH_SOURCE_REQ stays at 2 a minute per
+// node, and the datagram budget (80 a second) is shared as before. Keyword lookups keep eMule's pace: a keyword entry
+// names the file, not the way to reach us, so a buddy change does not void it
+static constexpr int kFastPaceSecs = 1;
+static constexpr int kStoreSrcAtOnceFast = 40;
+static constexpr int kFastPaceDue = 150;
+static constexpr int kFastPaceEndDue = 50;
 static constexpr int kStoreKeyAtOnce = 10;          // eMule 2
 static constexpr qint64 kRepublishLead = 600;       // an alive entry is stored again 10 min before it expires
 static constexpr qint64 kRetryNoAnswer = 3600;      // a store no node answered: again after an hour (eMule: 5 h / 24 h)
@@ -183,6 +200,8 @@ void KadNode::stop()
     m_inTrack.clear();
     m_buddyIp = 0;
     m_buddyPort = 0;
+    m_buddyWasLost = false;   // [kad-616] a new session has not lost one
+    m_fastPace = false;       // [kad-616] r5 decided again by the next publish turn
     m_lastContact = 0;
     emit statusChanged();
 }
@@ -406,7 +425,7 @@ QList<QByteArray> KadNode::kwDueFiles(const KadId &target, qint64 now, int max) 
     return out;
 }
 
-KadPublishState KadNode::publishState(const mx::SharedFile &f) const
+KadPublishState KadNode::publishState(const mx::SharedFile &f, bool keywords) const
 {
     using R = KadPublishState::Reason;
     KadPublishState st;
@@ -422,7 +441,7 @@ KadPublishState KadNode::publishState(const mx::SharedFile &f) const
         st.expiresAt = s->storedAt + KADEMLIAREPUBLISHTIMES;
     }
     if (s != m_srcPub.cend()) st.dueAt = alive ? s->next : (s->retryAt > now ? s->retryAt : 0);
-    for (const QString &w : kadGetWords(f.name)) {
+    for (const QString &w : keywords ? kadGetWords(f.name) : QStringList()) {
         ++st.keywords;
         const auto k = m_kwPub.constFind(kadKeywordHash(w));
         if (k == m_kwPub.cend() || !kwFileAlive(*k, h, now)) continue;
@@ -1334,7 +1353,7 @@ void KadNode::onFindBuddyReq(const Ctx &c, const QByteArray &p)
     FindBuddyReq q;
     if (!decodeFindBuddyReq(p, &q)) { ++m_ctr.droppedMalformed; return; }
     if (!m_cfg.buddies || firewalled() || udpFirewalled() || !m_udpVerified) return;
-    if (m_host->kadHasServedBuddy()) return;
+    // [kad-616] the host refuses while it serves a buddy, unless the request is that node's own (it gave the link up)
     if (!m_host->kadIncomingBuddy(kadIpToEd2k(c.ip), q.tcpPort, q.userHash.toHash())) return;
     FindBuddyRes r;
     r.check = q.buddyId;
@@ -1608,6 +1627,15 @@ Lookup *KadNode::startLookup(LookupType type, const KadId &target)
 
 void KadNode::lookupSendRequest(Lookup &l, const KadPeer &peer, quint8 count)
 {
+    // [kad-616] r5 a store lookup asks a node only while it can take the request with kStoreReqHeadroom to spare: before,
+    // only the first nodes were checked (storeStartFits) and a lookup's later steps went to whatever node came next, which
+    // right after a start (about 20 contacts) reached 12 a minute to one node (publishPaceInsideNodeLimits, "just started").
+    // Not sent: the lookup takes it as a node that did not answer and goes on with the others
+    if ((l.type() == LookupType::StoreFile || l.type() == LookupType::StoreKeyword)
+        && !outAllowed(peer.ip, KADEMLIA2_REQ, 1 + kStoreReqHeadroom)) {
+        ++m_ctr.storeRequestsHeld;
+        return;
+    }
     KadReq q;
     q.type = count;
     q.target = l.target();
@@ -2184,18 +2212,32 @@ void KadNode::publishTick(qint64 now)
     };
     const auto sourceTurn = [&]() -> bool {   // true: a store lookup started
         bool started = false;
-        if (now >= m_nextPublishSrc && runningStoreLookups(false) < kStoreSrcAtOnce) {
-            m_nextPublishSrc = now + kPublishPaceSecs;
+        if (now >= m_nextPublishSrc && runningStoreLookups(false) < (m_fastPace ? kStoreSrcAtOnceFast : kStoreSrcAtOnce)) {
             QByteArray best;
             qint64 bestTry = std::numeric_limits<qint64>::max();
+            qint64 dueCount = 0;   // [kad-616] r5 the files whose entry is due (being stored now included)
             for (auto it = m_shared.cbegin(); it != m_shared.cend(); ++it) {
                 const SrcPub s = m_srcPub.value(it.key());
                 const bool due = srcAlive(s, now) ? now >= s.next : now >= s.retryAt;
-                if (!due || m_lookups.contains(KadId::fromHash(it.key()))) continue;
+                if (!due) continue;
+                ++dueCount;
+                if (m_lookups.contains(KadId::fromHash(it.key()))) continue;
                 if (s.lastTry < bestTry || (s.lastTry == bestTry && it.key() < best)) { bestTry = s.lastTry; best = it.key(); }
             }
+            const qint64 all = m_shared.size();
+            if (!m_fastPace && m_cfg.fastPublishPace && dueCount && (dueCount * 4 >= all || dueCount >= kFastPaceDue)) {
+                m_fastPace = true;
+                ++m_ctr.fastPaceRuns;
+            } else if (m_fastPace && ((dueCount * 10 < all && dueCount < kFastPaceEndDue) || !m_cfg.fastPublishPace)) {
+                m_fastPace = false;
+            }
+            m_nextPublishSrc = now + (m_fastPace ? kFastPaceSecs : kPublishPaceSecs);
             if (!best.isEmpty() && !storeStartFits(KadId::fromHash(best))) {
                 ++m_ctr.storeStartsHeld;
+                // r5 the nodes' budget, not the pace, holds the stores back: the next try at the old pace, so the faster
+                // one takes no turns from the keywords that share that budget (storeLookupsKeepNodesUnderTheirLimit: 4
+                // nodes, the keywords got fewer than half their stores in 30 minutes when every second was a try)
+                m_nextPublishSrc = now + kPublishPaceSecs;
             } else if (!best.isEmpty()) {
                 if (Lookup *l = startLookup(LookupType::StoreFile, KadId::fromHash(best))) {
                     started = true;

@@ -797,6 +797,19 @@ QString BtPlugin::addParams(std::shared_ptr<lt::add_torrent_params> atp, Record 
             error->clear();
         return id;
     }
+    // [i2p-616] its record "only over I2P" is on the disk, but the hidden session does not have it (the record could not
+    // be read at this start, [seed-611] keeps it as it is), and the engine may still say open (the program was killed
+    // between the session's write and the engine's). Not added openly from a link, a .torrent, the engine's restart of it
+    // or a shared file: it would be announced with the open peer id. A move from the hidden session (m_addHeld) is none
+    if (!m_isHidden && !m_addHeld && !m_snap.contains(id) && hiddenRecordUnread(id)) {
+        qCWarning(lcBt) << "torrent" << id.left(8) << "has a record only over I2P that was not read: not added openly";
+        if (error)
+            //: [i2p-616] the error of a torrent that is "Only Over I2P" but whose record could not be read at this start
+            //: (a lock or a virus scanner on the file): it is not added to the normal network. Shown in the Transfers row
+            //: (Error) or where the torrent was added
+            *error = MX_TR("This torrent is only over I2P, and its record cannot be read now. It is tried again at the next start.");
+        return QString();
+    }
     if (m_snap.contains(id)) {
         // duplicate: merge trackers, keep everything else
         const std::vector<std::string> tr = atp->trackers;
@@ -812,6 +825,7 @@ QString BtPlugin::addParams(std::shared_ptr<lt::add_torrent_params> atp, Record 
     m_prioritySent.remove(id);
     m_wantedSent.remove(id);
     auto *open = m_isHidden ? qobject_cast<BtPlugin *>(parent()) : nullptr;
+    if (open) open->m_hiddenLeft.remove(id);   // [i2p-616] in the hidden session again
     if (m_trackerEdits.contains(id))   // [trk-1] ([i2p-1] a torrent moved here brings its own in rec)
         rec.trackers = m_trackerEdits.take(id);
     else if (open && open->m_trackerEdits.contains(id))
@@ -962,6 +976,8 @@ void BtPlugin::removeTorrent(const QString &id, bool deleteFiles)
         return h->removeTorrent(id, deleteFiles);
     if (!m_snap.contains(id))
         return;
+    if (m_isHidden)   // [i2p-616] see m_hiddenLeft
+        if (auto *open = qobject_cast<BtPlugin *>(parent())) open->m_hiddenLeft.insert(id);
     // [seed-611] its files stay: a private torrent's are never offered with a torrent of OctoMX. Noted first: the
     // torrent leaves the session once the note is on the disk (flushPrivateOrigins)
     const bool afterNote = !deleteFiles && notePrivateOrigin(m_snap.value(id));
@@ -1894,6 +1910,14 @@ void BtPlugin::wAccountDiscovery(qint64 down, qint64 up)
     if (!m_ctx.limiter) return;
     if (down > 0) m_ctx.limiter->accountExempt(RateLimiter::Down, Net::BitTorrent, down, 0);
     if (up > 0) m_ctx.limiter->accountExempt(RateLimiter::Up, Net::BitTorrent, up, 0);
+}
+
+// [limit-616] the peers that take data, as uploads of the shared upload limit (with those of the I2P session)
+void BtPlugin::wFlows(int upPeers)
+{
+    m_upFlows = upPeers;
+    if (!m_ctx.limiter || m_manualRates || m_isHidden) return;
+    m_ctx.limiter->reportFlows(RateLimiter::Up, Net::BitTorrent, upPeers + (m_hidden ? m_hidden->m_upFlows : 0));
 }
 
 void BtPlugin::wWaiting(qint64 down, qint64 up)

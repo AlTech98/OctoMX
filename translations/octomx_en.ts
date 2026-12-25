@@ -83,10 +83,6 @@
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>&quot;%1&quot; ran on the normal network, so it is no longer limited to I2P.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>&quot;Block all incoming connections&quot; is on for the %1 profile: nobody can connect to OctoMX. Turn it off in Windows Security ▸ Firewall &amp; network protection.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -978,6 +974,16 @@
     </message>
     <message>
         <source>Cannot push (no route)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Asked for another file</source>
+        <extracomment>eD2k source state: this client is busy with another file of ours on its one connection; this file&apos;s turn comes after that one (eMule calls it &quot;Asked for another file&quot;)</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>&quot;%1&quot; could not go back to &quot;Only Over I2P&quot;, so it is no longer limited to I2P. You can choose Only Over I2P for it again.</source>
+        <extracomment>[i2p-616] Transfers status line, at the start: a torrent that was &quot;Only Over I2P&quot; could not be moved back there (its files were being moved or renamed, it is a shared file seeded as a torrent, or its record could not be written). %1 the torrent&apos;s name</extracomment>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -3176,6 +3182,11 @@
     </message>
     <message>
         <source>This torrent is in the list already, not limited to I2P</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>This torrent is only over I2P, and its record cannot be read now. It is tried again at the next start.</source>
+        <extracomment>[i2p-616] the error of a torrent that is &quot;Only Over I2P&quot; but whose record could not be read at this start (a lock or a virus scanner on the file): it is not added to the normal network. Shown in the Transfers row (Error) or where the torrent was added</extracomment>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -13186,6 +13197,11 @@ OctoMX never replaces its own files here.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>Asking again...</source>
+        <extracomment>Edit Trackers, the State column: the tracker is asked again after it failed</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Working</source>
         <translation type="unfinished"></translation>
     </message>
@@ -13237,6 +13253,11 @@ The tracker of a private torrent allows only its own members and may ban you whe
     </message>
     <message>
         <source>Go back, nothing is changed.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Last time: %1</source>
+        <extracomment>Edit Trackers, the Message column while the tracker is asked again: %1 what the tracker or the system said the last time</extracomment>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -23201,6 +23222,21 @@ Everything is then downloaded again from zero, with the same sources, folder, na
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>This torrent already ran on the normal network, or its files did not come over I2P. Its trackers and the other users of the torrent may have seen your internet address with it, and which pieces you had. That cannot be undone, and no goodbye is sent, so its trackers and the DHT may go on listing that address for a while. From now on it runs only over I2P. Its files are taken out of your shared files on every network, and changing it back does not share them again. A copy of the same files shared from another folder stays shared. Whoever saw both can still tie your I2P address to that internet address, and through it to your other torrents that are only over I2P.</source>
+        <extracomment>Transfers, the question before a torrent that ran on the normal network becomes &quot;Only Over I2P&quot;</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>It runs 10 to 30 minutes after the change.</source>
+        <extracomment>Transfers, the tool tip of I2P &gt; Only Over I2P: when the torrent starts again in its new way</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Asks first for one that already ran on the normal network: what was seen there cannot be undone.</source>
+        <extracomment>Transfers, the tool tip of I2P &gt; Only Over I2P, when a selected torrent ran on the normal network</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Paste Link...</source>
         <translation type="unfinished"></translation>
     </message>
@@ -23500,20 +23536,16 @@ Everything is then downloaded again from zero, with the same sources, folder, na
         <source>Change it all the same?</source>
         <translation type="unfinished"></translation>
     </message>
+    <message numerus="yes">
+        <source>%n of the selected torrents already ran on the normal network, or their files did not come over I2P. Their trackers and the other users of those torrents may have seen your internet address with them, and which pieces you had. That cannot be undone, and no goodbye is sent, so their trackers and the DHT may go on listing that address for a while. From now on all run only over I2P. Their files are taken out of your shared files on every network, and changing them back does not share them again. A copy of the same files shared from another folder stays shared. Whoever saw both can still tie your I2P address to that internet address, and through it to your other torrents that are only over I2P.</source>
+        <extracomment>Transfers, the question before several torrents become &quot;Only Over I2P&quot;. %n: those of them that ran on the normal network</extracomment>
+        <translation>
+            <numerusform>%n of the selected torrents already ran on the normal network, or its files did not come over I2P. Its trackers and the other users of the torrent may have seen your internet address with it, and which pieces you had. That cannot be undone, and no goodbye is sent, so its trackers and the DHT may go on listing that address for a while. From now on all run only over I2P. Their files are taken out of your shared files on every network, and changing them back does not share them again. A copy of the same files shared from another folder stays shared. Whoever saw both can still tie your I2P address to that internet address, and through it to your other torrents that are only over I2P.</numerusform>
+            <numerusform>%n of the selected torrents already ran on the normal network, or their files did not come over I2P. Their trackers and the other users of those torrents may have seen your internet address with them, and which pieces you had. That cannot be undone, and no goodbye is sent, so their trackers and the DHT may go on listing that address for a while. From now on all run only over I2P. Their files are taken out of your shared files on every network, and changing them back does not share them again. A copy of the same files shared from another folder stays shared. Whoever saw both can still tie your I2P address to that internet address, and through it to your other torrents that are only over I2P.</numerusform>
+        </translation>
+    </message>
     <message>
         <source>&quot;%1&quot; keeps how it used I2P: the change was refused.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>This torrent already ran on the normal network, or its files were on the disk before it, so it cannot be changed to I2P only: its pieces and how much it had left could tie it to your I2P address and to your other torrents there. To have it only over I2P, start it again as I2P only: remove it, keeping nothing, and add the link again with Only over I2P.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Possible only while it has not run on the normal network. It runs 10 to 30 minutes after the change.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>The selected torrents that already ran on the normal network stay as they are.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>

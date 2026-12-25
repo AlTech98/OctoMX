@@ -32,6 +32,7 @@ Ed2kConnection::Ed2kConnection(QTcpSocket *accepted, QObject *parent) : QObject(
     m_peerPort = m_sock->peerPort();
     init();
     m_activity.start();
+    m_received.start();   // [kad-616] r4
 }
 
 Ed2kConnection::~Ed2kConnection()
@@ -59,6 +60,7 @@ void Ed2kConnection::init()
     connect(m_sock, &QTcpSocket::connected, this, [this] {
         m_state = Open;
         m_activity.start();
+        m_received.start();   // [kad-616] r4
         // through a proxy the socket may not know the address (a server by host name): keep ours
         if (const quint32 ip = ipFromHostOrder(m_sock->peerAddress().toIPv4Address())) m_peerIpCached = ip;
         flushCryptOutput();
@@ -206,9 +208,11 @@ void Ed2kConnection::pump()
         if (m_limiter && m_upCredit < need && !exemptPeer()) {
             // [slots-615] while the limit holds the data back only the pacer's retry asks again: a write done, a packet
             // read or more data queued asked at once, in the same order every time, before the others' retries
-            if (m_upHeld) break;
-            m_upCredit += m_limiter->acquireFor(mx::RateLimiter::Up, mx::Net::ED2K, need - m_upCredit);
+            if (m_upHeld) { upWait(UpWait::Limit); break; }
+            // [limit-616] per upload: the limit is shared among the uploads, not the networks
+            m_upCredit += m_limiter->acquireFlow(mx::RateLimiter::Up, mx::Net::ED2K, this, need - m_upCredit);
             if (m_upCredit < need) {
+                upWait(UpWait::Limit);
                 if (m_pacer) {   // [slots-615] the plugin's one retry, in turns with the other held connections
                     m_upHeld = true;
                     m_pacer->hold(this);
@@ -226,12 +230,34 @@ void Ed2kConnection::pump()
         emit dataSent(item.second);
         if (m_state == Closed) return;
     }
+    if (!m_upHeld && (!m_limiter || m_upCredit >= (m_dataQ.isEmpty() ? 0 : m_dataQ.head().first.size()) || exemptPeer()))
+        upWait(m_dataQ.isEmpty() ? UpWait::Data : UpWait::Socket);
 }
 
 void Ed2kConnection::pumpHeld()
 {
     m_upHeld = false;
     pump();
+}
+
+void Ed2kConnection::upWait(UpWait w)
+{
+    if (w == m_upWait) return;
+    const qint64 ms = m_upWaitSince.isValid() ? m_upWaitSince.restart() : (m_upWaitSince.start(), 0);
+    if (m_upWait == UpWait::Limit) m_upWaits.limitMs += ms;
+    else if (m_upWait == UpWait::Socket) m_upWaits.socketMs += ms;
+    else if (m_upWait == UpWait::Data) m_upWaits.dataMs += ms;
+    m_upWait = w;
+}
+
+Ed2kConnection::UpWaits Ed2kConnection::upWaits() const
+{
+    UpWaits w = m_upWaits;
+    const qint64 ms = m_upWaitSince.isValid() ? m_upWaitSince.elapsed() : 0;   // the wait going on now, so far
+    if (m_upWait == UpWait::Limit) w.limitMs += ms;
+    else if (m_upWait == UpWait::Socket) w.socketMs += ms;
+    else if (m_upWait == UpWait::Data) w.dataMs += ms;
+    return w;
 }
 
 UploadPacer::UploadPacer(QObject *parent) : QObject(parent)
@@ -289,6 +315,7 @@ void Ed2kConnection::onReadyRead()
     else if (meter) meter->accountTraffic(mx::RateLimiter::Down, mx::Net::ED2K, raw.size(), 0);
     m_bytesIn += raw.size();
     m_activity.restart();
+    m_received.restart();   // [kad-616] r4
     const QByteArray plain = m_crypt.receive(raw);
     if (m_crypt.failed()) { close(MX_TR("obfuscation: %1").arg(programText(m_crypt.error()))); return; }
     flushCryptOutput();

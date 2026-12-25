@@ -1,0 +1,65 @@
+OctoMX [i2p-616] (part of level 2, see -i2p-acceptor): two i2p peers that dialled each other at the same moment lost
+both connections. When a second connection to an i2p peer comes, libtorrent 2.1.3 means to keep the one made by the
+smaller destination, but compares the peer's destination on the new connection with the peer's destination on the old
+one: the same peer, the same string. So the new connection was always kept and the old one dropped, on both ends: each
+end kept the connection the other end dropped. Now our own destination (known on the outgoing one of the two) is
+compared with the peer's, and both ends keep the same connection. The same as libtorrent's own fix (PR 9376, not
+merged yet), taken as it is: also a connection that failed already is not kept instead of the new one, and a
+connection to ourselves is known by our own destination also when the new connection is the outgoing one. Seen with
+the fake SAM bridge of OctoMX's tests: three peers of one torrent, two of them without a connection to each other for
+about a minute after the first announce, so their i2p_pex lists named nobody.
+Applied by tools/build-third-party.sh and tools/mac/deps.sh to the unpacked source (patch -p1).
+
+--- a/src/peer_list.cpp
++++ b/src/peer_list.cpp
+@@ -689,9 +689,15 @@
+ 			{
+ 				bool self_connection = false;
+ #if TORRENT_USE_I2P
++				// OctoMX [i2p-616], as libtorrent's PR 9376: our own destination,
++				// which only outgoing i2p connections know (the new one may be the
++				// outgoing one)
++				std::string const& our_dest =
++					c.is_outgoing() ? c.local_i2p_endpoint() : i->connection->local_i2p_endpoint();
++
+ 				if (!i2p_dest.empty())
+ 				{
+-					self_connection = i->connection->local_i2p_endpoint() == i2p_dest;
++					self_connection = our_dest == i2p_dest;
+ 				}
+ 				else
+ #endif
+@@ -726,21 +732,26 @@
+ 					// simple. The smaller address takes priority for making the
+ 					// outgoing connection
+ 
+-					std::string const& other_dest = i->connection->destination();
+-
+-					// decide which peer connection to disconnect
+-					// if the ports are equal, pick on at random
+-					bool disconnect1 = c.is_outgoing() && i2p_dest > other_dest;
++					// OctoMX [i2p-616], as libtorrent's PR 9376: the end with the
++					// smaller destination keeps its outgoing connection. 2.1.3
++					// compared the peer's destination on both connections (the
++					// same string): the new one was always kept, on both ends, and
++					// when the two dialled each other at once each end kept the one
++					// the other dropped. Both ends compare the same two
++					// destinations now. A connection that failed already is not
++					// kept instead of the new one
++					bool const disconnect1 =
++						c.is_outgoing() == (i2p_dest < our_dest) && !i->connection->failed();
+ 
+ #ifndef TORRENT_DISABLE_LOGGING
+ 					if (c.should_log(peer_log_alert::info))
+ 					{
+ 						c.peer_log(peer_log_alert::info, peer_log_alert::duplicate_peer_resolution
+ 							, "our: %s other: %s disconnecting: %s"
+-							, i2p_dest.c_str(), other_dest.c_str(), disconnect1 ? "yes" : "no");
++							, our_dest.c_str(), i2p_dest.c_str(), disconnect1 ? "yes" : "no");
+ 						i->connection->peer_log(peer_log_alert::info, peer_log_alert::duplicate_peer_resolution
+ 							, "our: %s other: %s disconnecting: %s"
+-							, other_dest.c_str(), i2p_dest.c_str(), disconnect1 ? "no" : "yes");
++							, our_dest.c_str(), i2p_dest.c_str(), disconnect1 ? "no" : "yes");
+ 					}
+ #endif
+ 

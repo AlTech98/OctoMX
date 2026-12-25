@@ -31,12 +31,67 @@
 #include <libtorrent/read_resume_data.hpp>
 #include <libtorrent/write_resume_data.hpp>
 
+#ifdef Q_OS_WIN
+#include <windows.h>   // [i2p-616] round 4: HeldRecord
+#endif
+
 using namespace mx;
 using namespace mx::etest;
 using i2ptest::FakeSam;
 using mx::ovl::OverlayPlugin;
 
 namespace {
+// [i2p-616] round 4: a record that is there and cannot be read. On Windows another program holds it open without sharing
+// (a virus scanner, a lock: the case [seed-611] is for); elsewhere it has no rights (a user who passes rights, root on
+// macOS for one, can still read it: the row is skipped then). Its content before is kept to see that nothing wrote it
+class HeldRecord {
+public:
+    explicit HeldRecord(const QString &path) : m_path(path)
+    {
+        QFile f(path);
+        if (f.open(QIODevice::ReadOnly)) m_before = f.readAll();
+        f.close();   // (open here, the hold without sharing below would fail)
+#ifdef Q_OS_WIN
+        m_h = CreateFileW(reinterpret_cast<const wchar_t *>(QDir::toNativeSeparators(path).utf16()), GENERIC_READ, 0, nullptr, OPEN_EXISTING,
+                          FILE_ATTRIBUTE_NORMAL, nullptr);
+        m_held = m_h != INVALID_HANDLE_VALUE;
+#else
+        m_perms = f.permissions();
+        m_held = f.setPermissions(QFileDevice::Permissions());
+#endif
+    }
+    ~HeldRecord() { release(); }
+    HeldRecord(const HeldRecord &) = delete;
+    HeldRecord &operator=(const HeldRecord &) = delete;
+    bool held() const { return m_held; }
+    bool readable() const { QFile f(m_path); return f.open(QIODevice::ReadOnly); }
+    void release()
+    {
+        if (!std::exchange(m_held, false)) return;
+#ifdef Q_OS_WIN
+        CloseHandle(m_h);
+#else
+        QFile(m_path).setPermissions(m_perms);
+#endif
+    }
+    // after release(): still there, as it was (not deleted, not written again)
+    bool untouched() const
+    {
+        QFile f(m_path);
+        return !m_before.isEmpty() && f.open(QIODevice::ReadOnly) && f.readAll() == m_before;
+    }
+
+private:
+    QString m_path;
+    QByteArray m_before;
+    bool m_held = false;
+#ifdef Q_OS_WIN
+    HANDLE m_h = INVALID_HANDLE_VALUE;
+#else
+    QFileDevice::Permissions m_perms;
+#endif
+};
+
 // a web server: answers by path, records what it was asked
 struct Web {
     QTcpServer server;
@@ -857,8 +912,10 @@ private slots:
             QVERIFY2(before.contains(sam.destinationOf(s)), "a new I2P address came at the moment of the change");
     }
 
-    // third round, T1 (a, b): only a torrent that never ran openly can become "only": the pieces and the amount left that
-    // it showed there could tie it to the I2P address, and through that address to the other "only" torrents
+    // third round, T1 (a, b): whether a torrent ran openly is known, also after a restart: the pieces and the amount left
+    // that it showed there could tie it to the I2P address, and through that address to the other "only" torrents.
+    // [i2p-616] issue #70: it no longer keeps it from becoming "only" (the window asks first); ranOpenlyBecomesOnly
+    // (tst_i2p_bt) shows that nothing of the normal network is touched after the change
     void onlyIfItNeverRanOpenly()
     {
         FakeSam sam;
@@ -875,8 +932,8 @@ private slots:
         QCOMPARE(w.be->addTorrent(QString(), tn, w.env.root + QStringLiteral("/seed"), true, {}, &err), neverId);
         QTRY_VERIFY_WITH_TIMEOUT(!tracker.asked.isEmpty(), 60000);   // [flaky-1] the announce comes after synced writes
         QTest::qWait(1500);
-        QVERIFY2(!w.be->setTorrentI2pMode(ranId, I2pMode::Only), "a torrent that ran openly became \"only\"");
-        QCOMPARE(w.be->torrentI2pMode(ranId), I2pMode::Off);
+        QVERIFY(w.be->snapshot(ranId).ranOpenly);
+        QVERIFY(!w.be->snapshot(neverId).ranOpenly);
         QVERIFY(w.be->setTorrentI2pMode(neverId, I2pMode::Only));
         QCOMPARE(w.be->torrentI2pMode(neverId), I2pMode::Only);
         // back to normal and run there: closed from then on, also after a restart
@@ -886,12 +943,13 @@ private slots:
         w.be->resumeTorrent(neverId);
         QTRY_VERIFY_WITH_TIMEOUT(!tracker.asked.isEmpty(), 60000);   // [flaky-1] the announce comes after synced writes
         QTest::qWait(1500);
-        QVERIFY(!w.be->setTorrentI2pMode(neverId, I2pMode::Only));
+        QVERIFY(w.be->snapshot(neverId).ranOpenly);
         w.down();
         w.up(false);
         // [flaky-1] restored first: before, a fixed 1.5 s, and a torrent not restored yet was refused for not being known
-        QTRY_VERIFY_WITH_TIMEOUT(w.be->torrents().contains(ranId), 60000);
-        QVERIFY(!w.be->setTorrentI2pMode(ranId, I2pMode::Only));
+        QTRY_VERIFY_WITH_TIMEOUT(w.be->torrents().contains(ranId) && w.be->torrents().contains(neverId), 60000);
+        QVERIFY(w.be->snapshot(ranId).ranOpenly);
+        QVERIFY(w.be->snapshot(neverId).ranOpenly);
         QCOMPARE(w.be->torrentI2pMode(ranId), I2pMode::Off);
     }
 
@@ -911,12 +969,12 @@ private slots:
         QTRY_VERIFY(QJsonDocument::fromJson(readFile(rec)).object().value(QStringLiteral("notRun")).toBool());
         QTest::qWait(1500);
         w.be->resumeTorrent(id);
-        QVERIFY2(!w.be->setTorrentI2pMode(id, I2pMode::Only), "a resumed torrent became \"only\"");
+        QVERIFY2(w.be->snapshot(id).ranOpenly, "a resumed torrent still counts as never run");   // [i2p-616] asked, not refused
         w.down();   // as a crash right after the resume: the record on the disk is what counts
         QVERIFY2(!QJsonDocument::fromJson(readFile(rec)).object().value(QStringLiteral("notRun")).toBool(), "a resumed torrent still counts as never run");
         w.up(false);
-        QTest::qWait(1500);
-        QVERIFY(!w.be->setTorrentI2pMode(id, I2pMode::Only));
+        QTRY_VERIFY_WITH_TIMEOUT(w.be->torrents().contains(id), 60000);
+        QVERIFY(w.be->snapshot(id).ranOpenly);
     }
 
     // fourth round, F2: a new "only" torrent whose file is in its folder already (removed earlier keeping it, or left by a
@@ -942,8 +1000,11 @@ private slots:
         QVERIFY(QFileInfo(file).size() == 150000);   // nothing of it was deleted
     }
 
-    // fourth round, F3: the engine's database says "only", but the session has the torrent open and ran it there: the
-    // download follows the session (normal, with a word), it does not show "only" nor end in an error
+    // fourth round, F3: the engine's database says "only", but the session has the torrent open and ran it there.
+    // [i2p-616] issue #70: the session no longer refuses "only" for that, so the stricter side wins (Download::
+    // followSession): the torrent is made "only" again, without an error and without a word of the normal network.
+    // Round 2: since 6.16 a crash between the writes of a change never leaves this state (the engine writes "only" after
+    // the session and leaves it before it); an older version that left "only" did
     void engineFollowsWhenTheSessionRefuses()
     {
         FakeSam sam;
@@ -968,15 +1029,389 @@ private slots:
         w.notices.clear();
         w.up();
         QTest::qWait(2500);
-        QCOMPARE(w.be->torrentI2pMode(hash), I2pMode::Off);
-        QCOMPARE(w.env.info(id).i2pMode, int(I2pMode::Off));
+        QCOMPARE(w.be->torrentI2pMode(hash), I2pMode::Only);   // [i2p-616] was Off: refused
+        QCOMPARE(w.env.info(id).i2pMode, int(I2pMode::Only));
         QVERIFY2(w.env.info(id).state != TransferState::Error, qPrintable(w.env.info(id).statusText));
         QVERIFY2(w.env.info(id).errorText.isEmpty(), qPrintable(w.env.info(id).errorText));
-        QVERIFY2(w.notices.filter(QStringLiteral("normal network")).size() == 1, qPrintable(w.notices.join(QLatin1Char('|'))));
+        QVERIFY2(w.notices.filter(QStringLiteral("normal network")).isEmpty(), qPrintable(w.notices.join(QLatin1Char('|'))));
         w.down();
-        w.up();   // and the database says so now
+        w.up();   // and both say so after another start
         QTest::qWait(2500);
-        QCOMPARE(w.env.info(id).i2pMode, int(I2pMode::Off));
+        QCOMPARE(w.env.info(id).i2pMode, int(I2pMode::Only));
+        QCOMPARE(w.be->torrentI2pMode(hash), I2pMode::Only);
+    }
+
+    // [i2p-616] round 2 (review 3): the program is killed between the two writes of a change to or from "only" (the
+    // session's and the engine's; Tuning::i2pStopBetweenWrites stops there and leaves the disk as it is). The torrent
+    // has a tracker and a peer of the normal network. The stricter side is written first, so the next start is quiet:
+    // not one request to that tracker, not one connection to that peer, and the torrent is "only" (to "only": as the
+    // user asked; leaving it: the leave is lost, the safe side). Up to 6.15 the engine wrote "only" first: the open
+    // session announced the torrent at the next start before the engine moved it (red: "open tracker asked 1 times")
+    void killedBetweenTheWritesStartsQuiet_data()
+    {
+        QTest::addColumn<bool>("toOnly");
+        QTest::newRow("to only") << true;
+        QTest::newRow("leaving only") << false;
+    }
+    void killedBetweenTheWritesStartsQuiet()
+    {
+        QFETCH(bool, toOnly);
+        FakeSam sam;
+        Web tracker;
+        QTcpServer canary;   // a peer of the normal network: it counts the connections it gets
+        QVERIFY(canary.listen(QHostAddress::LocalHost));
+        int reached = 0;
+        QObject::connect(&canary, &QTcpServer::newConnection, &canary, [&] {
+            while (QTcpSocket *c = canary.nextPendingConnection()) {
+                ++reached;
+                c->setParent(&canary);
+            }
+        });
+        World w(toOnly ? QStringLiteral("r616k1") : QStringLiteral("r616k2"), sam.address());
+        bool stopNow = false;
+        w.env.tuning.i2pStopBetweenWrites = [&stopNow](const QString &) { return stopNow; };
+        const QString hash = QString(40, toOnly ? QLatin1Char('a') : QLatin1Char('b'));
+        const QString magnet = QStringLiteral("magnet:?xt=urn:btih:") + hash + QStringLiteral("&tr=") +
+                               QString::fromLatin1(QUrl::toPercentEncoding(tracker.url(QStringLiteral("/announce")))) +
+                               QStringLiteral("&x.pe=127.0.0.1:%1").arg(canary.serverPort());
+        w.up();
+        const QString id = w.only(magnet, int(toOnly ? I2pMode::Off : I2pMode::Only));
+        QVERIFY(!id.isEmpty());
+        if (toOnly) {   // the control: it runs openly, the tracker and the peer hear of it
+            QTRY_VERIFY_WITH_TIMEOUT(!tracker.asked.isEmpty() && reached > 0, 60000);
+        } else {
+            QTRY_COMPARE(w.be->torrentI2pMode(hash), I2pMode::Only);
+        }
+        QTest::qWait(1500);
+        stopNow = true;
+        QVERIFY(!w.env.engine->setI2pMode(id, int(toOnly ? I2pMode::Only : I2pMode::Off)));   // stopped between the writes
+        stopNow = false;
+        qInfo("between the writes: session mode %d", int(w.be->torrentI2pMode(hash)));
+        w.down();
+        tracker.asked.clear();
+        reached = 0;
+        w.up();
+        QTRY_COMPARE_WITH_TIMEOUT(w.env.info(id).i2pMode, int(I2pMode::Only), 15000);
+        QTest::qWait(8000);
+        qInfo("at the next start: open tracker asked %d times, open peer reached %d times; mode %d", int(tracker.asked.size()), reached,
+              int(w.be->torrentI2pMode(hash)));
+        QVERIFY2(tracker.asked.isEmpty(), qPrintable(tracker.asked.join(QLatin1Char(' '))));
+        QCOMPARE(reached, 0);
+        QCOMPARE(w.be->torrentI2pMode(hash), I2pMode::Only);
+        QVERIFY2(!QFileInfo::exists(w.env.root + QStringLiteral("/bt/torrents/") + hash + QStringLiteral(".json")), "an open record is left");
+    }
+
+    // [rev2-i2pmode-616] the second look: the kill comes inside the session's change to "only", after the hidden record
+    // was written and before the open one was deleted. Both records are on the disk, and the engine still says open
+    // (its "only" is written after the session). The open record and its resume data are put back as they were before
+    // the change. The next start must be quiet: not one request to the open tracker, not one connection to the open
+    // peer, the open record removed, and the torrent "only" on both sides
+    void revBothRecordsOnDiskStartQuiet()
+    {
+        FakeSam sam;
+        Web tracker;
+        QTcpServer canary;
+        QVERIFY(canary.listen(QHostAddress::LocalHost));
+        int reached = 0;
+        QObject::connect(&canary, &QTcpServer::newConnection, &canary, [&] {
+            while (QTcpSocket *c = canary.nextPendingConnection()) {
+                ++reached;
+                c->setParent(&canary);
+            }
+        });
+        World w(QStringLiteral("r2616b"), sam.address());
+        bool stopNow = false;
+        w.env.tuning.i2pStopBetweenWrites = [&stopNow](const QString &) { return stopNow; };
+        const QString hash = QString(40, QLatin1Char('c'));
+        const QString magnet = QStringLiteral("magnet:?xt=urn:btih:") + hash + QStringLiteral("&tr=") +
+                               QString::fromLatin1(QUrl::toPercentEncoding(tracker.url(QStringLiteral("/announce")))) +
+                               QStringLiteral("&x.pe=127.0.0.1:%1").arg(canary.serverPort());
+        const QString openDir = w.env.root + QStringLiteral("/bt/torrents/");
+        const QString hiddenRec = w.env.root + QStringLiteral("/bt/i2p/torrents/") + hash + QStringLiteral(".json");
+        w.up();
+        const QString id = w.only(magnet, int(I2pMode::Off));
+        QVERIFY(!id.isEmpty());
+        QTRY_VERIFY_WITH_TIMEOUT(!tracker.asked.isEmpty() && reached > 0, 60000);   // the control: it runs openly
+        QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(openDir + hash + QStringLiteral(".json")), 15000);
+        w.down();
+        QHash<QString, QByteArray> saved;   // the open record (and its resume data) as they were before the change
+        for (const QString &f : QDir(openDir).entryList({hash + QStringLiteral(".*")}, QDir::Files)) saved.insert(f, readFile(openDir + f));
+        QVERIFY(saved.contains(hash + QStringLiteral(".json")));
+        w.up();
+        QTRY_VERIFY_WITH_TIMEOUT(w.be->torrents().contains(hash), 15000);
+        QTest::qWait(1500);
+        stopNow = true;   // the engine's write does not come
+        QVERIFY(!w.env.engine->setI2pMode(id, int(I2pMode::Only)));
+        stopNow = false;
+        QVERIFY(QFileInfo::exists(hiddenRec));
+        w.down();
+        for (auto it = saved.cbegin(); it != saved.cend(); ++it) writeFile(openDir + it.key(), it.value());   // the delete did not come
+        QVERIFY(QFileInfo::exists(openDir + hash + QStringLiteral(".json")) && QFileInfo::exists(hiddenRec));
+        tracker.asked.clear();
+        reached = 0;
+        w.up();
+        QTRY_COMPARE_WITH_TIMEOUT(w.env.info(id).i2pMode, int(I2pMode::Only), 15000);
+        QTest::qWait(8000);
+        qInfo("both records on disk, at the start: open tracker asked %d times, open peer reached %d times; mode %d", int(tracker.asked.size()),
+              reached, int(w.be->torrentI2pMode(hash)));
+        QVERIFY2(tracker.asked.isEmpty(), qPrintable(tracker.asked.join(QLatin1Char(' '))));
+        QCOMPARE(reached, 0);
+        QCOMPARE(w.be->torrentI2pMode(hash), I2pMode::Only);
+        QVERIFY2(!QFileInfo::exists(openDir + hash + QStringLiteral(".json")), "the open record is left");
+        QVERIFY(QFileInfo::exists(hiddenRec));
+        w.down();
+        w.up();   // and once more: still quiet, still "only"
+        QTest::qWait(4000);
+        QVERIFY2(tracker.asked.isEmpty(), qPrintable(tracker.asked.join(QLatin1Char(' '))));
+        QCOMPARE(reached, 0);
+        QCOMPARE(w.env.info(id).i2pMode, int(I2pMode::Only));
+    }
+
+    // [rev2-i2pmode-616] the second look: the kill between the session's write and the engine's (the engine still says
+    // open, the session has only the hidden record), and at the next start the hidden record is there but cannot be read
+    // (a lock, a virus scanner, rights: [seed-611] keeps it as it is). The hidden session does not have the torrent, the
+    // engine says open: it must not add the torrent to the open session from its link
+    void revUnreadableHiddenRecordAfterKillStaysQuiet()
+    {
+        FakeSam sam;
+        Web tracker;
+        World w(QStringLiteral("r2616u"), sam.address());
+        bool stopNow = false;
+        w.env.tuning.i2pStopBetweenWrites = [&stopNow](const QString &) { return stopNow; };
+        const QString hash = QString(40, QLatin1Char('f'));
+        const QString magnet = QStringLiteral("magnet:?xt=urn:btih:") + hash + QStringLiteral("&tr=") +
+                               QString::fromLatin1(QUrl::toPercentEncoding(tracker.url(QStringLiteral("/announce"))));
+        const QString hiddenRec = w.env.root + QStringLiteral("/bt/i2p/torrents/") + hash + QStringLiteral(".json");
+        w.up();
+        const QString id = w.only(magnet, int(I2pMode::Off));
+        QVERIFY(!id.isEmpty());
+        QTRY_VERIFY_WITH_TIMEOUT(!tracker.asked.isEmpty(), 60000);
+        QTest::qWait(1500);
+        stopNow = true;
+        QVERIFY(!w.env.engine->setI2pMode(id, int(I2pMode::Only)));
+        stopNow = false;
+        w.down();
+        QVERIFY(QFileInfo::exists(hiddenRec));
+        HeldRecord rec(hiddenRec);   // [i2p-616] round 4: on Windows held open without sharing
+        QVERIFY(rec.held());
+        if (rec.readable()) {
+            rec.release();
+            QSKIP("the record can still be read here (a user that passes file rights)");
+        }
+        tracker.asked.clear();
+        w.up();
+        QTest::qWait(10000);
+        const int asked = int(tracker.asked.size());
+        qInfo("hidden record unreadable, at the start: open tracker asked %d times; engine mode %d, open session has it %d", asked,
+              w.env.info(id).i2pMode, int(w.be->torrents().contains(hash) && w.be->torrentI2pMode(hash) != I2pMode::Only));
+        const bool stillThere = QFileInfo::exists(hiddenRec);
+        w.down();
+        rec.release();
+        QVERIFY2(stillThere && rec.untouched(), "the record that could not be read was deleted or written");   // [i2p-616] round 4
+        QVERIFY2(asked == 0, qPrintable(tracker.asked.join(QLatin1Char(' '))));
+    }
+
+    // [i2p-616] round 3: a torrent "only over I2P" whose record cannot be read at this start (it stays as it is), added
+    // again from its link: not in the open session (no request to its open tracker), the add is refused with a word.
+    // "Files Of This Torrent..." of it is asked inside I2P only
+    void addedAgainWhileItsHiddenRecordIsUnread()
+    {
+        FakeSam sam;
+        Web tracker;
+        World w(QStringLiteral("r3616a"), sam.address());
+        const QString hash = QString(40, QLatin1Char('c'));
+        const QString magnet = QStringLiteral("magnet:?xt=urn:btih:") + hash + QStringLiteral("&tr=") +
+                               QString::fromLatin1(QUrl::toPercentEncoding(tracker.url(QStringLiteral("/announce"))));
+        const QString hiddenRec = w.env.root + QStringLiteral("/bt/i2p/torrents/") + hash + QStringLiteral(".json");
+        w.up();
+        QVERIFY(!w.only(magnet).isEmpty());
+        QTRY_COMPARE(w.be->torrentI2pMode(hash), I2pMode::Only);
+        QTest::qWait(1500);
+        w.down();
+        QVERIFY(QFileInfo::exists(hiddenRec));
+        HeldRecord rec(hiddenRec);   // [i2p-616] round 4: on Windows held open without sharing
+        QVERIFY(rec.held());
+        if (rec.readable()) {
+            rec.release();
+            QSKIP("the record can still be read here (a user that passes file rights)");
+        }
+        w.up(false);   // the session alone: the link added again (as the engine, the window and the local API add it)
+        QVERIFY(!w.be->torrents().contains(hash));
+        QString err;
+        const QString got = w.be->addTorrent(magnet, QByteArray(), w.env.root + QStringLiteral("/again"), false, {}, &err);
+        QTest::qWait(4000);
+        const int asked = int(tracker.asked.size());
+        const bool there = w.be->torrents().contains(hash);
+        const bool stillThere = QFileInfo::exists(hiddenRec);
+        w.down();
+        rec.release();
+        QVERIFY2(stillThere && rec.untouched(), "the record that could not be read was deleted or written");   // [i2p-616] round 4
+        qInfo("added again: id \"%s\", error \"%s\", open tracker asked %d times", qPrintable(got), qPrintable(err), asked);
+        QVERIFY(got.isEmpty() && !there);
+        QCOMPARE(err, QStringLiteral("This torrent is only over I2P, and its record cannot be read now. It is tried again at the next start."));
+        QCOMPARE(asked, 0);
+    }
+
+    // [i2p-616] round 4: a record written again while another program holds it open (Windows: no sharing; elsewhere no
+    // rights). writeFileAtomic writes beside it and renames over it: on Windows the rename is refused, the write says so
+    // (setTorrentI2pMode then keeps the torrent where it is, bt_i2p.cpp) and leaves nothing behind, the old content as it
+    // was. Elsewhere QSaveFile refuses a file without rights to write before it begins (the same outcome); a rename over
+    // it would be allowed (the rights of the folder count), and then the new content is there whole
+    void atomicWriteOverAHeldRecord()
+    {
+        World w(QStringLiteral("r4616w"), QString());
+        const QString dir = w.env.root + QStringLiteral("/bt/i2p/torrents");
+        QVERIFY(QDir().mkpath(dir));
+        const QString file = dir + QStringLiteral("/") + QString(40, QLatin1Char('d')) + QStringLiteral(".json");
+        QVERIFY(bt::writeFileAtomic(file, QByteArrayLiteral("{\"v\":1}")));
+        HeldRecord rec(file);
+        QVERIFY(rec.held());
+        QString err;
+        const bool ok = bt::writeFileAtomic(file, QByteArrayLiteral("{\"v\":2}"), &err);
+        const QStringList left = QDir(dir).entryList(QDir::Files | QDir::Hidden | QDir::System);
+        rec.release();
+        qInfo("written over the held record: %d, error \"%s\", in the folder: %s", int(ok), qPrintable(err), qPrintable(left.join(QLatin1Char(' '))));
+        QCOMPARE(left, QStringList{QFileInfo(file).fileName()});
+#ifdef Q_OS_WIN
+        QVERIFY(!ok);
+#endif
+        if (!ok) {
+            QVERIFY(!err.isEmpty());
+            QVERIFY(rec.untouched());
+        } else {
+            QFile f(file);
+            QVERIFY(f.open(QIODevice::ReadOnly));
+            QCOMPARE(f.readAll(), QByteArrayLiteral("{\"v\":2}"));
+        }
+    }
+
+    // [rev3-i2pmode-616] third look (m_hiddenLeft): I2P is switched off in Settings while a torrent is only over I2P.
+    // The hidden session must keep it (no removal fills m_hiddenLeft for it), so the same link added openly afterwards
+    // (the window, the engine, the local API) is not added to the normal network: no request to its open tracker, and
+    // the torrent stays "only". The same after a restart with I2P still off
+    void revI2pOffKeepsTheTorrentHidden()
+    {
+        FakeSam sam;
+        Web tracker;
+        World w(QStringLiteral("r3616o"), sam.address());
+        const QString hash = QString(40, QLatin1Char('9'));
+        const QString magnet = QStringLiteral("magnet:?xt=urn:btih:") + hash + QStringLiteral("&tr=") +
+                               QString::fromLatin1(QUrl::toPercentEncoding(tracker.url(QStringLiteral("/announce"))));
+        w.up();
+        const QString id = w.only(magnet);
+        QVERIFY(!id.isEmpty());
+        QTRY_COMPARE(w.be->torrentI2pMode(hash), I2pMode::Only);
+        QTest::qWait(1500);
+        w.env.settings.setValue(QString(keys::i2p::Enabled), false);   // Settings: I2P off
+        QTest::qWait(3000);
+        const auto addOpenly = [&](const char *when) {
+            QString err;
+            const QString got = w.be->addTorrent(magnet, QByteArray(), w.env.root + QStringLiteral("/again"), false, {}, &err);
+            QTest::qWait(4000);
+            qInfo("I2P off, %s: added again \"%s\" (%s), open tracker asked %d times, mode %d", when, qPrintable(got), qPrintable(err),
+                  int(tracker.asked.size()), int(w.be->torrentI2pMode(hash)));
+        };
+        addOpenly("in the same run");
+        QVERIFY2(tracker.asked.isEmpty(), qPrintable(tracker.asked.join(QLatin1Char(' '))));
+        QCOMPARE(w.be->torrentI2pMode(hash), I2pMode::Only);
+        w.down();
+        w.up();
+        QTest::qWait(3000);
+        addOpenly("after a restart");
+        QVERIFY2(tracker.asked.isEmpty(), qPrintable(tracker.asked.join(QLatin1Char(' '))));
+        QCOMPARE(w.be->torrentI2pMode(hash), I2pMode::Only);
+        QCOMPARE(w.env.info(id).i2pMode, int(I2pMode::Only));
+    }
+
+    // [rev3-i2pmode-616] third look, the leftover the author named: the double fault of revUnreadableHiddenRecordAfterKill-
+    // StaysQuiet, for a download that also has an eD2k hash. BitTorrent refuses it now and ensureStore falls back to a part
+    // file (the engine still says open). Seen here: no eD2k lookup of it within 10 s, while a plain eD2k link added at the
+    // same time is looked for. A guard for that, not a proof that the part file can never ask the other networks
+    void revUnreadableHiddenRecordAfterKillNoEd2k()
+    {
+        FakeSam sam;
+        World w(QStringLiteral("r3616e"), sam.address());
+        w.env.tuning.findSourcesBaseMs = 3000;   // the other networks asked again every 3 s (as when they come up later)
+        bool stopNow = false;
+        w.env.tuning.i2pStopBetweenWrites = [&stopNow](const QString &) { return stopNow; };
+        const QString hash = QString(40, QLatin1Char('8'));
+        const QString magnet = QStringLiteral("magnet:?xt=urn:btih:") + hash + QStringLiteral("&xt=urn:ed2k:") + QString(32, QLatin1Char('7')) +
+                               QStringLiteral("&xl=150000&dn=e.bin");
+        const QString hiddenRec = w.env.root + QStringLiteral("/bt/i2p/torrents/") + hash + QStringLiteral(".json");
+        w.up();
+        const QString id = w.only(magnet, int(I2pMode::Off));
+        QVERIFY(!id.isEmpty());
+        QTRY_VERIFY_WITH_TIMEOUT(w.be->torrents().contains(hash), 15000);
+        QTest::qWait(1500);
+        stopNow = true;
+        QVERIFY(!w.env.engine->setI2pMode(id, int(I2pMode::Only)));
+        stopNow = false;
+        w.down();
+        QVERIFY(QFileInfo::exists(hiddenRec));
+        HeldRecord rec(hiddenRec);   // [i2p-616] round 4: on Windows held open without sharing
+        QVERIFY(rec.held());
+        if (rec.readable()) {
+            rec.release();
+            QSKIP("the record can still be read here (a user that passes file rights)");
+        }
+        w.ed2k->findCalls.clear();
+        w.up();
+        // the control: a plain eD2k link added now is looked for on eD2k in this world
+        const QString ctl = QString(32, QLatin1Char('6'));
+        QVERIFY(!w.only(QStringLiteral("ed2k://|file|ctl.bin|150000|") + ctl + QStringLiteral("|/"), int(I2pMode::Off)).isEmpty());
+        const auto lookedFor = [&](const QString &hex) {
+            int n = 0;
+            for (const auto &c : std::as_const(w.ed2k->findCalls)) n += c.first.ed2k.toHex() == hex.toLatin1();
+            return n;
+        };
+        QTRY_VERIFY_WITH_TIMEOUT(lookedFor(ctl) > 0, 30000);
+        QTest::qWait(10000);
+        const int finds = lookedFor(QString(32, QLatin1Char('7')));
+        qInfo("hidden record unreadable, eD2k hash too: eD2k lookups and sources opened at the start %d, row mode %d, state %d \"%s\"", finds,
+              w.env.info(id).i2pMode, int(w.env.info(id).state), qPrintable(w.env.info(id).statusText));
+        const bool stillThere = QFileInfo::exists(hiddenRec);
+        w.down();
+        rec.release();
+        QVERIFY2(stillThere && rec.untouched(), "the record that could not be read was deleted or written");   // [i2p-616] round 4
+        QCOMPARE(finds, 0);
+    }
+
+    // [rev-i2pmode-616] review 3, reworked in round 2: the state "the engine says only, the session has it open" no longer
+    // comes from 6.16 (see killedBetweenTheWritesStartsQuiet); a kill while an older version left "only" (the session went
+    // first) leaves it. The session's record then carries the 10 to 30 minutes of every move (Record::startAfter): a start
+    // within them is quiet, and the engine makes it "only" again. A start after them announces the torrent openly once
+    // before the engine moves it back (the old form of this row: "open tracker asked 1 times"): what the user asked for
+    // by leaving "only", and the torrent ends "only", the safe side
+    void revEngineOnlySessionOpenFromAnOlderVersion()
+    {
+        FakeSam sam;
+        Web tracker;
+        World w(QStringLiteral("r616f3"), sam.address());
+        const QString hash = QString(40, QLatin1Char('e'));
+        const QString magnet = QStringLiteral("magnet:?xt=urn:btih:") + hash + QStringLiteral("&tr=") +
+                               QString::fromLatin1(QUrl::toPercentEncoding(tracker.url(QStringLiteral("/announce"))));
+        w.up();
+        const QString id = w.only(magnet);
+        QVERIFY(!id.isEmpty());
+        QTRY_COMPARE(w.be->torrentI2pMode(hash), I2pMode::Only);
+        QTest::qWait(1500);
+        w.down();
+        w.switchMinMs = 600000;   // as in the program: 10 to 30 minutes
+        w.switchMaxMs = 1800000;
+        w.up(false);   // the session alone leaves "only", as up to 6.15 before the engine wrote it
+        QTRY_VERIFY(w.be->torrents().contains(hash));
+        QVERIFY(w.be->setTorrentI2pMode(hash, I2pMode::Off));
+        QTRY_VERIFY(w.be->torrents().contains(hash) && w.be->torrentI2pMode(hash) == I2pMode::Off);
+        QTest::qWait(1500);
+        w.down();
+        w.switchMinMs = w.switchMaxMs = 0;
+        tracker.asked.clear();
+        w.up();
+        QTest::qWait(10000);
+        qInfo("at the start: open tracker asked %d times; mode %d", int(tracker.asked.size()), int(w.be->torrentI2pMode(hash)));
+        QCOMPARE(w.be->torrentI2pMode(hash), I2pMode::Only);
+        QCOMPARE(w.env.info(id).i2pMode, int(I2pMode::Only));
+        QVERIFY2(tracker.asked.isEmpty(), qPrintable(tracker.asked.join(QLatin1Char(' '))));
     }
 
     // merge with trk-1: the trackers of a torrent that is only over I2P can be edited, but none outside I2P gets in, not
@@ -1317,11 +1752,13 @@ private slots:
         QTest::qWait(2500);
         QCOMPARE(w.env.info(unfinished).i2pMode, int(I2pMode::Only));
         QCOMPARE(w.ed2k->findCalls.size(), 0);
-        // 11: finished in an earlier session: it ran openly, so it does not become "only" (third round, T1)
+        // 11: finished in an earlier session: it ran openly, the row says so (third round, T1). [i2p-616] issue #70: it
+        // becomes "only" all the same (the window asks first)
         QCOMPARE(w.env.info(done).i2pMode, int(I2pMode::Off));
-        QVERIFY(!w.env.engine->setI2pMode(done, int(I2pMode::Only)));
-        QCOMPARE(w.be->torrentI2pMode(id), I2pMode::Off);
         QVERIFY(w.env.info(done).i2pOnlyClosed);
+        QVERIFY(w.env.engine->setI2pMode(done, int(I2pMode::Only)));
+        QCOMPARE(w.be->torrentI2pMode(id), I2pMode::Only);
+        QTRY_VERIFY(!w.env.info(done).i2pOnlyClosed);
     }
 
     // 13: with nothing but the hidden identity running nobody on the local network is asked for anything

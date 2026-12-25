@@ -57,6 +57,12 @@ why  # program (name of the signal or system event)
 text  # program
 err  # marked: built in ScriptDriver::loadFile
 
+[src/core/bandwidth.cpp]
+by(inPayBy)  # program: [iss-73] network names (netName) and byte counts
+by(outPayBy)  # program: [iss-73] network names (netName) and byte counts
+inAllBy.join(QLatin1String(", "))  # program: [iss-73] network names (netName) and byte counts
+outAllBy.join(QLatin1String(", "))  # program: [iss-73] network names (netName) and byte counts
+
 [src/core/dao.cpp]
 q.lastError().text()  # error
 
@@ -239,6 +245,15 @@ valuesMarked(m_rec, m_partPath, notice)  # program: a Verify File notice, the na
 why.logged()  # marked where built: a typed text (mx/typed_text.h logged()), the values of others marked
 d->m_rec.id  # id: [iss-47] round 3, a download checked against its finished file
 p  # number: [iss-47] round 3, a piece index
+goodBytes  # number: [aich-616] right bytes of a source in a part the black box judged block by block
+corrupt  # number: [aich-616] bad bytes of a source counted by eMule's rule
+right  # number: [aich-616] right bytes of a source counted by eMule's rule
+s / PartStore::Ed2kPart  # number: [aich-616] the part being recovered
+part  # number: [aich-616] the part being recovered
+blocks - badBlocks  # number: [aich-616] blocks kept
+blocks  # number: [aich-616] blocks of the part
+badBlocks  # number: [aich-616] blocks fetched again
+k.first  # number: [aich-616] r3 the part whose kept AICH blocks a restart did not find stored
 
 [src/core/engine/download_exist.cpp]
 m_rec.id  # id
@@ -354,6 +369,9 @@ v.logReason  # marked where built: netpolicy::verdictFor, the adapter's name mar
 q.lastError().text()  # error
 countsText(c)  # program: [audit-611] the clean-up's counts and KB, no names
 unreadable  # number
+
+[src/core/rate_limiter.cpp]
+line  # program: [limit-616] the upload limit line (network names, numbers)
 
 [src/core/real_core.cpp]
 lim  # program: ProcessMemory::raiseFileLimit, numbers and a system error text
@@ -557,6 +575,7 @@ r.trackersLater  # number: [iss-51] trackers asked when their minimum interval i
 r.dht  # program: [iss-51] whether the DHT was asked (a bool)
 budget  # number: [iss-47] round 3, the DHT send budget in B/s
 own  # number: [iss-47] round 3, own torrents on the DHT
+late  # number: [drop-616] the test seam MX_TEST_DROP_ASK_LATE_MS, in ms
 
 [src/net/ed2k/ed2k_core.cpp]
 what  # program: a literal naming the connection ("server callback request", "upload slot", ...)
@@ -595,6 +614,8 @@ note.logged()  # marked where built: a Sentence, the server's name and message m
 rc  # number
 b.start  # number
 why  # program, with a socket error
+shortHash(m_hashes.ed2k)  # id: [aich-616] a prefix of the file hash of a download
+shortHash(fileHash)  # id: [aich-616] r2 a prefix of the file hash an unasked AICH answer named
 
 [src/net/ed2k/ed2k_upload.cpp]
 why  # program
@@ -603,6 +624,13 @@ shortHash(f.hashes.ed2k)  # id: the same
 shortHash(c.fileHash)  # id: the same
 ranges(c.askedRanges)  # number: [share-ed2k] round 2 byte ranges "start-end" a client asked last
 ranges(c.sentBlocks.mid(qMax<qsizetype>(0, c.sentBlocks.size() - kAskedRangesKept)))  # number: the ranges sent last
+each.join(QStringLiteral("; "))  # program: [limit-616] the upload line, per upload a counter, bytes and percentages
+pool  # program: [limit-616] r2b the slots line (network names and numbers)
+
+[src/net/ed2k/ed2k_util.cpp]
+name  # program: [aich-616] the name of a test hook variable (dev builds only)
+z - a  # number: [aich-616] bytes a test hook flipped
+a  # number: [aich-616] the file offset a test hook flipped at
 
 [src/net/ed2k/kad/kad_node.cpp]
 mx::countNoun(l->answers(), QStringLiteral("node"))  # number

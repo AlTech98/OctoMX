@@ -823,7 +823,8 @@ int Cli::run(QStringList a)
         QVariantMap o;
         for (const char *k : {"store", "verifiedByNet", "receivedByNet", "unitFailures", "wholeFileFailures", "failedUnitBytes",
                               "piecePreverifyFailures", "injectedBytes", "banned", "hashSetProvider", "hashSetProvisional",
-                              "heldRanges", "verifiedRanges", "partPath"})
+                              "heldRanges", "verifiedRanges", "partPath",
+                              "aichRecoveries", "aichKeptBytes", "aichRefetchBytes", "aichBadFrom", "aichOff"})   // [aich-616]
             if (m.contains(QLatin1String(k))) o.insert(QLatin1String(k), m.value(QLatin1String(k)));
         QVariantList srcs;
         for (const QVariant &v : m.value(QStringLiteral("sources")).toList()) {
@@ -872,6 +873,10 @@ int Cli::run(QStringList a)
     }
     if (cmd == QLatin1String("watch")) {   // watch <id> [--timeout s] [--every s]: like get --until-done
         if (a.removeAll(QStringLiteral("--rows")) > 0) showRows = true;
+        if (a.isEmpty() || a.first().startsWith(QLatin1String("--"))) {   // [aich-616] r2 no id: the usage, not a crash
+            say(QStringLiteral("usage: watch <id|last> [--timeout s] [--every s] [--rows]"));
+            return 2;
+        }
         QString id = a.value(0);
         a.removeFirst();
         if (id == QLatin1String("last"))

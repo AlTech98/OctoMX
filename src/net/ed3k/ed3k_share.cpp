@@ -1430,7 +1430,8 @@ void Uploads::pump(const QByteArray &peer)
         // stream took the last bytes, a message came) asked again at once, got the few bytes of the microseconds since,
         // and wrote them as a packet of their own (tens of thousands a second, the wire many times the limit)
         if (l && !free && u->throttled) return;
-        const qint64 may = !l || free ? n : l->acquireFor(RateLimiter::Up, Net::Ed3k, n);
+        if (!u->flow) u->flow = ++m_nextFlow;   // [limit-616] per upload, a key that stays when the hash moves it
+        const qint64 may = !l || free ? n : l->acquireFlow(RateLimiter::Up, Net::Ed3k, reinterpret_cast<const void *>(u->flow), n);
         if (may <= 0) return throttle(u);
         if (l && free) l->accountExempt(RateLimiter::Up, Net::Ed3k, may, may);
         else if (l) l->accountTraffic(RateLimiter::Up, Net::Ed3k, may, may);

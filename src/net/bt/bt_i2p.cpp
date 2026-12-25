@@ -96,6 +96,12 @@ BtPlugin *BtPlugin::hiddenSide(const QString &id) const
     return m_hidden && m_hidden->m_snap.contains(id) ? m_hidden : nullptr;
 }
 
+// [i2p-616] a record "only over I2P" on the disk whose torrent the hidden session does not have (not read at this start)
+bool BtPlugin::hiddenRecordUnread(const QString &id) const
+{
+    return !m_isHidden && !hiddenSide(id) && !m_hiddenLeft.contains(id) && hiddenRecordExists(m_dataDir, id);
+}
+
 // The session of the "Only" torrents: made when there is one.
 void BtPlugin::makeHiddenSide()
 {
@@ -177,12 +183,11 @@ bool BtPlugin::setTorrentI2pMode(const QString &id, I2pMode mode)
     BtPlugin *hidden = hiddenSide(id);
     if (!hidden && !m_snap.contains(id)) return false;
     if (torrentI2pMode(id) == mode) return true;
-    // [i2p-1] a torrent that ran openly stays where it is: its pieces and what it had left, seen there, could tie it to
-    // the I2P address, and through that to every other torrent there. "Only" is for torrents that never ran openly
-    if (!hidden && mode == I2pMode::Only && m_snap.value(id).ranOpenly) {
-        qCInfo(lcBt) << "torrent" << id.left(8) << "ran openly: it is not made \"only\"";
-        return false;
-    }
+    // [i2p-616] issue #70: a torrent that ran openly may become "only" too (the user was told what that cannot undo:
+    // what the normal network saw of it can tie it to the I2P address). It leaves the normal network as any other:
+    // no "stopped" to its trackers, none of them, no DHT, PEX, LSD, uTP or web seed in the hidden session
+    if (!hidden && mode == I2pMode::Only && m_snap.value(id).ranOpenly)
+        qCInfo(lcBt) << "torrent" << id.left(8) << "ran openly: made \"only\" all the same";
     if (!hidden && mode != I2pMode::Only) {
         noteAlso(id, mode == I2pMode::Also);
         Worker *w = m_worker;

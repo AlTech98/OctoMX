@@ -137,6 +137,10 @@ public:
     // [share-ed2k] B5 what this server can take: files still downloading included, files over 4 GB only when it
     // supports them; fileCap() is its soft limit or else its hard limit (0: none known)
     int offerableCount() const;
+    // [i2p-616] the same two counts in shared files, as Shared Files and the local API count them: a file shared under
+    // two paths is one file at the server but two shared files. copies: the shared files of each eD2k hash
+    int offeredCount(const QHash<QByteArray, int> &copies) const;
+    int offerableCount(const QHash<QByteArray, int> &copies) const;
     int fileCap() const;
     // [share-ed2k] 1a files still downloading that can be offered (a part verified, the hashset known); the core
     // sends the list when it changes. A file that leaves it (cancelled) is forgotten; one that moves to the

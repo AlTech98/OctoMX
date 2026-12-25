@@ -5,6 +5,7 @@
 #pragma once
 
 #include <QtCore/QList>
+#include <QtCore/QPair>
 #include <QtCore/QTimer>
 
 #include "mx/services.h"
@@ -34,6 +35,7 @@ public:
 
 private:
     void persist();
+    void logTraffic() const;   // [iss-73]
     CoreRateLimiter *m_limiter;
     Database *m_db;
     QTimer m_timer;
@@ -45,6 +47,8 @@ private:
     qint64 m_startDown = 0, m_startUp = 0; // limiter totals at start
     qint64 m_lastTickMs = 0;
     int m_ticks = 0;
+    qint64 m_startedMs = 0;                  // [iss-73] start(): the log's traffic line counts from here
+    QList<QPair<qint64, qint64>> m_startNet; // [iss-73] per Net index, down then up: (all, file data) at start()
 };
 
 } // namespace mx

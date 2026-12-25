@@ -101,6 +101,7 @@ xattr -lr "$APP" 2>/dev/null | grep -c quarantine | sed 's/^/     quarantine att
 EXE=$APP/Contents/MacOS/octomx
 grep -qa 'TEST HOOK: corrupting served bytes' "$EXE" && bad "the program contains the overlay/testCorruptUploads hook" || ok "no fault-injection hook"
 grep -qa 'TEST HOOK: trusting an extra update key' "$EXE" && bad "the program can trust test update keys" || ok "no test update key hook"
+grep -qaE 'MX_TEST_ED2K_CORRUPT|TEST HOOK: %s flipped' "$EXE" && bad "the program contains the eD2k corrupt-once hook" || ok "no eD2k corrupt-once hook"   # [aich-616] r2
 env -i HOME="$W/home" PATH=/usr/bin:/bin "$EXE" --verify-manifest "$P" > "$W/verify-manifest.out" 2>&1
 rc=$?
 [ $rc = 0 ] && ok "octomx --verify-manifest: $(grep -m1 'MANIFEST.txt' "$W/verify-manifest.out" | cut -c1-160)" \

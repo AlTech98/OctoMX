@@ -52,3 +52,6 @@ add_library(mxnet_ed2k STATIC
 target_include_directories(mxnet_ed2k PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 # [aich-615] mxhash: the AICH tree of OP_AICHANSWER
 target_link_libraries(mxnet_ed2k PUBLIC mxapi mxhash Qt6::Core Qt6::Network PRIVATE ZLIB::ZLIB)
+if(MX_TEST_HOOKS)   # [aich-616] the eD2k corrupt-once hooks of the aMule interop runs (ed2k_util.h), dev builds only
+    target_compile_definitions(mxnet_ed2k PRIVATE MX_TEST_HOOKS=1)
+endif()

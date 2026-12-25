@@ -79,10 +79,6 @@
         <translation>&quot;%1&quot; ya está en la lista y conserva su carpeta.</translation>
     </message>
     <message>
-        <source>&quot;%1&quot; ran on the normal network, so it is no longer limited to I2P.</source>
-        <translation>&quot;%1&quot; se usó en la red normal, así que ya no está limitado a I2P.</translation>
-    </message>
-    <message>
         <source>&quot;Block all incoming connections&quot; is on for the %1 profile: nobody can connect to OctoMX. Turn it off in Windows Security ▸ Firewall &amp; network protection.</source>
         <translation>&quot;Bloquear todas las conexiones entrantes&quot; está activado para el perfil %1: nadie puede conectarse a OctoMX. Desactívalo en Seguridad de Windows ▸ Firewall y protección de red.</translation>
     </message>
@@ -5721,6 +5717,11 @@
         <translation>BitTorrent solo a los pares con los que te conectas tú</translation>
     </message>
     <message>
+        <source>&quot;%1&quot; could not go back to &quot;Only Over I2P&quot;, so it is no longer limited to I2P. You can choose Only Over I2P for it again.</source>
+        <extracomment>[i2p-616] Transfers status line, at the start: a torrent that was &quot;Only Over I2P&quot; could not be moved back there (its files were being moved or renamed, it is a shared file seeded as a torrent, or its record could not be written). %1 the torrent&apos;s name</extracomment>
+        <translation>&quot;%1&quot; no pudo volver a &quot;Solo por I2P&quot;, así que ya no está limitado a I2P. Puedes volver a elegir Solo por I2P para este torrent.</translation>
+    </message>
+    <message>
         <source>%1 asked when the minimum interval of the tracker is over, in %2</source>
         <extracomment>[iss-51] Force Reannounce, Transfers status line. %1: &quot;2 trackers&quot;; %2: &quot;4 min&quot;. A tracker tells the shortest time it wants between two requests (its minimum interval); it is asked when that time is over</extracomment>
         <translation>Se preguntará a %1 cuando termine su intervalo mínimo, dentro de %2</translation>
@@ -5737,6 +5738,11 @@
     <message>
         <source>Asked %1 for peers now</source>
         <translation>Se han pedido pares ahora a %1</translation>
+    </message>
+    <message>
+        <source>Asked for another file</source>
+        <extracomment>eD2k source state: this client is busy with another file of ours on its one connection; this file&apos;s turn comes after that one (eMule calls it &quot;Asked for another file&quot;)</extracomment>
+        <translation>Pedido otro archivo</translation>
     </message>
     <message>
         <source>Asked the DHT for peers now</source>
@@ -6772,6 +6778,11 @@
     <message>
         <source>This torrent is in the list already, only over I2P</source>
         <translation>Este torrent ya está en la lista, solo por I2P</translation>
+    </message>
+    <message>
+        <source>This torrent is only over I2P, and its record cannot be read now. It is tried again at the next start.</source>
+        <extracomment>[i2p-616] the error of a torrent that is &quot;Only Over I2P&quot; but whose record could not be read at this start (a lock or a virus scanner on the file): it is not added to the normal network. Shown in the Transfers row (Error) or where the torrent was added</extracomment>
+        <translation>Este torrent va solo por I2P y ahora no se puede leer su registro. Se vuelve a intentar en el próximo inicio.</translation>
     </message>
     <message>
         <source>This user is busy sending hash values, asks again in %1</source>
@@ -13216,6 +13227,11 @@ Aquí OctoMX nunca reemplaza sus propios archivos.</translation>
         <translation>Preguntando...</translation>
     </message>
     <message>
+        <source>Asking again...</source>
+        <extracomment>Edit Trackers, the State column: the tracker is asked again after it failed</extracomment>
+        <translation>Consultando de nuevo...</translation>
+    </message>
+    <message>
         <source>Working</source>
         <translation>Funciona</translation>
     </message>
@@ -13270,6 +13286,11 @@ El tracker de un torrent privado solo admite a sus miembros y puede bloquearte s
     <message>
         <source>Go back, nothing is changed.</source>
         <translation>Volver atrás, no se cambia nada.</translation>
+    </message>
+    <message>
+        <source>Last time: %1</source>
+        <extracomment>Edit Trackers, the Message column while the tracker is asked again: %1 what the tracker or the system said the last time</extracomment>
+        <translation>La última vez: %1</translation>
     </message>
     <message>
         <source>Bitrate at least</source>
@@ -23312,6 +23333,21 @@ Después todo se vuelve a descargar desde cero, con las mismas fuentes, carpeta,
         <translation>Reiniciar descarga</translation>
     </message>
     <message>
+        <source>This torrent already ran on the normal network, or its files did not come over I2P. Its trackers and the other users of the torrent may have seen your internet address with it, and which pieces you had. That cannot be undone, and no goodbye is sent, so its trackers and the DHT may go on listing that address for a while. From now on it runs only over I2P. Its files are taken out of your shared files on every network, and changing it back does not share them again. A copy of the same files shared from another folder stays shared. Whoever saw both can still tie your I2P address to that internet address, and through it to your other torrents that are only over I2P.</source>
+        <extracomment>Transfers, the question before a torrent that ran on the normal network becomes &quot;Only Over I2P&quot;</extracomment>
+        <translation>Este torrent ya funcionó en la red normal, o sus archivos no llegaron por I2P. Sus trackers y los demás usuarios del torrent pueden haber visto en él tu dirección de Internet y qué piezas tenías. Eso no se puede deshacer, y no se envía ningún aviso de salida, así que sus trackers y la DHT pueden seguir incluyendo esa dirección en sus listas durante un tiempo. A partir de ahora va solo por I2P. Sus archivos dejan de estar entre tus archivos compartidos en todas las redes, y si lo vuelves a cambiar no se vuelven a compartir. Una copia de los mismos archivos compartida desde otra carpeta se sigue compartiendo. Quien haya visto las dos direcciones aún puede relacionar esa dirección de Internet con tu dirección I2P y, a través de esta, con tus otros torrents que van solo por I2P.</translation>
+    </message>
+    <message>
+        <source>It runs 10 to 30 minutes after the change.</source>
+        <extracomment>Transfers, the tool tip of I2P &gt; Only Over I2P: when the torrent starts again in its new way</extracomment>
+        <translation>Vuelve a funcionar entre 10 y 30 minutos después del cambio.</translation>
+    </message>
+    <message>
+        <source>Asks first for one that already ran on the normal network: what was seen there cannot be undone.</source>
+        <extracomment>Transfers, the tool tip of I2P &gt; Only Over I2P, when a selected torrent ran on the normal network</extracomment>
+        <translation>Pregunta antes cuando un torrent ya funcionó en la red normal: lo que se vio allí no se puede deshacer.</translation>
+    </message>
+    <message>
         <source>Paste Link...</source>
         <translation>Pegar enlace...</translation>
     </message>
@@ -23611,21 +23647,17 @@ Después todo se vuelve a descargar desde cero, con las mismas fuentes, carpeta,
         <source>Change it all the same?</source>
         <translation>¿Cambiarlo de todos modos?</translation>
     </message>
+    <message numerus="yes">
+        <source>%n of the selected torrents already ran on the normal network, or their files did not come over I2P. Their trackers and the other users of those torrents may have seen your internet address with them, and which pieces you had. That cannot be undone, and no goodbye is sent, so their trackers and the DHT may go on listing that address for a while. From now on all run only over I2P. Their files are taken out of your shared files on every network, and changing them back does not share them again. A copy of the same files shared from another folder stays shared. Whoever saw both can still tie your I2P address to that internet address, and through it to your other torrents that are only over I2P.</source>
+        <extracomment>Transfers, the question before several torrents become &quot;Only Over I2P&quot;. %n: those of them that ran on the normal network</extracomment>
+        <translation>
+            <numerusform>%n de los torrents seleccionados ya funcionó en la red normal, o sus archivos no llegaron por I2P. Sus trackers y los demás usuarios de ese torrent pueden haber visto en él tu dirección de Internet y qué piezas tenías. Eso no se puede deshacer, y no se envía ningún aviso de salida, así que sus trackers y la DHT pueden seguir incluyendo esa dirección en sus listas durante un tiempo. A partir de ahora todos van solo por I2P. Sus archivos dejan de estar entre tus archivos compartidos en todas las redes, y si lo vuelves a cambiar no se vuelven a compartir. Una copia de los mismos archivos compartida desde otra carpeta se sigue compartiendo. Quien haya visto las dos direcciones aún puede relacionar esa dirección de Internet con tu dirección I2P y, a través de esta, con tus otros torrents que van solo por I2P.</numerusform>
+            <numerusform>%n de los torrents seleccionados ya funcionaron en la red normal, o sus archivos no llegaron por I2P. Sus trackers y los demás usuarios de esos torrents pueden haber visto en ellos tu dirección de Internet y qué piezas tenías. Eso no se puede deshacer, y no se envía ningún aviso de salida, así que sus trackers y la DHT pueden seguir incluyendo esa dirección en sus listas durante un tiempo. A partir de ahora todos van solo por I2P. Sus archivos dejan de estar entre tus archivos compartidos en todas las redes, y si los vuelves a cambiar no se vuelven a compartir. Una copia de los mismos archivos compartida desde otra carpeta se sigue compartiendo. Quien haya visto las dos direcciones aún puede relacionar esa dirección de Internet con tu dirección I2P y, a través de esta, con tus otros torrents que van solo por I2P.</numerusform>
+        </translation>
+    </message>
     <message>
         <source>&quot;%1&quot; keeps how it used I2P: the change was refused.</source>
         <translation>&quot;%1&quot; conserva su uso de I2P: se rechazó el cambio.</translation>
-    </message>
-    <message>
-        <source>This torrent already ran on the normal network, or its files were on the disk before it, so it cannot be changed to I2P only: its pieces and how much it had left could tie it to your I2P address and to your other torrents there. To have it only over I2P, start it again as I2P only: remove it, keeping nothing, and add the link again with Only over I2P.</source>
-        <translation>Este torrent ya funcionó en la red normal, o sus archivos estaban en el disco antes que él, así que no se puede cambiar a solo I2P: sus piezas y lo que le faltaba podrían relacionarlo con tu dirección I2P y con tus otros torrents allí. Para tenerlo solo por I2P, vuelve a empezarlo como solo I2P: quítalo sin conservar nada y vuelve a agregar el enlace con Solo por I2P.</translation>
-    </message>
-    <message>
-        <source>Possible only while it has not run on the normal network. It runs 10 to 30 minutes after the change.</source>
-        <translation>Solo es posible mientras no haya funcionado en la red normal. Empieza a funcionar entre 10 y 30 minutos después del cambio.</translation>
-    </message>
-    <message>
-        <source>The selected torrents that already ran on the normal network stay as they are.</source>
-        <translation>Los torrents seleccionados que ya funcionaron en la red normal se quedan como están.</translation>
     </message>
     <message>
         <source>&quot;%1&quot; now downloads its beginning and end first; Preview becomes possible when enough of it is on disk.</source>

@@ -115,6 +115,12 @@ public:
     bool cryptRequired() const { return m_cryptRequired; }
     bool allowLan() const { return m_allowLan; }
     int uploadSlots() const;
+    // [limit-616] eMule-like: under an upload limit a new slot only while every running upload keeps at least
+    // minSlotBps() (at least two slots run whatever the limit); slots that run are never cut when the limit is lowered.
+    // [limit-616] r2 every upload counts, whatever its network: the eD2k uploads that run and the uploads of the other
+    // networks that want more (RateLimiter::wantingFlows)
+    static int minSlotBps(int limitBps) { return qMax(5 * 1024, limitBps / 20); }
+    bool rateAllowsSlot(int running) const;
     // [net-3] the shared upload slots (transfers/maxUploads over the OctoMX network, eD2k and
     // Gnutella) while ed2k/uploadSlots is 0 and the core gives a pool; null: uploadSlots() is eD2k's own
     mx::UploadSlots *slotPool() const;
@@ -162,6 +168,18 @@ public:
     // ---- peers
     // Outgoing connection subject to the connection limits (deferred if needed).
     PeerConnection *connectPeer(const PeerDescriptor &d, bool allowObfuscation = true);
+    // [kad-616] an open connection with that client, through the hello: the user hash if given (16 bytes) and the
+    // address, else the address and its listen port (port 0: any connection from that address). eMule keeps one
+    // connection per client: a second one we open replaces the first on its side (ClientList AttachToAlreadyKnown drops
+    // the old socket), and whatever ran on the first goes with it, the Kad buddy link too. Who connects for its own
+    // reasons uses this one instead. Without a hash, two clients behind one NAT address with the same listen port
+    // (rare: each needs a forwarded port of its own) look alike and the other one's connection may be taken; eMule's
+    // AttachToAlreadyKnown matches by address the same way. Left so.
+    PeerConnection *connectedPeer(const QByteArray &userHash, quint32 ip, quint16 port) const;
+    // [kad-616] r5 a connection of ours to that client that is still being made (in the line, connecting, or in its
+    // hello), matched by what it was started with (the same rule as connectedPeer). Two sources that start together, or
+    // waiters whose connection closed, would otherwise each dial: one connection is made, the others wait for it
+    PeerConnection *connectingPeer(const QByteArray &userHash, quint32 ip, quint16 port) const;
     // [iss-11] H1, N1 a connection somebody waits for. It is started at once, not queued behind the source connects
     // and not counted in their limits (ed2k/maxConnections, ed2k/maxHalfOpen, ed2k/maxConnectsPer5s), but each
     // kind of asker has a budget of its own (connections started in any 5 s, connections not yet through the
@@ -199,6 +217,8 @@ public:
     int rateDownBps() const { return m_rateDown; }
     int rateUpBps() const { return m_rateUp; }
     void registerSource(Ed2kRangeSource *s);
+    Ed2kRangeSource *sourceWaitingFor(const PeerConnection *pc) const;   // [kad-616] r4 Ed2kRangeSource::waitsFor
+    QList<Ed2kRangeSource *> sourcesWaitingForClientOf(const Ed2kRangeSource *holder) const;   // [kad-616] r6
     void unregisterSource(Ed2kRangeSource *s);
     bool isOwnAddress(quint32 ip, quint16 port) const;
     // [share-ed2k] round 2 a source that is this program: our user hash, our LowID on the server we are logged in to,

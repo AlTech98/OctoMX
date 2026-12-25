@@ -277,6 +277,8 @@ private:
         FileHashes hashes;                                      // [net-611] of the file asked for (why it ended)
         QList<QPair<quint64, quint32>> want;
         QByteArray block;                                       // being sent
+        quintptr flow = 0;                                      // [limit-616] r2 its key in the upload limit (an Up
+                                                                // moves when m_ups grows: its address is no key)
         quint64 blockOffset = 0;                                // its offset (third audit, L5)
         // third audit, L3 (12.5 "While connected"): a changed `have` goes to a slot holder at most once per 5 min,
         // to a queued peer with the next 30 min ping
@@ -329,6 +331,7 @@ private:
     ShareIndex *m_share;
     PluginContext m_ctx;
     QHash<QByteArray, Up> m_ups;                                // one per node ID
+    quintptr m_nextFlow = 0;                                    // [limit-616] r2 Up::flow
     QHash<QByteArray, Place> m_places;                          // a lost connection keeps its place for 30 min (12.5)
     // 12.4 (spec 334c62b): hash values per minute per host, per site and over all; key -> (minute, count)
     QHash<QByteArray, QPair<qint64, qint64>> m_valuesMinute;

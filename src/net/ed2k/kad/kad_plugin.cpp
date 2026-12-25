@@ -33,6 +33,37 @@ static const char *const kDefaultNodesUrls[] = {
     "https://upd.emule-security.org/nodes.dat",
 };
 
+// [kad-616] the buddy link's times. As eMule: the firewalled side pings every 10 minutes (ClientList.cpp ProcessKadList,
+// MFC 564-569); eMule itself lets the link go after 15 minutes and 40 s without a byte either way (CONNECTION_TIMEOUT
+// plus 15 minutes for a buddy, ListenSocket.cpp CheckTimeOut 139-147), so our ping every 10 keeps its side open. Ours
+// goes after 30 minutes without a byte from the other side: eMule answers only every second ping (one in 20 minutes,
+// ListenSocket.cpp OP_BUDDYPING 1401-1418), a link to a buddy that is gone does not stay. A served node's pings are
+// answered at most every 3 minutes. Shorter in tests only.
+static qint64 s_buddyPingMs = 10 * 60 * 1000;
+static qint64 s_buddySilenceMs = 30 * 60 * 1000;
+static qint64 s_buddyPongGapMs = 3 * 60 * 1000;
+
+// [kad-616] r4 a connection the Kad side opened or kept for itself and needs no more: closed, unless an upload or a
+// download of ours runs on it (a source takes the open connection of its client, Ed2kCore::connectedPeer; a client may
+// ask for a slot on it). That one stays as an ordinary connection and ends by the usual rules. True: it was closed
+static bool letGo(PeerConnection *p, const QString &why)
+{
+    if (!p) return false;
+    if (p->inUse()) {
+        p->releaseKeep();
+        return false;
+    }
+    p->close(why);
+    return true;
+}
+
+void KadPlugin::setBuddyTimesForTests(qint64 pingMs, qint64 silenceMs, qint64 pongGapMs)
+{
+    s_buddyPingMs = pingMs;
+    s_buddySilenceMs = silenceMs;
+    s_buddyPongGapMs = pongGapMs;
+}
+
 KadPlugin::KadPlugin(std::shared_ptr<Ed2kCore> core, QObject *parent) : mx::NetworkPlugin(parent), m_core(std::move(core))
 {
     m_clock.start();
@@ -103,6 +134,7 @@ void KadPlugin::start()
         }
     }
     m_started = true;
+    ++m_run;   // [kad-616] r6
     const Config &cfg = m_core->cfg();
     // [engine-3] both keys are (hidden) schema entries now, so a nested fallback would never apply
     m_cfg.allowLan = cfg.b(QStringLiteral("kad/allowLan"), false) || cfg.b(QStringLiteral("ed2k/allowLan"), false);
@@ -149,9 +181,15 @@ void KadPlugin::stop()
     m_started = false;
     m_tick.stop();
     if (m_node) m_node->stop();
-    if (m_buddyPc) m_buddyPc->close(QStringLiteral("Kad stopped"));
-    if (m_servedBuddyPc) m_servedBuddyPc->close(QStringLiteral("Kad stopped"));
+    // [kad-616] r4 a transfer on a link goes on (letGo); the links are no longer ours either way
+    // r5: a link that stays (a transfer on it) no longer reports to us: its later close must not touch a buddy connect of
+    // a new session (the closed handler reset m_buddyConnecting)
+    if (m_buddyPc && !letGo(m_buddyPc, QStringLiteral("Kad stopped"))) m_buddyPc->disconnect(this);
+    if (m_servedBuddyPc && !letGo(m_servedBuddyPc, QStringLiteral("Kad stopped"))) m_servedBuddyPc->disconnect(this);
+    m_buddyPc = nullptr;
+    m_servedBuddyPc = nullptr;
     m_buddyConnecting = false;
+    m_expectBuddyHash.clear();   // [kad-616] r6 a node asking us to be its buddy asked this run, not the next
     m_core->deobfuscator = nullptr;
     m_core->kadBuddyCallback = nullptr;
     LocalCaps &caps = m_core->caps();
@@ -192,9 +230,22 @@ void KadPlugin::onTick()
     m_node->tick();
     ++m_tickCount;
     const qint64 now = m_clock.elapsed();
+    // [kad-616] reachable for TCP now: the buddy is let go, as eMule does (ClientList.cpp ProcessKadList, MFC 594-623:
+    // not firewalled, or UDP open and verified). Only the TCP verdict here: our UDP verdict reads open again during the
+    // first minutes of each hourly re-test (aMule's rule), and a buddy dropped then costs every stored entry
+    if (m_buddyPc && m_buddyPc->isOpen() && m_node->running() && !m_node->firewalled()) {
+        // [kad-616] r4 a transfer on it goes on (letGo): the link is no longer the buddy all the same
+        const QPointer<PeerConnection> p = m_buddyPc;
+        if (!letGo(p, QStringLiteral("buddy no longer needed: we can be reached")) && p == m_buddyPc) {
+            p->disconnect(this);   // r5 its later close is not ours (it reset m_buddyConnecting of the next buddy connect)
+            m_buddyPc = nullptr;
+            m_node->buddyLost();
+            syncState();
+        }
+    }
     if (m_buddyPc && m_buddyPc->isOpen() && now >= m_buddyPingAtMs) {
         m_buddyPc->send(PROT_EMULE, OP_BUDDYPING);
-        m_buddyPingAtMs = now + 10 * 60 * 1000;
+        m_buddyPingAtMs = now + s_buddyPingMs;
     }
     if (!m_expectBuddyHash.isEmpty() && now > m_expectBuddyUntilMs) m_expectBuddyHash.clear();
     // still not connected a minute after start: try a downloaded nodes.dat (once per session)
@@ -352,8 +403,14 @@ mx::PluginDiagnostics KadPlugin::diagnostics() const
     // [share-kad] firewalled without a buddy (and no direct callback) nothing is published, as in eMule: the row says so
     // first, and a found keyword entry from before is no way to us
     const bool waitsForBuddy = m_node->publishWaitsForBuddy() && m_node->sharedFileCount() > 0;
+    // [kad-616] r6 copies (library paths), as the eD2k row counts them: a file under two paths is one Kad entry, two here
+    int copies = 0, copiesPublished = 0;
+    for (auto it = m_copies.cbegin(); it != m_copies.cend(); ++it) {
+        copies += it.value();
+        if (m_node->filePublished(it.key())) copiesPublished += it.value();
+    }
     d.items << mx::DiagItem{QStringLiteral("kad.publish"), MX_TT("Published"), waitsForBuddy ? mx::DiagLevel::Limited : mx::DiagLevel::Ok,
-                            MX_TT("%1, %2").arg(MX_TN("%1 of %n file", "%1 of %n files", m_node->sharedFileCount()).num(m_node->publishedFileCount()))
+                            MX_TT("%1, %2").arg(MX_TN("%1 of %n file", "%1 of %n files", copies).num(copiesPublished))
                                 .arg(MX_TN("%1 of %n keyword", "%1 of %n keywords", m_node->publishedKeywordCount()).num(m_node->storedKeywordCount())),
                             // [share-kad] the buddy counts moved to the Buddy row; here the stores (lookups that ended)
                             waitsForBuddy ? MX_TT("your port is closed and no buddy was found yet: nothing is published, nobody can download from you over Kad")
@@ -407,8 +464,11 @@ bool KadPlugin::fileOffered(const mx::SharedFile &f) const   // [iss-15] #41
     return m_started && m_node && m_node->running() && m_node->filePublished(f.hashes.ed2k);
 }
 
-// [pubview] what Kad proves today: a node stored the file as a source this session and it has not expired (no count
-// of nodes and no time are kept yet: share-kad adds them), or the reasons the node can tell
+// [pubview] what Kad proves: a node stored the file as a source and the entry is alive (not expired, and it still names
+// the way we are reached now), or the reasons the node can tell. [kad-616] With what the node keeps per file
+// (KadNode::publishState): the nodes that answered the last store, when it was made and ends, whether it names our
+// buddy, when a waiting file is due, and a buddy that was lost told apart from one never found (before, every file
+// said "no buddy was found yet" after each loss, and a confirmed one gave no count and no time)
 mx::PublishInfo KadPlugin::publishInfo(const mx::SharedFile &f) const
 {
     using mx::PublishInfo;
@@ -416,14 +476,26 @@ mx::PublishInfo KadPlugin::publishInfo(const mx::SharedFile &f) const
     using mx::PublishState;
     if (!m_started || !m_node || !m_node->running())
         return PublishInfo::make(mx::Net::Kad, PublishState::Off, PublishReason::NotConnected);
-    if (m_node->filePublished(f.hashes.ed2k))
-        return PublishInfo::make(mx::Net::Kad, PublishState::Confirmed);
+    const KadPublishState s = m_node->publishState(f, false);
+    const auto at = [](qint64 secs) { return secs > 0 ? QDateTime::fromSecsSinceEpoch(secs) : QDateTime(); };
+    if (s.published) {   // the same test as filePublished() and publishedFileCount()
+        PublishInfo i = PublishInfo::make(mx::Net::Kad, PublishState::Confirmed,
+                                          s.via == KadPublishState::Via::Buddy ? PublishReason::KadViaBuddy : PublishReason::None);
+        if (s.nodes > 0) i.confirmedBy = s.nodes;
+        i.since = at(s.storedAt);
+        i.expires = at(s.expiresAt);
+        return i;
+    }
     const mx::Settings *st = m_ctx.settings;
     if (st && !st->b(mx::keys::kad::Publish))
         return PublishInfo::make(mx::Net::Kad, PublishState::Off, PublishReason::KadPublishingOff);
-    if (m_node->publishWaitsForBuddy())
-        return PublishInfo::make(mx::Net::Kad, PublishState::NotPossible, PublishReason::KadFirewalledNoBuddy);
-    return PublishInfo::make(mx::Net::Kad, PublishState::Waiting, PublishReason::KadPublishQueue);
+    if (m_node->publishWaitsForBuddy())   // [kad-616] lost or never found, whatever else holds the node back
+        return m_node->buddyWasLost()
+                   ? PublishInfo::make(mx::Net::Kad, PublishState::Waiting, PublishReason::KadBuddyLost)
+                   : PublishInfo::make(mx::Net::Kad, PublishState::NotPossible, PublishReason::KadFirewalledNoBuddy);
+    PublishInfo i = PublishInfo::make(mx::Net::Kad, PublishState::Waiting, PublishReason::KadPublishQueue);
+    if (s.dueAt > kadNowSecs()) i.due = at(s.dueAt);   // a store no node answered: tried again then
+    return i;
 }
 
 mx::NetworkStatus KadPlugin::status() const
@@ -613,6 +685,9 @@ void KadPlugin::cancelUpload(const QString &uploadId)
 
 void KadPlugin::setSharedFiles(const QList<mx::SharedFile> &files)
 {
+    m_copies.clear();   // [kad-616] r6 the files KadNode::setSharedFiles takes, each copy counted
+    for (const mx::SharedFile &f : files)
+        if (f.hashes.ed2k.size() == 16 && f.size > 0 && !f.name.isEmpty()) ++m_copies[f.hashes.ed2k];
     m_core->setSharedFiles(files);
     if (m_node) m_node->setSharedFiles(files);
 }
@@ -656,6 +731,10 @@ static PeerDescriptor descriptor(quint32 ip, quint16 port, const QByteArray &uh,
 bool KadPlugin::kadTcpFirewallCheck(quint32 ed2kIp, quint16 tcpPort, const QByteArray &userHash, quint8 cryptOptions)
 {
     if (m_fwChecksRunning >= 4 || !tcpPort || !m_core->acceptableSourceIp(ed2kIp)) return false;
+    // [kad-616] not for a node we are connected with (our buddy, the node we serve): a connection that is open says
+    // nothing of its port, and a second one would replace the first on its side. eMule: ClientList.cpp RequestTCP
+    // (MFC 662-692) refuses a client it knows that has a Kad state or a socket
+    if (m_core->connectedPeer(userHash, ed2kIp, tcpPort) || m_core->connectingPeer(userHash, ed2kIp, tcpPort)) return false;   // r5 or being made
     PeerConnection *pc = m_core->connectPeerNow(descriptor(ed2kIp, tcpPort, userHash, cryptOptions), Ed2kCore::Asker::Own, "Kad firewall check");   // [iss-11] as eMule
     if (!pc) return false;
     ++m_fwChecksRunning;
@@ -663,7 +742,8 @@ bool KadPlugin::kadTcpFirewallCheck(quint32 ed2kIp, quint16 tcpPort, const QByte
         // the eMule way to say "your TCP port is reachable": an ACK over the connection we opened
         p->send(PROT_EMULE, OP_KAD_FWTCPCHECK_ACK);
         QPointer<PeerConnection> g(p);
-        QTimer::singleShot(5000, p, [g] { if (g) g->close(QStringLiteral("Kad firewall check done")); });
+        // [kad-616] r4 not under a transfer that took the connection meanwhile (letGo)
+        QTimer::singleShot(5000, p, [g] { if (g) letGo(g, QStringLiteral("Kad firewall check done")); });
     });
     connect(pc, &PeerConnection::closed, this, [this](PeerConnection *, const QString &) { m_fwChecksRunning = qMax(0, m_fwChecksRunning - 1); });
     return true;
@@ -672,6 +752,9 @@ bool KadPlugin::kadTcpFirewallCheck(quint32 ed2kIp, quint16 tcpPort, const QByte
 bool KadPlugin::kadUdpFirewallCheck(quint32 ed2kIp, quint16 tcpPort, quint16 internPort, quint16 externPort, quint32 senderKey)
 {
     if (!tcpPort || !m_core->acceptableSourceIp(ed2kIp)) return false;
+    // [kad-616] not a tester we are connected with (the node takes the next): eMule asks only one whose address it does
+    // not know (ClientList.cpp DoRequestFirewallCheckUDP, MFC 767-784), and a second connection would replace the first
+    if (m_core->connectedPeer(QByteArray(), ed2kIp, 0) || m_core->connectingPeer(QByteArray(), ed2kIp, 0)) return false;   // r5 or being made
     PeerConnection *pc = m_core->connectPeerNow(descriptor(ed2kIp, tcpPort, QByteArray(), 0), Ed2kCore::Asker::Own, "Kad UDP firewall check");   // [iss-11] as eMule
     if (!pc) return false;
     auto sent = std::make_shared<bool>(false);
@@ -681,10 +764,11 @@ bool KadPlugin::kadUdpFirewallCheck(quint32 ed2kIp, quint16 tcpPort, quint16 int
         p->send(PROT_EMULE, OP_FWCHECKUDPREQ, w.data());
         *sent = true;
         QPointer<PeerConnection> g(p);
-        QTimer::singleShot(20000, p, [g] { if (g) g->close(QStringLiteral("Kad UDP firewall check sent")); });
+        QTimer::singleShot(20000, p, [g] { if (g) letGo(g, QStringLiteral("Kad UDP firewall check sent")); });   // [kad-616] r4
     });
-    connect(pc, &PeerConnection::closed, this, [this, sent, ed2kIp](PeerConnection *, const QString &) {
-        if (!*sent && m_node) m_node->onUdpFirewallCheckFailed(ed2kIp);
+    connect(pc, &PeerConnection::closed, this, [this, sent, ed2kIp, run = m_run](PeerConnection *, const QString &) {
+        // r6 not into the node of a later run (its own UDP test) nor a stopped one
+        if (!*sent && m_node && m_started && run == m_run) m_node->onUdpFirewallCheckFailed(ed2kIp);
     });
     return true;
 }
@@ -705,17 +789,22 @@ bool KadPlugin::kadRequestBuddy(quint32 ed2kIp, quint16 tcpPort, quint16 udpPort
     m_buddyConnecting = true;
     m_buddyUdpPort = udpPort;
     auto handshook = std::make_shared<bool>(false);
-    connect(pc, &PeerConnection::handshakeComplete, this, [this, handshook](PeerConnection *p) {
+    connect(pc, &PeerConnection::handshakeComplete, this, [this, handshook, run = m_run](PeerConnection *p) {
         *handshook = true;
+        // [kad-616] r6 Kad stopped while it was in its hello, or stopped and started again: not this run's buddy (the
+        // node object stays across runs, so `!m_node` never said so). This run cannot have asked for it: a second
+        // connect to the same address is refused while one is being made (Ed2kCore::connectPeerNow)
+        if (!m_started || run != m_run) { letGo(p, QStringLiteral("buddy not needed: Kad stopped")); return; }
         m_buddyConnecting = false;
-        if (m_buddyPc || !m_node) { p->close(QStringLiteral("buddy not needed")); return; }
+        if (m_buddyPc || !m_node) { letGo(p, QStringLiteral("buddy not needed")); return; }   // [kad-616] r4
         m_buddyPc = p;
-        p->setIdleTimeoutMs(30 * 60 * 1000);
-        m_buddyPingAtMs = m_clock.elapsed() + 10 * 60 * 1000;
+        p->keepOpen(s_buddySilenceMs);   // [kad-616] no upload or download on it closes it
+        m_buddyPingAtMs = m_clock.elapsed() + s_buddyPingMs;
         m_node->buddyConnected(p->ip(), m_buddyUdpPort);
         syncState();
     });
-    connect(pc, &PeerConnection::closed, this, [this, handshook, ed2kIp](PeerConnection *p, const QString &reason) {
+    connect(pc, &PeerConnection::closed, this, [this, handshook, ed2kIp, run = m_run](PeerConnection *p, const QString &reason) {
+        if (!m_started || run != m_run) return;   // [kad-616] r6 stopped, or a connect of an earlier run: no buddy state of ours
         // [iss-11] why the buddy went (the 3 hour run: who closes it, after how long)
         if (p == m_buddyPc.data()) emit logMessage(QStringLiteral("buddy connection closed: %1").arg(reason));
         if (p == m_buddyPc || !m_buddyPc) {
@@ -733,7 +822,18 @@ bool KadPlugin::kadRequestBuddy(quint32 ed2kIp, quint16 tcpPort, quint16 udpPort
 bool KadPlugin::kadIncomingBuddy(quint32 ed2kIp, quint16 tcpPort, const QByteArray &userHash)
 {
     Q_UNUSED(tcpPort)
-    if (kadHasServedBuddy() || userHash.size() != 16) return false;
+    if (userHash.size() != 16) return false;
+    // [kad-616] the node we serve asks for a buddy: it has none, so it gave our link up (eMule searches only after its
+    // buddy went: ClientList.cpp setBuddy, MFC SetFindBuddy; its link ends with its socket, UpDownClient.cpp
+    // disconnected). Our side of that link goes, and the node is taken again. r4: only when the link has been silent
+    // longer than one ping interval and a fifth (12 minutes): the request is one UDP datagram, its sender address can be
+    // forged and its hash is in the node's hellos and source entries, so on its own it proves nothing. A node that really
+    // lost its socket pings no more; one that still pings keeps the link. Not by the request's UDP key either: a valid
+    // key proves the address only, and a node that has not talked to us over Kad before sends none
+    if (kadHasServedBuddy() && m_servedBuddyPc->info().userHash == userHash && m_servedBuddyPc->ip() == ed2kIp
+        && m_servedBuddyPc->conn() && m_servedBuddyPc->conn()->msSinceReceived() > s_buddyPingMs + s_buddyPingMs / 5)
+        m_servedBuddyPc->close(QStringLiteral("the node we serve asked for a buddy again"));
+    if (kadHasServedBuddy()) return false;
     m_expectBuddyHash = userHash;
     m_expectBuddyIp = ed2kIp;
     m_expectBuddyUntilMs = m_clock.elapsed() + 2 * 60 * 1000;
@@ -758,11 +858,28 @@ void KadPlugin::onPeerHandshake(PeerConnection *pc)
 {
     if (!m_started || !m_node) return;
     const PeerInfo &i = pc->info();
-    if (!m_expectBuddyHash.isEmpty() && !pc->outgoing() && i.userHash == m_expectBuddyHash
+    // [kad-616] our buddy or the node we serve connects to us again: eMule connects only when it holds no socket to us
+    // (UpDownClient.cpp tryToConnect uses the one it has), and the loss of that socket ended its buddy state
+    // (UpDownClient.cpp disconnected sets KadState None). It has given the old link up: it goes now (the buddy counts
+    // as lost and is looked for again; the served node may ask again), not after 30 minutes of silence.
+    // The limit, accepted: the user hash in a hello is not proven (only secure ident could, and eMule too gives a new
+    // connection the place of the old one on that unproven hash, ClientList.cpp AttachToAlreadyKnown), so somebody
+    // behind the same public address who knows the hash ends the link with one hello. A stranger elsewhere cannot (the
+    // address must match), and a buddy that really connected again has given the old socket up: keeping that one would
+    // only keep a link nobody relays on
+    if (!pc->outgoing()) {
+        auto gaveUp = [&](const QPointer<PeerConnection> &link) {
+            return link && link != pc && link->isOpen() && link->ip() == pc->ip() && link->info().userHash == i.userHash;
+        };
+        if (gaveUp(m_buddyPc)) m_buddyPc->close(QStringLiteral("the buddy connected to us again on a new connection"));
+        if (gaveUp(m_servedBuddyPc)) m_servedBuddyPc->close(QStringLiteral("the node we serve connected to us again on a new connection"));
+    }
+    // [kad-616] the address too: the user hash alone is anybody's to show
+    if (!m_expectBuddyHash.isEmpty() && !pc->outgoing() && i.userHash == m_expectBuddyHash && pc->ip() == m_expectBuddyIp
         && m_clock.elapsed() <= m_expectBuddyUntilMs && !kadHasServedBuddy()) {
         m_servedBuddyPc = pc;
         m_expectBuddyHash.clear();
-        pc->setIdleTimeoutMs(30 * 60 * 1000);
+        pc->keepOpen(s_buddySilenceMs);   // [kad-616] it pings every 10 minutes; no upload or download on it closes it
         emit logMessage(QStringLiteral("we are now the Kad buddy of %1").arg(userText(pc->describe())));
     }
     if (i.kadPort && i.kadVersion > 1) m_node->bootstrapFromPeer(pc->ip(), i.kadPort, i.kadVersion);
@@ -832,7 +949,7 @@ void KadPlugin::onKadTcp(PeerConnection *pc, quint8 opcode, const QByteArray &pa
     case OP_BUDDYPING:
         if (pc == m_servedBuddyPc && m_clock.elapsed() >= m_servedPongAtMs) {
             pc->send(PROT_EMULE, OP_BUDDYPONG);
-            m_servedPongAtMs = m_clock.elapsed() + 3 * 60 * 1000;
+            m_servedPongAtMs = m_clock.elapsed() + s_buddyPongGapMs;
         }
         return;
     default:

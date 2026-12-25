@@ -25,7 +25,7 @@ namespace mx::ed2k {
 static constexpr qint64 kSessionMaxBytes = PARTSIZE + 20 * 1024;     // eMule SESSIONMAXTRANS
 static constexpr qint64 kSessionMaxMs = 60LL * 60 * 1000;
 static constexpr qint64 kPurgeQueueMs = 60LL * 60 * 1000;
-static constexpr int kMaxQueue = 1000;
+static int s_maxQueue = 1000;   // [kad-616] a variable for tests (setMaxQueueForTests)
 static constexpr qint64 kChunk = 10240;
 static constexpr int kMovedCheckMs = 4000;   // a session without a sent byte this long after its client asked on a second connection
 // [share-ed2k] r2 a slot that got everything it asked for and asks for nothing more this long is given back: the
@@ -45,6 +45,19 @@ void UploadManager::setNoRequestTimesForTests(qint64 idleMs, qint64 holdMs)
 {
     s_noRequestMs = idleMs;
     s_noRequestHoldMs = holdMs;
+}
+
+bool UploadManager::queuedOn(const PeerConnection *pc) const
+{
+    // a client is in m_clients from its OP_STARTUPLOADREQ (onStartUpload) until dropClient; not uploading = in the queue
+    if (!pc || pc->info().userHash.size() != 16) return false;
+    const auto it = m_clients.constFind(toHex(pc->info().userHash));
+    return it != m_clients.cend() && !it->uploading && it->pc == pc;
+}
+
+void UploadManager::setMaxQueueForTests(int n)
+{
+    s_maxQueue = n;
 }
 
 void UploadManager::setAichLimitsForTests(int perIp, int perMinute)
@@ -737,11 +750,12 @@ void UploadManager::handleUdpReask(quint32 ip, quint16 port, const QByteArray &p
     }
     if (!c) {
         // unknown re-asker: tell it to come back over TCP when we are (almost) full, else stay silent (eMule)
-        if (m_waiting.size() + 50 > kMaxQueue) m_core->sendClientUdp(ip, port, OP_QUEUEFULL, QByteArray(), QByteArray());
+        if (m_waiting.size() + 50 > s_maxQueue) m_core->sendClientUdp(ip, port, OP_QUEUEFULL, QByteArray(), QByteArray());
         return;
     }
     if (c->fileHash != hash) return;
     c->lastAskMs = m_clock.elapsed();
+    c->askAgain = false;   // [kad-616] it still wants the file: a slot may be offered again
     Writer w(8);
     if (c->udpVersion > 3) {
         if (m_core->isPartialFile(hash)) w.bytes(m_core->partStatus(hash, f.size, false)); else w.u16(0);   // complete file; [share-ed2k] 1d
@@ -759,6 +773,7 @@ void UploadManager::onStartUpload(PeerConnection *pc, const QByteArray &hash)
     const qint64 now = m_clock.elapsed();
     c->lastAskMs = now;
     c->holdUntilMs = 0;   // [share-ed2k] r2 it asks itself (so it reads what we send): no reason to wait
+    c->askAgain = false;  // [kad-616]
     if (c->uploading && c->pc != pc) {
         // [up-1] the session runs on another connection of this client: move it here when that one
         // is gone (a reconnect), else this connection waits its turn like a queued request (one
@@ -810,7 +825,12 @@ void UploadManager::onStartUpload(PeerConnection *pc, const QByteArray &hash)
     c->file = f;
     c->partial = m_core->isPartialFile(hash);
     if (!m_waiting.contains(c->key)) {
-        if (m_waiting.size() >= kMaxQueue) { m_clients.remove(c->key); pc->close(MX_TR("upload queue full")); return; }
+        if (m_waiting.size() >= s_maxQueue) {
+            m_clients.remove(c->key);
+            // [kad-616] the buddy link stays, and so does a connection our download from that client runs on
+            if (!pc->keptOpen() && !pc->downloadSink()) pc->close(MX_TR("upload queue full"));
+            return;
+        }
         c->waitingSinceMs = now;
         enqueue(*c);
     } else if (fileChanged) {
@@ -871,6 +891,7 @@ void UploadManager::slotsFreed()
 
 bool UploadManager::slotFree()
 {
+    if (!m_core->rateAllowsSlot(activeUploads())) return false;   // [limit-616] a minimum rate per slot
     if (mx::UploadSlots *p = m_core->slotPool()) return p->available(mx::Net::ED2K) > 0;
     return activeUploads() < m_core->uploadSlots();
 }
@@ -879,15 +900,24 @@ void UploadManager::reportWaiting()
 {
     mx::UploadSlots *p = m_core->slotPool();
     if (!p) return;
+    // [limit-616] r2 none while the minimum rate per slot allows no new one: a free slot held for us would wait for
+    // nothing (the pool's grace, 35 s, again at every free slot)
+    const int n = m_core->rateAllowsSlot(activeUploads()) ? startableWaiting() : 0;
+    p->setWaiting(mx::Net::ED2K, n, int(m_core->peerConnectTimeoutMs()) + 10000);
+}
+
+int UploadManager::startableWaiting() const
+{
     // a client that is connected, or that we can call back (HighID), can start now; a LowID client
     // that is not connected only when it asks again (eMule: every half hour)
     int n = 0;
     for (const QString &k : std::as_const(m_waiting)) {
         auto it = m_clients.constFind(k);
         if (it == m_clients.cend()) continue;
+        if (it->askAgain && !it->forced) continue;   // [kad-616] r4 not before it asks again: it holds no slot back
         if ((it->pc && it->pc->isOpen() && it->pc->handshakeDone()) || (!it->lowId && it->ip && it->port)) ++n;
     }
-    p->setWaiting(mx::Net::ED2K, n, int(m_core->peerConnectTimeoutMs()) + 10000);
+    return n;
 }
 
 void UploadManager::process()
@@ -900,11 +930,27 @@ void UploadManager::process()
         Client &c = *it;
         if (!c.forced && !slotFree()) { ++idx; continue; }   // [glue-3] forced: "Start Transfer"
         if (!c.forced && c.holdUntilMs > m_clock.elapsed()) { ++idx; continue; }   // [share-ed2k] r2
+        if (!c.forced && c.askAgain) { ++idx; continue; }   // [kad-616]
         if (c.pc && c.pc->isOpen() && c.pc->handshakeDone()) {
             startSession(c);        // removes from m_waiting
             continue;
         }
+        // [kad-616] r4 connected with it otherwise: the slot is offered there, a connection of ours would replace that
+        // one on its side (Ed2kCore::connectedPeer). A safeguard: peerConnected and peerClosed already keep c.pc on an
+        // open connection of the client. Only for the client we are about to call, not for each waiting client per pass
         if (!c.lowId && c.ip && c.port && !c.connectingBack) {
+            if (PeerConnection *open = m_core->connectedPeer(c.userHash, c.ip, c.port)) {
+                c.pc = open;
+                startSession(c);   // removes from m_waiting
+                continue;
+            }
+            // [kad-616] r5 a connection of ours to it is being made (a source of ours dials it): the slot is offered when
+            // that one is through its hello (peerConnected); if it fails, the next pass calls the client itself
+            if (m_core->connectingPeer(c.userHash, c.ip, c.port)) {
+                c.addNextConnect = true;
+                ++idx;
+                continue;
+            }
             PeerDescriptor d;
             d.ip = c.ip;
             d.port = c.port;
@@ -930,7 +976,7 @@ void UploadManager::peerConnected(PeerConnection *pc)
     if (it->connectingBack || it->addNextConnect) {
         it->connectingBack = false;
         m_core->log(QStringLiteral("queued client %1 is back").arg(userText(pc->describe())));
-        if (it->forced || (slotFree() && it->holdUntilMs <= m_clock.elapsed())) startSession(*it);
+        if (it->forced || (slotFree() && it->holdUntilMs <= m_clock.elapsed() && !it->askAgain)) startSession(*it);
     }
 }
 
@@ -951,6 +997,10 @@ void UploadManager::peerClosed(PeerConnection *pc)
         }
         c.pc = nullptr;
         c.connectingBack = false;
+        // [kad-616] r4 another connection with that client is open (the Kad buddy link, the one our download from it
+        // runs on): its slot is offered there, as on the one that went. One look per closed connection of a queued
+        // client, not one per waiting client in each pass of process()
+        if (PeerConnection *open = m_core->connectedPeer(c.userHash, c.ip, c.port); open && open != pc) c.pc = open;
     }
     QMetaObject::invokeMethod(this, [this] { process(); }, Qt::QueuedConnection);
 }
@@ -1089,6 +1139,7 @@ void UploadManager::onRequestParts(PeerConnection *pc, const Packet &p, bool i64
         c->blocks.append({st[i], en[i]});
     }
     c->lastRequestMs = m_clock.elapsed();
+    ++c->requests;   // [limit-616] r2
     pumpClient(*c);
 }
 
@@ -1117,6 +1168,7 @@ void UploadManager::pumpClient(Client &c)
 void UploadManager::startRead(Client &c, const Block &b)
 {
     c.readPending = true;
+    c.readSinceMs = m_clock.elapsed();   // [limit-616] r2
     ReadJob job;
     job.key = c.key;
     job.counter = c.counter;
@@ -1129,7 +1181,12 @@ void UploadManager::startRead(Client &c, const Block &b)
     m_pool.start(QRunnable::create([self, this, lib, hashes, fileHash, compress, job] {
         // worker thread: LibraryAccess::read is thread-safe; the rest is pure computation
         const Block b = job.block;
+#ifdef MX_TEST_HOOKS
+        QByteArray data = lib->read(hashes, b.start, b.end - b.start);
+        if (data.size() == b.end - b.start) testCorruptOnce("MX_TEST_ED2K_CORRUPT_UP", b.start, data);   // [aich-616]
+#else
         const QByteArray data = lib->read(hashes, b.start, b.end - b.start);
+#endif
         QList<QPair<QByteArray, qint64>> packets;
         const bool ok = data.size() == b.end - b.start;
         bool packed = false;
@@ -1178,6 +1235,7 @@ void UploadManager::onReadDone(const ReadJob &job, const QList<QPair<QByteArray,
     if (it == m_clients.end() || it->counter != job.counter) return;   // session ended meanwhile
     Client &c = *it;
     c.readPending = false;
+    c.readMs += m_clock.elapsed() - c.readSinceMs;   // [limit-616] r2
     if (!c.uploading || !c.pc || !c.pc->isOpen()) return;
     if (!ok) {
         // [share-ed2k] r2 a file still downloading: its parts were checked when the block was asked for, the read
@@ -1273,8 +1331,15 @@ void UploadManager::tick()
                 const QPointer<PeerConnection> pc = c.pc;
                 c.holdUntilMs = now + s_noRequestHoldMs;
                 endSession(c, QStringLiteral("no requests"), true);   // OP_OUTOFPARTREQS, back in the queue
-                // a new connection, later: the client may no longer read this one
-                if (pc) pc->close(MX_TR("idle timeout"));
+                // a new connection, later: the client may no longer read this one. [kad-616] Not the Kad buddy link:
+                // it was open before the upload and stays (its pings tell whether the other side still reads it). A
+                // slot is offered there again only when the client asks again: before, the closed link left a LowID
+                // client (the node we are the buddy of is one) without a slot until it asked, and the open link must
+                // not turn that into an offer after every hold. [kad-616] r4 The same for a connection our download
+                // from that client runs on (a source takes the open connection, Ed2kCore::connectedPeer): closing it
+                // ended our download
+                if (pc && (pc->keptOpen() || pc->downloadSink())) c.askAgain = true;
+                else if (pc) pc->close(MX_TR("idle timeout"));
                 continue;
             }
             pumpClient(c);
@@ -1288,6 +1353,82 @@ void UploadManager::tick()
         it = it.value() <= now ? m_blocked.erase(it) : std::next(it);
     process();
     reportQueue();
+    if (++m_logTicks >= 10) {
+        m_logTicks = 0;
+        logUploads();
+    }
+}
+
+// [limit-616] Every 10 s while the upload limit is shared by two networks or more, or by two eD2k uploads or more, or
+// [r2b] while the one eD2k upload moved under 1 KiB/s and another network uploads: per upload what it sent, its part of
+// the limit, what its socket had not sent yet, and what its data mostly waited for (the limit, the socket, a request of
+// the client, a read of ours). Numbers only: the uploads are counted, not named
+void UploadManager::logUploads()
+{
+    mx::RateLimiter *lim = m_core->ctx().limiter;
+    const int limit = lim ? lim->limitBps(mx::RateLimiter::Up) : 0;
+    const int running = activeUploads();
+    const qint64 nowMs = m_clock.elapsed();
+    QStringList each;
+    qint64 least = -1;   // bytes of the upload that sent the least
+    for (auto it = m_clients.begin(); it != m_clients.end(); ++it) {
+        Client &c = *it;
+        if (!c.uploading || !c.pc || !c.pc->conn()) continue;
+        Ed2kConnection *conn = c.pc->conn();
+        const Ed2kConnection::UpWaits w = conn->upWaits();
+        const qint64 readMs = c.readMs + (c.readPending ? nowMs - c.readSinceMs : 0);
+        auto since = [](qint64 now, qint64 last) { return now >= last ? now - last : now; };   // a new session or connection
+        const qint64 sent = since(c.sessionBytes, c.logBytes), l = since(w.limitMs, c.logLimitMs), s = since(w.socketMs, c.logSocketMs),
+                     d = since(w.dataMs, c.logDataMs), all = qMax<qint64>(1, l + s + d), read = qMin(d, since(readMs, c.logReadMs));
+        const int requests = c.requests - c.logRequests;
+        c.logBytes = c.sessionBytes;
+        c.logLimitMs = w.limitMs;
+        c.logSocketMs = w.socketMs;
+        c.logDataMs = w.dataMs;
+        c.logReadMs = readMs;
+        c.logRequests = c.requests;
+        if (limit <= 0) continue;
+        least = least < 0 ? sent : qMin(least, sent);
+        each << QStringLiteral("#%1 %2 KiB, part %3 KiB/s, unsent %4 KiB, waited for the limit %5 %, the socket %6 %, a request %7 % (%8 "
+                               "requests), our read %9 %")
+                    .arg(QString::number(each.size() + 1), QString::number(sent / 1024),
+                         QString::number(lim->flowShareBps(mx::RateLimiter::Up, mx::Net::ED2K, conn) / 1024),
+                         QString::number(conn->socketBacklog() / 1024), QString::number(l * 100 / all), QString::number(s * 100 / all),
+                         QString::number((d - read) * 100 / all), QString::number(requests), QString::number(read * 100 / all));
+    }
+    if (limit <= 0) return;
+    const int others = lim->uploadNetworks();   // networks that moved 1 KiB/s or more (eD2k among them if it did)
+    const bool stuck = running == 1 && least >= 0 && least < 10 * 1024 && others >= 1;
+    if (!each.isEmpty() && (others >= 2 || running >= 2 || stuck))
+        m_core->log(QStringLiteral("uploads under the shared limit of %1 KiB/s in 10 s: %2")
+                        .arg(QString::number(limit / 1024), each.join(QStringLiteral("; "))));
+    // [limit-616] r2b why eD2k runs the uploads it runs: its queue, the shared slots by network, and the minimum per
+    // slot with what it counts. While something uploads or waits under a limit
+    if (running == 0 && m_waiting.isEmpty()) return;
+    QString pool;
+    if (mx::UploadSlots *p = m_core->slotPool()) {
+        QStringList by;
+        for (int n = 0; n <= int(mx::LastNet); ++n)
+            if (const int u = p->usedBy(mx::Net(n)); u > 0) by << QStringLiteral("%1 %2").arg(mx::netName(mx::Net(n)), QString::number(u));
+        pool = QStringLiteral("shared slots %1 of %2 used (%3)")
+                   .arg(QString::number(p->used()), QString::number(p->total()), by.isEmpty() ? QStringLiteral("none") : by.join(QStringLiteral(", ")));
+    } else {
+        pool = QStringLiteral("own slots %1 of %2 used").arg(QString::number(running), QString::number(m_core->uploadSlots()));
+    }
+    const int queued = int(m_waiting.size()), startable = startableWaiting(),
+              wanting = lim->wantingFlows(mx::RateLimiter::Up, mx::Net::ED2K);
+    const bool allowed = m_core->rateAllowsSlot(running);
+    // the same figures again only every 10 minutes: a queue that does not move would write this line 8,600 times a day
+    const QList<qint64> figures{limit, queued, startable, running, wanting, allowed ? 1 : 0};
+    if (figures == m_slotsFigures && pool == m_slotsPool && nowMs - m_slotsLineMs < 600000) return;
+    m_slotsFigures = figures;
+    m_slotsPool = pool;
+    m_slotsLineMs = nowMs;
+    m_core->log(QStringLiteral("slots under the limit of %1 KiB/s: %2 queued, %3 could start now; %4; minimum per slot %5 KiB/s, %6 running, "
+                               "%7 uploads of other networks wanting more, a new slot %8")
+                    .arg(QString::number(limit / 1024), QString::number(queued), QString::number(startable), pool,
+                         QString::number(Ed2kCore::minSlotBps(limit) / 1024), QString::number(running), QString::number(wanting),
+                         allowed ? QStringLiteral("allowed") : QStringLiteral("not allowed")));
 }
 
 // ---------------------------------------------------------------- [glue-3] queue control

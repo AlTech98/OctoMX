@@ -838,6 +838,7 @@ int TransfersPage::ask(const QString &title, const QString &text, int icon)
         return s_askHook(title, text);
     QMessageBox box(QMessageBox::Icon(icon), title, text, QMessageBox::Yes | QMessageBox::No, this);
     box.setObjectName(QStringLiteral("transfersQuestion"));
+    box.setDefaultButton(QMessageBox::No);   // [i2p-616] what it asks cannot be undone: Enter changes nothing
     return box.exec();
 }
 
@@ -2005,21 +2006,20 @@ void TransfersPage::addOrderEntries(QMenu *menu, const QList<TransferInfo> &all)
 }
 
 // [i2p-1] how the downloads of the menu use I2P (only while I2P is on, or for a torrent that uses it);
-// [iss-3] a mark = all of them use it that way; a refused change is said in the status line
+// [iss-3] a mark = all of them use it that way; a refused change is said in the status line. [i2p-616] issue #70:
+// "only" for one that ran openly (i2pOnlyClosed) asks first what that cannot undo, as leaving "only" does
 void TransfersPage::addI2pMenu(QMenu *menu, const QList<TransferInfo> &all)
 {
     const bool on = core()->settings()->b(keys::i2p::Enabled);
     QList<TransferInfo> sel;
     QSet<int> modes;
-    bool anyClosed = false, allClosed = true;
+    bool anyClosed = false;
     for (const TransferInfo &x : all) {
         if (x.i2pMode < 0 || (x.i2pMode == 0 && !on))
             continue;
         sel << x;
         modes.insert(x.i2pMode);
-        const bool closed = x.i2pMode != 2 && x.i2pOnlyClosed;
-        anyClosed = anyClosed || closed;
-        allClosed = allClosed && closed;
+        anyClosed = anyClosed || (x.i2pMode != 2 && x.i2pOnlyClosed);
     }
     if (sel.isEmpty())
         return;
@@ -2037,15 +2037,43 @@ void TransfersPage::addI2pMenu(QMenu *menu, const QList<TransferInfo> &all)
                                "can also tie it to your other torrents that are only over I2P, since those use the same I2P address. "
                                "It runs again 10 to 30 minutes after the change.");
     for (int mode = 0; mode < 3; ++mode) {
-        QAction *a = m->addAction(texts[mode], this, [this, mode, leaving, sel] {
+        QAction *a = m->addAction(texts[mode], this, [this, mode, leaving, sel, title = texts[2]] {
             bool leaves = false;
-            for (const TransferInfo &x : sel)
+            int closed = 0;   // [i2p-616] those that ran openly and become "only"
+            for (const TransferInfo &x : sel) {
                 leaves = leaves || (x.i2pMode == 2 && mode != 2);
+                closed += mode == 2 && x.i2pMode != 2 && x.i2pOnlyClosed;
+            }
             if (leaves && ask(tr("Leave I2P"), leaving + QStringLiteral("\n\n") + tr("Change it all the same?"), int(QMessageBox::Warning)) != QMessageBox::Yes)
                 return;
+            if (closed > 0) {
+                // [i2p-616] what the normal network saw stays seen: it ties the I2P address to the internet address. And what
+                // the change does besides (round 2): no goodbye to trackers and DHT, its files out of the shared files
+                // (unshareHidden(), every network, not shared again when it leaves "only"), a copy elsewhere stays shared
+                const QString seen = sel.size() == 1
+                    //: Transfers, the question before a torrent that ran on the normal network becomes "Only Over I2P"
+                    ? tr("This torrent already ran on the normal network, or its files did not come over I2P. Its trackers and the "
+                         "other users of the torrent may have seen your internet address with it, and which pieces you had. That "
+                         "cannot be undone, and no goodbye is sent, so its trackers and the DHT may go on listing that address for a "
+                         "while. From now on it runs only over I2P. Its files are taken out of your shared files on every network, "
+                         "and changing it back does not share them again. A copy of the same files shared from another folder stays "
+                         "shared. Whoever saw both can still tie your I2P address to that internet address, and through it to your "
+                         "other torrents that are only over I2P.")
+                    //: Transfers, the question before several torrents become "Only Over I2P". %n: those of them that ran on the normal network
+                    : tr("%n of the selected torrents already ran on the normal network, or their files did not come over I2P. Their "
+                         "trackers and the other users of those torrents may have seen your internet address with them, and which "
+                         "pieces you had. That cannot be undone, and no goodbye is sent, so their trackers and the DHT may go on "
+                         "listing that address for a while. From now on all run only over I2P. Their files are taken out of your "
+                         "shared files on every network, and changing them back does not share them again. A copy of the same files "
+                         "shared from another folder stays shared. Whoever saw both can still tie your I2P address to that internet "
+                         "address, and through it to your other torrents that are only over I2P.",
+                         nullptr, closed);
+                if (ask(title, seen + QStringLiteral("\n\n") + tr("Change it all the same?"), int(QMessageBox::Warning)) != QMessageBox::Yes)
+                    return;
+            }
             QStringList refused;
             for (const TransferInfo &x : sel)
-                if ((mode != 2 || !x.i2pOnlyClosed || x.i2pMode == 2) && !core()->transfers()->setI2pMode(x.id, mode))
+                if (!core()->transfers()->setI2pMode(x.id, mode))
                     refused << x.name;
             if (!refused.isEmpty())
                 showNotice(refused.size() == 1 ? tr("\"%1\" keeps how it used I2P: the change was refused.").arg(refused.first())
@@ -2053,17 +2081,13 @@ void TransfersPage::addI2pMenu(QMenu *menu, const QList<TransferInfo> &all)
         });
         a->setCheckable(true);
         a->setChecked(mode == mode0);
-        if (mode == 2 && mode0 != 2 && allClosed) {
-            // it ran openly: what it showed there could tie it to the I2P address and to the other "only" torrents
-            a->setEnabled(false);
-            a->setToolTip(tr("This torrent already ran on the normal network, or its files were on the disk before it, so it cannot be "
-                             "changed to I2P only: its pieces and how much it had left could tie it to your I2P address and to your other torrents there. "
-                             "To have it only over I2P, start it again as I2P only: remove it, keeping nothing, and add the "
-                             "link again with Only over I2P."));
-        } else if (mode == 2) {
-            a->setToolTip(i2pTorrentTip() + QLatin1Char(' ') + tr("Possible only while it has not run on the normal network. "
-                                                                  "It runs 10 to 30 minutes after the change.") +
-                          (anyClosed ? QLatin1Char(' ') + tr("The selected torrents that already ran on the normal network stay as they are.") : QString()));
+        if (mode == 2) {
+            a->setToolTip(i2pTorrentTip() + QLatin1Char(' ') +
+                          //: Transfers, the tool tip of I2P > Only Over I2P: when the torrent starts again in its new way
+                          tr("It runs 10 to 30 minutes after the change.") +
+                          //: Transfers, the tool tip of I2P > Only Over I2P, when a selected torrent ran on the normal network
+                          (anyClosed ? QLatin1Char(' ') + tr("Asks first for one that already ran on the normal network: what was seen there cannot be undone.")
+                                     : QString()));
         } else {
             a->setToolTip(modes.contains(2) ? leaving : i2pTorrentTip());
         }
