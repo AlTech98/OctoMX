@@ -11,6 +11,8 @@
 #include <QtNetwork/QHostAddress>
 #include <QtNetwork/QTcpSocket>
 
+#include <algorithm>
+
 namespace mx::gnut {
 
 static int s_uploadCounter = 0;
@@ -35,7 +37,7 @@ UploadSession::UploadSession(ServeHost *host, QTcpSocket *sock, const QByteArray
     // that asked again at once, got the few bytes refilled meanwhile and wrote them (thousands of tiny
     // writes a second; on Windows the socket messages held back every timer of the thread)
     connect(m_sock, &QTcpSocket::bytesWritten, this, [this](qint64) {
-        if (m_remaining > 0) { if (!m_pumpTimer.isActive()) pump(); }
+        if (m_remaining > 0) { if (!m_pumpTimer.isActive() && !m_held) pump(); }
         else if (m_closeAfter && m_sock->bytesToWrite() == 0) closeNow();
     });
     connect(m_sock, &QTcpSocket::disconnected, this, [this] { closeNow(); });
@@ -421,8 +423,11 @@ void UploadSession::pump()
     while (m_remaining > 0 && m_sock->bytesToWrite() < kWriteHigh) {
         qint64 want = qMin<qint64>(kChunk, m_remaining);
         const bool exempt = m_host->limiter() && m_host->limiter()->exempt(m_sock->peerAddress());   // [bw-1] LAN peer
+        // [slots-615] while the limit holds it back only the plugin's one retry asks again (a new request, the socket's
+        // bytesWritten)
+        if (m_held && m_host->limiter() && !exempt) return;
         qint64 allowed = m_host->limiter() && !exempt ? m_host->limiter()->acquireFor(mx::RateLimiter::Up, mx::Net::Gnutella, want) : want;
-        if (allowed <= 0) { m_pumpTimer.start(50); return; }
+        if (allowed <= 0) return throttle(50);
         const QByteArray data = m_host->library()->read(m_file.hashes, m_offset, allowed);
         if (data.isEmpty()) {
             endUpload(mx::TransferState::Error, MX_TT("Read error"));
@@ -440,7 +445,7 @@ void UploadSession::pump()
         m_idle.start();
         // [bw-1] a partial grant: the shared bucket is empty now, continue from the timer (looping on
         // would write the few bytes that trickle in per pass and keep the event loop busy)
-        if (allowed < want && m_remaining > 0) { m_pumpTimer.start(25); return; }
+        if (allowed < want && m_remaining > 0) return throttle(25);
     }
     if (m_remaining == 0) {
         report(true);
@@ -451,6 +456,54 @@ void UploadSession::pump()
         // next pipelined/keep-alive request may already be buffered
         if (m_hdr.complete() || m_sock->bytesAvailable() > 0) QTimer::singleShot(0, this, &UploadSession::onReadyRead);
     }
+}
+
+void UploadSession::throttle(int ms)
+{
+    if (UploadTurns *t = m_host->uploadTurns()) {
+        m_held = true;
+        t->hold(this);
+    } else {
+        m_pumpTimer.start(ms);
+    }
+}
+
+void UploadSession::pumpHeld()
+{
+    m_held = false;
+    pump();
+}
+
+UploadTurns::UploadTurns(QObject *parent) : QObject(parent)
+{
+    m_retry.setSingleShot(true);
+    m_retry.setTimerType(Qt::PreciseTimer);
+    m_retry.setInterval(25);
+    connect(&m_retry, &QTimer::timeout, this, &UploadTurns::retry);
+}
+
+void UploadTurns::hold(UploadSession *s)
+{
+    if (!m_held.contains(s)) m_held << s;
+    if (!m_retry.isActive()) m_retry.start();
+}
+
+void UploadTurns::retry()
+{
+    QList<QPointer<UploadSession>> held;
+    for (const QPointer<UploadSession> &s : std::as_const(m_held))
+        if (s) held << s;
+    m_held.clear();   // who is held back again at its turn holds again (and starts the next retry)
+    if (held.isEmpty()) return;
+    std::sort(held.begin(), held.end(), [](const QPointer<UploadSession> &a, const QPointer<UploadSession> &b) {
+        return quintptr(a.data()) < quintptr(b.data());
+    });
+    qsizetype first = 0;
+    while (first < held.size() && quintptr(held[first].data()) <= m_lastFirst) ++first;
+    if (first == held.size()) first = 0;
+    m_lastFirst = quintptr(held[first].data());
+    for (qsizetype i = 0; i < held.size(); ++i)
+        if (const QPointer<UploadSession> &s = held[(first + i) % held.size()]) s->pumpHeld();
 }
 
 void UploadSession::report(bool force)

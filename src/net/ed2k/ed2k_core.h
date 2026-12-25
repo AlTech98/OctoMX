@@ -31,6 +31,7 @@ namespace mx::ed2k {
 
 class ServerManager;
 class UploadManager;
+class UploadPacer;
 class PeerConnection;
 class Ed2kRangeSource;
 struct PeerDescriptor;
@@ -126,6 +127,7 @@ public:
     // ---- server state (convenience)
     ServerManager *servers() const { return m_servers; }
     UploadManager *uploads() const { return m_uploads; }
+    UploadPacer *uploadPacer() const { return m_pacer; }   // [slots-615] the one retry of the upload limit
     // [share-ed2k] 4 the counted steps of uploads (Ed2kPlugin::uploadTrace hands them out)
     UploadTrace &trace() { return m_trace; }
     const UploadTrace &trace() const { return m_trace; }
@@ -313,6 +315,7 @@ private:
     QNetworkAccessManager *m_nam = nullptr;
     ServerManager *m_servers = nullptr;
     UploadManager *m_uploads = nullptr;
+    UploadPacer *m_pacer = nullptr;   // [slots-615]
     QList<QPointer<PeerConnection>> m_peers;
     QList<QPointer<PeerConnection>> m_pendingConnects;
     QList<QPointer<Ed2kRangeSource>> m_sources;

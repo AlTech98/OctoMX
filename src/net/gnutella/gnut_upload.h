@@ -12,6 +12,7 @@
 
 #include <QtCore/QElapsedTimer>
 #include <QtCore/QObject>
+#include <QtCore/QPointer>
 #include <QtCore/QTimer>
 
 class QTcpSocket;
@@ -20,11 +21,27 @@ namespace mx::gnut {
 
 class UploadSession;
 
+// [slots-615] The one retry of the upload limit for all the uploads of the plugin it holds back, precise, every 25 ms:
+// they are pumped in turns, a different one first each time (the one after the one that came first last time). With a
+// pump timer each, at the same period, the one whose timer came first took the tokens every time (three uploads at
+// 300 KB/s had 299, 1 and 0 KiB/s)
+class UploadTurns : public QObject {
+public:
+    explicit UploadTurns(QObject *parent = nullptr);
+    void hold(UploadSession *s);   // s asks the limiter again at the next retry, not before
+private:
+    void retry();
+    QTimer m_retry;
+    QList<QPointer<UploadSession>> m_held;
+    quintptr m_lastFirst = 0;
+};
+
 class ServeHost {
 public:
     virtual ~ServeHost() = default;
     virtual mx::LibraryAccess *library() = 0;
     virtual mx::RateLimiter *limiter() = 0;
+    virtual UploadTurns *uploadTurns() { return nullptr; }   // [slots-615] none: a pump timer of each upload
     virtual QString userAgent() const = 0;
     virtual bool sharedBySha1(const QByteArray &sha1, mx::SharedFile *out) = 0;
     virtual bool sharedByTth(const QByteArray &tth, mx::SharedFile *out) = 0;
@@ -67,6 +84,7 @@ public:
     bool transferring() const { return m_remaining > 0; }
     const mx::TransferInfo &transferInfo() const { return m_info; }   // [glue-3] for queue rows
     QString slotKey() const { return m_slotKey; }                       // [glue-3] "ip/sha1" of the last request
+    void pumpHeld();                                    // [slots-615] the plugin's retry: asks the limiter again
 
 signals:
     void finished();                                    // connection gone; deleteLater() follows
@@ -81,6 +99,7 @@ private:
     void sendSimple(int code, const QString &reason, const QList<QPair<QString, QString>> &extra = {},
                     const QByteArray &body = QByteArray(), bool close = false);
     void pump();
+    void throttle(int ms);   // [slots-615] held back by the limit: the plugin's one retry, else the pump timer
     void endUpload(mx::TransferState st, const mx::TypedText &text);
     void report(bool force);
     void closeNow();
@@ -108,6 +127,7 @@ private:
     QString m_peerAgent;
     mx::TransferInfo m_info;
     bool m_done = false;
+    bool m_held = false;     // [slots-615] waits for the plugin's retry: nothing else asks the limiter meanwhile
 };
 
 } // namespace mx::gnut

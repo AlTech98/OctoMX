@@ -17,6 +17,24 @@ namespace mx { class RateLimiter; class Settings; }
 
 namespace mx::ed2k {
 
+class Ed2kConnection;
+
+// [slots-615] The one retry of the upload limit for all the connections of the plugin it holds back, precise, every
+// 40 ms: they are pumped in turns, a different one first each time (the one after the one that came first last time).
+// With a retry timer each, at the same period, and the credit a connection keeps until a whole packet can go, the one
+// asked first took the tokens of the others every time, and pumps from outside (a write done, a packet read) asked at
+// once on top of it: three uploads at 300 KB/s had 294, 4 and 1 KiB/s
+class UploadPacer : public QObject {
+public:
+    explicit UploadPacer(QObject *parent = nullptr);
+    void hold(Ed2kConnection *c);   // c asks the limiter again at the next retry, not before
+private:
+    void retry();
+    QTimer m_retry;
+    QList<QPointer<Ed2kConnection>> m_held;
+    quintptr m_lastFirst = 0;
+};
+
 class Ed2kConnection : public QObject {
     Q_OBJECT
 public:
@@ -25,7 +43,8 @@ public:
     explicit Ed2kConnection(QTcpSocket *accepted, QObject *parent = nullptr);
     ~Ed2kConnection() override;
 
-    void setLimiter(mx::RateLimiter *l) { m_limiter = l; }
+    // [slots-615] pacer: the plugin's one retry of the upload limit (none: a retry timer of its own)
+    void setLimiter(mx::RateLimiter *l, UploadPacer *pacer = nullptr) { m_limiter = l; m_pacer = pacer; }
     // [glue-3] bandwidth-graph accounting only (no throttling), e.g. server connections
     void setMeter(mx::RateLimiter *l) { m_meter = l; }
     void setMaxPacket(quint32 maxPacket);
@@ -71,6 +90,7 @@ public:
 
     // pump throttled data (also called by a shared timer)
     void pump();
+    void pumpHeld();   // [slots-615] the pacer's retry: asks the limiter again
 
 signals:
     void connected();                               // TCP established (outgoing)
@@ -98,6 +118,8 @@ private:
     PacketParser m_parser;
     mx::RateLimiter *m_limiter = nullptr;
     mx::RateLimiter *m_meter = nullptr;
+    QPointer<UploadPacer> m_pacer;   // [slots-615]
+    bool m_upHeld = false;           // [slots-615] the limit holds the data back: the pacer's retry asks again
     const mx::Settings *m_policy = nullptr;
     qint64 m_bytesOutMetered = 0;
     QQueue<QPair<QByteArray, qint64>> m_dataQ;

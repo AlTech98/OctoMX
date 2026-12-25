@@ -10,10 +10,18 @@
 #include <QtCore/QTimer>
 #include <QtCore/QtEndian>
 #include <QtNetwork/QTcpServer>
+#include <QtCore/QRandomGenerator>
 #include <QtTest/QSignalSpy>
 #include <QtTest/QTest>
 
+#include <functional>
 #include <memory>
+#include <vector>
+
+#ifdef MX_SLOTS_CORE_LIMITER
+#include "core/rate_limiter.h"
+#include "../slots_timeline.h"   // [rev-slots-615]
+#endif
 
 using namespace slsktest;
 using mx::slsk::FileTrace;
@@ -70,6 +78,8 @@ struct Taker {
     int requests = 0;
     QElapsedTimer firstRequest;
     bool ok = false;
+    qint64 slowBps = 0, allowance = 0;   // [rev-slots-615] reads at most slowBps a second (0: at once)
+    QTimer slowTick;
 
     Taker(const QString &who, FakeServer &srv, quint16 uploaderPort, Mode m) : mode(m), name(who)
     {
@@ -129,7 +139,12 @@ struct Taker {
             x.raw = x.r.takeRest();
         } else {
             if (mode == NoRead && tokenRead) return;   // the read buffer is small: the uploader's writes stop
-            x.raw += s->readAll();
+            if (slowBps > 0 && tokenRead) {   // [rev-slots-615] a slow reader
+                const qint64 n = qMin<qint64>(allowance, s->bytesAvailable());
+                if (n > 0) { x.raw += s->read(n); allowance -= n; }
+            } else {
+                x.raw += s->readAll();
+            }
         }
         if (!tokenRead) {
             if (x.raw.size() < 4) return;
@@ -138,6 +153,15 @@ struct Taker {
             if (mode == NoOffset) return;
             s->write(QByteArray(8, '\0'));   // from the start
             if (mode == NoRead) { s->setReadBufferSize(16 * 1024); return; }
+            if (slowBps > 0) {   // [rev-slots-615]
+                s->setReadBufferSize(4096);
+                s->setSocketOption(QAbstractSocket::ReceiveBufferSizeSocketOption, 16384);
+                QObject::connect(&slowTick, &QTimer::timeout, s, [this, s] {
+                    allowance = qMin(allowance + slowBps / 20, slowBps / 10);
+                    incoming(s);
+                });
+                slowTick.start(50);
+            }
         }
         got += x.raw.size();
         x.raw.clear();
@@ -160,6 +184,45 @@ QList<mx::SharedFile> filesAt(const QStringList &paths)
     }
     return l;
 }
+
+#ifdef MX_SLOTS_CORE_LIMITER
+// [slots-615] the core's limiter, its Soulseek upload asks counted; loopback limited too
+struct SlotsLimiter : mx::CoreRateLimiter {
+    qint64 upAsks = 0;
+    SlotsLimiter() : mx::CoreRateLimiter(nullptr) { setLimitLan(true); }
+    qint64 acquireFor(Dir d, mx::Net net, qint64 bytes) override
+    {
+        if (d == Up && net == mx::Net::Soulseek) ++upAsks;
+        return mx::CoreRateLimiter::acquireFor(d, net, bytes);
+    }
+};
+// [slots-615] a user as Node is, with the core's limiter
+struct CoreNode {
+    gnuttest::MemSettings settings;
+    gnuttest::FileLibrary library;
+    SlotsLimiter limiter;
+    SoulseekPlugin plugin;
+    QString dir;
+    CoreNode(const QString &name, const FakeServer &server)
+    {
+        dir = QDir::fromNativeSeparators(QCoreApplication::applicationDirPath()) + QStringLiteral("/soulseek-test-data/")
+              + QCoreApplication::applicationName() + QLatin1Char('-') + name;
+        QDir(dir).removeRecursively();
+        QDir().mkpath(dir);
+        settings.setValue(k::soulseek::UserName, name);
+        settings.setValue(k::soulseek::Password, QStringLiteral("pass-one"));
+        settings.setValue(k::soulseek::Server, server.address());
+        settings.setValue(k::soulseek::Confirmed, mx::soulseekAccountMark(name, QStringLiteral("pass-one"), server.address()));
+        settings.setValue(k::transfers::MaxUploads, 4);
+        settings.setValue(k::transfers::MaxUploadsPerUser, 2);
+        plugin.timing.reconnectBaseMs = 300;
+        plugin.timing.queueFirstAskMs = 200;
+        plugin.timing.queueAskMs = 1500;
+        plugin.timing.requeueMs = 300;
+        plugin.init(gnuttest::makeContext(&settings, &library, &limiter, dir));
+    }
+};
+#endif
 } // namespace
 
 class TestSoulseekShare : public QObject {
@@ -484,6 +547,238 @@ private slots:
         delete src;
         Q_UNUSED(file);
     }
+
+#ifdef MX_SLOTS_CORE_LIMITER
+    // [slots-615] several Soulseek uploads under the core's limiter, each to a downloader that reads at once. Every upload
+    // had a timer of its own with the same period (25 ms after a partial grant): the one whose timer came first took the
+    // tokens every time (three uploads at 300 KB/s: 299, 1 and 0 KiB/s; at 64 KB/s one at a time for seconds). Checked
+    // over 3 s: no upload under 0.4 of another (the fault gave 0.00 to 0.03), none starved for 2 s or more (less than a tenth of an even share in every
+    // 250 ms), the total close to the limit, a few asks of the limiter a second per upload
+    void uploadsShareTheLimit_data()
+    {
+        QTest::addColumn<int>("uploads");
+        QTest::addColumn<int>("kbs");
+        QTest::newRow("3 at 300 KB/s") << 3 << 300;
+        QTest::newRow("4 at 64 KB/s") << 4 << 64;
+    }
+    void uploadsShareTheLimit()
+    {
+        QFETCH(int, uploads);
+        QFETCH(int, kbs);
+        constexpr int kBucketMs = 250, kWindowMs = 3000;
+        FakeServer srv;
+        QVERIFY(srv.start());
+        CoreNode b(QStringLiteral("bob"), srv);
+        const QString file = b.dir + QStringLiteral("/share/Films/") + kName;
+        QDir().mkpath(QFileInfo(file).path());
+        QVERIFY(gnuttest::writeFile(file, gnuttest::makeTestData(4 * 1024 * 1024, 9)));
+        b.library.addFile(file);
+        b.plugin.setSharedFiles(b.library.sharedFiles());
+        b.plugin.start();
+        QVERIFY(QTest::qWaitFor([&] { return b.plugin.loggedIn(); }, 8000));
+        b.limiter.setLimits(0, kbs * 1024);
+        const QString path = QStringLiteral("OctoMX\\Films\\") + kName;
+        std::vector<std::unique_ptr<Taker>> takers;
+        for (int i = 0; i < uploads; ++i) {
+            takers.push_back(std::make_unique<Taker>(QStringLiteral("taker%1").arg(i), srv, b.plugin.port(), Taker::Normal));
+            QVERIFY(takers.back()->ok);
+            takers.back()->queue(path);
+        }
+        QVERIFY(QTest::qWaitFor([&] { for (auto &t : takers) if (t->got <= 0) return false; return true; }, 15000));
+        auto spinFor = [](int ms, const std::function<void()> &each, int stepMs) {
+            QEventLoop loop;
+            QTimer step;
+            step.setTimerType(Qt::PreciseTimer);
+            QObject::connect(&step, &QTimer::timeout, &loop, [&] { if (each) each(); });
+            QTimer::singleShot(ms, Qt::PreciseTimer, &loop, &QEventLoop::quit);
+            step.start(stepMs);
+            loop.exec();
+        };
+        spinFor(1000, nullptr, 1000);
+        QList<qint64> last, sum(uploads, 0);
+        for (auto &t : takers) last << t->got;
+        QList<QList<qint64>> buckets(uploads);
+        const qint64 a0 = b.limiter.upAsks;
+        QElapsedTimer t;
+        t.start();
+        spinFor(kWindowMs, [&] {
+            for (int i = 0; i < uploads; ++i) {
+                const qint64 g = takers[size_t(i)]->got;
+                buckets[i] << g - last[i];
+                sum[i] += g - last[i];
+                last[i] = g;
+            }
+        }, kBucketMs);
+        const double secs = double(t.elapsed()) / 1000.0;
+        const double limit = kbs * 1024.0, floor = limit / uploads * kBucketMs / 1000.0 / 10.0;
+        qint64 lo = LLONG_MAX, hi = 0, total = 0, starved = 0;
+        QStringList each;
+        for (int i = 0; i < uploads; ++i) {
+            QStringList perSec;
+            for (qsizetype x = 0; x + 4 <= buckets[i].size(); x += 4)
+                perSec << QString::number(double(buckets[i][x] + buckets[i][x + 1] + buckets[i][x + 2] + buckets[i][x + 3]) / 1024, 'f', 0);
+            qInfo("  %d Soulseek uploads at %d KB/s, upload %d, KiB per second: %s", uploads, kbs, i + 1, qPrintable(perSec.join(QLatin1Char(' '))));
+            qint64 run = 0;
+            for (qint64 n : buckets[i]) { run = double(n) >= floor ? 0 : run + kBucketMs; starved = qMax(starved, run); }
+            lo = qMin(lo, sum[i]);
+            hi = qMax(hi, sum[i]);
+            total += sum[i];
+            each << QString::number(double(sum[i]) / 1024 / secs, 'f', 0);
+        }
+        const double ratio = hi > 0 ? double(lo) / double(hi) : 0.0, asks = double(b.limiter.upAsks - a0) / secs;
+        qInfo("%d Soulseek uploads at %d KB/s: KiB/s each [%s], total %.0f KiB/s of %d, smallest/largest %.2f, longest starved %lld ms, "
+              "limiter asks/s %.0f", uploads, kbs, qPrintable(each.join(QLatin1Char(' '))), double(total) / 1024 / secs, kbs, ratio, starved,
+              asks);
+        takers.clear();
+        QStringList bad;
+        if (ratio < 0.4) bad << QStringLiteral("one upload starves the others");
+        if (starved >= 2000) bad << QStringLiteral("an upload starved for %1 ms").arg(starved);
+        if (double(total) / secs < 0.8 * limit) bad << QStringLiteral("total under the limit");   // loose: a loaded machine
+        if (double(total) / secs > 1.15 * limit) bad << QStringLiteral("total over the limit");
+        if (asks > 100.0 * uploads) bad << QStringLiteral("the limiter is asked too often");
+        QVERIFY2(bad.isEmpty(), qPrintable(bad.join(QStringLiteral("; "))));
+    }
+
+    // ========================================================================================================
+    // [rev-slots-615] The reviewer's rows: several Soulseek uploads under the core's limiter, measured in 50 ms buckets,
+    // printed second by second with a summary line (REV ...). Off unless MX_REV_SLOTS is set.
+public:
+    struct RevSlsk {
+        FakeServer srv;
+        std::unique_ptr<CoreNode> b;
+        std::vector<std::unique_ptr<Taker>> takers;
+        slotsrev::Timeline tl;
+        QString path;
+        bool up(int nSlots, qint64 size)
+        {
+            if (!srv.start()) return false;
+            b = std::make_unique<CoreNode>(QStringLiteral("rev%1").arg(QRandomGenerator::global()->bounded(100000)), srv);
+            b->settings.setValue(k::transfers::MaxUploads, nSlots);
+            const QString file = b->dir + QStringLiteral("/share/Films/") + kName;
+            QDir().mkpath(QFileInfo(file).path());
+            if (!gnuttest::writeFile(file, gnuttest::makeTestData(size, 11))) return false;
+            b->library.addFile(file);
+            b->plugin.setSharedFiles(b->library.sharedFiles());
+            b->plugin.start();
+            path = QStringLiteral("OctoMX\\Films\\") + kName;
+            return QTest::qWaitFor([&] { return b->plugin.loggedIn(); }, 8000);
+        }
+        Taker *add(qint64 slowBps = 0)
+        {
+            takers.push_back(std::make_unique<Taker>(QStringLiteral("rtaker%1").arg(takers.size()), srv, b->plugin.port(), Taker::Normal));
+            takers.back()->slowBps = slowBps;
+            takers.back()->queue(path);
+            return takers.back().get();
+        }
+        bool allGot() { for (auto &t : takers) if (t->got <= 0) return false; return true; }
+        void run(int ms, QList<std::pair<int, std::function<void()>>> events = {})
+        {
+            slotsrev::run(tl, ms, 50, [this] { return int(takers.size()); }, [this](int i) { return takers[size_t(i)]->got; },
+                          [this] { return b->limiter.upAsks; }, std::move(events));
+        }
+    };
+private slots:
+
+    void revShares_data()
+    {
+        QTest::addColumn<int>("uploads");
+        QTest::addColumn<int>("kbs");
+        for (int n : {2, 3, 4, 8})
+            for (int kbs : {64, 300, 1024}) QTest::addRow("%d at %d KB/s", n, kbs) << n << kbs;
+        QTest::newRow("2 at 10 MB/s") << 2 << 10240;
+    }
+    void revShares()
+    {
+        if (!slotsrev::enabled()) QSKIP("MX_REV_SLOTS");
+        QFETCH(int, uploads);
+        QFETCH(int, kbs);
+        RevSlsk r;
+        QVERIFY(r.up(uploads, kbs >= 10240 ? 128LL * 1024 * 1024 : 16LL * 1024 * 1024));
+        r.b->limiter.setLimits(0, kbs * 1024);
+        for (int i = 0; i < uploads; ++i) QVERIFY(r.add()->ok);
+        QVERIFY(QTest::qWaitFor([&] { return r.allGot(); }, 20000));
+        QTest::qWait(1500);
+        r.run(8000);
+        const slotsrev::Summary s = slotsrev::print(QStringLiteral("soulseek %1 at %2 KB/s").arg(uploads).arg(kbs), r.tl, kbs * 1024.0);
+        QVERIFY2(s.worstGapMs < 2000, "an upload went without a byte for 2 s or more");
+        QVERIFY2(s.total < 1.1 * kbs, "over the limit");
+    }
+    // top speed with no limit: N uploads of a 256 MiB file, from the first byte until all have it
+    void revTopSpeed_data()
+    {
+        QTest::addColumn<int>("uploads");
+        QTest::newRow("1 unlimited") << 1;
+        QTest::newRow("3 unlimited") << 3;
+    }
+    void revTopSpeed()
+    {
+        if (!slotsrev::enabled()) QSKIP("MX_REV_SLOTS");
+        QFETCH(int, uploads);
+        RevSlsk r;
+        const qint64 size = 256LL * 1024 * 1024;
+        QVERIFY(r.up(uploads, size));
+        r.b->limiter.setLimits(0, 0);
+        for (int i = 0; i < uploads; ++i) QVERIFY(r.add()->ok);
+        QVERIFY(QTest::qWaitFor([&] { for (auto &t : r.takers) if (t->got > 0) return true; return false; }, 20000));
+        QElapsedTimer t;
+        t.start();
+        const std::clock_t c0 = std::clock();
+        QVERIFY(QTest::qWaitFor([&] { for (auto &x : r.takers) if (x->got < size) return false; return true; }, 120000));
+        const double secs = double(t.elapsed()) / 1000.0;
+        qInfo("REV soulseek %d unlimited: %.0f MiB/s in all, cpu %.0f%%", uploads, double(uploads) * size / 1048576.0 / secs,
+              100.0 * double(std::clock() - c0) / CLOCKS_PER_SEC / secs);
+    }
+    void revJoinLeave()
+    {
+        if (!slotsrev::enabled()) QSKIP("MX_REV_SLOTS");
+        RevSlsk r;
+        QVERIFY(r.up(4, 16LL * 1024 * 1024));
+        r.b->limiter.setLimits(0, 300 * 1024);
+        for (int i = 0; i < 3; ++i) QVERIFY(r.add()->ok);
+        QVERIFY(QTest::qWaitFor([&] { return r.allGot(); }, 20000));
+        QTest::qWait(1500);
+        r.run(10000, {{3000, [&] { r.add(); }}, {5000, [&] { r.tl.markEnded(0); if (r.takers[0]->f) r.takers[0]->f->abort(); }}});
+        const slotsrev::Summary s = slotsrev::print(QStringLiteral("soulseek join at 3 s, leave at 5 s, 300 KB/s"), r.tl, 300 * 1024.0);
+        QVERIFY2(s.worstGapMs < 2000, "an upload went without a byte for 2 s or more");
+    }
+    void revSlowReader_data()
+    {
+        QTest::addColumn<int>("ms");
+        QTest::newRow("8 s") << 8000;
+        QTest::newRow("40 s") << 40000;
+    }
+    void revSlowReader()
+    {
+        if (!slotsrev::enabled()) QSKIP("MX_REV_SLOTS");
+        QFETCH(int, ms);
+        RevSlsk r;
+        QVERIFY(r.up(3, 16LL * 1024 * 1024));
+        r.b->limiter.setLimits(0, 300 * 1024);
+        QVERIFY(r.add(20 * 1024)->ok);
+        for (int i = 0; i < 2; ++i) QVERIFY(r.add()->ok);
+        QVERIFY(QTest::qWaitFor([&] { return r.allGot(); }, 20000));
+        QTest::qWait(5000);
+        const qint64 c0 = r.b->limiter.chargedTotal(mx::RateLimiter::Up);
+        r.run(ms);
+        qInfo("REV soulseek slow reader: the limiter charged %.1f KiB/s in the run", double(r.b->limiter.chargedTotal(mx::RateLimiter::Up) - c0) / 1024 / r.tl.secs);
+        const slotsrev::Summary s = slotsrev::print(QStringLiteral("soulseek 3 at 300 KB/s, #1 reads 20 KiB/s"), r.tl, 300 * 1024.0);
+        QVERIFY2(s.worstGapMs < 2000, "an upload went without a byte for 2 s or more");
+    }
+    void revLimitChanges()
+    {
+        if (!slotsrev::enabled()) QSKIP("MX_REV_SLOTS");
+        RevSlsk r;
+        QVERIFY(r.up(3, 256LL * 1024 * 1024));
+        r.b->limiter.setLimits(0, 64 * 1024);
+        for (int i = 0; i < 3; ++i) QVERIFY(r.add()->ok);
+        QVERIFY(QTest::qWaitFor([&] { return r.allGot(); }, 20000));
+        QTest::qWait(1500);
+        r.run(10000, {{2000, [&] { r.b->limiter.setLimits(0, 0); }}, {2300, [&] { r.b->limiter.setLimits(0, 300 * 1024); }},
+                      {6000, [&] { r.b->limiter.setLimits(0, 16 * 1024); }}, {8000, [&] { r.b->limiter.setLimits(0, 300 * 1024); }}});
+        const slotsrev::Summary s = slotsrev::print(QStringLiteral("soulseek limit 64, off 0.3 s, 300, 16, 300"), r.tl, 0);
+        QVERIFY2(s.worstGapMs < 2000, "an upload went without a byte for 2 s or more");
+    }
+#endif
 };
 
 QTEST_MAIN(TestSoulseekShare)

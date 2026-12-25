@@ -71,7 +71,7 @@ private:
         qint64 since = 0, notBefore = 0;
         bool asked = false;          // [share-gnut] the TransferRequest went out: `since` is when
         QPointer<QTcpSocket> sock;
-        QTimer wait;                 // for the upload limit: one, however often pump() runs
+        bool throttled = false;      // [slots-615] the limit holds it back: the queue's one retry asks again
         quint32 ip = 0;              // who asked
         QByteArray offsetBytes;
         bool sending = false;
@@ -85,6 +85,8 @@ private:
     void dial(const UpPtr &u);
     void onData(const UpPtr &u);
     void pump(const UpPtr &u);
+    void throttle(const UpPtr &u);   // [slots-615]
+    void retry();
     void socketEnded(const UpPtr &u);
     void putBack(const UpPtr &u, const mx::TypedText &why);
     void end(const UpPtr &u, mx::TransferState st, const mx::TypedText &text);
@@ -100,6 +102,12 @@ private:
     bool m_promoting = false;
     QTimer m_soon;
     QElapsedTimer m_clock;
+    // [slots-615] the one retry of the upload limit for all the uploads it holds back, precise, every 25 ms: they are
+    // pumped in turns, a different one first each time (the one after the one that came first last time). With a timer
+    // each, at the same period, the one whose timer came first took the tokens every time (three uploads at 300 KB/s
+    // had 299, 1 and 0 KiB/s)
+    QTimer m_retry;
+    quintptr m_lastFirst = 0;
 };
 
 } // namespace mx::slsk

@@ -25,6 +25,10 @@ UploadQueue::UploadQueue(SoulseekPlugin *plugin) : m_p(plugin)
     m_clock.start();
     m_soon.setSingleShot(true);
     connect(&m_soon, &QTimer::timeout, this, &UploadQueue::promote);
+    m_retry.setSingleShot(true);
+    m_retry.setTimerType(Qt::PreciseTimer);
+    m_retry.setInterval(25);
+    connect(&m_retry, &QTimer::timeout, this, &UploadQueue::retry);
 }
 
 UploadQueue::~UploadQueue()
@@ -115,8 +119,6 @@ bool UploadQueue::request(PeerLink *l, const QByteArray &rawPath, bool legacy)
     u->file = e->file;
     u->ip = l->peerIp();
     u->since = m_clock.elapsed();
-    u->wait.setSingleShot(true);
-    connect(&u->wait, &QTimer::timeout, this, [this, w = std::weak_ptr<Up>(u)] { if (const UpPtr x = w.lock()) pump(x); });
     mx::TransferInfo &t = u->info;
     t.id = u->id;
     t.isUpload = true;
@@ -259,7 +261,7 @@ void UploadQueue::dial(const UpPtr &u)
         u->since = m_clock.elapsed();
         u->offsetBytes = got;
         connect(s, &QTcpSocket::readyRead, this, [this, u] { onData(u); });
-        connect(s, &QTcpSocket::bytesWritten, this, [this, u](qint64) { if (!u->wait.isActive()) pump(u); });
+        connect(s, &QTcpSocket::bytesWritten, this, [this, u](qint64) { if (!u->throttled) pump(u); });
         connect(s, &QTcpSocket::disconnected, this, [this, u] { socketEnded(u); });
         s->write(Writer().u32(u->token).d);
         onData(u);
@@ -290,8 +292,9 @@ void UploadQueue::pump(const UpPtr &u)
     while (u->pos < u->file.size && u->sock->bytesToWrite() < kWriteHigh) {
         qint64 want = qMin<qint64>(64 * 1024, u->file.size - u->pos);
         const qint64 asked = want;
+        if (lim && !exempt && u->throttled) return;   // [slots-615] only the one retry asks while the limit holds it back
         if (lim && !exempt) want = lim->acquireFor(mx::RateLimiter::Up, mx::Net::Soulseek, want);
-        if (want <= 0) { u->wait.start(50); return; }
+        if (want <= 0) return throttle(u);
         const QByteArray d = m_p->ctx().library ? m_p->ctx().library->read(u->file.hashes, u->pos, want) : QByteArray();
         if (d.isEmpty()) {
             tellDenied(u, QStringLiteral("File read error."));
@@ -305,7 +308,7 @@ void UploadQueue::pump(const UpPtr &u)
         m_p->noteUploadBytes(u->file, d.size());   // [share-gnut]
         u->rateBytes += d.size();
         u->since = m_clock.elapsed();
-        if (want < asked && u->pos < u->file.size) { u->wait.start(25); return; }
+        if (want < asked && u->pos < u->file.size) return throttle(u);
     }
     if (u->pos >= u->file.size && u->sock->bytesToWrite() == 0) {
         u->stage = Ending;   // the downloader closes the connection when it has everything
@@ -314,6 +317,27 @@ void UploadQueue::pump(const UpPtr &u)
         release(u);
         promoteSoon();
     }
+}
+
+void UploadQueue::throttle(const UpPtr &u)
+{
+    u->throttled = true;
+    if (!m_retry.isActive()) m_retry.start();
+}
+
+void UploadQueue::retry()
+{
+    QList<UpPtr> held;
+    for (const UpPtr &u : std::as_const(m_ups))
+        if (u->throttled) held << u;
+    for (const UpPtr &u : std::as_const(held)) u->throttled = false;   // held back again at its turn: throttled again
+    if (held.isEmpty()) return;
+    std::sort(held.begin(), held.end(), [](const UpPtr &a, const UpPtr &b) { return quintptr(a.get()) < quintptr(b.get()); });
+    qsizetype first = 0;
+    while (first < held.size() && quintptr(held[first].get()) <= m_lastFirst) ++first;
+    if (first == held.size()) first = 0;
+    m_lastFirst = quintptr(held[first].get());
+    for (qsizetype i = 0; i < held.size(); ++i) pump(held[(first + i) % held.size()]);   // (one that ended: pump() returns)
 }
 
 void UploadQueue::socketEnded(const UpPtr &u)
@@ -343,7 +367,7 @@ void UploadQueue::putBack(const UpPtr &u, const mx::TypedText &why)
         s->abort();
         s->deleteLater();
     }
-    u->wait.stop();
+    u->throttled = false;
     u->sending = false;
     u->offsetBytes.clear();
     u->asked = false;
@@ -357,7 +381,7 @@ void UploadQueue::end(const UpPtr &u, mx::TransferState st, const mx::TypedText 
 {
     if (!m_ups.removeOne(u)) return;
     u->stage = Ending;
-    u->wait.stop();
+    u->throttled = false;
     release(u);
     if (QTcpSocket *s = u->sock) {
         u->sock = nullptr;

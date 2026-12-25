@@ -175,7 +175,7 @@ core_folder_nets	2	17
 core_disk_load	2	17
 engine_crash_closenow_tth	2	16
 engine_crash_term_ed2k	2	16
-gnutella_glue3	2	15
+gnutella_glue3	2	32
 engine_crash_quit_ed2k	2	15
 ed2k_share	2	113
 core_disk_writer	2	13
@@ -312,9 +312,9 @@ engine_crash_lie_torrent	4	68
 engine_engine_btlink	4	66
 ed3k_stop	4	58
 engine_crash_cut_merged	4	54
-soulseek_share	4	54
+soulseek_share	4	71
 engine_crash_cut_torrent	4	50
-ed2k_glue3	4	44
+ed2k_glue3	4	66
 engine_crash_lie_ed2k	4	43
 core_profile_sweep	4	40
 engine_crash_cut_ed2k	4	37

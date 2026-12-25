@@ -25,6 +25,10 @@ if(TARGET gnutella_test_support)
     # [share-gnut] names of our files, the upload queue across a lost server connection, idle slots, counts
     add_executable(tst_soulseek_share tst_soulseek_share.cpp fake_server.h soulseek_node.h)
     target_link_libraries(tst_soulseek_share PRIVATE mxnet_soulseek gnutella_test_support Qt6::Test Qt6::Network)
+    if(TARGET mxcore)   # [slots-615] the core's own rate limiter for the rows of shares under one limit
+        target_link_libraries(tst_soulseek_share PRIVATE mxcore)
+        target_compile_definitions(tst_soulseek_share PRIVATE MX_SLOTS_CORE_LIMITER)
+    endif()
     add_test(NAME soulseek_share COMMAND tst_soulseek_share)
     set_tests_properties(soulseek_share PROPERTIES TIMEOUT 300)
 

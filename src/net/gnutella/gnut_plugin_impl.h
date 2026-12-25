@@ -111,6 +111,7 @@ public:
     // ---- ServeHost
     mx::LibraryAccess *library() override { return m_ctx.library; }
     mx::RateLimiter *limiter() override { return m_ctx.limiter; }
+    UploadTurns *uploadTurns() override { return &m_uploadTurns; }   // [slots-615]
     QString userAgent() const override { return m_userAgent; }
     bool sharedBySha1(const QByteArray &sha1, mx::SharedFile *out) override;
     bool sharedByTth(const QByteArray &tth, mx::SharedFile *out) override;
@@ -321,6 +322,7 @@ private:
     QList<QueueEntry> m_uploadQueue;
     QHash<QString, QPointer<UploadSession>> m_uploads;   // uploadId → session
     QSet<UploadSession *> m_sessions;
+    UploadTurns m_uploadTurns;   // [slots-615] the one retry of the upload limit
     int m_uploadsDone = 0;
     // incoming sniffing
     QHash<QTcpSocket *, QByteArray> m_sniff;

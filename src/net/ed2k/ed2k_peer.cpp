@@ -91,7 +91,7 @@ PeerConnection::PeerConnection(Ed2kCore *core, Ed2kConnection *conn, bool outgoi
     : QObject(parent), m_core(core), m_conn(conn), m_outgoing(outgoing)
 {
     m_conn->setParent(this);
-    m_conn->setLimiter(core->ctx().limiter);
+    m_conn->setLimiter(core->ctx().limiter, core->uploadPacer());   // [slots-615] the plugin's one retry
     m_conn->setIdleTimeoutMs(45000);
     m_conn->setConnectTimeoutMs(core->peerConnectTimeoutMs());   // [net-2] was a fixed 25 s
     m_conn->setMaxPacket(1024 * 1024);

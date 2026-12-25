@@ -4,13 +4,16 @@
 // bandwidth accounting of eD2k TCP traffic (wire + payload) through the real core RateLimiter.
 #include "ed2k_connection.h"
 #include "ed2k_core.h"
+#include "ed2k_io.h"
 #include "ed2k_opcodes.h"
 #include "ed2k_plugin_impl.h"
+#include "ed2k_tags.h"
 #include "ed2k_upload.h"
 #include "ed2k_util.h"
 #include "test_support.h"
 
 #include "core/rate_limiter.h"
+#include "../slots_timeline.h"   // [rev-slots-615]
 
 #include <QtCore/QElapsedTimer>
 #include <QtCore/QEventLoop>
@@ -21,6 +24,9 @@
 #include <QtTest/QtTest>
 
 #include <algorithm>
+#include <functional>
+#include <memory>
+#include <vector>
 
 using namespace mx::ed2k;
 
@@ -41,6 +47,7 @@ public:
     qint64 acquireFor(Dir d, mx::Net net, qint64 bytes) override
     {
         if (d == Down && net == mx::Net::ED2K) ++downAsks;
+        if (d == Up && net == mx::Net::ED2K) ++upAsks;   // [slots-615]
         const qint64 n = mx::CoreRateLimiter::acquireFor(d, net, bytes);
         if (net == mx::Net::ED2K) {
             Asked &a = asked[d == Up ? 1 : 0];
@@ -56,7 +63,15 @@ public:
         }
         return n;
     }
+    // [rev-slots-615] only this address is a LAN peer (an exempt upload beside limited ones)
+    bool exempt(const QHostAddress &peer) const override
+    {
+        if (!exemptOnly.isNull()) return peer.isEqual(exemptOnly, QHostAddress::ConvertV4MappedToIPv4);
+        return mx::CoreRateLimiter::exempt(peer);
+    }
+    QHostAddress exemptOnly;
     qint64 downAsks = 0;
+    qint64 upAsks = 0;   // [slots-615]
     struct Asked {
         qint64 lastMs = -1, coveredMs = 0, granted = 0;
         qint64 heldMs = 0, heldGranted = 0;   // [flaky-3] the asks that left bytes waiting
@@ -206,6 +221,198 @@ struct RawFeed : public QObject {
     }
 };
 
+// [slots-615] An eMule-family downloader holding an upload slot, asking the way eMule 0.50a does (DownloadClient.cpp
+// SendBlockRequests): three 180 KiB blocks ahead, only blocks not asked before, a new one for each one received whole,
+// from its own place in the file and around. The file bytes of OP_SENDINGPART are counted as they come.
+class SlotPeer : public QObject {
+public:
+    QTcpSocket sock;
+    QByteArray userHash, fileHash;
+    qint64 fileSize = 0, next = 0, got = 0;
+    bool accepted = false;
+    QList<std::pair<qint64, qint64>> pending;   // asked: block start, bytes still to come
+    SlotPeer(char seed, const QByteArray &hash, qint64 size, qint64 start) : fileHash(hash), fileSize(size), next(start)
+    {
+        userHash = QByteArray(16, seed);
+        userHash[5] = 0x0e;    // eMule's mark
+        userHash[14] = 0x6f;
+        connect(&sock, &QTcpSocket::readyRead, this, &SlotPeer::take);
+        // [rev-slots-615] a slow reader: slowBps a second, in steps of 50 ms
+        connect(&slowTick, &QTimer::timeout, this, [this] {
+            allowance = qMin(allowance + slowBps / 20, slowBps / 10);
+            take();
+        });
+    }
+    QHostAddress from;       // [rev-slots-615] the local address to connect from (none: any)
+    qint64 slowBps = 0;      // [rev-slots-615] reads at most this much a second (0: at once)
+    qint64 allowance = 0;
+    QTimer slowTick;
+    void send(quint8 proto, quint8 opcode, const QByteArray &payload)
+    {
+        QByteArray d;
+        d.append(char(proto));
+        const quint32 len = quint32(payload.size() + 1);
+        for (int i = 0; i < 4; ++i) d.append(char((len >> (8 * i)) & 0xff));
+        d.append(char(opcode));
+        d.append(payload);
+        sock.write(d);
+    }
+    bool open(quint16 port)
+    {
+        if (!from.isNull() && !sock.bind(from, 0)) return false;   // [rev-slots-615]
+        if (slowBps > 0) sock.setReadBufferSize(4096);
+        sock.connectToHost(QHostAddress::LocalHost, port);
+        if (!sock.waitForConnected(5000)) return false;
+        if (slowBps > 0) {   // [rev-slots-615] a small receive window, so the sender feels the slow reading soon
+            sock.setSocketOption(QAbstractSocket::ReceiveBufferSizeSocketOption, 16384);
+            slowTick.start(50);
+        }
+        Writer w;
+        w.u8(16).hash16(userHash).u32(ipFromString(QStringLiteral("127.0.0.1"))).u16(4662);
+        TagList tags;
+        tags << Tag::makeStr(CT_NAME, QStringLiteral("slot peer")) << Tag::makeInt(CT_VERSION, 0x3c)
+             << Tag::makeInt(CT_EMULE_MISCOPTIONS1, (4u << 24) | (4u << 12) | (2u << 8))
+             << Tag::makeInt(CT_EMULE_VERSION, 50u << 10);
+        writeTagList(w, tags, false);
+        w.u32(0).u16(0);
+        send(PROT_EDONKEY, OP_HELLO, w.take());
+        Writer q;
+        q.hash16(fileHash);
+        send(PROT_EDONKEY, OP_STARTUPLOADREQ, q.data());
+        return true;
+    }
+    void ask()
+    {
+        QList<std::pair<qint64, qint64>> fresh;
+        while (pending.size() < 3) {
+            if (next >= fileSize) next = 0;
+            const qint64 e = qMin(fileSize, next + EMBLOCKSIZE);
+            pending.append({next, e - next});
+            fresh.append({next, e});
+            next = e;
+        }
+        if (fresh.isEmpty()) return;
+        Writer w;
+        w.hash16(fileHash);
+        for (int i = 0; i < 3; ++i) w.u32(i < fresh.size() ? quint32(fresh[i].first) : 0u);
+        for (int i = 0; i < 3; ++i) w.u32(i < fresh.size() ? quint32(fresh[i].second) : 0u);
+        send(PROT_EDONKEY, OP_REQUESTPARTS, w.data());
+    }
+    void take()
+    {
+        if (slowBps > 0) {   // [rev-slots-615]
+            const qint64 n = qMin<qint64>(allowance, sock.bytesAvailable());
+            if (n > 0) { m_buf += sock.read(n); allowance -= n; }
+        } else {
+            m_buf += sock.readAll();
+        }
+        bool more = false;
+        while (m_buf.size() >= 6) {
+            quint32 len = 0;
+            for (int i = 0; i < 4; ++i) len |= quint32(quint8(m_buf[1 + i])) << (8 * i);
+            if (m_buf.size() < 5 + qsizetype(len)) break;
+            const quint8 proto = quint8(m_buf[0]), op = quint8(m_buf[5]);
+            if (proto == PROT_EDONKEY && op == OP_ACCEPTUPLOADREQ) {
+                accepted = true;
+                more = true;
+            } else if (proto == PROT_EDONKEY && op == OP_SENDINGPART && len > 25) {
+                const QByteArray head = m_buf.mid(6, 24);
+                Reader r(head);
+                r.hash16();
+                const qint64 s = r.u32(), n = qint64(len) - 25;
+                got += n;
+                for (qsizetype i = 0; i < pending.size(); ++i) {
+                    if (s < pending[i].first || s >= pending[i].first + EMBLOCKSIZE) continue;
+                    if ((pending[i].second -= n) <= 0) { pending.removeAt(i); more = true; }
+                    break;
+                }
+            }
+            m_buf.remove(0, 5 + qsizetype(len));
+        }
+        if (more && accepted) ask();
+    }
+private:
+    QByteArray m_buf;
+};
+
+// [slots-615] what each upload delivered, bucket by bucket (bucketMs), over windowMs after warmMs; the limiter's eD2k
+// upload asks in that time. A plain event loop with a precise timer (QTest's waits sleep between their rounds)
+struct Shares {
+    QList<QList<qint64>> buckets;   // per upload
+    QList<qint64> got;              // per upload, the whole window
+    double secs = 0;
+    qint64 asks = 0;
+    qint64 total() const { qint64 t = 0; for (qint64 g : got) t += g; return t; }
+    double smallestToLargest() const
+    {
+        qint64 lo = LLONG_MAX, hi = 0;
+        for (qint64 g : got) { lo = qMin(lo, g); hi = qMax(hi, g); }
+        return hi > 0 ? double(lo) / double(hi) : 0.0;
+    }
+    // the longest time an upload delivered less than `floor` bytes in every bucket, in ms
+    qint64 longestStarvedMs(int bucketMs, double floor) const
+    {
+        qint64 worst = 0;
+        for (const QList<qint64> &b : buckets) {
+            qint64 run = 0;
+            for (qint64 n : b) { run = double(n) >= floor ? 0 : run + bucketMs; worst = qMax(worst, run); }
+        }
+        return worst;
+    }
+};
+// a tenth of an even share of the limit in one bucket: less is nothing to speak of (one starved upload got the few bytes
+// the others left: 1 KiB/s of 100)
+double starvedBelow(double limitBps, qsizetype uploads, int bucketMs) { return limitBps / double(uploads) * bucketMs / 1000.0 / 10.0; }
+Shares measureShares(const std::vector<std::unique_ptr<SlotPeer>> &peers, DownAskCountingLimiter &lim, int warmMs, int windowMs,
+                     int bucketMs)
+{
+    auto spinFor = [](int ms, const std::function<void()> &each, int stepMs) {
+        QEventLoop loop;
+        QTimer step;
+        step.setTimerType(Qt::PreciseTimer);
+        QObject::connect(&step, &QTimer::timeout, &loop, [&] { if (each) each(); });
+        QTimer::singleShot(ms, Qt::PreciseTimer, &loop, &QEventLoop::quit);
+        step.start(stepMs);
+        loop.exec();
+    };
+    spinFor(warmMs, nullptr, 1000);
+    Shares s;
+    QList<qint64> last;
+    for (const auto &p : peers) { last << p->got; s.buckets << QList<qint64>(); s.got << 0; }
+    const qint64 a0 = lim.upAsks;
+    QElapsedTimer t;
+    t.start();
+    spinFor(windowMs, [&] {
+        for (qsizetype i = 0; i < qsizetype(peers.size()); ++i) {
+            s.buckets[i] << peers[size_t(i)]->got - last[i];
+            s.got[i] += peers[size_t(i)]->got - last[i];
+            last[i] = peers[size_t(i)]->got;
+        }
+    }, bucketMs);
+    s.secs = double(t.elapsed()) / 1000.0;
+    s.asks = lim.upAsks - a0;
+    return s;
+}
+// one line per upload: KiB of each second, then the summary
+void printShares(const QString &what, const Shares &s, int bucketMs, double limitBps)
+{
+    const int per = qMax(1, 1000 / bucketMs);
+    for (qsizetype i = 0; i < s.buckets.size(); ++i) {
+        QStringList secs;
+        for (qsizetype b = 0; b + per <= s.buckets[i].size(); b += per) {
+            qint64 n = 0;
+            for (int k = 0; k < per; ++k) n += s.buckets[i][b + k];
+            secs << QString::number(double(n) / 1024, 'f', 0);
+        }
+        qInfo("  %s upload %d, KiB per second: %s", qPrintable(what), int(i + 1), qPrintable(secs.join(QLatin1Char(' '))));
+    }
+    QStringList each;
+    for (qint64 g : s.got) each << QString::number(double(g) / 1024 / s.secs, 'f', 0);
+    qInfo("%s: KiB/s each [%s], total %.0f KiB/s of %.0f, smallest/largest %.2f, longest starved %lld ms, limiter asks/s %.0f",
+          qPrintable(what), qPrintable(each.join(QLatin1Char(' '))), double(s.total()) / 1024 / s.secs, limitBps / 1024,
+          s.smallestToLargest(), s.longestStarvedMs(bucketMs, starvedBelow(limitBps, s.got.size(), bucketMs)), double(s.asks) / s.secs);
+}
+
 } // namespace
 
 class TstEd2kGlue3 : public QObject {
@@ -218,6 +425,16 @@ private slots:
     void tailReadWhenThePeerCloses();   // [wine-2]
     void controlPacketsBehindData();    // [wine-2]
     void unlimitedReadsAtOnce();        // [wine-2]
+    void slotsShareTheLimit_data();     // [slots-615]
+    void slotsShareTheLimit();
+    void revShares_data();              // [rev-slots-615] the reviewer's rows (MX_REV_SLOTS=1)
+    void revShares();
+    void revJoinLeave();
+    void revSlowReader_data();
+    void revSlowReader();
+    void revExemptBeside();
+    void revLimitChanges();
+    void revStopStart();
 };
 
 void TstEd2kGlue3::queueControlAndAccounting()
@@ -517,6 +734,251 @@ void TstEd2kGlue3::unlimitedReadsAtOnce()
         qInfo("%s: 20 MB in %lld ms", withLimiter ? "no limit set" : "no limiter", ms);
         QVERIFY2(ms >= 0 && ms < 5000, qPrintable(QString::number(ms)));
     }
+}
+
+// [slots-615] several eD2k uploads under the core's limiter, each to a downloader that asks as eMule does. Every
+// connection had a retry timer of its own with the same period (40 ms) and kept what it was granted until a whole packet
+// (10 KiB) could go, and a write done or a packet read asked the limiter at once: one connection took nearly everything,
+// the others a packet now and then (three uploads at 300 KB/s: 294, 4 and 1 KiB/s; 1 MB/s: 1020, 0, 0). Checked over
+// 3 s: no upload under 0.4 of another (the fault gave 0.00 to 0.03; even shares gave 0.68 at worst on a loaded machine), none starved for 2 s or more (less than a tenth of an even share in every
+// 250 ms), the total close to the limit, a few asks of the limiter a second per upload
+void TstEd2kGlue3::slotsShareTheLimit_data()
+{
+    QTest::addColumn<int>("uploads");
+    QTest::addColumn<int>("kbs");
+    QTest::newRow("3 at 300 KB/s") << 3 << 300;
+    QTest::newRow("4 at 64 KB/s") << 4 << 64;
+    QTest::newRow("3 at 1 MB/s") << 3 << 1024;
+}
+
+void TstEd2kGlue3::slotsShareTheLimit()
+{
+    QFETCH(int, uploads);
+    QFETCH(int, kbs);
+    constexpr int kBucketMs = 250;
+    Node a(uploads);
+    a.limiter.setLimitLan(true);   // loopback is a LAN peer: limited too
+    a.limiter.setLimits(0, kbs * 1024);
+    const mx::SharedFile sf = a.lib.addFile(makeFile(a.dir.path(), PARTSIZE + 4321));
+    a.plugin->setSharedFiles(a.lib.sharedFiles());
+    std::vector<std::unique_ptr<SlotPeer>> peers;
+    for (int i = 0; i < uploads; ++i) {
+        peers.push_back(std::make_unique<SlotPeer>(char(0x41 + i), sf.hashes.ed2k, sf.size, qint64(i) * 13 * EMBLOCKSIZE));
+        QVERIFY(peers.back()->open(a.plugin->core()->tcpPort()));
+    }
+    for (const auto &p : peers) QTRY_VERIFY_WITH_TIMEOUT(p->accepted, 10000);
+    const Shares s = measureShares(peers, a.limiter, 1000, 3000, kBucketMs);
+    const double limit = kbs * 1024.0;
+    printShares(QStringLiteral("%1 eD2k uploads at %2 KB/s").arg(uploads).arg(kbs), s, kBucketMs, limit);
+    QStringList bad;
+    if (s.smallestToLargest() < 0.4) bad << QStringLiteral("one upload starves the others");
+    const qint64 starved = s.longestStarvedMs(kBucketMs, starvedBelow(limit, uploads, kBucketMs));
+    if (starved >= 2000) bad << QStringLiteral("an upload starved for %1 ms").arg(starved);
+    // [flaky-2] a loaded machine keeps the limit, it may not reach it: the lower bound is loose
+    const double total = double(s.total()) / s.secs;
+    if (total < 0.8 * limit) bad << QStringLiteral("total under the limit");
+    if (total > 1.15 * limit) bad << QStringLiteral("total over the limit");
+    if (double(s.asks) / s.secs > 100.0 * uploads) bad << QStringLiteral("the limiter is asked too often");
+    QVERIFY2(bad.isEmpty(), qPrintable(bad.join(QStringLiteral("; "))));
+}
+
+// ============================================================================================================
+// [rev-slots-615] The reviewer's rows: several eD2k uploads under the core's limiter, measured in 50 ms buckets over
+// 8 s and more, printed second by second with a summary line (REV ...). Off unless MX_REV_SLOTS is set. They check
+// only what must hold on any machine: no upload without a byte for 2 s or more while it has data, and the total not
+// over the limit; the shares and the total under the limit are printed for the reader.
+namespace {
+struct RevRun {
+    std::vector<std::unique_ptr<SlotPeer>> peers;
+    slotsrev::Timeline tl;
+    void openPeer(Node &a, const mx::SharedFile &sf, int i, qint64 slowBps = 0, const QHostAddress &from = QHostAddress())
+    {
+        peers.push_back(std::make_unique<SlotPeer>(char(0x41 + i), sf.hashes.ed2k, sf.size, qint64(i) * 7 * EMBLOCKSIZE % sf.size));
+        peers.back()->slowBps = slowBps;
+        peers.back()->from = from;
+        QVERIFY(peers.back()->open(a.plugin->core()->tcpPort()));
+    }
+    void run(Node &a, int ms, QList<std::pair<int, std::function<void()>>> events = {})
+    {
+        slotsrev::run(tl, ms, 50, [this] { return int(peers.size()); }, [this](int i) { return peers[size_t(i)]->got; },
+                      [&a] { return a.limiter.upAsks; }, std::move(events));
+    }
+};
+}
+
+void TstEd2kGlue3::revShares_data()
+{
+    QTest::addColumn<int>("uploads");
+    QTest::addColumn<int>("kbs");
+    for (int n : {2, 3, 4, 8})
+        for (int kbs : {64, 300, 1024}) QTest::addRow("%d at %d KB/s", n, kbs) << n << kbs;
+}
+
+void TstEd2kGlue3::revShares()
+{
+    if (!slotsrev::enabled()) QSKIP("MX_REV_SLOTS");
+    QFETCH(int, uploads);
+    QFETCH(int, kbs);
+    Node a(uploads);
+    a.limiter.setLimitLan(true);
+    a.limiter.setLimits(0, kbs * 1024);
+    const mx::SharedFile sf = a.lib.addFile(makeFile(a.dir.path(), PARTSIZE + 4321));
+    a.plugin->setSharedFiles(a.lib.sharedFiles());
+    RevRun r;
+    for (int i = 0; i < uploads; ++i) r.openPeer(a, sf, i);
+    for (const auto &p : r.peers) QTRY_VERIFY_WITH_TIMEOUT(p->accepted, 10000);
+    QTest::qWait(1500);
+    r.run(a, 8000);
+    const slotsrev::Summary s = slotsrev::print(QStringLiteral("ed2k %1 at %2 KB/s").arg(uploads).arg(kbs), r.tl, kbs * 1024.0);
+    QVERIFY2(s.worstGapMs < 2000, "an upload went without a byte for 2 s or more");
+    QVERIFY2(s.total < 1.1 * kbs, "over the limit");
+}
+
+// a fourth upload starts at second 3, the first ends at second 5 (its downloader goes away): the shares follow
+void TstEd2kGlue3::revJoinLeave()
+{
+    if (!slotsrev::enabled()) QSKIP("MX_REV_SLOTS");
+    Node a(4);
+    a.limiter.setLimitLan(true);
+    a.limiter.setLimits(0, 300 * 1024);
+    const mx::SharedFile sf = a.lib.addFile(makeFile(a.dir.path(), PARTSIZE + 4321));
+    a.plugin->setSharedFiles(a.lib.sharedFiles());
+    RevRun r;
+    for (int i = 0; i < 3; ++i) r.openPeer(a, sf, i);
+    for (const auto &p : r.peers) QTRY_VERIFY_WITH_TIMEOUT(p->accepted, 10000);
+    QTest::qWait(1500);
+    r.run(a, 10000, {{3000, [&] { r.openPeer(a, sf, 3); }}, {5000, [&] { r.tl.markEnded(0); r.peers[0]->sock.abort(); }}});
+    const slotsrev::Summary s = slotsrev::print(QStringLiteral("ed2k join at 3 s, leave at 5 s, 300 KB/s"), r.tl, 300 * 1024.0);
+    // the new upload's first second with a third of the limit or more, after it joined
+    const QList<qint64> &b4 = r.tl.b[3];
+    int firstFair = -1;
+    for (int k = 0; k + 20 <= b4.size(); ++k) {
+        qint64 n = 0;
+        for (int j = 0; j < 20; ++j) n += qMax<qint64>(0, b4[k + j]);
+        if (b4[k] >= 0 && double(n) >= 300 * 1024 / 4.0 * 0.7) { firstFair = k; break; }
+    }
+    int joined = 0;
+    while (joined < b4.size() && b4[joined] < 0) ++joined;
+    qInfo("REV ed2k join: the new upload had 70%% of a quarter of the limit in a second from %d ms after it joined",
+          firstFair < 0 ? -1 : (firstFair - joined) * 50);
+    QVERIFY2(s.worstGapMs < 2000, "an upload went without a byte for 2 s or more");
+}
+
+// one downloader reads only 20 KiB/s while an even share would be 100: do the others get what it cannot take?
+void TstEd2kGlue3::revSlowReader_data()
+{
+    QTest::addColumn<int>("uploads");
+    QTest::addColumn<int>("kbs");
+    QTest::addColumn<int>("ms");
+    QTest::newRow("3 at 300 KB/s") << 3 << 300 << 8000;
+    QTest::newRow("2 at 64 KB/s") << 2 << 64 << 8000;
+    QTest::newRow("2 at 64 KB/s, 30 s") << 2 << 64 << 30000;
+}
+
+void TstEd2kGlue3::revSlowReader()
+{
+    if (!slotsrev::enabled()) QSKIP("MX_REV_SLOTS");
+    QFETCH(int, uploads);
+    QFETCH(int, kbs);
+    Node a(uploads);
+    a.limiter.setLimitLan(true);
+    a.limiter.setLimits(0, kbs * 1024);
+    const mx::SharedFile sf = a.lib.addFile(makeFile(a.dir.path(), PARTSIZE + 4321));
+    a.plugin->setSharedFiles(a.lib.sharedFiles());
+    RevRun r;
+    const qint64 slow = kbs >= 300 ? 20 * 1024 : 8 * 1024;
+    for (int i = 0; i < uploads; ++i) r.openPeer(a, sf, i, i == 0 ? slow : 0);
+    for (const auto &p : r.peers) QTRY_VERIFY_WITH_TIMEOUT(p->accepted, 10000);
+    QFETCH(int, ms);
+    QTest::qWait(5000);   // the slow reader's buffers fill
+    const qint64 c0 = a.limiter.chargedTotal(mx::RateLimiter::Up);
+    r.run(a, ms);
+    qInfo("REV ed2k slow reader: the limiter charged %.1f KiB/s in the run", double(a.limiter.chargedTotal(mx::RateLimiter::Up) - c0) / 1024 / r.tl.secs);
+    const slotsrev::Summary s = slotsrev::print(QStringLiteral("ed2k %1 at %2 KB/s, #1 reads %3 KiB/s").arg(uploads).arg(kbs).arg(slow / 1024),
+                                                r.tl, kbs * 1024.0);
+    // the slow one is counted packet by packet (10 KiB): at 8 KiB/s its gaps say nothing; the others must not stall
+    for (int i = 1; i < uploads; ++i) QVERIFY2(s.gapMs[i] < 2000, "a fast upload went without a byte for 2 s or more");
+}
+
+// one upload to a LAN peer (exempt) beside three limited ones
+void TstEd2kGlue3::revExemptBeside()
+{
+    if (!slotsrev::enabled()) QSKIP("MX_REV_SLOTS");
+    Node a(4);
+    a.limiter.setLimitLan(false);
+    a.limiter.exemptOnly = QHostAddress(QStringLiteral("127.0.0.2"));
+    a.limiter.setLimits(0, 300 * 1024);
+    const mx::SharedFile sf = a.lib.addFile(makeFile(a.dir.path(), PARTSIZE + 4321));
+    a.plugin->setSharedFiles(a.lib.sharedFiles());
+    RevRun r;
+    for (int i = 0; i < 3; ++i) r.openPeer(a, sf, i);
+    r.openPeer(a, sf, 3, 0, QHostAddress(QStringLiteral("127.0.0.2")));
+    for (const auto &p : r.peers) QTRY_VERIFY_WITH_TIMEOUT(p->accepted, 10000);
+    QTest::qWait(1500);
+    r.run(a, 8000);
+    const slotsrev::Summary s = slotsrev::print(QStringLiteral("ed2k 3 limited at 300 KB/s + #4 exempt"), r.tl, 300 * 1024.0);
+    const double limited = s.avg[0] + s.avg[1] + s.avg[2];
+    qInfo("REV ed2k exempt: the limited ones %.1f KiB/s of 300, the exempt one %.1f KiB/s", limited, s.avg[3]);
+    QVERIFY2(s.worstGapMs < 2000, "an upload went without a byte for 2 s or more");
+}
+
+// the limit changes while uploads are held back: 64 KB/s, off, 300 KB/s, 16 KB/s, 300 KB/s (2 s each)
+void TstEd2kGlue3::revLimitChanges()
+{
+    if (!slotsrev::enabled()) QSKIP("MX_REV_SLOTS");
+    Node a(3);
+    a.limiter.setLimitLan(true);
+    a.limiter.setLimits(0, 64 * 1024);
+    const mx::SharedFile sf = a.lib.addFile(makeFile(a.dir.path(), PARTSIZE + 4321));
+    a.plugin->setSharedFiles(a.lib.sharedFiles());
+    RevRun r;
+    for (int i = 0; i < 3; ++i) r.openPeer(a, sf, i);
+    for (const auto &p : r.peers) QTRY_VERIFY_WITH_TIMEOUT(p->accepted, 10000);
+    QTest::qWait(1500);
+    r.run(a, 10000, {{2000, [&] { a.limiter.setLimits(0, 0); }}, {4000, [&] { a.limiter.setLimits(0, 300 * 1024); }},
+                     {6000, [&] { a.limiter.setLimits(0, 16 * 1024); }}, {8000, [&] { a.limiter.setLimits(0, 300 * 1024); }}});
+    const slotsrev::Summary s = slotsrev::print(QStringLiteral("ed2k limit 64, off, 300, 16, 300"), r.tl, 0);
+    // what each phase gave in all, KiB/s
+    QStringList phases;
+    for (int ph = 0; ph < 5; ++ph) {
+        qint64 n = 0;
+        for (const QList<qint64> &b : r.tl.b)
+            for (int k = ph * 40 + 4; k < (ph + 1) * 40 && k < b.size(); ++k) n += qMax<qint64>(0, b[k]);   // the first 200 ms left out
+        phases << QString::number(double(n) / 1024 / 1.8, 'f', 0);
+    }
+    qInfo("REV ed2k limit phases 64/off/300/16/300 KB/s gave %s KiB/s in all", qPrintable(phases.join(QLatin1Char('/'))));
+    QVERIFY2(s.worstGapMs < 2000, "an upload went without a byte for 2 s or more");
+}
+
+// the network off and on again (settings) while uploads are held back, then new downloaders: they share again
+void TstEd2kGlue3::revStopStart()
+{
+    if (!slotsrev::enabled()) QSKIP("MX_REV_SLOTS");
+    Node a(3);
+    a.limiter.setLimitLan(true);
+    a.limiter.setLimits(0, 64 * 1024);
+    const mx::SharedFile sf = a.lib.addFile(makeFile(a.dir.path(), PARTSIZE + 4321));
+    a.plugin->setSharedFiles(a.lib.sharedFiles());
+    {
+        RevRun r;
+        for (int i = 0; i < 3; ++i) r.openPeer(a, sf, i);
+        for (const auto &p : r.peers) QTRY_VERIFY_WITH_TIMEOUT(p->accepted, 10000);
+        QTest::qWait(1000);
+        a.plugin->stop();
+        QTest::qWait(300);
+        a.plugin->start();
+        QTest::qWait(500);
+    }
+    QTRY_VERIFY_WITH_TIMEOUT(a.plugin->core()->tcpPort() != 0, 5000);
+    a.plugin->setSharedFiles(a.lib.sharedFiles());
+    RevRun r;
+    for (int i = 0; i < 3; ++i) r.openPeer(a, sf, i + 4);
+    for (const auto &p : r.peers) QTRY_VERIFY_WITH_TIMEOUT(p->accepted, 10000);
+    QTest::qWait(1500);
+    r.run(a, 6000);
+    const slotsrev::Summary s = slotsrev::print(QStringLiteral("ed2k after off/on, 3 at 64 KB/s"), r.tl, 64 * 1024.0);
+    QVERIFY2(s.worstGapMs < 2000, "an upload went without a byte for 2 s or more");
+    QVERIFY2(s.total > 0.5 * 64, "nearly nothing after off/on");
 }
 
 QTEST_MAIN(TstEd2kGlue3)

@@ -43,6 +43,7 @@ static constexpr qint64 kEarlyKeepMs = 6LL * 3600 * 1000;   // how long an early
 Ed2kCore::Ed2kCore(QObject *parent) : QObject(parent)
 {
     m_clock.start();
+    m_pacer = new UploadPacer(this);   // [slots-615] the one retry of the upload limit of every peer connection
     m_tick.setInterval(1000);
     connect(&m_tick, &QTimer::timeout, this, &Ed2kCore::tick);
 }

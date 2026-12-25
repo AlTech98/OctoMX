@@ -8,12 +8,17 @@
 
 #include "core/rate_limiter.h"
 #include "mxhash/encoding.h"
+#include "../slots_timeline.h"   // [rev-slots-615]
 
 #include <QtCore/QTemporaryDir>
 #include <QtCore/QTimer>
 #include <QtNetwork/QHostAddress>
 #include <QtNetwork/QTcpSocket>
 #include <QtTest/QtTest>
+
+#include <functional>
+#include <memory>
+#include <vector>
 
 using namespace mx::gnut;
 using namespace gnuttest;
@@ -83,6 +88,16 @@ private slots:
     void queueControlAndAccounting();
     void uploadObeysSharedLimit();   // [bw-1]
     void limitedUploadAsksInSteps();   // [wine-1]
+    void uploadsShareTheLimit_data();  // [slots-615]
+    void uploadsShareTheLimit();
+    void revShares_data();   // [rev-slots-615] the reviewer's rows (MX_REV_SLOTS=1)
+    void revShares();
+    void revJoinLeave();
+    void revSlowReader_data();
+    void revSlowReader();
+    void revExemptBeside();
+    void revLimitChanges();
+    void revStopStart();
 };
 
 void TstGnutellaGlue3::queueControlAndAccounting()
@@ -293,6 +308,13 @@ public:
         if (d == Up && net == mx::Net::Gnutella) ++upAsks;
         return mx::CoreRateLimiter::acquireFor(d, net, bytes);
     }
+    // [rev-slots-615] only this address is a LAN peer (an exempt upload beside limited ones)
+    bool exempt(const QHostAddress &peer) const override
+    {
+        if (!exemptOnly.isNull()) return peer.isEqual(exemptOnly, QHostAddress::ConvertV4MappedToIPv4);
+        return mx::CoreRateLimiter::exempt(peer);
+    }
+    QHostAddress exemptOnly;
     qint64 upAsks = 0;
 };
 
@@ -369,6 +391,353 @@ void TstGnutellaGlue3::limitedUploadAsksInSteps()
     QVERIFY2(t.elapsed() - msLimited < 1500, qPrintable(QString::number(t.elapsed() - msLimited)));
     plugin->stop();
     delete plugin;
+}
+
+// [slots-615] several Gnutella uploads under the core's limiter, each to a client that reads at once. Every upload had a
+// pump timer of its own with the same period (25 ms after a partial grant): the one whose timer came first took the
+// tokens every time (three uploads at 300 KB/s: 299, 1 and 0 KiB/s; four at 64 KB/s: one at a time for seconds, the
+// others at 0 to 3 KiB/s). Checked over 3 s: no upload under 0.4 of another (the fault gave 0.00 to 0.03), none starved for 2 s or more (less than a
+// tenth of an even share in every 250 ms), the total close to the limit, a few asks of the limiter a second per upload
+void TstGnutellaGlue3::uploadsShareTheLimit_data()
+{
+    QTest::addColumn<int>("uploads");
+    QTest::addColumn<int>("kbs");
+    QTest::newRow("3 at 300 KB/s") << 3 << 300;
+    QTest::newRow("4 at 64 KB/s") << 4 << 64;
+}
+
+void TstGnutellaGlue3::uploadsShareTheLimit()
+{
+    QFETCH(int, uploads);
+    QFETCH(int, kbs);
+    constexpr int kBucketMs = 250, kWindowMs = 3000;
+    QTemporaryDir dir(QDir::currentPath() + QStringLiteral("/gnut-shares-XXXXXX"));
+    QVERIFY(dir.isValid());
+    MemSettings settings;
+    FileLibrary lib;
+    AskCountingLimiter limiter;
+    settings.setValue(QStringLiteral("gnutella/enabled"), true);
+    settings.setValue(QStringLiteral("gnutella/port"), 0);
+    settings.setValue(QStringLiteral("gnutella/bootstrapHosts"), QStringList{QStringLiteral("127.0.0.1:1")});
+    settings.setValue(QStringLiteral("gnutella/autoBootstrap"), false);
+    settings.setValue(QStringLiteral("gnutella/uploadSlots"), 4);
+    settings.setValue(QStringLiteral("connection/firewalled"), QStringLiteral("open"));
+    const qint64 size = 8 * 1024 * 1024;
+    QVERIFY(writeFile(dir.filePath(QStringLiteral("share/shares.bin")), makeTestData(size, 41)));
+    const mx::SharedFile f = lib.addFile(dir.filePath(QStringLiteral("share/shares.bin")));
+    auto *plugin = new GnutellaPlugin;
+    plugin->init(makeContext(&settings, &lib, &limiter, dir.filePath(QStringLiteral("profile"))));
+    plugin->start();
+    plugin->setSharedFiles({f});
+    QTRY_VERIFY_WITH_TIMEOUT(plugin->listenPort() != 0, 5000);
+    limiter.setLimitLan(true);
+    limiter.setLimits(0, kbs * 1024);
+    std::vector<std::unique_ptr<QTcpSocket>> socks;
+    QList<qint64> got(uploads, 0);
+    QList<bool> head(uploads, false);
+    for (int i = 0; i < uploads; ++i) {
+        socks.push_back(std::make_unique<QTcpSocket>());
+        QTcpSocket *s = socks.back().get();
+        QObject::connect(s, &QTcpSocket::readyRead, s, [&, s, i] {
+            const QByteArray b = s->readAll();
+            if (head[i]) { got[i] += b.size(); return; }
+            const int e = int(b.indexOf("\r\n\r\n"));
+            if (e >= 0) { head[i] = true; got[i] += b.size() - e - 4; }
+        });
+        s->connectToHost(QHostAddress::LocalHost, plugin->listenPort());
+        QVERIFY(s->waitForConnected(5000));
+        s->write("GET /uri-res/N2R?urn:sha1:" + mx::hash::toBase32(f.hashes.sha1).toLatin1() +
+                 " HTTP/1.1\r\nHost: 127.0.0.1\r\nUser-Agent: shares-test/1.0\r\nRange: bytes=0-" + QByteArray::number(size - 1) + "\r\n\r\n");
+    }
+    auto spinFor = [](int ms, const std::function<void()> &each, int stepMs) {
+        QEventLoop loop;
+        QTimer step;
+        step.setTimerType(Qt::PreciseTimer);
+        QObject::connect(&step, &QTimer::timeout, &loop, [&] { if (each) each(); });
+        QTimer::singleShot(ms, Qt::PreciseTimer, &loop, &QEventLoop::quit);
+        step.start(stepMs);
+        loop.exec();
+    };
+    spinFor(1000, nullptr, 1000);
+    QList<qint64> last = got, sum(uploads, 0);
+    QList<QList<qint64>> buckets(uploads);
+    const qint64 a0 = limiter.upAsks;
+    QElapsedTimer t;
+    t.start();
+    spinFor(kWindowMs, [&] {
+        for (int i = 0; i < uploads; ++i) { buckets[i] << got[i] - last[i]; sum[i] += got[i] - last[i]; last[i] = got[i]; }
+    }, kBucketMs);
+    const double secs = double(t.elapsed()) / 1000.0;
+    const double limit = kbs * 1024.0, floor = limit / uploads * kBucketMs / 1000.0 / 10.0;
+    qint64 lo = LLONG_MAX, hi = 0, total = 0, starved = 0;
+    QStringList each;
+    for (int i = 0; i < uploads; ++i) {
+        QStringList perSec;
+        for (qsizetype b = 0; b + 4 <= buckets[i].size(); b += 4)
+            perSec << QString::number(double(buckets[i][b] + buckets[i][b + 1] + buckets[i][b + 2] + buckets[i][b + 3]) / 1024, 'f', 0);
+        qInfo("  %d Gnutella uploads at %d KB/s, upload %d, KiB per second: %s", uploads, kbs, i + 1, qPrintable(perSec.join(QLatin1Char(' '))));
+        qint64 run = 0;
+        for (qint64 n : buckets[i]) { run = double(n) >= floor ? 0 : run + kBucketMs; starved = qMax(starved, run); }
+        lo = qMin(lo, sum[i]);
+        hi = qMax(hi, sum[i]);
+        total += sum[i];
+        each << QString::number(double(sum[i]) / 1024 / secs, 'f', 0);
+    }
+    const double ratio = hi > 0 ? double(lo) / double(hi) : 0.0, asks = double(limiter.upAsks - a0) / secs;
+    qInfo("%d Gnutella uploads at %d KB/s: KiB/s each [%s], total %.0f KiB/s of %d, smallest/largest %.2f, longest starved %lld ms, "
+          "limiter asks/s %.0f", uploads, kbs, qPrintable(each.join(QLatin1Char(' '))), double(total) / 1024 / secs, kbs, ratio, starved, asks);
+    for (auto &s : socks) s->abort();
+    plugin->stop();
+    delete plugin;
+    QStringList bad;
+    if (ratio < 0.4) bad << QStringLiteral("one upload starves the others");
+    if (starved >= 2000) bad << QStringLiteral("an upload starved for %1 ms").arg(starved);
+    if (double(total) / secs < 0.8 * limit) bad << QStringLiteral("total under the limit");   // [flaky-2] loose: a loaded machine
+    if (double(total) / secs > 1.15 * limit) bad << QStringLiteral("total over the limit");
+    if (asks > 100.0 * uploads) bad << QStringLiteral("the limiter is asked too often");
+    QVERIFY2(bad.isEmpty(), qPrintable(bad.join(QStringLiteral("; "))));
+}
+
+// ============================================================================================================
+// [rev-slots-615] The reviewer's rows: several Gnutella uploads under the core's limiter, each to a downloader that asks
+// range after range on one keep-alive connection (4 MiB each), measured in 50 ms buckets, printed second by second with
+// a summary line (REV ...). Off unless MX_REV_SLOTS is set.
+namespace {
+struct GReader : public QObject {
+    QTcpSocket sock;
+    QByteArray sha1, head;
+    qint64 size = 0, pos = 0, bodyLeft = 0, got = 0, slowBps = 0, allowance = 0;
+    bool inHead = false;
+    QHostAddress from;
+    QTimer slowTick;
+    GReader(const QByteArray &s, qint64 sz, qint64 start) : sha1(s), size(sz), pos(start)
+    {
+        connect(&sock, &QTcpSocket::readyRead, this, &GReader::take);
+        connect(&slowTick, &QTimer::timeout, this, [this] { allowance = qMin(allowance + slowBps / 20, slowBps / 10); take(); });
+    }
+    bool open(quint16 port)
+    {
+        if (!from.isNull() && !sock.bind(from, 0)) return false;
+        if (slowBps > 0) sock.setReadBufferSize(4096);
+        sock.connectToHost(QHostAddress::LocalHost, port);
+        if (!sock.waitForConnected(5000)) return false;
+        if (slowBps > 0) { sock.setSocketOption(QAbstractSocket::ReceiveBufferSizeSocketOption, 16384); slowTick.start(50); }
+        ask();
+        return true;
+    }
+    void ask()
+    {
+        if (pos >= size) pos = 0;
+        const qint64 e = qMin(size, pos + 4 * 1024 * 1024) - 1;
+        sock.write("GET /uri-res/N2R?urn:sha1:" + mx::hash::toBase32(sha1).toLatin1() + " HTTP/1.1\r\nHost: 127.0.0.1\r\n"
+                   "User-Agent: rev-test/1.0\r\nConnection: Keep-Alive\r\nRange: bytes=" + QByteArray::number(pos) + "-" +
+                   QByteArray::number(e) + "\r\n\r\n");
+        bodyLeft = e - pos + 1;
+        pos = e + 1;
+        inHead = true;
+        head.clear();
+    }
+    void take()
+    {
+        for (;;) {
+            qint64 n = sock.bytesAvailable();
+            if (slowBps > 0) n = qMin(n, allowance);
+            if (n <= 0) return;
+            if (inHead) {
+                const QByteArray b = sock.read(qMin<qint64>(n, 1));   // byte by byte: the head is small
+                if (slowBps > 0) allowance -= b.size();
+                head += b;
+                if (head.endsWith("\r\n\r\n")) {
+                    inHead = false;
+                    if (!head.startsWith("HTTP/1.1 2")) { qWarning("rev reader: %s", head.left(40).constData()); sock.abort(); return; }
+                }
+                continue;
+            }
+            const QByteArray b = sock.read(qMin(n, bodyLeft));
+            if (slowBps > 0) allowance -= b.size();
+            got += b.size();
+            bodyLeft -= b.size();
+            if (bodyLeft == 0) ask();
+        }
+    }
+};
+
+struct GNode {
+    QTemporaryDir dir{QDir::currentPath() + QStringLiteral("/gnut-rev-XXXXXX")};
+    MemSettings settings;
+    FileLibrary lib;
+    AskCountingLimiter limiter;
+    GnutellaPlugin *plugin = nullptr;
+    mx::SharedFile f;
+    std::vector<std::unique_ptr<GReader>> readers;
+    slotsrev::Timeline tl;
+    bool up(int nSlots, qint64 size)
+    {
+        settings.setValue(QStringLiteral("gnutella/enabled"), true);
+        settings.setValue(QStringLiteral("gnutella/port"), 0);
+        settings.setValue(QStringLiteral("gnutella/bootstrapHosts"), QStringList{QStringLiteral("127.0.0.1:1")});
+        settings.setValue(QStringLiteral("gnutella/autoBootstrap"), false);
+        settings.setValue(QStringLiteral("gnutella/uploadSlots"), nSlots);
+        settings.setValue(QStringLiteral("connection/firewalled"), QStringLiteral("open"));
+        if (!writeFile(dir.filePath(QStringLiteral("share/rev.bin")), makeTestData(size, 43))) return false;
+        f = lib.addFile(dir.filePath(QStringLiteral("share/rev.bin")));
+        plugin = new GnutellaPlugin;
+        plugin->init(makeContext(&settings, &lib, &limiter, dir.filePath(QStringLiteral("profile"))));
+        plugin->start();
+        plugin->setSharedFiles({f});
+        return QTest::qWaitFor([&] { return plugin->listenPort() != 0; }, 5000);
+    }
+    ~GNode()
+    {
+        for (auto &r : readers) r->sock.abort();
+        if (plugin) { plugin->stop(); delete plugin; }
+    }
+    bool add(qint64 slowBps = 0, const QHostAddress &from = QHostAddress())
+    {
+        readers.push_back(std::make_unique<GReader>(f.hashes.sha1, f.size, qint64(readers.size()) * 1300 * 1024 % f.size));
+        readers.back()->slowBps = slowBps;
+        readers.back()->from = from;
+        return readers.back()->open(plugin->listenPort());
+    }
+    void run(int ms, QList<std::pair<int, std::function<void()>>> events = {})
+    {
+        slotsrev::run(tl, ms, 50, [this] { return int(readers.size()); }, [this](int i) { return readers[size_t(i)]->got; },
+                      [this] { return limiter.upAsks; }, std::move(events));
+    }
+};
+}
+
+void TstGnutellaGlue3::revShares_data()
+{
+    QTest::addColumn<int>("uploads");
+    QTest::addColumn<int>("kbs");
+    for (int n : {2, 3, 4, 8})
+        for (int kbs : {64, 300, 1024}) QTest::addRow("%d at %d KB/s", n, kbs) << n << kbs;
+    QTest::newRow("2 at 10 MB/s") << 2 << 10240;
+    QTest::newRow("3 at 10 MB/s") << 3 << 10240;
+    QTest::newRow("1 unlimited") << 1 << 0;
+    QTest::newRow("3 unlimited") << 3 << 0;
+}
+
+void TstGnutellaGlue3::revShares()
+{
+    if (!slotsrev::enabled()) QSKIP("MX_REV_SLOTS");
+    QFETCH(int, uploads);
+    QFETCH(int, kbs);
+    GNode g;
+    QVERIFY(g.up(uploads, 64LL * 1024 * 1024));
+    g.limiter.setLimitLan(true);
+    g.limiter.setLimits(0, kbs * 1024);
+    for (int i = 0; i < uploads; ++i) QVERIFY(g.add());
+    QTest::qWait(1500);
+    g.run(8000);
+    const slotsrev::Summary s = slotsrev::print(QStringLiteral("gnutella %1 at %2 KB/s").arg(uploads).arg(kbs), g.tl, kbs * 1024.0);
+    QVERIFY2(s.worstGapMs < 2000, "an upload went without a byte for 2 s or more");
+    if (kbs > 0) QVERIFY2(s.total < 1.1 * kbs, "over the limit");
+}
+
+void TstGnutellaGlue3::revJoinLeave()
+{
+    if (!slotsrev::enabled()) QSKIP("MX_REV_SLOTS");
+    GNode g;
+    QVERIFY(g.up(4, 64LL * 1024 * 1024));
+    g.limiter.setLimitLan(true);
+    g.limiter.setLimits(0, 300 * 1024);
+    for (int i = 0; i < 3; ++i) QVERIFY(g.add());
+    QTest::qWait(1500);
+    g.run(10000, {{3000, [&] { g.add(); }}, {5000, [&] { g.tl.markEnded(0); g.readers[0]->sock.abort(); }}});
+    const slotsrev::Summary s = slotsrev::print(QStringLiteral("gnutella join at 3 s, leave at 5 s, 300 KB/s"), g.tl, 300 * 1024.0);
+    QVERIFY2(s.worstGapMs < 2000, "an upload went without a byte for 2 s or more");
+}
+
+void TstGnutellaGlue3::revSlowReader_data()
+{
+    QTest::addColumn<int>("ms");
+    QTest::newRow("8 s") << 8000;
+    QTest::newRow("40 s") << 40000;
+}
+
+void TstGnutellaGlue3::revSlowReader()
+{
+    if (!slotsrev::enabled()) QSKIP("MX_REV_SLOTS");
+    QFETCH(int, ms);
+    GNode g;
+    QVERIFY(g.up(3, 64LL * 1024 * 1024));
+    g.limiter.setLimitLan(true);
+    g.limiter.setLimits(0, 300 * 1024);
+    QVERIFY(g.add(20 * 1024));
+    for (int i = 0; i < 2; ++i) QVERIFY(g.add());
+    QTest::qWait(5000);
+    const qint64 c0 = g.limiter.chargedTotal(mx::RateLimiter::Up);
+    g.run(ms);
+    qInfo("REV gnutella slow reader: the limiter charged %.1f KiB/s in the run", double(g.limiter.chargedTotal(mx::RateLimiter::Up) - c0) / 1024 / g.tl.secs);
+    const slotsrev::Summary s = slotsrev::print(QStringLiteral("gnutella 3 at 300 KB/s, #1 reads 20 KiB/s"), g.tl, 300 * 1024.0);
+    QVERIFY2(s.worstGapMs < 2000, "an upload went without a byte for 2 s or more");
+}
+
+void TstGnutellaGlue3::revExemptBeside()
+{
+    if (!slotsrev::enabled()) QSKIP("MX_REV_SLOTS");
+    GNode g;
+    QVERIFY(g.up(4, 64LL * 1024 * 1024));
+    g.limiter.setLimitLan(false);
+    g.limiter.exemptOnly = QHostAddress(QStringLiteral("127.0.0.2"));
+    g.limiter.setLimits(0, 300 * 1024);
+    for (int i = 0; i < 3; ++i) QVERIFY(g.add());
+    QVERIFY(g.add(0, QHostAddress(QStringLiteral("127.0.0.2"))));
+    QTest::qWait(1500);
+    g.run(8000);
+    const slotsrev::Summary s = slotsrev::print(QStringLiteral("gnutella 3 limited at 300 KB/s + #4 exempt"), g.tl, 300 * 1024.0);
+    qInfo("REV gnutella exempt: the limited ones %.1f KiB/s of 300, the exempt one %.1f KiB/s", s.avg[0] + s.avg[1] + s.avg[2], s.avg[3]);
+    QVERIFY2(s.worstGapMs < 2000, "an upload went without a byte for 2 s or more");
+}
+
+void TstGnutellaGlue3::revLimitChanges()
+{
+    if (!slotsrev::enabled()) QSKIP("MX_REV_SLOTS");
+    GNode g;
+    QVERIFY(g.up(3, 64LL * 1024 * 1024));
+    g.limiter.setLimitLan(true);
+    g.limiter.setLimits(0, 64 * 1024);
+    for (int i = 0; i < 3; ++i) QVERIFY(g.add());
+    QTest::qWait(1500);
+    g.run(10000, {{2000, [&] { g.limiter.setLimits(0, 0); }}, {4000, [&] { g.limiter.setLimits(0, 300 * 1024); }},
+                  {6000, [&] { g.limiter.setLimits(0, 16 * 1024); }}, {8000, [&] { g.limiter.setLimits(0, 300 * 1024); }}});
+    const slotsrev::Summary s = slotsrev::print(QStringLiteral("gnutella limit 64, off, 300, 16, 300"), g.tl, 0);
+    QStringList phases;
+    for (int ph = 0; ph < 5; ++ph) {
+        qint64 n = 0;
+        for (const QList<qint64> &b : g.tl.b)
+            for (int k = ph * 40 + 4; k < (ph + 1) * 40 && k < b.size(); ++k) n += qMax<qint64>(0, b[k]);
+        phases << QString::number(double(n) / 1024 / 1.8, 'f', 0);
+    }
+    qInfo("REV gnutella limit phases 64/off/300/16/300 KB/s gave %s KiB/s in all", qPrintable(phases.join(QLatin1Char('/'))));
+    QVERIFY2(s.worstGapMs < 2000, "an upload went without a byte for 2 s or more");
+}
+
+// the network off and on again while uploads are held back, then new downloaders
+void TstGnutellaGlue3::revStopStart()
+{
+    if (!slotsrev::enabled()) QSKIP("MX_REV_SLOTS");
+    GNode g;
+    QVERIFY(g.up(3, 64LL * 1024 * 1024));
+    g.limiter.setLimitLan(true);
+    g.limiter.setLimits(0, 64 * 1024);
+    for (int i = 0; i < 3; ++i) QVERIFY(g.add());
+    QTest::qWait(1000);
+    g.plugin->stop();
+    QTest::qWait(300);
+    g.plugin->start();
+    g.plugin->setSharedFiles({g.f});
+    QVERIFY(QTest::qWaitFor([&] { return g.plugin->listenPort() != 0; }, 5000));
+    for (auto &r : g.readers) r->sock.abort();
+    g.readers.clear();
+    for (int i = 0; i < 3; ++i) QVERIFY(g.add());
+    QTest::qWait(1500);
+    g.run(6000);
+    const slotsrev::Summary s = slotsrev::print(QStringLiteral("gnutella after off/on, 3 at 64 KB/s"), g.tl, 64 * 1024.0);
+    QVERIFY2(s.worstGapMs < 2000, "an upload went without a byte for 2 s or more");
+    QVERIFY2(s.total > 0.5 * 64, "nearly nothing after off/on");
 }
 
 QTEST_MAIN(TstGnutellaGlue3)

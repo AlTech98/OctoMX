@@ -966,6 +966,37 @@ private slots:
         QCOMPARE(rows, 0);
     }
 
+    // [rev-up-615 r4] another late caller: a removed row's object (its deleteLater not run yet) is told by the library that
+    // its awaited file is hashed. onFileHashed saves the record: the removed row must stay removed
+    void revLateHashAfterRemoval()
+    {
+        Env env(QStringLiteral("rev-late-hash"), true);
+        env.settings.setValue(QString(keys::transfers::ShareCompleted), true);
+        auto *gn = env.addPlugin(Net::Gnutella, NetworkPlugin::CanFetchRanges);
+        env.engineUp();
+        env.library->stop();   // the hash of the finished file does not end before the removal
+        const QByteArray data = randomBytes(80 * 1000, 96);
+        const QString id = finished(env, gn, QStringLiteral("Sample Show - Episode 41.mkv"), data);
+        QVERIFY(!id.isEmpty());
+        engine::Download *d = env.engine->downloadObject(id);
+        const QString path = QFileInfo(env.info(id).savePath).absoluteFilePath();
+        QVERIFY(d->awaitsHashOf(path));
+        QPointer<QObject> alive(d);
+        env.engine->removeDownload(id, FileRemoval::Keep);
+        QVERIFY(alive);   // deleteLater: still there in this turn
+        SharedFile f;
+        f.path = path;
+        f.size = data.size();
+        f.hashes = hashesOf(data, 3);
+        f.hashed = true;
+        d->onFileHashed(f);
+        QTest::qWait(300);
+        QVERIFY(!alive);
+        QSqlQuery q = env.db->exec(QStringLiteral("SELECT COUNT(*) FROM downloads WHERE id=?"), {id});
+        QVERIFY(q.next());
+        QCOMPARE(q.value(0).toInt(), 0);
+    }
+
     // what the library counted before this version is taken over, once
     void theLibrarysCountIsTakenOver()
     {

@@ -9,6 +9,8 @@
 
 #include <QtNetwork/QHostAddress>
 
+#include <algorithm>
+
 namespace mx::ed2k {
 
 static constexpr qint64 kMaxDataQueue = 3 * 1024 * 1024;
@@ -202,9 +204,17 @@ void Ed2kConnection::pump()
     while (!m_dataQ.isEmpty() && m_sock->bytesToWrite() < kMaxSocketBacklog) {
         const qint64 need = m_dataQ.head().first.size();
         if (m_limiter && m_upCredit < need && !exemptPeer()) {
+            // [slots-615] while the limit holds the data back only the pacer's retry asks again: a write done, a packet
+            // read or more data queued asked at once, in the same order every time, before the others' retries
+            if (m_upHeld) break;
             m_upCredit += m_limiter->acquireFor(mx::RateLimiter::Up, mx::Net::ED2K, need - m_upCredit);
             if (m_upCredit < need) {
-                if (!m_pumpRetry.isActive()) m_pumpRetry.start();   // limiter is empty: try again shortly
+                if (m_pacer) {   // [slots-615] the plugin's one retry, in turns with the other held connections
+                    m_upHeld = true;
+                    m_pacer->hold(this);
+                } else if (!m_pumpRetry.isActive()) {
+                    m_pumpRetry.start();   // limiter is empty: try again shortly
+                }
                 break;
             }
         }
@@ -216,6 +226,44 @@ void Ed2kConnection::pump()
         emit dataSent(item.second);
         if (m_state == Closed) return;
     }
+}
+
+void Ed2kConnection::pumpHeld()
+{
+    m_upHeld = false;
+    pump();
+}
+
+UploadPacer::UploadPacer(QObject *parent) : QObject(parent)
+{
+    m_retry.setSingleShot(true);
+    m_retry.setTimerType(Qt::PreciseTimer);
+    m_retry.setInterval(40);
+    connect(&m_retry, &QTimer::timeout, this, &UploadPacer::retry);
+}
+
+void UploadPacer::hold(Ed2kConnection *c)
+{
+    if (!m_held.contains(c)) m_held << c;
+    if (!m_retry.isActive()) m_retry.start();
+}
+
+void UploadPacer::retry()
+{
+    QList<QPointer<Ed2kConnection>> held;
+    for (const QPointer<Ed2kConnection> &c : std::as_const(m_held))
+        if (c) held << c;
+    m_held.clear();   // who is held back again at its turn holds again (and starts the next retry)
+    if (held.isEmpty()) return;
+    std::sort(held.begin(), held.end(), [](const QPointer<Ed2kConnection> &a, const QPointer<Ed2kConnection> &b) {
+        return quintptr(a.data()) < quintptr(b.data());
+    });
+    qsizetype first = 0;
+    while (first < held.size() && quintptr(held[first].data()) <= m_lastFirst) ++first;
+    if (first == held.size()) first = 0;
+    m_lastFirst = quintptr(held[first].data());
+    for (qsizetype i = 0; i < held.size(); ++i)
+        if (const QPointer<Ed2kConnection> &c = held[(first + i) % held.size()]) c->pumpHeld();
 }
 
 void Ed2kConnection::onBytesWritten(qint64)
