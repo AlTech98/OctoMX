@@ -108,6 +108,19 @@ QList<qint64> asked(TestPlugin *p, const QString &uri)
     return out;
 }
 
+// [aich-616] macfix change what a source does from now on (its open connection and its next opening) once the test has
+// seen what it waits for, so that no timer decides the order of what a row needs; availability: tell the download
+void changeSource(TestPlugin *p, const QString &uri, const std::function<void(SourceConfig &)> &f, bool availability)
+{
+    f(p->configs[uri]);
+    const QSet<TestSource *> live = TestSource::alive;
+    for (TestSource *src : live) {
+        if (!TestSource::alive.contains(src) || src->descriptor().uri != uri) continue;
+        f(src->cfg);
+        if (availability) emit src->availabilityChanged();
+    }
+}
+
 // MX_AICH_RED=1: the rows run with recovery switched off (aichMaxAsks 0: the behaviour before 6.16) and must fail
 bool redRun() { return qEnvironmentVariableIntValue("MX_AICH_RED") == 1; }
 
@@ -296,8 +309,10 @@ void TstEngineAich::answerNotProven()
     liar.data = honest.data = o.data;
     liar.aichRoot = honest.aichRoot = o.tree.root;
     liar.queuedMs = honest.queuedMs = 600000;   // queued: they send no data, they can be asked
-    honest.aichAfterMs = 2500;   // [aich-616] r2 it said the root at once, it can be asked later: the liar is asked first,
-                                 // then the part waits for the honest one (a source that said the root may connect)
+    // [aich-616] r2 it said the root at once, it can be asked later: the liar is asked first, then the part waits for the
+    // honest one (a source that said the root may connect). [aich-616] macfix "later" is once the liar was asked, not a
+    // time: on a slow machine the part could fail after the 2.5 s the row used to give, and either could be asked first
+    honest.aichAfterMs = 24 * 3600 * 1000;
     liar.aichAnswer = [sz, t](qint64 part) {
         QList<QByteArray> e = entriesOf(sz, part, t);
         e[0][10] = char(e[0][10] ^ 1);
@@ -311,6 +326,8 @@ void TstEngineAich::answerNotProven()
     FileHashes h = hashesOf(o.data, 2);
     h.aich = o.tree.root;
     const QString id = o.env.engine->download(req(QStringLiteral("Sample Show - Episode 8.bin"), o.data.size(), h, {sa, sl, sh}));
+    QTRY_VERIFY_WITH_TIMEOUT(!asked(o.ed, QStringLiteral("ed2k://liar")).isEmpty(), 60000);
+    changeSource(o.ed, QStringLiteral("ed2k://honest"), [](SourceConfig &c) { c.aichAfterMs = 0; }, false);
     QVERIFY2(o.env.waitDone(id, 60000), qPrintable(o.env.info(id).statusText));
     QCOMPARE(readFile(o.env.info(id).savePath), o.data);
     const QVariantMap dbg = o.env.engine->debugInfo(id);
@@ -415,7 +432,9 @@ void TstEngineAich::otherNetworkSentTheBadBlock()
     e.pref = w.pref = 1 << 20;
     e.bytesPerSec = 16 << 20;
     w.bytesPerSec = 32 << 20;
-    e.queuedMs = 1200;   // the web source takes the first half of part 1 first
+    // the web source takes the first half of part 1 first: [aich-616] macfix the eD2k source holds it only once the web
+    // source sent it (before: it was queued for 1.2 s, which a slow machine may not beat)
+    e.avail = {{0, P}, {P + P / 2, qint64(data.size())}};
     e.aichRoot = t.root;
     const qint64 sz = data.size();
     e.aichAnswer = [sz, t](qint64 part) { return entriesOf(sz, part, t); };
@@ -428,6 +447,8 @@ void TstEngineAich::otherNetworkSentTheBadBlock()
     FileHashes h = hashesOf(data, 2);
     h.aich = t.root;
     const QString id = env.engine->download(req(QStringLiteral("Sample Show - Episode 9.bin"), data.size(), h, {se, sw}));
+    QTRY_VERIFY_WITH_TIMEOUT(http->served(QStringLiteral("http://web/f")) >= P / 2, 60000);
+    changeSource(ed, QStringLiteral("ed2k://emule"), [](SourceConfig &c) { c.avail.clear(); }, true);
     QVERIFY2(env.waitDone(id, 60000), qPrintable(env.info(id).statusText));
     QCOMPARE(readFile(env.info(id).savePath), data);
     const QVariantMap dbg = env.engine->debugInfo(id);
@@ -1390,90 +1411,155 @@ void TstEngineAich::revR3Fuzz()
     QVERIFY2(notEnded == 0, qPrintable(fails.join(QLatin1Char('\n'))));
 }
 
+namespace {
+// [aich-616] macfix the strike race by construction, not by speed: the poisoner alone holds block 7 of every part (and
+// sends it wrong, then nothing more), the honest source first holds block 0 only. The test lets the honest source hold
+// more (as a partial source's map grows) only once it has seen what it waits for: first every block 7 sent, then (all
+// but block 7) every part failed, then (everything) the parts can verify. No part can verify before the last step,
+// whatever source the scheduler picks and however slow the machine
+struct StrikeRace {
+    static constexpr qint64 parts = 6;
+    QByteArray data;
+    QString poison = QStringLiteral("ed2k://poison"), honest = QStringLiteral("ed2k://honest");
+    QList<QPair<qint64, qint64>> sevens, others;
+    StrikeRace() : data(randomBytes(parts * P - 1000, 6198))
+    {
+        qint64 at = 0;
+        for (qint64 p = 0; p < parts; ++p) {
+            sevens << qMakePair(p * P + 7 * B, p * P + 8 * B);
+            others << qMakePair(at, p * P + 7 * B);
+            at = p * P + 8 * B;
+        }
+        others << qMakePair(at, qint64(data.size()));
+    }
+    QList<SearchSource> add(TestPlugin *ed, const QByteArray &root, const AichTree &t) const
+    {
+        SourceConfig bad, good;
+        bad.data = good.data = data;
+        bad.pref = good.pref = 1 << 20;
+        bad.bytesPerSec = good.bytesPerSec = 32 << 20;
+        bad.avail = sevens;
+        for (qint64 p = 0; p < parts; ++p) bad.corrupt << qMakePair(p * P + 7 * B + 3, p * P + 7 * B + 4);
+        bad.stallAfterBytes = true;   // its blocks once, then nothing: a block 7 again never comes from it
+        bad.stallAt = parts * B;
+        good.avail = {{0, B}};
+        if (!root.isEmpty()) {
+            bad.aichRoot = good.aichRoot = root;
+            const qint64 sz = data.size();
+            bad.aichAnswer = good.aichAnswer = [sz, t](qint64 part) { return entriesOf(sz, part, t); };
+        }
+        return {ed->addSource(poison, bad, QStringLiteral("poison")), ed->addSource(honest, good, QStringLiteral("honest"))};
+    }
+    // the honest source holds `avail` from now on (empty: everything)
+    void grant(TestPlugin *ed, const QList<QPair<qint64, qint64>> &avail) const
+    {
+        changeSource(ed, honest, [&avail](SourceConfig &c) { c.avail = avail; }, true);
+    }
+};
+} // namespace
+
 // [aich-616] r3b the strike race, forced: a poisoner sends one bad block in every part, an honest source the rest, and
-// every recovery answer comes 2.5 s late (one ask per source at a time). Every part fails before the first answer: the
-// honest source had six strikes the black box would forgive, and was banned at its third.
+// every part fails before any can verify. On d7e6bae the honest source had a strike for every failed part the black
+// box would forgive, and was banned at its third.
 // [aich-616] r4 now a failure the black box records strikes nobody; the box strikes or bans who sent a wrong byte once
-// the part verifies: the honest source is never struck, the poisoner is banned and the file ends right
+// the part verifies: the honest source is never struck, the poisoner is banned and the file ends right.
+// [aich-616] macfix all six parts fail before any verifies by construction (StrikeRace), not by late answers
 void TstEngineAich::strikeRaceHonestNotBanned()
 {
     Env env(QStringLiteral("aich-race"));
     tune(env);
+    env.tuning.requestTimeoutMs = 3000;   // a block 7 asked of the poisoner (which sends nothing more) goes to the honest source
     auto *ed = env.addPlugin(Net::ED2K, NetworkPlugin::CanFetchRanges | NetworkPlugin::CanFindSources);
-    const qint64 parts = 6;
-    const QByteArray data = randomBytes(parts * P - 1000, 6198);
-    const AichTree t = aichOf(data);
-    ed->hashSetOnFind << qMakePair(P, ed2kParts(data));
-    SourceConfig bad, good;
-    bad.data = good.data = data;
-    bad.pref = good.pref = 1 << 20;
-    bad.bytesPerSec = good.bytesPerSec = 32 << 20;
-    for (qint64 p = 0; p < parts; ++p) bad.corrupt << qMakePair(p * P + 7 * B + 3, p * P + 7 * B + 4);
-    bad.aichRoot = good.aichRoot = t.root;
-    const qint64 sz = data.size();
-    bad.aichAnswer = good.aichAnswer = [sz, t](qint64 part) { return entriesOf(sz, part, t); };
-    bad.aichDelayMs = good.aichDelayMs = 2500;
-    const SearchSource sb = ed->addSource(QStringLiteral("ed2k://poison"), bad, QStringLiteral("poison"));
-    const SearchSource sg = ed->addSource(QStringLiteral("ed2k://honest"), good, QStringLiteral("honest"));
+    const StrikeRace r;
+    const AichTree t = aichOf(r.data);
+    const qint64 sz = r.data.size();
+    ed->hashSetOnFind << qMakePair(P, ed2kParts(r.data));
+    const QList<SearchSource> srcs = r.add(ed, t.root, t);
     env.engineUp();
-    FileHashes h = hashesOf(data, 2);
+    FileHashes h = hashesOf(r.data, 2);
     h.aich = t.root;
-    const QString id = env.engine->download(req(QStringLiteral("Sample Show - Episode 46.bin"), sz, h, {sb, sg}));
+    const QString id = env.engine->download(req(QStringLiteral("Sample Show - Episode 46.bin"), sz, h, srcs));
+    QTRY_VERIFY_WITH_TIMEOUT(ed->served(r.poison) >= StrikeRace::parts * B, 60000);   // every block 7, wrong
+    r.grant(ed, r.others);
     int honestMost = 0;   // the most strikes the honest source had at once
     QElapsedTimer clock;
     clock.start();
-    while (env.engine->transfer(id).state != TransferState::Completed && clock.elapsed() < 90000) {
-        const SrcInfo hi = srcInfo(env.engine->debugInfo(id), QStringLiteral("honest"));
-        honestMost = qMax(honestMost, hi.strikes);
-        if (hi.banned) break;
+    auto watch = [&] {
+        const QVariantMap d = env.engine->debugInfo(id);
+        honestMost = qMax(honestMost, srcInfo(d, QStringLiteral("honest")).strikes);
+        return d;
+    };
+    while (clock.elapsed() < 120000) {   // every part fails (none can verify yet); or the honest source is struck
+        const QVariantMap d = watch();
+        if (d.value(QStringLiteral("unitFailures")).toInt() >= StrikeRace::parts || honestMost > 0) break;
+        QTest::qWait(20);
+    }
+    const int failedFirst = env.engine->debugInfo(id).value(QStringLiteral("unitFailures")).toInt();
+    r.grant(ed, {});   // now the parts can verify, with block 7 from the honest source
+    while (env.engine->transfer(id).state != TransferState::Completed && clock.elapsed() < 180000) {
+        const QVariantMap d = watch();
+        if (srcInfo(d, QStringLiteral("honest")).banned) break;
         QTest::qWait(50);
     }
     const bool done = env.waitDone(id, 1000);
-    const QVariantMap dbg = env.engine->debugInfo(id);
-    report("strike race (answers late, every part fails first)", sz, served(ed), dbg);
+    const QVariantMap dbg = watch();
+    report("strike race (every part fails before any verifies)", sz, served(ed), dbg);
     const SrcInfo pi = srcInfo(dbg, QStringLiteral("poison")), hi = srcInfo(dbg, QStringLiteral("honest"));
-    qInfo("race: done %d; poisoner banned %d strikes %d; honest banned %d strikes %d (at most %d); unit failures %d", int(done),
-          int(pi.banned), pi.strikes, int(hi.banned), hi.strikes, honestMost, dbg.value(QStringLiteral("unitFailures")).toInt());
-    QCOMPARE(honestMost, 0);   // [aich-616] r4 (on d7e6bae: three and banned)
-    QVERIFY2(dbg.value(QStringLiteral("unitFailures")).toInt() >= 3, "the race was not forced: fewer than three parts failed");
+    qInfo("race: done %d; failed before any verified %d; poisoner banned %d strikes %d; honest banned %d strikes %d (at most %d); "
+          "unit failures %d", int(done), failedFirst, int(pi.banned), pi.strikes, int(hi.banned), hi.strikes, honestMost,
+          dbg.value(QStringLiteral("unitFailures")).toInt());
+    QCOMPARE(honestMost, 0);   // [aich-616] r4 (on d7e6bae: struck at every failure, banned at the third)
+    QCOMPARE(failedFirst, int(StrikeRace::parts));   // the race happened: every part failed before any verified
     QVERIFY2(!hi.banned, "the honest source was banned on strikes the black box would have forgiven");
     QVERIFY(pi.banned);
     QVERIFY2(done, qPrintable(env.info(id).statusText));
-    QCOMPARE(readFile(env.info(id).savePath), data);
+    QCOMPARE(dbg.value(QStringLiteral("unitFailures")).toInt(), int(StrikeRace::parts));   // each part failed once: its block 7 again came right
+    QCOMPARE(readFile(env.info(id).savePath), r.data);
 }
 
 // [aich-616] r4 the same setup without a trusted root (the strike on proof is kept to parts AICH works on): nothing
-// changes from 6.15, a strike at each failure: the poisoner, in every part that fails, is banned at the third failure
+// changes from 6.15, a strike at each failure for every sender of the part.
+// [aich-616] macfix no part can verify before the poisoner is banned (StrikeRace: the honest source never gets block
+// 7), so the black box cannot judge first: both senders are struck at each failure and banned at the third (6.15's
+// coarse rule without a root; the honest source with it)
 void TstEngineAich::strikeRaceWithoutRoot()
 {
     Env env(QStringLiteral("aich-race-noroot"));
     tune(env);
     auto *ed = env.addPlugin(Net::ED2K, NetworkPlugin::CanFetchRanges | NetworkPlugin::CanFindSources);
-    const qint64 parts = 6;
-    const QByteArray data = randomBytes(parts * P - 1000, 6198);
-    ed->hashSetOnFind << qMakePair(P, ed2kParts(data));
-    SourceConfig bad, good;
-    bad.data = good.data = data;
-    bad.pref = good.pref = 1 << 20;
-    bad.bytesPerSec = good.bytesPerSec = 32 << 20;
-    for (qint64 p = 0; p < parts; ++p) bad.corrupt << qMakePair(p * P + 7 * B + 3, p * P + 7 * B + 4);
-    const SearchSource sb = ed->addSource(QStringLiteral("ed2k://poison"), bad, QStringLiteral("poison"));
-    const SearchSource sg = ed->addSource(QStringLiteral("ed2k://honest"), good, QStringLiteral("honest"));
+    const StrikeRace r;
+    ed->hashSetOnFind << qMakePair(P, ed2kParts(r.data));
+    const QList<SearchSource> srcs = r.add(ed, QByteArray(), AichTree());
     env.engineUp();
-    const QString id = env.engine->download(req(QStringLiteral("Sample Show - Episode 49.bin"), data.size(), hashesOf(data, 2), {sb, sg}));
+    const QString id = env.engine->download(req(QStringLiteral("Sample Show - Episode 49.bin"), r.data.size(), hashesOf(r.data, 2), srcs));
+    QTRY_VERIFY_WITH_TIMEOUT(ed->served(r.poison) >= StrikeRace::parts * B, 60000);
+    r.grant(ed, r.others);
     QElapsedTimer clock;
     clock.start();
-    int failuresAtBan = -1;
-    while (clock.elapsed() < 30000) {
+    int failuresAtBan = -1, last = 0;
+    SrcInfo pi, hi;
+    while (clock.elapsed() < 120000) {
         const QVariantMap d = env.engine->debugInfo(id);
-        if (srcInfo(d, QStringLiteral("poison")).banned) {
-            failuresAtBan = d.value(QStringLiteral("unitFailures")).toInt();
+        const int f = d.value(QStringLiteral("unitFailures")).toInt();
+        pi = srcInfo(d, QStringLiteral("poison"));
+        hi = srcInfo(d, QStringLiteral("honest"));
+        if (f != last) {   // the rule at every step: each sender one strike per failed part
+            QCOMPARE(pi.strikes, f);
+            QCOMPARE(hi.strikes, f);
+            last = f;
+        }
+        if (pi.banned) {
+            failuresAtBan = f;
             break;
         }
+        if (f >= StrikeRace::parts) break;
         QTest::qWait(10);
     }
-    qInfo("without a root: the poisoner banned at %d unit failures", failuresAtBan);
-    QCOMPARE(failuresAtBan, 3);   // (the honest source may be banned too here, by the same race: 6.15's rule without a root)
+    qInfo("without a root: the poisoner banned at %d unit failures (strikes %d); honest banned %d strikes %d", failuresAtBan,
+          pi.strikes, int(hi.banned), hi.strikes);
+    QCOMPARE(failuresAtBan, 3);
+    QCOMPARE(pi.strikes, 3);
+    QCOMPARE(hi.strikes, 3);
 }
 
 // [aich-616] r4 the case the "OneSender" rule must not reach with two senders: a wrong root W built from what "y" sends
