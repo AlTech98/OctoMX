@@ -1,0 +1,46 @@
+--- a/src/librats/peer/peer.h
++++ b/src/librats/peer/peer.h
+@@ -32,2 +32,5 @@ public:
+ 
++    /// OctoMX: the connection this handle was made for, for RelayService::carrier_of().
++    PeerRoute route() const noexcept { return route_; }
++
+     /// Send bytes on a named application channel, to this peer over whichever
+--- a/src/librats/subsystems/relay.cpp
++++ b/src/librats/subsystems/relay.cpp
+@@ -1411,2 +1411,12 @@ bool Relay::serves(const PeerId& peer) const {
+ 
++// OctoMX: a few links with a few circuits each, so looked through
++std::optional<PeerId> Relay::carrier_of(PeerRoute route) const {
++    if (route.conn == kInvalidConnId) return std::nullopt;
++    std::lock_guard<std::mutex> lock(state_->mutex);
++    for (const auto& [carrier, link] : state_->links)
++        for (const auto& [circuit, leg] : link.legs)
++            if (leg.route == route) return carrier;
++    return std::nullopt;
++}
++
+ size_t Relay::attempts() const {
+--- a/src/librats/subsystems/relay.h
++++ b/src/librats/subsystems/relay.h
+@@ -204,2 +204,4 @@ public:
+     bool serves(const PeerId& peer) const override;
++    /// @copydoc RelayService::carrier_of
++    std::optional<PeerId> carrier_of(PeerRoute route) const override;   // OctoMX
+ 
+--- a/src/librats/subsystems/relay_service.h
++++ b/src/librats/subsystems/relay_service.h
+@@ -27,2 +27,5 @@
+ #include "librats/peer/peer_id.h"
++#include "librats/peer/peer_table.h"   // OctoMX: PeerRoute
++
++#include <optional>
+ 
+@@ -47,2 +50,7 @@ struct RATS_API RelayService {
+     virtual bool serves(const PeerId& /*peer*/) const { return false; }
++
++    /// OctoMX: the peer that carries the relayed connection `route` (Peer::route()), nullopt for one that is not
++    /// relayed. By the connection and not by the far end's id: a second one to the same peer may be held beside it, and
++    /// the id a relay names for a circuit opened to us is only its word.
++    virtual std::optional<PeerId> carrier_of(PeerRoute /*route*/) const { return std::nullopt; }
+ };

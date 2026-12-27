@@ -79,7 +79,12 @@ void MapPane::paintEvent(QPaintEvent *)
             // on the black of the picture, so the shape is seen as it is there
             const QRect sw(x, y + S(2), S(14), S(12));
             p.fillRect(sw, color(keys::colors::GraphBackground));
-            mapdraw::dot(&p, QRectF(sw).center(), S(8), color(e.colorKey), e.shape);
+            if (e.shape == mapdraw::Shape::Dotted) {
+                p.setPen(QPen(color(e.colorKey), uiLine(), Qt::DotLine));
+                p.drawLine(sw.left() + S(1), sw.center().y(), sw.right() - S(1), sw.center().y());
+            } else {
+                mapdraw::dot(&p, QRectF(sw).center(), S(8), color(e.colorKey), e.shape);
+            }
         }
         p.setPen(chrome::Text);
         draw::text(&p, QRect(x + S(18), y, tw + S(2), S(16)), Qt::AlignLeft, e.text);

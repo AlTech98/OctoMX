@@ -444,7 +444,7 @@ void I2pNode::onFrame(const std::shared_ptr<Link> &l, char type, const QByteArra
         if (*it && !(*it)(name, data)) return;   // not valid: neither shown nor passed on
         m_seen.insert(seenKey(name, data));
         spread(name, data, l->id);
-        Q_EMIT topicMessage(name, l->id, data);
+        Q_EMIT topicMessage(name, l->id, data, l->id);   // (who wrote it first is not told: only its signature)
     } else if (type == 3 && l->topics.size() < 1000) {
         l->topics.insert(QString::fromUtf8(payload.left(255)));
     } else if (type == 4) {
@@ -674,19 +674,19 @@ BothNode::BothNode(mx::I2p *i2p, const QStringList &trackers, QObject *parent)
     connect(m_hidden, &RatsNode::bytesReceived, this, [this](const QString &from, const QString &channel, const QByteArray &b) {
         if (chatFrame(channel, b)) Q_EMIT bytesReceived(from, channel, b);   // [i2p-1] chat only over I2P
     });
-    connect(m_open, &RatsNode::topicMessage, this, [this](const QString &topic, const QString &origin, const QByteArray &data) {
+    connect(m_open, &RatsNode::topicMessage, this, [this](const QString &topic, const QString &origin, const QByteArray &data, const QString &carrier) {
         m_fromOpen.insert(seenKey(topic, data));
         if (chatTopic(topic)) m_hidden->publish(topic, data);
-        Q_EMIT topicMessage(topic, origin, data);
+        Q_EMIT topicMessage(topic, origin, data, carrier);
     });
-    connect(m_hidden, &RatsNode::topicMessage, this, [this](const QString &topic, const QString &origin, const QByteArray &data) {
+    connect(m_hidden, &RatsNode::topicMessage, this, [this](const QString &topic, const QString &origin, const QByteArray &data, const QString &carrier) {
         if (!chatTopic(topic)) return;
         // every "also" user hears it: the first one passes it on, the others then have it from there
         // [timers-615] a random wait per message: coarse
         QTimer::singleShot(QRandomGenerator::global()->bounded(1500), Qt::CoarseTimer, this, [this, topic, data] {
             if (m_open->isRunning() && m_fromOpen.insert(seenKey(topic, data))) m_open->publish(topic, data);
         });
-        Q_EMIT topicMessage(topic, origin, data);
+        Q_EMIT topicMessage(topic, origin, data, carrier);
     });
 }
 

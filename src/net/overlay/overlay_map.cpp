@@ -16,6 +16,8 @@ namespace om = mx::octomxmap;   // (OverlayPlugin has a Room of its own)
 namespace {
 constexpr int kMapRooms = 40;                      // the largest ones and those joined
 constexpr qint64 kClockSlackMs = 10 * 60 * 1000;   // a user's clock may be ahead by this much
+constexpr int kKeepCarrier = 5;                    // presences in a row that others brought, before one of them takes over
+constexpr qint64 kKeepCarrierMaxMs = 10 * 60 * 1000;
 
 int messagesOf(const QString &topic)
 {
@@ -33,6 +35,20 @@ void OverlayPlugin::countMessage(const QString &topic, bool sent)
 {
     if (sent && m_peers.isEmpty()) return;   // nobody to send it to
     if (const int k = messagesOf(topic); k >= 0) ++m_mapMessages[hiddenMode() ? 1 : 0][k][sent ? 1 : 0];
+}
+
+// Which link a user known through others was last heard through. Several links bring the same presence and the fastest is
+// taken, so it would change nearly every minute: the one there is stays until it is gone or was not the first for some time
+void OverlayPlugin::noteCarrier(const QString &userId, const QString &nodeId, qint64 heardMs)
+{
+    const auto u = m_users.find(userId);
+    if (u == m_users.end() || !m_peers.contains(nodeId) || m_nodeUser.value(nodeId) == userId) return;   // (their own link)
+    if (u->via != nodeId && m_peers.contains(u->via)) {
+        const qint64 every = u->presenceIntervalSec > 0 ? u->presenceIntervalSec * qint64(1000) : 120000;   // PROTOCOL.md 4
+        if (heardMs - u->viaMs < qMin(kKeepCarrier * every, kKeepCarrierMaxMs)) return;
+    }
+    u->viaMs = u->via == nodeId ? qMax(u->viaMs, heardMs) : heardMs;
+    u->via = nodeId;
 }
 
 QList<MapCounter> OverlayPlugin::mapCounters() const
@@ -73,13 +89,16 @@ NetworkMap OverlayPlugin::networkMap() const
     auto byId = [](const MapNode &a, const MapNode &b) { return a.id < b.id; };
 
     // the links, as servers() has them
-    QSet<QString> linked;
-    for (const RatsPeer &p : m_node->peers()) {
+    QSet<QString> linked, links;
+    const QList<RatsPeer> peers = m_node->peers();
+    for (const RatsPeer &p : peers) links.insert(p.id);
+    for (const RatsPeer &p : peers) {
         MapNode n;
         n.id = p.id;
         n.address = shown(p.address);
         n.transport = p.transport;
         n.inbound = p.inbound;
+        if (links.contains(p.via)) n.via = p.via;   // relayed: who carries it
         const auto st = m_peers.constFind(p.id);
         if (st != m_peers.constEnd()) {
             n.since = st->connectedMs;
@@ -129,6 +148,10 @@ NetworkMap OverlayPlugin::networkMap() const
         n.state = om::Known;
         n.heard = it->lastSeenMs;
         n.place = placeOf(it.key());
+        if (links.contains(it->via)) {
+            n.via = it->via;
+            n.extra.insert(QLatin1String(om::kViaHeard), it->viaMs);
+        }
         for (const QString &a : it->addrs)   // the first one others can dial; an I2P one only when there is no other
             if (const QString s = shown(a); !s.isEmpty() && (n.address.isEmpty() || (I2pNode::isI2pAddress(n.address) && !I2pNode::isI2pAddress(a))))
                 n.address = s;

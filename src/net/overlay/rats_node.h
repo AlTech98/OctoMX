@@ -62,6 +62,7 @@ struct RatsPeer {
     bool    inbound = false;
     QString transport;     // "tcp" / "udp" / "relay"
     QString agent;
+    QString via;           // [maps-1] relayed: the id of the peer that carries it (peers() only; empty = not known)
 };
 
 // [i2p-1] virtual: I2pNode and BothNode (i2p_node.h) are used in its place.
@@ -147,7 +148,8 @@ signals:
     void dialFailed(const QString &address);
     void jsonReceived(const QString &peerId, const QString &type, const QJsonObject &obj);
     void bytesReceived(const QString &peerId, const QString &channel, const QByteArray &bytes);
-    void topicMessage(const QString &topic, const QString &originId, const QByteArray &data);
+    // originId published it, maybe many steps away; carrierId is our neighbour that brought it here first [maps-1]
+    void topicMessage(const QString &topic, const QString &originId, const QByteArray &data, const QString &carrierId);
 
 private:
     struct Shared;

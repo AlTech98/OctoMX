@@ -16,6 +16,7 @@
 #include "uib_helpers.h"
 #include "mx/maps/octomx_map.h"
 #include "mx/settings_keys.h"
+#include "ui/kit/colors.h"
 #include "ui/kit/list_view.h"
 #include "ui/kit/scale.h"
 #include "ui/kit/selection_menu.h"
@@ -89,6 +90,7 @@ class TstMapOctomx : public QObject {
             u.size = i == 0 ? Q_INT64_C(9000000000000000000) : i;   // a wild claim
             u.place = hash.left(8);
             u.heard = m.taken - i;
+            if (i >= 50) u.via = m.nodes.at(i % 50).id;
             m.nodes << u;
         }
         return m;
@@ -142,12 +144,112 @@ private slots:
         QCOMPARE(cell(out->id, "Opened"), QStringLiteral("you called"));
         QCOMPARE(cell(out->id, "Link"), QStringLiteral("UDP"));
         QCOMPARE(cell(relay->id, "Link"), QStringLiteral("relayed"));
-        QCOMPARE(cell(relay->id, "Address"), QStringLiteral("through another user"));
+        QCOMPARE(relay->via, find(m, QStringLiteral("sundial_44120"))->id);
+        QCOMPARE(cell(relay->id, "Address"), QStringLiteral("through sundial_44120"));
+        QVERIFY(hitOf(users(), relay->id).tip.contains(QStringLiteral("Linked to you through sundial_44120 (relayed)")));
         QCOMPARE(cell(known->id, "State"), QStringLiteral("Through others"));
         QCOMPARE(cell(known->id, "Opened"), QString());
         QCOMPARE(cell(known->id, "Files"), QStringLiteral("412"));
         QVERIFY(cell(in->id, "Last heard").endsWith(QStringLiteral("ago")));
         QVERIFY(hitOf(users(), known->id).tip.contains(QStringLiteral("as the user says")));
+        // through whom somebody was heard, in the words of the tool tip; not known: not said
+        int said = 0, open = 0;
+        for (const MapNode &n : m.nodes) {
+            if (n.state != om::Known || n.kind != om::User) continue;
+            const QString tip = hitOf(users(), n.id).tip;
+            QCOMPARE(tip.contains(QStringLiteral("Last heard through ")), !n.via.isEmpty());
+            ++(n.via.isEmpty() ? open : said);
+            for (const MapNode &v : m.nodes)
+                if (v.id == n.via) QVERIFY2(tip.contains(QStringLiteral("Last heard through %1, ").arg(v.name)), qPrintable(tip));
+        }
+        QVERIFY(said > 0 && open > 0);
+    }
+
+    // the lines themselves: a relayed link goes by way of who carries it, a dotted line leads to who was heard through a link
+    void linesThroughOthers()
+    {
+        auto at = [](const char *id, int state, const char *place) {
+            MapNode n;
+            n.id = QLatin1String(id);
+            n.kind = om::User;
+            n.state = state;
+            n.size = 1;
+            n.place = QByteArray::fromHex(place);
+            return n;
+        };
+        NetworkMap m = bigMap(0);
+        m.nodes = {at("carrier", om::Linked, "00000000ffffffff"), at("far", om::Linked, "40000000ffffffff"), at("other", om::Known, "c000000080000000")};
+        m.nodes[1].transport = QStringLiteral("relay");
+        // how much of the way between two dots is drawn on, without the ends
+        auto drawn = [&](const QString &from, const QString &to) {
+            const QImage img = users()->grab().toImage();
+            const double dpr = img.devicePixelRatio();
+            const QPointF o = users()->contentsRect().topLeft();
+            auto spot = [&](const QString &id) { return id.isEmpty() ? QRectF(QPointF(0, 0), QSizeF(users()->contentsRect().size())).center() : hitOf(users(), id).area.center(); };
+            const QPointF a = spot(from), b = spot(to);
+            const QRgb ground = color(keys::colors::GraphBackground).rgb();
+            int hit = 0;
+            for (int i = 0; i < 100; ++i) {
+                const QPoint c = ((o + a + (b - a) * (0.2 + 0.6 * i / 100.0)) * dpr).toPoint();
+                bool any = false;
+                for (int x = -1; x <= 1; ++x)
+                    for (int y = -1; y <= 1; ++y) any = any || (img.pixel(c + QPoint(x, y)) & 0xffffff) != (ground & 0xffffff);
+                hit += any ? 1 : 0;
+            }
+            return hit;
+        };
+        const QString you, carrier = QStringLiteral("carrier"), far = QStringLiteral("far"), other = QStringLiteral("other");
+        tab()->view()->showMap(m, MapHistory());     // not known through whom: as before
+        QVERIFY2(drawn(you, far) > 80, qPrintable(QString::number(drawn(you, far))));
+        QVERIFY(drawn(carrier, far) < 20 && drawn(carrier, other) < 20);
+        m.nodes[1].via = m.nodes[2].via = carrier;
+        tab()->view()->showMap(m, MapHistory());
+        QVERIFY2(drawn(carrier, far) > 80 && drawn(carrier, other) > 60, qPrintable(QStringLiteral("%1 %2").arg(drawn(carrier, far)).arg(drawn(carrier, other))));
+        QVERIFY(drawn(you, far) < 20);
+        QVERIFY(drawn(you, carrier) > 80);           // the first half of the way
+        QVERIFY(drawn(you, other) < 20);             // no link of yours
+        // one that is not in the picture (it closed): as if it were not known
+        m.nodes[1].via = m.nodes[2].via = QStringLiteral("gone");
+        tab()->view()->showMap(m, MapHistory());
+        QVERIFY(drawn(you, far) > 80 && drawn(carrier, other) < 20);
+        // very many: only for the Hotlist
+        m.nodes[1].via.clear();
+        m.nodes[2].via = carrier;
+        for (int i = 0; i < 100; ++i) {
+            MapNode n = m.nodes.at(2);
+            n.id += QString::number(i);
+            m.nodes << n;
+        }
+        tab()->view()->showMap(m, MapHistory());
+        QVERIFY(drawn(carrier, other) < 20);
+        m.nodes[2].extra.insert(QLatin1String(om::kHotlist), true);
+        tab()->view()->showMap(m, MapHistory());
+        QVERIFY(drawn(carrier, other) > 60);
+    }
+
+    // who is reached or heard through somebody stands beside them: no line between the two runs through the middle
+    void besideWhoTheyComeThrough()
+    {
+        const NetworkMap m = map();
+        const QSizeF size(users()->contentsRect().size());
+        auto at = [&](const QString &id) {           // in units of the dotted line
+            const QPointF d = hitOf(users(), id).area.center() - QRectF(QPointF(0, 0), size).center();
+            return QPointF(d.x() / (size.width() * 0.29), d.y() / (size.height() * 0.37));
+        };
+        int lines = 0;
+        for (const MapNode &n : m.nodes) {
+            if (n.via.isEmpty()) continue;
+            ++lines;
+            const QPointF a = at(n.via), b = at(n.id);
+            const double cosine = QPointF::dotProduct(a, b) / std::hypot(a.x(), a.y()) / std::hypot(b.x(), b.y());
+            // 45 degrees, and up to 8 more as the room outside the line is wider than it is high
+            QVERIFY2(cosine > std::cos(55 * M_PI / 180), qPrintable(n.name));
+            double nearest = 10;
+            for (int i = 0; i <= 50; ++i) nearest = qMin(nearest, std::hypot(a.x() + (b.x() - a.x()) * i / 50, a.y() + (b.y() - a.y()) * i / 50));
+            QVERIFY2(nearest > 0.4, qPrintable(QStringLiteral("%1: %2").arg(n.name).arg(nearest)));
+            QVERIFY2(!hitOf(users(), n.via).area.contains(hitOf(users(), n.id).area.center()), qPrintable(n.name));   // not on top of each other
+        }
+        QVERIFY(lines > 20);
     }
 
     void pictureAndListBelongTogether()

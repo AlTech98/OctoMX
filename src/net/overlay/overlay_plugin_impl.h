@@ -200,6 +200,8 @@ public:
         qint64 offlineSinceMs = 0;    // [ovl-2] when they went offline (bye, lost link, timeout)
         TypedText offlineWhy;   // [lang-1] review 3: typed
         qint64 presenceTs = 0, byeTs = 0;   // [i2p-3] the newest presence and bye this user signed (their own clock)
+        QString via;                  // [maps-1] the link that brought their presence (its node id), see noteCarrier()
+        qint64 viaMs = 0;             // when it last did
         bool has(const char *cap) const { return caps.contains(QLatin1String(cap)); }
     };
     // Send a control message to a user/node; dials (known addresses) and queues it for up to
@@ -257,7 +259,7 @@ private:
     void onPeerConnected(const RatsPeer &p);
     void onPeerDisconnected(const QString &nodeId, const QString &reason);
     void onBytes(const QString &nodeId, const QString &channel, const QByteArray &bytes);
-    void onTopic(const QString &topic, const QString &origin, const QByteArray &data);
+    void onTopic(const QString &topic, const QString &origin, const QByteArray &data, const QString &carrier);
     void handleControl(const QString &nodeId, const QJsonObject &o);
     void sendHello(const QString &nodeId);
     void onHello(const QString &nodeId, const QJsonObject &o);
@@ -276,6 +278,7 @@ private:
     bool onPresence(const QString &userId, const QJsonObject &body, bool bye, bool replayed = false);
     // [i2p-3] a link that comes after the others' presence: the last presence of every user online, as they signed
     // it, goes to it once after its hello (pres_sync), so it does not wait up to a minute for their next one
+    void noteCarrier(const QString &userId, const QString &nodeId, qint64 heardMs);   // [maps-1] overlay_map.cpp
     static constexpr int kPresenceSyncMax = 64;
     struct HeldPresence { QByteArray env; qint64 rxMs = 0; };
     QHash<QString, HeldPresence> m_heldPresence;
@@ -472,7 +475,7 @@ public:
     QString knownName(const QString &userId) const { return m_users.value(userId).name; }
     int sharedCount() const { return int(m_shared.size()); }   // [small-1] the list searches are answered from
     void controlForTest(const QString &nodeId, const QJsonObject &o) { handleControl(nodeId, o); }
-    void topicForTest(const QString &topic, const QByteArray &env) { onTopic(topic, QString(), env); }
+    void topicForTest(const QString &topic, const QByteArray &env, const QString &carrier = {}) { onTopic(topic, QString(), env, carrier); }
     static constexpr qint64 kCoarseStepMs = 30000, kCoarseShiftMinMs = 30000, kCoarseShiftMaxMs = 270000;
 private:
     bool m_sawInbound = false;

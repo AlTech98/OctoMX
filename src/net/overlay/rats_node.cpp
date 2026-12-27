@@ -459,7 +459,13 @@ QList<RatsPeer> RatsNode::peers() const
 {
     QList<RatsPeer> out;
     if (!d || !d->node) return out;
-    for (const auto &pi : d->node->peers()) out << toPeer(pi);
+    const auto *relay = d->node->services().get<librats::RelayService>();
+    for (const auto &pi : d->node->peers()) {
+        out << toPeer(pi);
+        if (!relay || pi.transport != librats::TransportKind::Relay) continue;
+        if (const auto p = d->node->peer(pi.id))   // [maps-1] who carries it
+            if (const auto carrier = relay->carrier_of(p->route())) out.last().via = QString::fromStdString(carrier->to_hex());
+    }
     return out;
 }
 
@@ -644,15 +650,15 @@ void RatsNode::subscribe(const QString &topic, Validator validator)
                                                               : librats::ValidationResult::Reject;
         });
     }
-    d->ps->subscribe(t, [w, self](const librats::PeerId &from, const std::string &tp, librats::ByteView data) {
+    d->ps->subscribe_carried(t, [w, self](const librats::PeerId &from, const librats::PeerId &by, const std::string &tp, librats::ByteView data) {
         auto s = w.lock();
         if (!s) return;
         const std::string fromHex = from.to_hex();
         if (fromHex == self) return;   // a subscribed publisher hears itself: drop
-        const QString origin = QString::fromStdString(fromHex);
+        const QString origin = QString::fromStdString(fromHex), carrier = QString::fromStdString(by.to_hex());
         const QString qt = QString::fromStdString(tp);
         QByteArray bytes(reinterpret_cast<const char *>(data.data()), static_cast<qsizetype>(data.size()));
-        s->post([qt, origin, bytes](RatsNode *o) { o->meter(false, bytes.size()); Q_EMIT o->topicMessage(qt, origin, bytes); });
+        s->post([qt, origin, carrier, bytes](RatsNode *o) { o->meter(false, bytes.size()); Q_EMIT o->topicMessage(qt, origin, bytes, carrier); });
     });
 }
 

@@ -21585,8 +21585,17 @@ répondeur automatique</translation>
         <translation>Relié à vous : il a appelé votre ordinateur</translation>
     </message>
     <message>
+        <source>through %1</source>
+        <extracomment>in place of the address of a user whose link another user carries; %1: that user&apos;s name</extracomment>
+        <translation>par %1</translation>
+    </message>
+    <message>
         <source>Linked to you: your computer called</source>
         <translation>Relié à vous : votre ordinateur l&apos;a appelé</translation>
+    </message>
+    <message>
+        <source>Linked to you through %1 (relayed)</source>
+        <translation>Relié à vous par %1 (par relais)</translation>
     </message>
     <message>
         <source>Link up for: %1</source>
@@ -21595,6 +21604,11 @@ répondeur automatique</translation>
     <message>
         <source>Online, known through other users. How far away is not known</source>
         <translation>En ligne, connu par d&apos;autres utilisateurs. On ne sait pas à quelle distance il est</translation>
+    </message>
+    <message>
+        <source>Last heard through %1, %2. Others may be in between</source>
+        <extracomment>%1: the name of a user linked to you, %2: &quot;12 s ago&quot;. Not a link between the two: others may be in between</extracomment>
+        <translation>Dernier signe par %1, %2. Il peut y avoir d&apos;autres utilisateurs entre les deux</translation>
     </message>
     <message>
         <source>Address: %1</source>
@@ -21669,6 +21683,11 @@ répondeur automatique</translation>
     <message>
         <source>through others</source>
         <translation>par d&apos;autres</translation>
+    </message>
+    <message>
+        <source>heard via</source>
+        <extracomment>legend of a dotted line: from the linked user who brought the last word of somebody to that user</extracomment>
+        <translation>signe reçu par</translation>
     </message>
     <message>
         <source>Messages per minute</source>

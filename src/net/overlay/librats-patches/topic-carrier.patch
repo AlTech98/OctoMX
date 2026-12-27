@@ -1,0 +1,96 @@
+--- a/src/librats/subsystems/pubsub.cpp
++++ b/src/librats/subsystems/pubsub.cpp
+@@ -127,6 +127,14 @@ void PubSub::stop() {
+ // ── Local subscription API ────────────────────────────────────────────────────
+ 
+ void PubSub::subscribe(const std::string& topic, Handler handler) {
++    // OctoMX: kept as one that is told the carrier as well
++    CarriedHandler carried;
++    if (handler)
++        carried = [handler = std::move(handler)](const PeerId& from, const PeerId&, const std::string& t, ByteView data) { handler(from, t, data); };
++    subscribe_carried(topic, std::move(carried));
++}
++
++void PubSub::subscribe_carried(const std::string& topic, CarriedHandler handler) {
+     bool is_new;
+     CtrlList grafts, prunes;
+     {
+@@ -194,7 +202,7 @@ void PubSub::publish(const std::string& topic, ByteView data) {
+     const Bytes frame = build_publish(origin, seqno, topic, data);
+     mark_seen(id);                       // so an echo of our own message is dropped
+     cache_message(id, topic, frame);     // keep content so we can answer IWANT
+-    deliver_local(origin, topic, data);  // a subscribed publisher hears itself
++    deliver_local(origin, origin, topic, data);  // a subscribed publisher hears itself
+ 
+     for (const PeerId& t : targets) network_->send(t, MessageType::Gossip, ByteView(frame));
+ }
+@@ -313,7 +321,7 @@ void PubSub::recv_publish(const PeerId& from, ByteView frame, const PeerId& orig
+     if (!mark_seen(id)) return;  // a valid copy taken meanwhile (another thread)
+ 
+     cache_message(id, topic, frame.to_bytes());
+-    deliver_local(origin, topic, data);
++    deliver_local(origin, from, topic, data);   // OctoMX: and who brought it
+ 
+     // Forward along our mesh for the topic (only meaningful if we subscribe), never
+     // back to the peer we got it from.
+@@ -486,15 +494,15 @@ void PubSub::broadcast_ctrl(uint8_t op, const std::string& topic) {
+     network_->broadcast(MessageType::Gossip, ByteView(frame));
+ }
+ 
+-void PubSub::deliver_local(const PeerId& from, const std::string& topic, ByteView data) {
+-    Handler handler = handler_for(topic);
+-    if (handler) handler(from, topic, data);
++void PubSub::deliver_local(const PeerId& from, const PeerId& carrier, const std::string& topic, ByteView data) {
++    CarriedHandler handler = handler_for(topic);
++    if (handler) handler(from, carrier, topic, data);
+ }
+ 
+-PubSub::Handler PubSub::handler_for(const std::string& topic) const {
++PubSub::CarriedHandler PubSub::handler_for(const std::string& topic) const {
+     std::lock_guard<std::mutex> lock(mutex_);
+     auto it = subscriptions_.find(topic);
+-    return it == subscriptions_.end() ? Handler{} : it->second;
++    return it == subscriptions_.end() ? CarriedHandler{} : it->second;
+ }
+ 
+ ValidationResult PubSub::validate(const PeerId& from, const std::string& topic, ByteView data) {
+--- a/src/librats/subsystems/pubsub.h
++++ b/src/librats/subsystems/pubsub.h
+@@ -59,6 +59,9 @@ enum class ValidationResult { Accept, Reject, Ignore };
+ class RATS_API PubSub final : public Subsystem {
+ public:
+     using Handler   = std::function<void(const PeerId& from, const std::string& topic, ByteView data)>;
++    /// OctoMX: a handler that is also told which peer handed the message over. `from` signed nothing here and may be many
++    /// steps away; `carrier` is the neighbour the first valid copy came from (ourselves for our own messages).
++    using CarriedHandler = std::function<void(const PeerId& from, const PeerId& carrier, const std::string& topic, ByteView data)>;
+     using Validator = std::function<ValidationResult(const PeerId& from, const std::string& topic, ByteView data)>;
+ 
+     /// GossipSub tuning. Defaults mirror the libp2p reference (D=6, D_low=4,
+@@ -82,6 +85,7 @@ public:
+ 
+     /// Subscribe to a topic and deliver matching messages to `handler`.
+     void subscribe(const std::string& topic, Handler handler);
++    void subscribe_carried(const std::string& topic, CarriedHandler handler);   // OctoMX
+     void unsubscribe(const std::string& topic);
+ 
+     /// Publish `data` on `topic`: along the mesh if we are subscribed, else via fanout.
+@@ -140,8 +144,8 @@ private:
+     // Helpers.
+     void send_ctrl(const PeerId& to, uint8_t op, const std::string& topic);
+     void broadcast_ctrl(uint8_t op, const std::string& topic);
+-    void deliver_local(const PeerId& from, const std::string& topic, ByteView data);
+-    Handler          handler_for(const std::string& topic) const;
++    void deliver_local(const PeerId& from, const PeerId& carrier, const std::string& topic, ByteView data);   // OctoMX: carrier
++    CarriedHandler   handler_for(const std::string& topic) const;
+     ValidationResult validate(const PeerId& from, const std::string& topic, ByteView data);
+     bool             mark_seen(const std::string& id);             ///< false if already seen
+     void             cache_message(const std::string& id, const std::string& topic, const Bytes& frame);
+@@ -152,7 +156,7 @@ private:
+ 
+     mutable std::mutex mutex_;  ///< guards subscriptions_, topics_, validators_, seqno_
+     uint64_t           seqno_ = 0;
+-    std::unordered_map<std::string, Handler>   subscriptions_;  ///< topic -> local handler
++    std::unordered_map<std::string, CarriedHandler> subscriptions_;  ///< topic -> local handler
+     std::unordered_map<std::string, Topic>     topics_;         ///< topic -> peering state
+     std::unordered_map<std::string, Validator> validators_;     ///< topic -> validator
+     Validator                                  global_validator_;

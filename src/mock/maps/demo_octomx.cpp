@@ -61,6 +61,8 @@ NetworkMap octomxMap(qint64 now)
     QRandomGenerator rng(0x0C70);
     m.figures = {{QLatin1String(om::kYou), QStringLiteral("moonwalk_40162")}, {QLatin1String(om::kFiles), 1284}, {QLatin1String(om::kHidden), false}};
     const QString hotLink = QStringLiteral("marmotwanderer_20391");   // on the demo's Hotlist, like helping_holly_88120; Wobbly_77777 is ignored there
+    // who carries the two relayed links, and the five links through which the others are heard
+    const QString carriers[] = {linkId(kLinks[2]), linkId(kLinks[16])}, bringers[] = {linkId(kLinks[2]), linkId(kLinks[3]), linkId(kLinks[5]), linkId(kLinks[10]), linkId(kLinks[16])};
     for (const Link &l : kLinks) {
         MapNode n = userNode(QString::fromLatin1(l.name), l.files, now, rng);
         n.id = linkId(l);
@@ -68,6 +70,7 @@ NetworkMap octomxMap(qint64 now)
         n.address = QString::fromLatin1(l.address);
         n.transport = QString::fromLatin1(l.transport);
         n.inbound = l.inbound;
+        if (n.transport == QLatin1String("relay")) n.via = carriers[l.inbound ? 1 : 0];
         n.since = now - l.minutes * qint64(60000);
         n.heard = now - rng.bounded(4) * 1000;
         n.extra.insert(QLatin1String(om::kOnline), n.since - rng.bounded(90) * qint64(60000));
@@ -94,6 +97,10 @@ NetworkMap octomxMap(qint64 now)
         const char *nets[] = {"192.0.2", "198.51.100", "203.0.113"};
         n.address = QStringLiteral("%1.%2:6699").arg(QString::fromLatin1(nets[i % 3])).arg(10 + rng.bounded(240));
         n.heard = now - rng.bounded(60) * 1000;
+        if (i % 9 != 8) {                                // of some it is not known: the link that brought them is gone
+            n.via = bringers[quint8(n.place.at(0)) % 5];
+            n.extra.insert(QLatin1String(om::kViaHeard), n.heard - (i % 4 == 3 ? 60000 : 0));
+        }
         if (i == 0) n.extra.insert(QLatin1String(om::kHotlist), true);
         if (i == 7) n.extra.insert(QLatin1String(om::kIgnored), true);
         m.nodes << n;

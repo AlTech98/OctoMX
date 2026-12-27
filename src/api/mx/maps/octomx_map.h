@@ -4,8 +4,11 @@
 //
 // A linked user is a node with the id of the link (ServerEntry::id); a user known through others has the id "user:<user id>";
 // a room "room:<room id>". MapNode::place is the start of the user id in every case, so a dot keeps its angle when a link
-// comes or goes. `since` is the link's age, `heard` the last byte of the link, or the last sign of life through others.
-// Links between other users are not known: `via` stays empty.
+// comes or goes (the picture puts one with a `via` beside that user). `since` is the link's age, `heard` the last byte of the link, or the last sign of life through others.
+//
+// `via` is the id of a link of this computer. Of a relayed link: the link of the user who carries it, a fact. Of a user known
+// through others: the link their presence came through (kViaHeard). That is only the last step of its way: how many users
+// are in between, and who is linked to whom, is not known. Empty: not known.
 #pragma once
 
 #include <QtCore/QString>
@@ -32,6 +35,7 @@ inline constexpr const char *kLine = "line";           // connection type
 inline constexpr const char *kOnline = "online";       // online since, ms since 1970; missing = not told
 inline constexpr const char *kHotlist = "hotlist";     // true, else missing
 inline constexpr const char *kIgnored = "ignored";     // true, else missing
+inline constexpr const char *kViaHeard = "viaheard";   // state Known with a `via`: when it last brought a sign of life, ms
 inline constexpr const char *kTopic = "topic";         // of a room
 
 // NetworkMap::figures; none of them while the network does not run

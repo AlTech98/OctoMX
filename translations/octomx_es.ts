@@ -21585,8 +21585,17 @@ respuesta automática</translation>
         <translation>Enlazado contigo: llamó a tu equipo</translation>
     </message>
     <message>
+        <source>through %1</source>
+        <extracomment>in place of the address of a user whose link another user carries; %1: that user&apos;s name</extracomment>
+        <translation>a través de %1</translation>
+    </message>
+    <message>
         <source>Linked to you: your computer called</source>
         <translation>Enlazado contigo: lo llamó tu equipo</translation>
+    </message>
+    <message>
+        <source>Linked to you through %1 (relayed)</source>
+        <translation>Enlazado contigo a través de %1 (por relay)</translation>
     </message>
     <message>
         <source>Link up for: %1</source>
@@ -21595,6 +21604,11 @@ respuesta automática</translation>
     <message>
         <source>Online, known through other users. How far away is not known</source>
         <translation>En línea, conocido a través de otros usuarios. No se sabe a qué distancia está</translation>
+    </message>
+    <message>
+        <source>Last heard through %1, %2. Others may be in between</source>
+        <extracomment>%1: the name of a user linked to you, %2: &quot;12 s ago&quot;. Not a link between the two: others may be in between</extracomment>
+        <translation>Última señal a través de %1, %2. Puede haber otros usuarios en medio</translation>
     </message>
     <message>
         <source>Address: %1</source>
@@ -21669,6 +21683,11 @@ respuesta automática</translation>
     <message>
         <source>through others</source>
         <translation>a través de otros</translation>
+    </message>
+    <message>
+        <source>heard via</source>
+        <extracomment>legend of a dotted line: from the linked user who brought the last word of somebody to that user</extracomment>
+        <translation>señal a través de</translation>
     </message>
     <message>
         <source>Messages per minute</source>

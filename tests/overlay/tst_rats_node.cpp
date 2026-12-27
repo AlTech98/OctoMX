@@ -315,6 +315,7 @@ private slots:
         QCOMPARE(ts.count(), 1);
         QCOMPARE(ts.first().at(2).toByteArray(), QByteArray("good message"));
         QCOMPARE(ts.first().at(1).toString(), b.nodeId());
+        QCOMPARE(ts.first().at(3).toString(), b.nodeId());   // [maps-1] and brought it (one far away: tst_octomx_map)
 
         // disconnect notification
         QSignalSpy down(&a, &RatsNode::peerDisconnected);

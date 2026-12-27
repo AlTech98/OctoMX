@@ -167,13 +167,17 @@ private slots:
         QCOMPARE(c.id, QStringLiteral("user:") + C->me().id);
         QCOMPARE(c.state, int(om::Known));
         QCOMPARE(c.since, 0);
-        QVERIFY(c.heard >= before && c.transport.isEmpty() && c.via.isEmpty() && c.address.isEmpty());   // C announces none
+        QVERIFY(c.heard >= before && c.transport.isEmpty() && c.address.isEmpty());   // C announces none
+        QCOMPARE(c.via, b.id);                       // what C says comes in through B
+        const qint64 brought = extra(c, om::kViaHeard).toLongLong();
+        QVERIFY(brought >= before && brought <= nowMs());
         QCOMPARE(extra(c, om::kHotlist).toBool(), true);
         QVERIFY(waitFor([&] { return userIn(A->plugin->networkMap(), B->me().id).size == 3; }));
 
         const mx::NetworkMap inTheMiddle = B->plugin->networkMap();
         QCOMPARE(userIn(inTheMiddle, A->me().id).inbound, false);
         QCOMPARE(userIn(inTheMiddle, C->me().id).inbound, true);
+        for (const mx::MapNode &n : inTheMiddle.nodes) QVERIFY(n.via.isEmpty());   // its links are its own
 
         // a dot keeps its angle whether the user is linked or not
         QCOMPARE(c.place.size(), 8);
@@ -300,13 +304,64 @@ private slots:
         QVERIFY(link(*C, *B));
         QVERIFY(waitFor([&] { return A->plugin->isUserOnline(B->me()); }, 15000));
         QCOMPARE(userIn(A->plugin->networkMap(), B->me().id).state, int(om::Known));
+        QCOMPARE(userIn(A->plugin->networkMap(), B->me().id).via, C->plugin->nodeId());
         const QByteArray place = userIn(A->plugin->networkMap(), B->me().id).place;
         A->plugin->browse(1, B->me());
         QVERIFY2(waitFor([&] { return userIn(A->plugin->networkMap(), B->me().id).state == om::Linked; }, 20000), "no link");
         const mx::MapNode b = userIn(A->plugin->networkMap(), B->me().id);
         QCOMPARE(b.transport, QStringLiteral("relay"));
         QCOMPARE(b.place, place);
+        // both ends know who carries it, also the one that did not open it; C's own links are carried by nobody
+        QCOMPARE(b.via, C->plugin->nodeId());
+        QVERIFY(!b.extra.contains(QLatin1String(om::kViaHeard)));
+        QVERIFY(waitFor([&] { return userIn(B->plugin->networkMap(), A->me().id).state == om::Linked; }));
+        QCOMPARE(userIn(B->plugin->networkMap(), A->me().id).transport, QStringLiteral("relay"));
+        QCOMPARE(userIn(B->plugin->networkMap(), A->me().id).via, C->plugin->nodeId());
+        for (const mx::MapNode &n : C->plugin->networkMap().nodes) QVERIFY(n.via.isEmpty());
         QCOMPARE(ofKind(A->plugin->networkMap(), om::User).size(), 2);   // Bob is there once
+    }
+
+    // several links bring the same user: the one shown does not change with every message, but it does when it brings no more
+    void lastHeardThrough()
+    {
+        auto A = node(QStringLiteral("Alice")), B = node(QStringLiteral("Bob")), C = node(QStringLiteral("Carol"));
+        for (Instance *i : {A.get(), B.get(), C.get()}) i->start();
+        QVERIFY(link(*A, *B));
+        QVERIFY(link(*A, *C));
+        const QString b = B->plugin->nodeId(), c = C->plugin->nodeId();
+        Stranger s;
+        QVERIFY(s.make(A->profile + QStringLiteral("/stranger")));
+        auto says = [&](const QString &carrier) {
+            A->plugin->topicForTest(QString::fromLatin1(kTopicPresence), s.presence(QStringLiteral("Dora_00001"), 7, {}, {{QStringLiteral("pi"), 1}}), carrier);
+        };
+        auto shown = [&] { return userIn(A->plugin->networkMap(), s.id.userId()); };
+        says(QString(64, QLatin1Char('a')));         // no link of ours (it closed meanwhile): not known
+        QVERIFY(!shown().id.isEmpty() && shown().via.isEmpty() && !shown().extra.contains(QLatin1String(om::kViaHeard)));
+        says(b);
+        QCOMPARE(shown().via, b);
+        const qint64 heard = extra(shown(), om::kViaHeard).toLongLong();
+        QElapsedTimer t;
+        t.start();
+        says(c);                                     // C was faster this time
+        QCOMPARE(shown().via, b);
+        QCOMPARE(extra(shown(), om::kViaHeard).toLongLong(), heard);   // when B did, not when anybody did
+        QVERIFY(waitFor([&] { QTest::qWait(500); says(c); return shown().via == c; }, 15000));
+        QVERIFY2(t.elapsed() >= 4000, qPrintable(QString::number(t.elapsed())));   // five times the second between two presences
+        QVERIFY(extra(shown(), om::kViaHeard).toLongLong() > heard);
+        // the link it came through closes: the next one to bring them, at once
+        C->plugin->stop();
+        QVERIFY(waitFor([&] { says(QString()); return !shown().id.isEmpty() && shown().via.isEmpty(); }, 15000));
+        says(b);
+        QCOMPARE(shown().via, b);
+        // what a new link tells of the users online counts as well, with the time it was heard there
+        Stranger old;
+        QVERIFY(old.make(A->profile + QStringLiteral("/old")));
+        const QByteArray env = old.presence(QStringLiteral("Emil_00002"), 1, {}, {{QStringLiteral("pi"), 60}});
+        A->plugin->controlForTest(b, {{QStringLiteral("t"), QStringLiteral("pres_sync")}, {QStringLiteral("v"), 1},
+                                      {QStringLiteral("items"), QJsonArray{QString::fromLatin1(env.toBase64())}}, {QStringLiteral("ages"), QJsonArray{3000}}});
+        const mx::MapNode e = userIn(A->plugin->networkMap(), old.id.userId());
+        QCOMPARE(e.via, b);
+        QVERIFY(extra(e, om::kViaHeard).toLongLong() <= nowMs() - 3000);
     }
 
     // a link whose hello has not come: nobody knows who it is

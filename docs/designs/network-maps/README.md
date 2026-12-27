@@ -16,7 +16,7 @@ no nodes to show. See [tabs.md](tabs.md).
 ![Kad](mockups/kad.png)
 
 The pictures in [mockups](mockups) are screenshots of the program with its demo core, taken on 25 December 2026, each tab in
-three themes: `kad.png` (classic), `kad-modern-dark.png` and `kad-classic-light.png`, and so on; BitTorrent is `dht`. **All
+three themes (OctoMX again on 27 December): `kad.png` (classic), `kad-modern-dark.png` and `kad-classic-light.png`, and so on; BitTorrent is `dht`. **All
 data in them is invented.** Two kinds are drawings of something this branch does not have: `sources*`, the window of
 [http.md](http.md), and `i2p-tunnels-sketch.png`, step 2 of [i2p.md](i2p.md).
 

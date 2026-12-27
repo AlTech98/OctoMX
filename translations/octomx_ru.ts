@@ -21825,8 +21825,17 @@ auto-responder</source>
         <translation>Связан с вами: он подключился к вашему компьютеру</translation>
     </message>
     <message>
+        <source>through %1</source>
+        <extracomment>in place of the address of a user whose link another user carries; %1: that user&apos;s name</extracomment>
+        <translation>через %1</translation>
+    </message>
+    <message>
         <source>Linked to you: your computer called</source>
         <translation>Связан с вами: ваш компьютер подключился к нему</translation>
+    </message>
+    <message>
+        <source>Linked to you through %1 (relayed)</source>
+        <translation>Связан с вами через %1 (ретранслятор)</translation>
     </message>
     <message>
         <source>Link up for: %1</source>
@@ -21835,6 +21844,11 @@ auto-responder</source>
     <message>
         <source>Online, known through other users. How far away is not known</source>
         <translation>В сети, известен через других пользователей. Как далеко он, неизвестно</translation>
+    </message>
+    <message>
+        <source>Last heard through %1, %2. Others may be in between</source>
+        <extracomment>%1: the name of a user linked to you, %2: &quot;12 s ago&quot;. Not a link between the two: others may be in between</extracomment>
+        <translation>Последний сигнал через %1, %2. Между ними могут быть и другие пользователи</translation>
     </message>
     <message>
         <source>Address: %1</source>
@@ -21909,6 +21923,11 @@ auto-responder</source>
     <message>
         <source>through others</source>
         <translation>через других</translation>
+    </message>
+    <message>
+        <source>heard via</source>
+        <extracomment>legend of a dotted line: from the linked user who brought the last word of somebody to that user</extracomment>
+        <translation>путь</translation>
     </message>
     <message>
         <source>Messages per minute</source>

@@ -17,7 +17,8 @@ class QPainter;
 namespace mx::ui::mapdraw {
 
 // a state is told by colour and shape (green and red look alike to some people)
-enum class Shape { Full, Ring, Square, SquareRing };
+// (Dotted: a dotted line, for a legend; a dot drawn with it is Full)
+enum class Shape { Full, Ring, Square, SquareRing, Dotted };
 // one dot of `size` px around c; returns its area
 QRectF dot(QPainter *p, const QPointF &c, double size, const QColor &color, Shape shape = Shape::Full);
 

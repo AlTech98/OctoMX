@@ -3,6 +3,7 @@
 // computer is linked, messages per minute by kind, the chat rooms, and the list of users.
 #include "ui/pages/maps/network_view.h"
 
+#include <QtCore/QHash>
 #include <QtGui/QPainter>
 #include <QtWidgets/QMenu>
 
@@ -109,6 +110,12 @@ private:
     QString openedWords(const MapNode &n) const { return !isLink(n) ? QString() : n.inbound ? tr("they called") : tr("you called"); }
     QString linkWords(const MapNode &n) const { return isRelayed(n) ? tr("relayed") : n.transport.toUpper(); }
     QString tipOf(const MapNode &n) const;
+    // the link a user is reached (relayed) or was heard through; null: not known
+    const MapNode *viaOf(const MapNode &n) const
+    {
+        const auto it = n.via.isEmpty() ? m_links.cend() : m_links.constFind(n.via);
+        return it == m_links.cend() ? nullptr : &m_map.nodes.at(*it);
+    }
     // the ages in the picture belong to it: with Pause they stay as they are
     QString timeSince(qint64 then) const { return then > 0 ? fmt::etaText(int(qBound(qint64(0), qint64((m_map.taken - then) / 1000), qint64(INT_MAX)))) : QString(); }
     QString ago(qint64 then) const
@@ -118,6 +125,7 @@ private:
     }
 
     NetworkMap m_map;
+    QHash<QString, int> m_links;     // the links of m_map: id, index in its nodes
     MapHistory m_history;
     MapCanvas *m_users = nullptr, *m_messages = nullptr, *m_rooms = nullptr;
 };
@@ -135,7 +143,10 @@ QString OctomxView::stateWords(const MapNode &n) const
 
 QString OctomxView::addressWords(const MapNode &n) const
 {
-    return isRelayed(n) ? tr("through another user") : shownAddress(n.address);
+    if (!isRelayed(n)) return shownAddress(n.address);
+    const MapNode *via = viaOf(n);
+    //: in place of the address of a user whose link another user carries; %1: that user's name
+    return via && !via->name.isEmpty() ? tr("through %1").arg(via->name) : tr("through another user");
 }
 
 QString OctomxView::tipOf(const MapNode &n) const
@@ -144,12 +155,16 @@ QString OctomxView::tipOf(const MapNode &n) const
     l << (n.name.isEmpty() ? stateWords(n) : n.name);
     if (extra(n, om::kHotlist).toBool()) l << tr("On your Hotlist");
     if (extra(n, om::kIgnored).toBool()) l << tr("You ignore this user");
+    const MapNode *via = viaOf(n);
+    const QString through = via ? via->name : QString();
     if (n.state == om::Linked) {
-        l << (isRelayed(n) ? tr("Linked to you through another user (relayed)") : n.inbound ? tr("Linked to you: they called your computer")
-                                                                                             : tr("Linked to you: your computer called"));
+        l << (!isRelayed(n) ? (n.inbound ? tr("Linked to you: they called your computer") : tr("Linked to you: your computer called"))
+              : through.isEmpty() ? tr("Linked to you through another user (relayed)") : tr("Linked to you through %1 (relayed)").arg(through));
         if (n.since > 0) l << tr("Link up for: %1").arg(timeSince(n.since));
     } else if (n.state == om::Known) {
         l << tr("Online, known through other users. How far away is not known");
+        //: %1: the name of a user linked to you, %2: "12 s ago". Not a link between the two: others may be in between
+        if (!through.isEmpty()) l << tr("Last heard through %1, %2. Others may be in between").arg(through, ago(extra(n, om::kViaHeard).toLongLong()));
     }
     if (!n.address.isEmpty() && !isRelayed(n))
         l << tr("Address: %1").arg(shownAddress(n.address)) + (isLink(n) && !n.transport.isEmpty() ? QStringLiteral(" (%1)").arg(linkWords(n)) : QString());
@@ -284,6 +299,8 @@ QWidget *OctomxView::createPanes(QWidget *parent)
     auto *users = new MapPane(tr("Users online (size = shared files)"), m_users);
     users->setLegend({{kLinkedColor, tr("linked"), Shape::Full},
                       {kKnownColor, tr("through others"), Shape::Ring},
+                      //: legend of a dotted line: from the linked user who brought the last word of somebody to that user
+                      {kKnownColor, tr("heard via"), Shape::Dotted},
                       {kHotColor, tr("Hotlist"), Shape::Full},
                       {kKnownColor, tr("you called"), Shape::Square},
                       {kTheyColor, tr("they called"), Shape::Square},
@@ -306,6 +323,9 @@ void OctomxView::showMap(const NetworkMap &map, const MapHistory &history)
 {
     m_map = map;
     m_history = history;
+    m_links.clear();
+    for (int i = 0; i < m_map.nodes.size(); ++i)
+        if (const MapNode &n = m_map.nodes.at(i); n.kind != om::Room && isLink(n)) m_links.insert(n.id, i);
     // not running although it is switched on (disconnected, or waiting): the network's own words
     if (!map.figures.contains(QLatin1String(om::kYou))) {
         const QString why = ServerModel::networkStateText(core()->network()->status(Net::Overlay), true);
@@ -332,7 +352,8 @@ void OctomxView::openRoom(const QString &id)
 }
 
 // You in the middle. Inside the dotted line the links, outside it who is known through others: how far away they are is
-// not known, so their distance from the line says nothing. Place and distance come from the user's id
+// not known, so their distance from the line says nothing. Place and distance come from the user's id; who is reached or
+// was heard through a link stands beside that link's user, so that the lines between them keep out of the middle
 void OctomxView::paintUsers(QPainter &p, const QRect &r, QList<MapHit> &hits) const
 {
     const QFontMetrics fm(p.font());
@@ -348,15 +369,43 @@ void OctomxView::paintUsers(QPainter &p, const QRect &r, QList<MapHit> &hits) co
         (isLink(n) ? links : known) << &n;
         most = qMax(most, n.size);
     }
-    // a dot's place: the angle from the first four bytes of the id, the distance from the next four
+    // a dot's place: the angle from the first four bytes of the id, the distance from the next four. With a `via` the angle
+    // is that of the other user and a little to one side, which the id decides as well: nobody moves when others come and go
+    auto angle = [&](auto &&self, const MapNode &n, int steps) -> double {
+        const double own = mapdraw::angleOf(n.place, n.id);
+        const MapNode *via = steps > 0 && (n.state == om::Known || isRelayed(n)) ? viaOf(n) : nullptr;
+        if (!via) return own;
+        const double side = own / M_PI - 1;      // -1 to 1
+        const double least = isLink(n) ? 12 : 0, most = isLink(n) ? 30 : 45;   // degrees; inside the line never on the other's dot
+        return self(self, *via, steps - 1) + (side < 0 ? -1 : 1) * (least + (most - least) * std::abs(side)) * M_PI / 180;
+    };
     auto spot = [&](const MapNode &n) {
-        const double a = mapdraw::angleOf(n.place, n.id);
+        const double a = angle(angle, n, 2);     // two: heard through somebody whose link another user carries
         const double t = mapdraw::angleOf(n.place, n.id + QLatin1Char('+'), n.place.size() >= 8 ? 32 : 0) / (2 * M_PI);
         const double from = isLink(n) ? 0.45 : 1.14, to = 0.9;
         const double x0 = lineX * from, y0 = lineY * from;
         const double x1 = isLink(n) ? lineX * to : qMax(x0, edgeX), y1 = isLink(n) ? lineY * to : qMax(y0, edgeY);
         return mid + QPointF(std::cos(a) * (x0 + (x1 - x0) * t), std::sin(a) * (y0 + (y1 - y0) * t));
     };
+
+    auto stroke = [&](const QPointF &a, const QPointF &b, const QString &key, double strength, const QList<qreal> &dashes) {
+        QColor c = color(key);
+        c.setAlphaF(float(strength));
+        QPen pen(c, uiLine());
+        pen.setCapStyle(Qt::FlatCap);
+        if (!dashes.isEmpty()) pen.setDashPattern(dashes);
+        p.setPen(pen);
+        p.drawLine(a, b);
+    };
+    // below everything else, faint and dotted: which link the others were last heard through. It says nothing of a link
+    // between the two. With very many of them only for the Hotlist, like the names
+    const bool nameOthers = known.size() <= kNamesOfOthers;
+    p.save();
+    p.setRenderHint(QPainter::Antialiasing, true);
+    for (const MapNode *n : std::as_const(known))
+        if (nameOthers || extra(*n, om::kHotlist).toBool())
+            if (const MapNode *via = viaOf(*n)) stroke(spot(*via), spot(*n), colorKeyOf(*n), 0.6, {1, 3});
+    p.restore();
 
     mapdraw::Labels labels(&p, r);
     // the words of the picture first: no name covers them
@@ -393,11 +442,10 @@ void OctomxView::paintUsers(QPainter &p, const QRect &r, QList<MapHit> &hits) co
     for (const bool relayed : {false, true})     // the broken lines last: no other line hides them
         for (const MapNode *n : std::as_const(links)) {
             if (isRelayed(*n) != relayed) continue;
-            QPen pen(color(relayed ? kRelayColor : n->inbound ? kTheyColor : kKnownColor), uiLine());
-            pen.setCapStyle(Qt::FlatCap);
-            if (relayed) pen.setDashPattern({3, 2});
-            p.setPen(pen);
-            p.drawLine(mid, spot(*n));
+            // a relayed link goes by way of the user who carries it; the first half of it is that user's own link
+            const MapNode *via = relayed ? viaOf(*n) : nullptr;
+            stroke(via ? spot(*via) : mid, spot(*n), relayed ? kRelayColor : n->inbound ? kTheyColor : kKnownColor, 1.0,
+                   relayed ? QList<qreal>{3, 2} : QList<qreal>{});
         }
     p.restore();
 
@@ -410,7 +458,6 @@ void OctomxView::paintUsers(QPainter &p, const QRect &r, QList<MapHit> &hits) co
 
     struct Name { QRectF dot; QString text; QColor color; int rank; qint64 size; };
     QList<Name> names;
-    const bool nameOthers = known.size() <= kNamesOfOthers;
     for (const QList<const MapNode *> *l : {&known, &links})
         for (const MapNode *n : *l) {
             const bool hot = extra(*n, om::kHotlist).toBool();
